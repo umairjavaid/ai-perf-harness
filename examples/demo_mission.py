@@ -103,6 +103,11 @@ def main():
     v = json.loads(sh(perf, "verdict", "--contract", str(perf / "contracts/003.json"), "--before", str(perf / "runs/003-before.json"), "--after", str(perf / "runs/003-after.json")))
     print(f"verdict: {v['verdict']}, gain {v['outcome']['gain_pct']:.1f}%")
 
+    print("\n## confirm the target with a repeated run of the baseline recipe")
+    put(perf / "runs/confirm-1.json", run([71.2, 70.8, 71.0, 71.3, 70.9], {}, mem=71.0))
+    c = json.loads(sh(perf, "confirm", "--run", str(perf / "runs/confirm-1.json")))
+    print(f"confirming run median {c['median']} ms, meets target: {c['meets_target']}")
+
     print("\n## stop check")
     sc = json.loads(sh(perf, "stop-check"))
     for f in sc["fired"]:
