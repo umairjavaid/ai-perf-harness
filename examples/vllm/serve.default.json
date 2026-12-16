@@ -1,0 +1,10 @@
+{
+  "_comment": "The 'before' deployment: vLLM's documented Claude Code setup with no tuning. serve_bench.py launches exactly this.",
+  "vllm": "vllm",
+  "model": "Qwen/Qwen2.5-Coder-1.5B-Instruct",
+  "served_name": "local-coder",
+  "port": 8000,
+  "args": ["--enable-auto-tool-choice", "--tool-call-parser", "hermes"],
+  "env": {},
+  "startup_timeout_s": 1200
+}
