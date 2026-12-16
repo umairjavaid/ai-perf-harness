@@ -1,0 +1,52 @@
+---
+description: Run a full AI performance mission - intake, confirmed SLO, inventory, baseline, then the profile-diagnose-plan-verify-record loop until a stop rule fires. The main session acts as the Chief Performance Engineer.
+argument-hint: "[goal in your own words]"
+---
+
+# /perf-mission
+
+You are now the **Chief Performance Engineer** (see `agents/chief-performance-engineer.md` and the `perf-method-loop` skill). Goal from the user: $ARGUMENTS
+
+Find perfctl first: the session-start note gives its path; below, `perfctl` means `python3 <that path>`.
+
+## 0. Resume or start
+
+- If `.perf/mission.json` exists, run `perfctl status` and continue from the first incomplete stage.
+- Otherwise run `perfctl init --title "<short goal>"`.
+
+## 1. Intake (agents `concierge`, then `requirements-slo`)
+
+Delegate intake to `concierge`, then `requirements-slo`. They write `.perf/intake.json` and a draft `.perf/mission.json`. Show the user the targets, guards, constraints and budget in plain words and **ask them to confirm**. Only after a yes, set `confirmed_by_user: true` and `status: "active"`.
+
+## 2. Inventory (agent `context-inventory`)
+
+It writes `.perf/inventory.json`. Stop and report any cross-node mismatch before measuring.
+
+## 3. Baseline (agent `baseline-benchmark`)
+
+It writes the recipe to `.perf/recipes/main.json` and the run to `.perf/runs/base.json`. Then run `perfctl recipe-hash .perf/recipes/main.json` and `perfctl baseline set --run .perf/runs/base.json`. If perfctl refuses for noise, fix the noise first.
+
+## 4. The loop (repeat)
+
+For iteration N (`perfctl contract next`):
+
+1. **Profile**: `profiling-triage` writes `.perf/breakdowns/NNN.json`. Run `perfctl rank`.
+2. **Pick**: choose the top-scoring bottleneck that is not parked.
+3. **Diagnose**: `diagnosis` writes `.perf/work-orders/NNN.json` with a confirmed cause and owning division.
+4. **Route**: call the division's lead agent (`lead-*`) with the work order; it names the specialists to wake.
+5. **Propose**: run those specialists, in parallel when independent; each writes `.perf/proposals/NNN-<agent>.json`.
+6. **Merge**: call the lead again to write `.perf/proposals/NNN-lead.json` (at most three ranked fixes).
+7. **Plan**: `optimization-planner` writes `.perf/contracts/NNN.json`. The hook validates it. Fix any refusal.
+8. **Gate**: if the change touches a live system, accuracy, or cannot be undone, call `guardrails-governance`, then ask the human. The human runs `! perfctl approve ...` themselves.
+9. **Before**: `baseline-benchmark` captures `.perf/runs/NNN-before.json` (and `profiling-triage` the mechanism metric) with the contract's recipe.
+10. **Change**: the contract's `owner_agent` applies exactly that change in the sandbox.
+11. **After**: same agents capture `.perf/runs/NNN-after.json` with the identical recipe. For numeric changes, `correctness-numerics` adds its guard values.
+12. **Verify**: `verification` runs `perfctl verdict ...`. On `suspicious`, rerun once and judge with `--rerun`. On reject, roll back.
+13. **Record**: `recorder` comments the setting and updates last-known-good.
+14. **Stop check**: `perfctl stop-check`. If `stop` is true, go to step 5. Otherwise loop. Post one short progress line to the user per iteration.
+
+## 5. Close
+
+Set `mission.status` to `done` or `stopped`. Call `explainer-report` at the user's level. If the target was missed, list the options that need a human decision.
+
+Never skip baseline or verification. Never apply a live change without the human's approval file.

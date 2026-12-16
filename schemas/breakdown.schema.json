@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/umairjavaid/ai-perf-harness/schemas/breakdown.schema.json",
+  "title": "Time breakdown",
+  "type": "object",
+  "required": [
+    "items"
+  ],
+  "properties": {
+    "iteration": {
+      "type": "integer"
+    },
+    "outcome_metric": {
+      "type": "string"
+    },
+    "total": {
+      "type": "number"
+    },
+    "attributed_share": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "regime",
+          "share"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "regime": {
+            "enum": [
+              "io_bound",
+              "communication_bound",
+              "host_or_launch_bound",
+              "load_imbalance",
+              "underutilized",
+              "latency_bound",
+              "memory_bound",
+              "compute_bound",
+              "slo_bound"
+            ]
+          },
+          "share": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "ceiling_fraction": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1.2
+          }
+        }
+      }
+    }
+  }
+}

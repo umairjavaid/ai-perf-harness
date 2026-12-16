@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/umairjavaid/ai-perf-harness/schemas/work-order.schema.json",
+  "title": "Work order",
+  "type": "object",
+  "required": [
+    "iteration",
+    "bottleneck",
+    "regime",
+    "share",
+    "confirmed_cause",
+    "evidence",
+    "owning_division",
+    "target_metric"
+  ],
+  "properties": {
+    "iteration": {
+      "type": "integer"
+    },
+    "bottleneck": {
+      "type": "string"
+    },
+    "regime": {
+      "enum": [
+        "io_bound",
+        "communication_bound",
+        "host_or_launch_bound",
+        "load_imbalance",
+        "underutilized",
+        "latency_bound",
+        "memory_bound",
+        "compute_bound",
+        "slo_bound"
+      ]
+    },
+    "share": {
+      "type": "number"
+    },
+    "confirmed_cause": {
+      "type": "string"
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "ruled_out": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "owning_division": {
+      "enum": [
+        "3.1",
+        "3.2",
+        "3.3",
+        "3.4",
+        "3.5",
+        "3.6",
+        "3.7"
+      ]
+    },
+    "target_metric": {
+      "type": "string"
+    }
+  }
+}

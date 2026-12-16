@@ -1,0 +1,15 @@
+{
+  "name": "aiperf",
+  "owner": { "name": "umairjavaid" },
+  "metadata": { "description": "AI systems performance engineering harness for Claude Code" },
+  "plugins": [
+    {
+      "name": "aiperf",
+      "source": "./",
+      "description": "66-agent AI performance engineering team with an enforced before/after experiment loop",
+      "version": "0.1.0",
+      "category": "performance",
+      "tags": ["gpu", "cuda", "pytorch", "inference", "training", "profiling"]
+    }
+  ]
+}

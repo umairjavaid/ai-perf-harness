@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/umairjavaid/ai-perf-harness/schemas/mission.schema.json",
+  "title": "Mission",
+  "type": "object",
+  "required": [
+    "title",
+    "status",
+    "confirmed_by_user",
+    "slo",
+    "guards",
+    "budget"
+  ],
+  "properties": {
+    "title": {
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "draft",
+        "active",
+        "paused",
+        "done",
+        "stopped"
+      ]
+    },
+    "confirmed_by_user": {
+      "type": "boolean"
+    },
+    "persona": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "task_type": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "slo": {
+      "type": "object",
+      "properties": {
+        "outcome_metric": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "direction": {
+          "enum": [
+            "lower",
+            "higher"
+          ]
+        },
+        "target": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "guards": {
+      "type": "array"
+    },
+    "constraints": {
+      "type": "object"
+    },
+    "budget": {
+      "type": "object",
+      "properties": {
+        "max_iterations": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_gpu_hours": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "deadline": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "properties": {
+        "sandbox_host": {
+          "type": "boolean"
+        },
+        "sandbox_kube_contexts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "thresholds": {
+      "type": "object"
+    }
+  }
+}

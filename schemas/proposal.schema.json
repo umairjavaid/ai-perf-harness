@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/umairjavaid/ai-perf-harness/schemas/proposal.schema.json",
+  "title": "Fix proposal",
+  "type": "object",
+  "required": [
+    "iteration",
+    "agent",
+    "proposals"
+  ],
+  "properties": {
+    "iteration": {
+      "type": "integer"
+    },
+    "agent": {
+      "type": "string"
+    },
+    "proposals": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "required": [
+          "change_key",
+          "summary",
+          "hypothesis",
+          "predicted_outcome_gain_pct",
+          "mechanism_metric",
+          "effort",
+          "risk",
+          "reversible"
+        ],
+        "properties": {
+          "change_key": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "hypothesis": {
+            "type": "string"
+          },
+          "predicted_outcome_gain_pct": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "mechanism_metric": {
+            "type": "string"
+          },
+          "predicted_mechanism_after": {
+            "type": "number"
+          },
+          "effort": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "risk": {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "reversible": {
+            "type": "boolean"
+          },
+          "needs_division": {
+            "type": "string"
+          },
+          "live": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

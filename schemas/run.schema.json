@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/umairjavaid/ai-perf-harness/schemas/run.schema.json",
+  "title": "Run capture",
+  "type": "object",
+  "required": [
+    "recipe_hash",
+    "outcome"
+  ],
+  "properties": {
+    "recipe_hash": {
+      "type": "string"
+    },
+    "outcome": {
+      "type": "object",
+      "required": [
+        "metric",
+        "values"
+      ],
+      "properties": {
+        "metric": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "mechanism": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      }
+    },
+    "guards": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      }
+    },
+    "gpu_hours": {
+      "type": "number"
+    },
+    "notes": {
+      "type": "string"
+    }
+  }
+}
