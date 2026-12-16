@@ -1,0 +1,26 @@
+---
+name: quantization-under-accuracy-floor
+description: Lowering precision for speed and memory in training and inference (BF16, FP8, FP4, INT8, GPTQ, AWQ, torchao, Transformer Engine, QAT) while proving the accuracy floor holds. Use for any precision change.
+---
+
+# Quantization under an accuracy floor
+
+The accuracy floor is a guard in the contract, measured on a fixed evaluation set before and after.
+
+## Ladder (try in order)
+
+1. Training: BF16 autocast; FP8 with Transformer Engine (delayed or current scaling) on Hopper+; check loss curve against BF16 for the first N thousand steps.
+2. Inference weights only: FP8 weights, then INT4 weight-only (AWQ, GPTQ) for memory-bound decode.
+3. Weights and activations: W8A8 (FP8 or INT8 SmoothQuant), then FP4 (NVFP4/MXFP4) on Blackwell.
+4. KV cache FP8 (see `kv-cache-engineering`).
+
+## Workflow
+
+- Calibrate on representative data (a few hundred samples from the real distribution).
+- Fuse quantize/dequantize into adjacent kernels; check that the engine uses native low-precision GEMMs and not dequantize-then-BF16.
+- Evaluate: task accuracy (the user's metric), perplexity on a held-out set, and output agreement on a golden prompt set.
+- Tools: torchao (`quantize_`, float8 training), TensorRT Model Optimizer, llm-compressor, AutoAWQ, GPTQModel, engine-native options.
+
+## Guard examples
+
+`{"name": "eval_accuracy", "kind": "min", "limit": 0.712}`, `{"name": "ppl", "kind": "max", "limit": 6.05}`, `{"name": "golden_agreement", "kind": "min", "limit": 0.98}`.

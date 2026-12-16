@@ -1,0 +1,29 @@
+---
+name: distributed-parallelism
+description: Choosing and tuning parallelism layouts - DDP, FSDP, tensor, pipeline, context, expert and hybrid parallelism, gradient accumulation, sharded optimizers, straggler and imbalance detection - for training and serving. Use when scaling across GPUs or nodes.
+---
+
+# Distributed parallelism
+
+## Choosing a layout
+
+1. Fits on one GPU with room for the batch: DDP.
+2. Parameters plus optimizer state do not fit: FSDP (ZeRO-3 style), or ZeRO-1/2 when only states overflow.
+3. Single layers too large or too slow: tensor parallel (TP) inside one NVLink domain only.
+4. Many layers across nodes: pipeline parallel (PP) with enough micro-batches to keep the bubble under ~10% (bubble ~ (p-1)/(m+p-1)).
+5. Long sequences: context or sequence parallel.
+6. MoE: expert parallel (EP), placed so all-to-all stays on the fastest links.
+
+Rule of thumb: TP inside a node, PP and DP across nodes. Use TorchTitan, Megatron or DeepSpeed configurations as references; AsyncTP overlaps TP communication with compute.
+
+## Load balance
+
+HTA per-rank step time and idle time; a straggler (max/median > ~1.05) can be a slow GPU (clocks, thermal), an uneven data shard, a bad link or uneven experts. Diagnose before rebalancing.
+
+## Serving
+
+Prefill and decode may need different layouts (prefill favors TP for latency, decode favors more replicas and batch). Simulate memory per GPU (weights + KV cache at target concurrency) before choosing.
+
+## Mechanism metrics
+
+Scaling efficiency, exposed communication time, pipeline bubble share, per-rank step spread.
