@@ -17,9 +17,10 @@ DEFAULT_THRESHOLDS = {
     "attempt_limit": 3,            # rejected fixes per bottleneck before it is parked
     "speed_of_light_pct": 10.0,    # stop when the dominant cost is within this % of its ceiling
     "min_attributed_share": 0.90,  # profiling must explain this share of step time
+    "min_trials": 5,               # trials required for a baseline or a before/after run
 }
 
-SUBDIRS = ["runs", "breakdowns", "work-orders", "proposals", "contracts", "verdicts", "approvals", "reports", "profiles"]
+SUBDIRS = ["recipes", "runs", "breakdowns", "work-orders", "proposals", "contracts", "verdicts", "approvals", "reports", "profiles"]
 
 
 def now_iso() -> str:
@@ -176,7 +177,8 @@ class Mission:
                 "confirmed_by_user": False,
                 "persona": None,
                 "task_type": None,
-                "slo": {"outcome_metric": None, "direction": "lower", "target": None, "unit": None},
+                "slo": {"outcome_metric": None, "direction": "lower", "target": None, "unit": None,
+                        "target_ratio_to_baseline": None},
                 "guards": [],
                 "constraints": {"allowed_changes": [], "forbidden_changes": [], "compliance": []},
                 "budget": {"max_iterations": 10, "max_gpu_hours": None, "deadline": None},

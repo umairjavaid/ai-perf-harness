@@ -11,7 +11,8 @@ A baseline is only useful if its noise is small enough to see the change you are
 
 - Fixed inputs: dataset slice or synthetic tensors with fixed seeds; fixed shapes, batch size, sequence lengths.
 - Warm-up: at least 3 iterations, more with `torch.compile` (compile time is not step time), cuDNN autotune or CUDA Graph capture.
-- Timing: CUDA events or `torch.cuda.synchronize()` around the timed region; never host wall-clock on async work. Time N steps, not one.
+- Timing: CUDA events or `torch.cuda.synchronize()` around the timed region; never host wall-clock on async GPU work. Host wall-clock is correct for synchronous CPU work. Time N steps, not one.
+- CPU workloads: fix thread counts (`OMP_NUM_THREADS`, `torch.set_num_threads`) and keep them identical before and after; shared VMs are noisy, so use longer trials and more warm-up.
 - Trials: at least 5; report the median and the robust noise from `perfctl stats`.
 - Pinned environment: same nodes, same GPUs, clocks recorded (`nvidia-smi -q -d CLOCK`), persistence mode on, no other tenants.
 - Scaling: 1 GPU, then 1 node, then N nodes. Scaling efficiency = throughput(N) / (N x throughput(1)).
@@ -22,6 +23,30 @@ A baseline is only useful if its noise is small enough to see the change you are
 - Prompt and output length mix from production logs, or a stated synthetic distribution.
 - Report TTFT, TPOT (inter-token latency), p50/p95/p99 end-to-end, throughput, and goodput (requests per second that meet the SLO).
 - Tools: the engine's benchmark script (`vllm bench serve`, SGLang `bench_serving`), or a load generator such as `genai-perf`.
+
+## Recipes and `perfctl capture` (preferred)
+
+Write the recipe once to `.perf/recipes/main.json` and let perfctl run it for every baseline, before and after run. That is what makes "identical recipe" true in practice.
+
+```json
+{
+  "command": ["python3", "train_bench.py", "--trials", "7", "--steps", "40", "--warmup", "10"],
+  "cwd": "../..",
+  "env": {"OMP_NUM_THREADS": "4"},
+  "outcome_metric": "step_time_ms", "unit": "ms",
+  "gpus": 8,
+  "parse": {"outcome": "step_time_ms", "guards": {"final_loss": "final_loss"}, "mechanism": {"gpu_idle_ms": "idle_ms"}, "aggregate": "median"}
+}
+```
+
+The command must print one JSON line per trial; `parse` names the keys (dotted paths allowed). `cwd` is relative to the recipe file. `gpus` turns wall time into GPU-hours for the budget rule.
+
+```bash
+perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/base.json
+perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/003-before.json
+```
+
+If the workload cannot print JSON, write a thin wrapper script that runs it and prints JSON lines, and put the wrapper in the recipe.
 
 ## Run capture format (`.perf/runs/*.json`)
 
@@ -36,7 +61,9 @@ A baseline is only useful if its noise is small enough to see the change you are
 }
 ```
 
-Capture every mechanism and guard metric named in the contract in both the before and the after run. An unmeasured guard counts as broken.
+Capture every mechanism and guard metric named in the contract in both the before and the after run. An unmeasured guard counts as broken. Relative guards (`max_increase`, `max_increase_pct`, ...) compare the after value with the before value of the same guard, so record the raw value (for example `final_loss`), not a hand-computed delta.
+
+`perfctl baseline set` refuses a run with fewer than `min_trials` (5), a metric different from the SLO's, a missing mission guard, noise above `max_noise_pct`, or an unconfirmed mission.
 
 ## Commands
 

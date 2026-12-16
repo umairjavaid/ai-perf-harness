@@ -65,6 +65,13 @@
             "string",
             "null"
           ]
+        },
+        "target_ratio_to_baseline": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
         }
       }
     },

@@ -41,18 +41,28 @@ def _mechanism(contract: dict, before: dict, after: dict, th: dict) -> dict:
             "min_fraction": frac, "moved": bool(moved)}
 
 
-def _guards(contract: dict, after: dict) -> list[dict]:
+def _guards(contract: dict, before: dict, after: dict) -> list[dict]:
     out = []
     measured = after.get("guards") or {}
+    base = before.get("guards") or {}
     for g in contract["guards"]:
+        k, lim = g["kind"], g["limit"]
         v = measured.get(g["name"])
+        b = base.get(g["name"])
         if v is None:
-            ok, why = False, "not measured (an unmeasured guard counts as broken)"
-        elif g["kind"] == "max":
-            ok, why = v <= g["limit"], f"{v} <= {g['limit']}"
+            ok, why = False, "not measured in the after run (an unmeasured guard counts as broken)"
+        elif k == "max":
+            ok, why = v <= lim, f"{v} <= {lim}"
+        elif k == "min":
+            ok, why = v >= lim, f"{v} >= {lim}"
+        elif b is None:
+            ok, why = False, "relative guard needs the same metric in the before run's guards"
         else:
-            ok, why = v >= g["limit"], f"{v} >= {g['limit']}"
-        out.append({"name": g["name"], "value": v, "limit": g["limit"], "kind": g["kind"], "held": bool(ok), "check": why})
+            delta = (v - b) if "increase" in k else (b - v)
+            if k.endswith("_pct"):
+                delta = delta / abs(b) * 100 if b else float("inf")
+            ok, why = delta <= lim, f"{'+' if 'increase' in k else '-'}{delta:.6g}{'%' if k.endswith('_pct') else ''} <= {lim} (before {b}, after {v})"
+        out.append({"name": g["name"], "value": v, "before": b, "limit": lim, "kind": k, "held": bool(ok), "check": why})
     return out
 
 
@@ -61,9 +71,12 @@ def judge(contract: dict, before: dict, after: dict, th: dict, rerun: bool = Fal
     if before.get("recipe_hash") != rh or after.get("recipe_hash") != rh:
         return {"verdict": "void", "reason": "recipe hash mismatch: before, after and contract must share the identical recipe",
                 "recipe": {"contract": rh, "before": before.get("recipe_hash"), "after": after.get("recipe_hash")}}
+    short = [n for n, r in (("before", before), ("after", after)) if len(r["outcome"]["values"]) < int(th["min_trials"])]
+    if short:
+        return {"verdict": "void", "reason": f"{' and '.join(short)} run has fewer than min_trials={th['min_trials']} trials"}
     o = _outcome(contract, before, after, th)
     mech = _mechanism(contract, before, after, th)
-    guards = _guards(contract, after)
+    guards = _guards(contract, before, after)
     broken = [g["name"] for g in guards if not g["held"]]
     flags: list[str] = []
 

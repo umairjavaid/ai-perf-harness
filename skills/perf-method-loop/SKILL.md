@@ -18,12 +18,12 @@ Every mission runs the same loop. One iteration fixes exactly one bottleneck, th
 | --- | --- | --- | --- | --- |
 | 0 | Intake and SLO | concierge, requirements-slo | `.perf/mission.json` (confirmed) | `perfctl init` |
 | 1 | Inventory | context-inventory | `.perf/inventory.json` | |
-| 2 | Baseline | baseline-benchmark | `.perf/runs/base.json` | `perfctl baseline set --run` |
+| 2 | Baseline | baseline-benchmark | `.perf/recipes/main.json`, `.perf/runs/base.json` | `perfctl capture`, `perfctl baseline set --run` |
 | 3 | Profile | profiling-triage | `.perf/breakdowns/NNN.json` | `perfctl rank` |
 | 4 | Diagnose | diagnosis | `.perf/work-orders/NNN.json` | |
 | 5 | Propose | division lead + specialists | `.perf/proposals/NNN-*.json` | |
 | 6 | Plan | optimization-planner | `.perf/contracts/NNN.json` | `perfctl contract check` |
-| 7 | Before, change, after | baseline-benchmark, owning specialist, profiling-triage | `.perf/runs/NNN-before.json`, `NNN-after.json` | |
+| 7 | Before, change, after | baseline-benchmark, owning specialist, profiling-triage | `.perf/runs/NNN-before.json`, `NNN-after.json` | `perfctl capture` |
 | 8 | Verify | verification | verdict | `perfctl verdict` |
 | 9 | Record | recorder | comments beside settings, last-known-good | |
 | 10 | Stop check | chief-performance-engineer | | `perfctl stop-check` |

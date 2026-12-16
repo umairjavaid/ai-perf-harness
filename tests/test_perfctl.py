@@ -144,3 +144,76 @@ class TestLoop(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestHardening(unittest.TestCase):
+    def setUp(self):
+        self.p = Project()
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def test_baseline_refused_before_confirmation(self):
+        m = json.loads((self.p.perf / "mission.json").read_text())
+        m["confirmed_by_user"] = False
+        m["status"] = "draft"
+        write(self.p.perf / "mission.json", m)
+        self.p.run("base", [100, 101, 99, 100, 100.5])
+        r = perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/base.json"), check=False)
+        self.assertIn("not confirmed", r.stderr)
+
+    def test_baseline_needs_min_trials_metric_and_guards(self):
+        self.p.run("short", [100, 101, 99])
+        r = perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/short.json"), check=False)
+        self.assertIn("min_trials", r.stderr)
+        m = json.loads((self.p.perf / "mission.json").read_text())
+        m["guards"] = [{"name": "final_loss", "kind": "max_increase", "limit": 0.01}]
+        write(self.p.perf / "mission.json", m)
+        self.p.run("noguard", [100, 101, 99, 100, 100.5])
+        r = perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/noguard.json"), check=False)
+        self.assertIn("final_loss", r.stderr)
+
+    def test_target_ratio_sets_target(self):
+        m = json.loads((self.p.perf / "mission.json").read_text())
+        m["slo"]["target"] = None
+        m["slo"]["target_ratio_to_baseline"] = 0.6
+        write(self.p.perf / "mission.json", m)
+        self.p.run("base", [100, 101, 99, 100, 100.5])
+        perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/base.json"))
+        self.assertAlmostEqual(json.loads((self.p.perf / "mission.json").read_text())["slo"]["target"], 60.0)
+
+    def test_relative_guard(self):
+        self.p.run("base", [100, 101, 99, 100, 100.5])
+        perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/base.json"))
+        c = json.loads(self.p.contract(1).read_text())
+        c["guards"] = [{"name": "final_loss", "kind": "max_increase_pct", "limit": 1.0}]
+        write(self.p.perf / "contracts/001.json", c)
+        b = self.p.run("b1", [100, 101, 99, 100, 100.5], mech={"link_bw_gbs": 60}, guards={"final_loss": 2.0})
+        a = self.p.run("a1", [80, 81, 79.5, 80.2, 80.1], mech={"link_bw_gbs": 88}, guards={"final_loss": 2.05})
+        r = json.loads(perfctl(self.p.perf, "verdict", "--contract", str(self.p.perf / "contracts/001.json"),
+                               "--before", str(b), "--after", str(a)).stdout)
+        self.assertEqual(r["verdict"], "reject")
+        self.assertIn("2.5", r["guards"][0]["check"])
+
+    def test_short_runs_void(self):
+        self.p.run("base", [100, 101, 99, 100, 100.5])
+        perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/base.json"))
+        self.p.contract(1)
+        b = self.p.run("b1", [100, 101, 99], mech={"link_bw_gbs": 60}, guards={"peak_mem_gb": 70})
+        a = self.p.run("a1", [80, 81, 79], mech={"link_bw_gbs": 88}, guards={"peak_mem_gb": 70})
+        r = json.loads(perfctl(self.p.perf, "verdict", "--contract", str(self.p.perf / "contracts/001.json"),
+                               "--before", str(b), "--after", str(a)).stdout)
+        self.assertEqual(r["verdict"], "void")
+
+    def test_capture_runs_recipe(self):
+        script = self.p.dir / "bench.py"
+        script.write_text("import json\nfor i in range(5):\n    print(json.dumps({'trial': i, 't': 10 + i * 0.01, 'loss': 1.5}))\n")
+        recipe = write(self.p.perf / "recipes/main.json", {
+            "command": ["python3", str(script)], "cwd": str(self.p.dir), "outcome_metric": "step_time_ms", "unit": "ms",
+            "parse": {"outcome": "t", "guards": {"final_loss": "loss"}}})
+        r = json.loads(perfctl(self.p.perf, "capture", "--recipe", str(recipe), "--out", str(self.p.perf / "runs/c.json")).stdout)
+        self.assertEqual(r["n"], 5)
+        run = json.loads((self.p.perf / "runs/c.json").read_text())
+        self.assertEqual(run["guards"]["final_loss"], 1.5)
+        h = json.loads(perfctl(self.p.perf, "recipe-hash", str(recipe)).stdout)["recipe_hash"]
+        self.assertEqual(run["recipe_hash"], h)

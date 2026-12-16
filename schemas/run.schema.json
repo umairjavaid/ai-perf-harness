@@ -50,6 +50,21 @@
     },
     "notes": {
       "type": "string"
+    },
+    "recipe_file": {
+      "type": "string"
+    },
+    "wall_seconds": {
+      "type": "number"
+    },
+    "label": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "captured_at": {
+      "type": "string"
     }
   }
 }

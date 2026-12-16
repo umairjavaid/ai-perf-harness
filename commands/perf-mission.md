@@ -24,7 +24,7 @@ It writes `.perf/inventory.json`. Stop and report any cross-node mismatch before
 
 ## 3. Baseline (agent `baseline-benchmark`)
 
-It writes the recipe to `.perf/recipes/main.json` and the run to `.perf/runs/base.json`. Then run `perfctl recipe-hash .perf/recipes/main.json` and `perfctl baseline set --run .perf/runs/base.json`. If perfctl refuses for noise, fix the noise first.
+It writes the recipe to `.perf/recipes/main.json` (format in the `baseline-benchmarking` skill) and captures the run with `perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/base.json`. Then run `perfctl baseline set --run .perf/runs/base.json`. If perfctl refuses for noise, fix the noise first.
 
 ## 4. The loop (repeat)
 
@@ -38,9 +38,9 @@ For iteration N (`perfctl contract next`):
 6. **Merge**: call the lead again to write `.perf/proposals/NNN-lead.json` (at most three ranked fixes).
 7. **Plan**: `optimization-planner` writes `.perf/contracts/NNN.json`. The hook validates it. Fix any refusal.
 8. **Gate**: if the change touches a live system, accuracy, or cannot be undone, call `guardrails-governance`, then ask the human. The human runs `! perfctl approve ...` themselves.
-9. **Before**: `baseline-benchmark` captures `.perf/runs/NNN-before.json` (and `profiling-triage` the mechanism metric) with the contract's recipe.
+9. **Before**: `baseline-benchmark` runs `perfctl capture --recipe <the contract's recipe file> --out .perf/runs/NNN-before.json` (and `profiling-triage` adds the mechanism metric if the recipe does not print it).
 10. **Change**: the contract's `owner_agent` applies exactly that change in the sandbox.
-11. **After**: same agents capture `.perf/runs/NNN-after.json` with the identical recipe. For numeric changes, `correctness-numerics` adds its guard values.
+11. **After**: same agents run the same `perfctl capture` into `.perf/runs/NNN-after.json`. For numeric changes, `correctness-numerics` adds its guard values.
 12. **Verify**: `verification` runs `perfctl verdict ...`. On `suspicious`, rerun once and judge with `--rerun`. On reject, roll back.
 13. **Record**: `recorder` comments the setting and updates last-known-good.
 14. **Stop check**: `perfctl stop-check`. If `stop` is true, go to step 5. Otherwise loop. Post one short progress line to the user per iteration.

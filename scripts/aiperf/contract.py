@@ -18,6 +18,11 @@ REQUIRED = {
     "rollback": str,
 }
 
+# max/min: absolute limit on the after value.
+# max_increase/max_decrease: limit on (after - before) or (before - after), in the metric's units.
+# max_increase_pct/max_decrease_pct: the same as a percentage of the before value.
+GUARD_KINDS = ("max", "min", "max_increase", "max_decrease", "max_increase_pct", "max_decrease_pct")
+
 REGIMES = {
     "io_bound", "communication_bound", "host_or_launch_bound", "load_imbalance",
     "underutilized", "latency_bound", "memory_bound", "compute_bound", "slo_bound",
@@ -73,15 +78,15 @@ def validate(c: dict) -> list[str]:
     if not c["guards"]:
         errs.append("at least one guard metric is required (accuracy, peak memory, p99, cost...)")
     for i, g in enumerate(c["guards"]):
-        if not g.get("name") or g.get("kind") not in ("max", "min") or not isinstance(g.get("limit"), (int, float)):
-            errs.append(f"guards[{i}] needs name, kind ('max' or 'min') and numeric limit")
+        if not g.get("name") or g.get("kind") not in GUARD_KINDS or not isinstance(g.get("limit"), (int, float)):
+            errs.append(f"guards[{i}] needs name, kind (one of {', '.join(GUARD_KINDS)}) and numeric limit")
 
     r = c["recipe"]
     if not r.get("hash"):
         errs.append("recipe.hash is required (perfctl recipe-hash FILE): before and after must share it")
     trials = r.get("trials")
     if not isinstance(trials, int) or trials < 3:
-        errs.append("recipe.trials must be an integer >= 3")
+        errs.append("recipe.trials must be an integer >= 3 (the mission's min_trials, default 5, applies to the runs)")
 
     if not c["rollback"].strip():
         errs.append("rollback must say how to undo the change")

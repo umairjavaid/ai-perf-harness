@@ -71,25 +71,106 @@ def cmd_baseline(a, m: Mission):
         sys.exit("perfctl: " + "; ".join(errs))
     mission = m.mission()
     th = mission["thresholds"]
+    slo = mission.get("slo") or {}
+    if not mission.get("confirmed_by_user"):
+        sys.exit("perfctl: refused: the user has not confirmed the SLO yet (mission.confirmed_by_user is false). "
+                 "Requirements come before measurement.")
+    if slo.get("outcome_metric") and run["outcome"]["metric"] != slo["outcome_metric"]:
+        sys.exit(f"perfctl: refused: run measures '{run['outcome']['metric']}' but the SLO metric is '{slo['outcome_metric']}'")
+    if len(run["outcome"]["values"]) < int(th["min_trials"]):
+        sys.exit(f"perfctl: a baseline needs at least min_trials={th['min_trials']} trials")
     s = stats.summarize(run["outcome"]["values"])
-    if len(run["outcome"]["values"]) < 3:
-        sys.exit("perfctl: a baseline needs at least 3 trials")
     if s["noise_pct"] > th["max_noise_pct"] and not a.allow_noisy:
         sys.exit(f"perfctl: refused: noise {s['noise_pct']:.2f}% exceeds max_noise_pct {th['max_noise_pct']}%. "
-                 "Pin clocks and nodes, add warm-up or trials, then measure again.")
+                 "Pin clocks or threads and nodes, add warm-up or trials, then measure again.")
     if m.baseline() and not a.rebaseline:
         sys.exit("perfctl: a baseline already exists and only moves by an accepted verdict (ratchet). "
                  "Use --rebaseline --reason '...' only when the environment changed (new driver, hardware, model).")
     if a.rebaseline and not a.reason:
         sys.exit("perfctl: --rebaseline needs --reason")
-    slo = mission.get("slo") or {}
+    missing = [g["name"] for g in mission.get("guards") or [] if g.get("name") not in (run.get("guards") or {})]
+    if missing:
+        sys.exit(f"perfctl: refused: baseline run does not measure mission guard(s): {', '.join(missing)}")
     base = {"metric": run["outcome"]["metric"], "direction": slo.get("direction", "lower"), "unit": run["outcome"].get("unit"),
             "values": run["outcome"]["values"], "median": s["median"], "noise_pct": s["noise_pct"],
-            "recipe_hash": run["recipe_hash"], "source_run": a.run, "iteration": 0, "set_at": now_iso(),
-            "reason": a.reason or "initial baseline"}
+            "recipe_hash": run["recipe_hash"], "guards": run.get("guards") or {}, "source_run": a.run, "iteration": 0,
+            "set_at": now_iso(), "reason": a.reason or "initial baseline"}
     write_json(m.baseline_path, base)
     append_jsonl(m.baselines_history_path, base)
+    ratio = slo.get("target_ratio_to_baseline")
+    if slo.get("target") is None and isinstance(ratio, (int, float)) and not a.rebaseline:
+        raw = read_json(m.mission_path)
+        raw["slo"]["target"] = round(s["median"] * ratio, 6)
+        write_json(m.mission_path, raw)
+        base["slo_target_set"] = raw["slo"]["target"]
     out(base, a.json)
+
+
+def _dig(obj, path: str):
+    for part in path.split("."):
+        if not isinstance(obj, dict) or part not in obj:
+            return None
+        obj = obj[part]
+    return obj
+
+
+def cmd_capture(a, m: Mission):
+    """Run a recipe and write a run capture, so before and after runs are produced identically."""
+    import os
+    import shlex
+    import statistics as st
+    import subprocess
+    import time
+    recipe_path = Path(a.recipe)
+    recipe = load(a.recipe)
+    rh = stable_hash(recipe)
+    parse = recipe.get("parse") or {}
+    okey = parse.get("outcome") or recipe.get("outcome_metric")
+    if not recipe.get("command") or not okey:
+        sys.exit("perfctl: recipe needs 'command' and parse.outcome (the JSON key holding the outcome value)")
+    cmd = recipe["command"]
+    cmd = cmd if isinstance(cmd, list) else shlex.split(cmd)
+    cwd = (recipe_path.parent / recipe.get("cwd", ".")).resolve() if not os.path.isabs(recipe.get("cwd", ".")) else Path(recipe["cwd"])
+    env = dict(os.environ, **{k: str(v) for k, v in (recipe.get("env") or {}).items()})
+    values, guards, mech, lines = [], {}, {}, 0
+    t0 = time.time()
+    for _ in range(int(recipe.get("repeat", 1))):
+        r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.exit(f"perfctl: recipe command failed ({r.returncode}):\n{r.stderr[-2000:]}")
+        for line in r.stdout.splitlines():
+            line = line.strip().split("\r")[-1]
+            if not line.startswith("{"):
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            v = _dig(d, okey)
+            if v is None:
+                continue
+            lines += 1
+            values.append(float(v))
+            for name, key in (parse.get("guards") or {}).items():
+                gv = _dig(d, key)
+                if gv is not None:
+                    guards.setdefault(name, []).append(float(gv))
+            for name, key in (parse.get("mechanism") or {}).items():
+                mv = _dig(d, key)
+                if mv is not None:
+                    mech.setdefault(name, []).append(float(mv))
+    wall = time.time() - t0
+    agg = parse.get("aggregate", "median")
+    pick = (lambda xs: xs[-1]) if agg == "last" else st.median
+    run = {"recipe_hash": rh, "recipe_file": str(recipe_path),
+           "outcome": {"metric": recipe.get("outcome_metric", okey), "unit": recipe.get("unit"), "values": values},
+           "mechanism": {k: pick(v) for k, v in mech.items()}, "guards": {k: pick(v) for k, v in guards.items()},
+           "gpu_hours": round(wall * float(recipe.get("gpus", 0)) / 3600, 4), "wall_seconds": round(wall, 1),
+           "label": a.label, "captured_at": now_iso()}
+    if not values:
+        sys.exit(f"perfctl: no JSON lines with key '{okey}' in the command's output")
+    write_json(Path(a.out), run)
+    out({"out": a.out, "recipe_hash": rh, **stats.summarize(values), "guards": run["guards"], "mechanism": run["mechanism"]}, True)
 
 
 def cmd_rank(a, m):
@@ -204,6 +285,9 @@ def main(argv=None):
     s = sub.add_parser("baseline", help="set or show the baseline")
     s.add_argument("action", choices=["set", "show"]); s.add_argument("--run"); s.add_argument("--allow-noisy", action="store_true")
     s.add_argument("--rebaseline", action="store_true"); s.add_argument("--reason"); s.set_defaults(f=cmd_baseline)
+    s = sub.add_parser("capture", help="run a recipe and write a run capture (identical before/after)")
+    s.add_argument("--recipe", required=True); s.add_argument("--out", required=True); s.add_argument("--label", default=None)
+    s.set_defaults(f=cmd_capture)
     s = sub.add_parser("rank", help="Amdahl ranking of a time breakdown"); s.add_argument("breakdown"); s.set_defaults(f=cmd_rank)
     s = sub.add_parser("contract", help="validate a contract or get the next iteration number")
     s.add_argument("action", choices=["check", "next"]); s.add_argument("file", nargs="?"); s.set_defaults(f=cmd_contract)

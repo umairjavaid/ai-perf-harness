@@ -175,7 +175,11 @@
           "kind": {
             "enum": [
               "max",
-              "min"
+              "min",
+              "max_increase",
+              "max_decrease",
+              "max_increase_pct",
+              "max_decrease_pct"
             ]
           },
           "limit": {
