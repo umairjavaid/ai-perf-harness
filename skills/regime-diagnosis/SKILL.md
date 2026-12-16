@@ -1,0 +1,43 @@
+---
+name: regime-diagnosis
+description: Classifying a bottleneck into its regime (I/O, communication, host/launch, load imbalance, underutilized, latency, memory, compute, SLO bound) and confirming the root cause with a cheap discriminating experiment before any fix. Use after profiling and before proposing fixes.
+---
+
+# Regime diagnosis
+
+Never pass on an unconfirmed guess. Name the regime, list candidate causes, then confirm or rule out each with the cheapest experiment.
+
+## Regime table (book table 8-2 and design doc)
+
+| Where | Regime | Typical evidence | Owning division |
+| --- | --- | --- | --- |
+| Whole job | I/O bound | GPUs idle at the start of each step, data loader behind | 3.4 Storage & Data |
+| Whole job | Communication bound | GPUs idle inside all-reduce or all-to-all, link below its bandwidth | 3.3 Networking |
+| Whole job | Host or launch bound | Many tiny kernels, CPU timeline saturated, Python overhead, stray syncs | 3.6 Framework, 3.5 Launch, 3.2 Platform |
+| Whole job | Load imbalance | One straggler rank, uneven experts or shards | 3.6 Distributed, 3.7 MoE |
+| Kernel | Underutilized | Low FLOPS and low bandwidth, sparse timeline | 3.5 Execution Efficiency, Launch |
+| Kernel | Latency bound | Bandwidth well below peak, warps stalled on loads | 3.5 Pipelining, Execution Efficiency |
+| Kernel | Memory bound | Bandwidth near peak, FLOPS low | 3.5 Memory Access, Arithmetic Intensity |
+| Kernel | Compute bound | FLOPS near peak | 3.5 Arithmetic Intensity & Precision |
+| Serving | SLO bound | Tail latency, queueing, KV cache preemption, low cache hits | 3.7 Inference & Serving |
+
+The usual kernel path is underutilized, then latency bound, then memory bound, then compute bound.
+
+## Discriminating experiments (cheapest first)
+
+- **Communication vs compute**: halve the batch size per GPU. If step time barely drops, communication or fixed overhead dominates; if it halves, compute dominates.
+- **I/O**: replace the data loader with a cached in-memory batch. The gain is the I/O ceiling.
+- **Host/launch**: compare GPU busy time to wall time; try CUDA Graphs or `torch.compile(mode="reduce-overhead")` on a slice.
+- **Load imbalance**: per-rank step time spread from HTA; max/median above about 1.05 points at stragglers.
+- **Memory vs compute kernel**: arithmetic intensity versus the ridge point (peak FLOPS / peak bandwidth) from the roofline skill.
+- **Serving**: drop the arrival rate by half. If p99 collapses, it is queueing (batching, admission); if not, it is per-request work (kernels, KV).
+
+## Work order (`.perf/work-orders/NNN.json`)
+
+```json
+{"iteration": 3, "bottleneck": "exposed allreduce", "regime": "communication_bound", "share": 0.38,
+ "confirmed_cause": "inter-node traffic uses TCP sockets, not IB",
+ "evidence": ["NCCL INFO: NET/Socket", "busbw 11 GB/s vs 50 GB/s expected"],
+ "ruled_out": ["bucket size: overlap already 90% of backward"],
+ "owning_division": "3.3", "target_metric": "busbw_gbs"}
+```

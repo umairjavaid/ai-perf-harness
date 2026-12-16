@@ -1,0 +1,70 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PERFCTL = ROOT / "scripts" / "perfctl.py"
+HOOKS = ROOT / "scripts" / "hooks"
+
+
+def perfctl(perf_dir, *args, check=True):
+    r = subprocess.run([sys.executable, str(PERFCTL), "--perf-dir", str(perf_dir), *args], capture_output=True, text=True)
+    if check and r.returncode != 0:
+        raise AssertionError(f"perfctl {args} failed ({r.returncode}): {r.stdout}\n{r.stderr}")
+    return r
+
+
+def hook(name, payload, env=None):
+    e = dict(os.environ)
+    e.update(env or {})
+    return subprocess.run([sys.executable, str(HOOKS / name)], input=json.dumps(payload), capture_output=True, text=True, env=e)
+
+
+def write(path, obj):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj, indent=2))
+    return path
+
+
+class Project:
+    """A temp project with an initialized, confirmed mission."""
+
+    def __init__(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.perf = self.dir / ".perf"
+        perfctl(self.perf, "init", "--title", "test")
+        m = json.loads((self.perf / "mission.json").read_text())
+        m.update(status="active", confirmed_by_user=True)
+        m["slo"] = {"outcome_metric": "step_time_ms", "direction": "lower", "target": 80.0, "unit": "ms"}
+        m["budget"] = {"max_iterations": 10, "max_gpu_hours": None, "deadline": None}
+        write(self.perf / "mission.json", m)
+        write(self.perf / "inventory.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6"})
+
+    def run(self, name, values, mech=None, guards=None, recipe="r1", gpu_hours=0.5):
+        return write(self.perf / "runs" / f"{name}.json", {
+            "recipe_hash": recipe, "outcome": {"metric": "step_time_ms", "values": values},
+            "mechanism": mech or {}, "guards": guards or {}, "gpu_hours": gpu_hours})
+
+    def contract(self, n, key="nccl.algo=tree", bottleneck="allreduce", reverts=None, recipe="r1"):
+        c = {
+            "iteration": n, "owner_agent": "collectives",
+            "bottleneck": {"name": bottleneck, "regime": "communication_bound", "share": 0.38},
+            "hypothesis": "traffic crosses nodes on the slow path",
+            "change": {"key": key, "summary": f"set {key}", "reverts": reverts or []},
+            "outcome_metric": {"name": "step_time_ms", "direction": "lower", "unit": "ms"},
+            "mechanism_metric": {"name": "link_bw_gbs", "direction": "increase", "predicted_after": 90},
+            "predicted_effect": {"outcome_gain_pct_low": 15, "outcome_gain_pct_high": 25},
+            "guards": [{"name": "peak_mem_gb", "kind": "max", "limit": 75}],
+            "recipe": {"hash": recipe, "trials": 5, "warmup": 3},
+            "acceptance_bar": {"noise_multiple": 2},
+            "rollback": "restore last-known-good env",
+        }
+        return write(self.perf / "contracts" / f"{n:03d}.json", c)
+
+    def cleanup(self):
+        self.tmp.cleanup()

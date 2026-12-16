@@ -1,0 +1,113 @@
+"""The six stop rules. Any one firing ends the mission (or parks a bottleneck)."""
+from __future__ import annotations
+
+import datetime as _dt
+
+from . import stats
+from .state import Mission
+
+
+def evaluate(m: Mission) -> dict:
+    mission = m.mission()
+    th = mission["thresholds"]
+    slo = mission.get("slo") or {}
+    budget = mission.get("budget") or {}
+    base = m.baseline()
+    ledger = m.ledger()
+    tried = m.tried()
+    ctx = m.context_hash()
+    bd = m.latest_breakdown()
+    fired, notes = [], []
+
+    # 1. Target met
+    if base and slo.get("target") is not None:
+        d = slo.get("direction", "lower")
+        met = base["median"] <= slo["target"] if d == "lower" else base["median"] >= slo["target"]
+        if met:
+            fired.append({"rule": "target_met", "outcome": "done",
+                          "detail": f"baseline median {base['median']} meets target {slo['target']} ({d} is better)"})
+
+    # 2. Speed of light
+    if bd and bd.get("items"):
+        top = max(bd["items"], key=lambda i: i.get("share", 0))
+        cf = top.get("ceiling_fraction")
+        if isinstance(cf, (int, float)) and cf >= 1 - th["speed_of_light_pct"] / 100.0:
+            fired.append({"rule": "speed_of_light", "outcome": "done",
+                          "detail": f"dominant cost '{top.get('name')}' runs at {cf:.0%} of its hardware ceiling; "
+                                    "further gains need different hardware or a different algorithm"})
+
+    # 3. Diminishing returns
+    if bd and bd.get("items"):
+        parked = parked_bottlenecks(tried, ctx, th)
+        live = [i for i in bd["items"] if i.get("name") not in parked]
+        if live:
+            best = max((stats.amdahl_ceiling(i.get("share", 0)) - 1) * 100 for i in live)
+            if best < th["diminishing_pct"]:
+                fired.append({"rule": "diminishing_returns", "outcome": "done",
+                              "detail": f"largest remaining Amdahl ceiling is {best:.1f}% (< {th['diminishing_pct']}%)"})
+    accepted = [r for r in ledger if r.get("verdict") == "accept"]
+    if len(accepted) >= 3 and all(r.get("gain_pct", 0) < th["diminishing_pct"] for r in accepted[-3:]):
+        fired.append({"rule": "diminishing_returns", "outcome": "done",
+                      "detail": f"last three accepted fixes each gained less than {th['diminishing_pct']}%"})
+
+    # 4. Budget spent
+    iters = len({r.get("iteration") for r in ledger})
+    if budget.get("max_iterations") and iters >= int(budget["max_iterations"]):
+        fired.append({"rule": "budget_spent", "outcome": "stop_and_report_gap",
+                      "detail": f"{iters} iterations used of {budget['max_iterations']}"})
+    used = sum(float(r.get("gpu_hours") or 0) for r in ledger)
+    if budget.get("max_gpu_hours") and used >= float(budget["max_gpu_hours"]):
+        fired.append({"rule": "budget_spent", "outcome": "stop_and_report_gap",
+                      "detail": f"{used:.1f} GPU-hours used of {budget['max_gpu_hours']}"})
+    if budget.get("deadline"):
+        try:
+            dl = _dt.datetime.fromisoformat(str(budget["deadline"]).replace("Z", "+00:00"))
+            if dl.tzinfo is None:
+                dl = dl.replace(tzinfo=_dt.timezone.utc)
+            if _dt.datetime.now(_dt.timezone.utc) >= dl:
+                fired.append({"rule": "budget_spent", "outcome": "stop_and_report_gap", "detail": f"deadline {budget['deadline']} passed"})
+        except ValueError:
+            notes.append(f"unreadable budget.deadline: {budget['deadline']!r}")
+
+    # 5. Ideas exhausted (parks a bottleneck; ends the mission only if every listed bottleneck is parked)
+    parked = parked_bottlenecks(tried, ctx, th)
+    if parked:
+        names = {i.get("name") for i in (bd or {}).get("items", [])}
+        all_parked = bool(names) and names <= set(parked)
+        fired.append({"rule": "ideas_exhausted", "outcome": "escalate" if not all_parked else "escalate_and_stop",
+                      "detail": f"parked after {th['attempt_limit']} rejected fixes: {', '.join(sorted(parked))}"})
+
+    # 6. Guard conflict
+    open_conf = [e for e in m.escalations() if e.get("type") == "guard_conflict" and not e.get("resolved")]
+    if open_conf:
+        fired.append({"rule": "guard_conflict", "outcome": "escalate",
+                      "detail": "; ".join(e.get("note", "") for e in open_conf)})
+
+    ending = {"done", "stop_and_report_gap", "escalate_and_stop"}
+    stop = any(f["outcome"] in ending for f in fired) or any(f["rule"] == "guard_conflict" for f in fired)
+    if bd and bd.get("attributed_share") is not None and bd["attributed_share"] < th["min_attributed_share"]:
+        notes.append(f"latest breakdown explains only {bd['attributed_share']:.0%} of step time "
+                     f"(aim for {th['min_attributed_share']:.0%}); profile deeper before trusting the ranking")
+    return {"stop": stop, "fired": fired, "notes": notes, "iterations": iters, "gpu_hours_used": used,
+            "baseline": base.get("median") if base else None, "target": slo.get("target")}
+
+
+def parked_bottlenecks(tried: list[dict], ctx: str, th: dict) -> list[str]:
+    counts: dict[str, int] = {}
+    for t in tried:
+        if t.get("verdict") == "reject" and t.get("context_hash") == ctx:
+            counts[t.get("bottleneck")] = counts.get(t.get("bottleneck"), 0) + 1
+    return [b for b, c in counts.items() if b and c >= int(th["attempt_limit"])]
+
+
+def rank(breakdown: dict) -> list[dict]:
+    """Amdahl ranking of a time breakdown. Effort (1 low .. 5 high) divides the ceiling when present."""
+    out = []
+    for i in breakdown.get("items", []):
+        share = float(i.get("share", 0))
+        ceil = stats.amdahl_ceiling(share)
+        effort = float(i.get("effort", 1) or 1)
+        out.append({"name": i.get("name"), "regime": i.get("regime"), "share": share,
+                    "ceiling_x": round(ceil, 3), "ceiling_gain_pct": round((ceil - 1) * 100, 2),
+                    "effort": effort, "score": round((ceil - 1) * 100 / effort, 2)})
+    return sorted(out, key=lambda r: r["score"], reverse=True)

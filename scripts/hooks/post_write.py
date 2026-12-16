@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""PostToolUse(Write|Edit|MultiEdit): validate hand-off documents written under .perf/."""
+import json
+import sys
+from pathlib import Path
+
+from _common import at_least, block, disabled, mission_for, read_input, rel_to_perf
+
+from aiperf import contract as C
+from aiperf import stoprules
+from aiperf.state import read_json
+
+
+def main():
+    if disabled() or not at_least("standard"):
+        return
+    data = read_input()
+    ti = data.get("tool_input") or {}
+    path = ti.get("file_path") or ti.get("path") or ""
+    m = mission_for(data)
+    rel = rel_to_perf(path, m) if path else None
+    if rel is None or not rel.endswith(".json"):
+        return
+    try:
+        doc = json.loads(Path(path).read_text())
+    except Exception as e:  # noqa: BLE001
+        block(f"aiperf: {rel} is not valid JSON: {e}")
+    if rel.startswith("contracts/"):
+        errs = C.check(doc, m)
+        if Path(path).stem.isdigit() and doc.get("iteration") != int(Path(path).stem):
+            errs.append(f"iteration field ({doc.get('iteration')}) must match the file number ({Path(path).stem})")
+        if errs:
+            block("aiperf: experiment contract rejected:\n- " + "\n- ".join(errs))
+    elif rel.startswith("runs/"):
+        errs = []
+        if not doc.get("recipe_hash"):
+            errs.append("recipe_hash missing")
+        o = doc.get("outcome") or {}
+        if not o.get("metric") or not isinstance(o.get("values"), list) or not o["values"]:
+            errs.append("outcome.metric and outcome.values[] are required")
+        if errs:
+            block("aiperf: run capture invalid:\n- " + "\n- ".join(errs))
+    elif rel.startswith("breakdowns/"):
+        items = doc.get("items")
+        if not isinstance(items, list) or not items:
+            block("aiperf: time breakdown needs items[] with name, regime and share")
+        total = sum(float(i.get("share", 0)) for i in items)
+        if total > 1.05:
+            block(f"aiperf: breakdown shares sum to {total:.2f}; shares are fractions of step time and cannot exceed 1")
+        th = m.mission()["thresholds"]
+        att = doc.get("attributed_share", total)
+        if att < th["min_attributed_share"]:
+            sys.stderr.write(f"aiperf: breakdown attributes {att:.0%} of time; aim for {th['min_attributed_share']:.0%}.\n")
+        top = stoprules.rank(doc)[:3]
+        sys.stderr.write("aiperf: Amdahl ranking: " + "; ".join(f"{r['name']} {r['share']:.0%} -> max {r['ceiling_x']}x" for r in top) + "\n")
+    elif rel == "mission.json":
+        if doc.get("status") == "active" and not doc.get("confirmed_by_user"):
+            block("aiperf: a mission cannot be active until the user has confirmed the SLO (confirmed_by_user: true)")
+        slo = doc.get("slo") or {}
+        if doc.get("confirmed_by_user") and (slo.get("target") is None or not slo.get("outcome_metric")):
+            block("aiperf: a confirmed SLO needs slo.outcome_metric and a numeric slo.target")
+
+
+if __name__ == "__main__":
+    main()
+    sys.exit(0)

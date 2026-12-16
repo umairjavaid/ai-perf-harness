@@ -1,0 +1,121 @@
+"""Experiment contract validation and the anti-loop checks that run before anything is touched."""
+from __future__ import annotations
+
+from .state import Mission
+
+REQUIRED = {
+    "iteration": int,
+    "owner_agent": str,
+    "bottleneck": dict,
+    "hypothesis": str,
+    "change": dict,
+    "outcome_metric": dict,
+    "mechanism_metric": dict,
+    "predicted_effect": dict,
+    "guards": list,
+    "recipe": dict,
+    "acceptance_bar": dict,
+    "rollback": str,
+}
+
+REGIMES = {
+    "io_bound", "communication_bound", "host_or_launch_bound", "load_imbalance",
+    "underutilized", "latency_bound", "memory_bound", "compute_bound", "slo_bound",
+}
+
+
+def validate(c: dict) -> list[str]:
+    """Return a list of problems; empty means the contract is well formed."""
+    errs: list[str] = []
+    for k, t in REQUIRED.items():
+        if k not in c:
+            errs.append(f"missing field: {k}")
+        elif not isinstance(c[k], t):
+            errs.append(f"field {k} must be {t.__name__}")
+    if errs:
+        return errs
+
+    b = c["bottleneck"]
+    if not b.get("name"):
+        errs.append("bottleneck.name is required")
+    if b.get("regime") not in REGIMES:
+        errs.append(f"bottleneck.regime must be one of {sorted(REGIMES)} (name the regime before the fix)")
+    share = b.get("share")
+    if not isinstance(share, (int, float)) or not (0 < share <= 1):
+        errs.append("bottleneck.share must be a fraction in (0, 1]")
+
+    ch = c["change"]
+    if not ch.get("key"):
+        errs.append("change.key is required: a stable, normalized identifier such as 'nccl.NCCL_ALGO=Tree' used by the tried-change ledger")
+    if not ch.get("summary"):
+        errs.append("change.summary is required")
+    parts = ch.get("parts") or [ch.get("key")]
+    if len(parts) > 2:
+        errs.append("one change per iteration: change.parts may hold at most two items")
+    if len(parts) == 2 and not ch.get("coupled_reason"):
+        errs.append("two-part change needs change.coupled_reason explaining why the parts only work together")
+
+    om = c["outcome_metric"]
+    if not om.get("name") or om.get("direction") not in ("lower", "higher"):
+        errs.append("outcome_metric needs name and direction ('lower' or 'higher' is better)")
+
+    mm = c["mechanism_metric"]
+    if not mm.get("name") or mm.get("direction") not in ("increase", "decrease"):
+        errs.append("mechanism_metric needs name and direction ('increase' or 'decrease')")
+    if "predicted_after" not in mm:
+        errs.append("mechanism_metric.predicted_after is required: predict the mechanism before anything runs")
+
+    pe = c["predicted_effect"]
+    lo, hi = pe.get("outcome_gain_pct_low"), pe.get("outcome_gain_pct_high")
+    if not isinstance(lo, (int, float)) or not isinstance(hi, (int, float)) or lo > hi:
+        errs.append("predicted_effect needs outcome_gain_pct_low <= outcome_gain_pct_high")
+
+    if not c["guards"]:
+        errs.append("at least one guard metric is required (accuracy, peak memory, p99, cost...)")
+    for i, g in enumerate(c["guards"]):
+        if not g.get("name") or g.get("kind") not in ("max", "min") or not isinstance(g.get("limit"), (int, float)):
+            errs.append(f"guards[{i}] needs name, kind ('max' or 'min') and numeric limit")
+
+    r = c["recipe"]
+    if not r.get("hash"):
+        errs.append("recipe.hash is required (perfctl recipe-hash FILE): before and after must share it")
+    trials = r.get("trials")
+    if not isinstance(trials, int) or trials < 3:
+        errs.append("recipe.trials must be an integer >= 3")
+
+    if not c["rollback"].strip():
+        errs.append("rollback must say how to undo the change")
+    return errs
+
+
+def anti_loop(c: dict, m: Mission) -> list[str]:
+    """Tried-change ledger, oscillation block and attempt limit."""
+    errs: list[str] = []
+    th = m.mission()["thresholds"]
+    ctx = m.context_hash()
+    key = c.get("change", {}).get("key")
+    bname = c.get("bottleneck", {}).get("name")
+    tried = m.tried()
+
+    for t in tried:
+        if t.get("change_key") == key and t.get("verdict") == "reject" and t.get("context_hash") == ctx:
+            errs.append(f"tried-change ledger: '{key}' was rejected in iteration {t.get('iteration')} in this same context; "
+                        "it may return only after the environment changes (update inventory.json)")
+
+    accepted = {t.get("change_key"): t for t in tried if t.get("verdict") == "accept"}
+    for rk in c.get("change", {}).get("reverts") or []:
+        if rk in accepted and accepted[rk].get("context_hash") == ctx:
+            errs.append(f"oscillation block: this change reverts accepted change '{rk}' (iteration "
+                        f"{accepted[rk].get('iteration')}) and the context has not changed")
+
+    rejects = [t for t in tried if t.get("bottleneck") == bname and t.get("verdict") == "reject" and t.get("context_hash") == ctx]
+    if len(rejects) >= int(th["attempt_limit"]):
+        errs.append(f"attempt limit: bottleneck '{bname}' already has {len(rejects)} rejected fixes; park and escalate it")
+    return errs
+
+
+def check(c: dict, m: Mission) -> list[str]:
+    errs = validate(c)
+    if not errs:
+        errs += anti_loop(c, m)
+    return errs

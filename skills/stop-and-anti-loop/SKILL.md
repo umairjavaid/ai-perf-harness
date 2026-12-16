@@ -1,0 +1,33 @@
+---
+name: stop-and-anti-loop
+description: The six stop rules (target met, speed of light, diminishing returns, budget spent, ideas exhausted, guard conflict) and anti-loop rules (ratchet, tried-change ledger, oscillation block, attempt limit, mission budget). Use after every verdict and when deciding to continue, stop or escalate.
+---
+
+# Stopping and convergence
+
+The baseline can only improve and rejected ideas are never retried in the same context, so every iteration either makes progress or uses up a finite supply of attempts. Run `perfctl stop-check` after every verdict.
+
+## Stop rules (any one ends the mission)
+
+| Rule | Fires when | Outcome |
+| --- | --- | --- |
+| Target met | The SLO holds across repeated runs | Done |
+| Speed of light | Dominant cost within ~10% of its hardware ceiling | Done; further gains need different hardware or algorithm |
+| Diminishing returns | Largest remaining ceiling below threshold (3%), or last three accepted fixes each gained less | Done |
+| Budget spent | Iterations, wall-clock or GPU-hours cap reached | Stop and report the remaining gap |
+| Ideas exhausted | A bottleneck had its attempt limit (3 rejects) or the division has no proposals | Escalate that bottleneck; continue with the next |
+| Guard conflict | The only fixes that would meet the target break a guard | Escalate with the trade-off spelled out |
+
+Record a guard conflict or exhausted division with `perfctl escalate --type guard_conflict --note "..."`.
+
+## Anti-loop rules
+
+- **Ratchet**: the baseline only moves to a better, verified state (`perfctl` enforces).
+- **Tried-change ledger**: a rejected change returns only if the environment changed (update `inventory.json`).
+- **Oscillation block**: a change that undoes an accepted one is refused unless the context changed (`change.reverts`).
+- **Attempt limit per bottleneck**: default 3 rejects, then parked.
+- **Mission budget**: the optimization's own cost is tracked from iteration 1 (`gpu_hours` in run captures).
+
+## Ending a mission
+
+Set `mission.status` to `done` or `stopped`, then hand the ledger to Explainer & Report. If the target was missed, list the options that need a human decision: more hardware, lower precision, a smaller model, or a relaxed SLO.

@@ -1,0 +1,192 @@
+"""Mission state kept in a .perf/ directory inside the project being optimized."""
+from __future__ import annotations
+
+import datetime as _dt
+import hashlib
+import json
+import os
+from pathlib import Path
+from typing import Any, Iterable
+
+DEFAULT_THRESHOLDS = {
+    "max_noise_pct": 3.0,          # refuse a baseline noisier than this (design: noise under ~2-3%)
+    "noise_multiple": 2.0,         # accept bar: median gain > noise_multiple x noise
+    "min_effect_pct": 1.0,         # floor on the accept bar when noise is ~0
+    "mechanism_min_fraction": 0.5, # mechanism must move >= this share of its predicted move
+    "diminishing_pct": 3.0,        # stop when the best remaining ceiling, or last 3 gains, are below this
+    "attempt_limit": 3,            # rejected fixes per bottleneck before it is parked
+    "speed_of_light_pct": 10.0,    # stop when the dominant cost is within this % of its ceiling
+    "min_attributed_share": 0.90,  # profiling must explain this share of step time
+}
+
+SUBDIRS = ["runs", "breakdowns", "work-orders", "proposals", "contracts", "verdicts", "approvals", "reports", "profiles"]
+
+
+def now_iso() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat()
+
+
+def perf_dir(start: str | os.PathLike | None = None) -> Path:
+    env = os.environ.get("PERF_DIR")
+    if env:
+        return Path(env)
+    base = Path(start or os.getcwd()).resolve()
+    for p in [base, *base.parents]:
+        if (p / ".perf").is_dir():
+            return p / ".perf"
+    return base / ".perf"
+
+
+def read_json(path: Path, default: Any = None) -> Any:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+
+
+def write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, sort_keys=False)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    out = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    out.append(json.loads(line))
+    except FileNotFoundError:
+        pass
+    return out
+
+
+def append_jsonl(path: Path, row: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, sort_keys=False) + "\n")
+
+
+def stable_hash(obj: Any) -> str:
+    blob = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(blob).hexdigest()[:16]
+
+
+class Mission:
+    """Thin accessor over the .perf/ directory."""
+
+    def __init__(self, root: Path | None = None):
+        self.root = Path(root) if root else perf_dir()
+
+    # paths
+    @property
+    def mission_path(self) -> Path: return self.root / "mission.json"
+    @property
+    def baseline_path(self) -> Path: return self.root / "baseline.json"
+    @property
+    def inventory_path(self) -> Path: return self.root / "inventory.json"
+    @property
+    def ledger_path(self) -> Path: return self.root / "ledger.jsonl"
+    @property
+    def tried_path(self) -> Path: return self.root / "tried.jsonl"
+    @property
+    def baselines_history_path(self) -> Path: return self.root / "baselines.jsonl"
+    @property
+    def escalations_path(self) -> Path: return self.root / "escalations.jsonl"
+
+    def exists(self) -> bool:
+        return self.mission_path.exists()
+
+    def mission(self) -> dict:
+        m = read_json(self.mission_path, {}) or {}
+        th = dict(DEFAULT_THRESHOLDS)
+        th.update(m.get("thresholds") or {})
+        m["thresholds"] = th
+        return m
+
+    def baseline(self) -> dict | None:
+        return read_json(self.baseline_path)
+
+    def inventory(self) -> dict:
+        return read_json(self.inventory_path, {}) or {}
+
+    def context_hash(self) -> str:
+        """Hash of the facts that, if changed, let a rejected idea be retried (anti-loop rule)."""
+        inv = self.inventory()
+        keys = inv.get("context_keys") or ["hardware", "driver", "cuda", "nccl", "framework", "engine", "model", "workload"]
+        return stable_hash({k: inv.get(k) for k in keys})
+
+    def ledger(self) -> list[dict]:
+        return read_jsonl(self.ledger_path)
+
+    def tried(self) -> list[dict]:
+        return read_jsonl(self.tried_path)
+
+    def escalations(self) -> list[dict]:
+        return read_jsonl(self.escalations_path)
+
+    def next_iteration(self) -> int:
+        nums = []
+        for d in ("contracts", "verdicts"):
+            for p in (self.root / d).glob("*.json"):
+                try:
+                    nums.append(int(p.stem))
+                except ValueError:
+                    pass
+        nums += [int(r.get("iteration", 0)) for r in self.ledger()]
+        return (max(nums) + 1) if nums else 1
+
+    def contract_path(self, n: int) -> Path:
+        return self.root / "contracts" / f"{n:03d}.json"
+
+    def verdict_path(self, n: int) -> Path:
+        return self.root / "verdicts" / f"{n:03d}.json"
+
+    def open_contracts(self) -> list[int]:
+        out = []
+        for p in sorted((self.root / "contracts").glob("*.json")):
+            try:
+                n = int(p.stem)
+            except ValueError:
+                continue
+            v = read_json(self.verdict_path(n))
+            if not v or v.get("verdict") == "suspicious":
+                out.append(n)
+        return out
+
+    def latest_breakdown(self) -> dict | None:
+        files = sorted((self.root / "breakdowns").glob("*.json"))
+        return read_json(files[-1]) if files else None
+
+    def init(self, title: str = "") -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        for d in SUBDIRS:
+            (self.root / d).mkdir(exist_ok=True)
+        if not self.mission_path.exists():
+            write_json(self.mission_path, {
+                "title": title or "untitled mission",
+                "created": now_iso(),
+                "status": "draft",
+                "confirmed_by_user": False,
+                "persona": None,
+                "task_type": None,
+                "slo": {"outcome_metric": None, "direction": "lower", "target": None, "unit": None},
+                "guards": [],
+                "constraints": {"allowed_changes": [], "forbidden_changes": [], "compliance": []},
+                "budget": {"max_iterations": 10, "max_gpu_hours": None, "deadline": None},
+                "environment": {"sandbox_host": False, "sandbox_kube_contexts": []},
+                "thresholds": dict(DEFAULT_THRESHOLDS),
+            })
+        gi = self.root / ".gitignore"
+        if not gi.exists():
+            gi.write_text("profiles/\n*.nsys-rep\n*.ncu-rep\n")
+
+
+def iter_numbers(values: Iterable) -> list[float]:
+    return [float(v) for v in values]

@@ -1,0 +1,46 @@
+---
+name: experiment-contract
+description: How to write and check the experiment contract that fixes hypothesis, one change, outcome and mechanism predictions, guards, recipe and rollback before anything runs. Use when planning a fix or judging one.
+---
+
+# The experiment contract
+
+The Optimization Planner writes the contract before anything is touched. Verification judges against it, so the judge never sets its own bar after seeing the result.
+
+## Fields
+
+| Field | What it fixes in advance | Example |
+| --- | --- | --- |
+| `bottleneck` | name, regime, share of total time | `{"name": "allreduce", "regime": "communication_bound", "share": 0.38}` |
+| `hypothesis` | cause and mechanism | Traffic crosses nodes on the slow path |
+| `change` | one change (or two coupled), with a stable `key` | `{"key": "nccl.NCCL_IB_HCA=mlx5_0,mlx5_1", "summary": "...", "parts": [...], "coupled_reason": "..."}` |
+| `outcome_metric` | the number the user cares about | `{"name": "step_time_ms", "direction": "lower"}` |
+| `mechanism_metric` | the profiler number that proves why | `{"name": "busbw_gbs", "direction": "increase", "predicted_after": 90}` |
+| `predicted_effect` | size of the outcome move | `{"outcome_gain_pct_low": 15, "outcome_gain_pct_high": 25}` |
+| `guards` | what must not get worse | `[{"name": "peak_mem_gb", "kind": "max", "limit": 75}]` |
+| `recipe` | identical before and after | `{"hash": "<perfctl recipe-hash>", "trials": 5, "warmup": 3, ...}` |
+| `acceptance_bar` | minimum real gain | `{"noise_multiple": 2}` |
+| `rollback` | how to undo | Restore last-known-good env file |
+| `owner_agent` | who applies the change | `collectives` |
+| `reverts` (in `change`) | keys of earlier changes this undoes | triggers the oscillation block |
+
+The full schema is in `schemas/contract.schema.json`. Regimes: `io_bound`, `communication_bound`, `host_or_launch_bound`, `load_imbalance`, `underutilized`, `latency_bound`, `memory_bound`, `compute_bound`, `slo_bound`.
+
+## Writing the change key
+
+The key is how the tried-change ledger recognizes a retry, so normalize it: `<layer>.<setting>=<value>`, lowercase layer, sorted multi-values. Examples: `pytorch.compile.mode=max-autotune`, `vllm.max_num_seqs=256`, `host.numa_bind=gpu-local`, `kernel.attn.tile=128x64`.
+
+## Recipe hash
+
+Write the recipe (command, inputs, shapes, warm-up, trials, nodes, clocks, env) to `.perf/recipes/<name>.json` and run `perfctl recipe-hash .perf/recipes/<name>.json`. Put the hash in the contract and in every run capture.
+
+## Checks that run automatically
+
+When the contract is written, the `post_write` hook runs `perfctl contract check`, which refuses:
+
+- missing fields, an unnamed regime, more than two change parts, a missing mechanism prediction or guard;
+- a change key rejected before in the same context (tried-change ledger);
+- a change that reverts an accepted one without a context change (oscillation block);
+- a bottleneck that has used its attempt limit (default 3 rejects).
+
+Contracts cannot be edited once a verdict exists.
