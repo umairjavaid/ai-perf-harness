@@ -43,7 +43,7 @@ For iteration N (`perfctl contract next`):
 11. **After**: same agents run the same `perfctl capture` into `.perf/runs/NNN-after.json`. For numeric changes, `correctness-numerics` adds its guard values.
 12. **Verify**: `verification` runs `perfctl verdict ...`. On `suspicious`, rerun once and judge with `--rerun`. On reject, roll back.
 13. **Record**: `recorder` comments the setting and updates last-known-good.
-14. **Stop check**: `perfctl stop-check`. If `stop` is true, go to step 5. Otherwise loop. Post one short progress line to the user per iteration.
+14. **Stop check**: `perfctl stop-check`. If it notes the target was reached but not confirmed, capture the baseline recipe again and run `perfctl confirm --run <file>`, then check again. If `stop` is true, go to step 5. Otherwise loop. Post one short progress line to the user per iteration.
 
 ## 5. Close
 

@@ -53,6 +53,28 @@ def main():
             sys.stderr.write(f"aiperf: breakdown attributes {att:.0%} of time; aim for {th['min_attributed_share']:.0%}.\n")
         top = stoprules.rank(doc)[:3]
         sys.stderr.write("aiperf: Amdahl ranking: " + "; ".join(f"{r['name']} {r['share']:.0%} -> max {r['ceiling_x']}x" for r in top) + "\n")
+    elif rel.startswith("work-orders/"):
+        need = ["iteration", "bottleneck", "regime", "share", "confirmed_cause", "evidence", "owning_division", "target_metric"]
+        errs = [f"missing field: {k}" for k in need if k not in doc]
+        if doc.get("regime") is not None and doc.get("regime") not in C.REGIMES:
+            errs.append(f"regime must be one of {sorted(C.REGIMES)}")
+        if doc.get("owning_division") is not None and doc.get("owning_division") not in ("3.1", "3.2", "3.3", "3.4", "3.5", "3.6", "3.7"):
+            errs.append("owning_division must be one of 3.1 .. 3.7")
+        if not doc.get("evidence"):
+            errs.append("evidence must list what confirmed the cause; never hand on an unconfirmed guess")
+        if errs:
+            block("aiperf: work order rejected:\n- " + "\n- ".join(errs))
+    elif rel.startswith("proposals/"):
+        errs = [f"missing field: {k}" for k in ("iteration", "agent", "proposals") if k not in doc]
+        props = doc.get("proposals") or []
+        if len(props) > 3:
+            errs.append("at most three ranked proposals")
+        for i, pr in enumerate(props):
+            for k in ("change_key", "summary", "hypothesis", "predicted_outcome_gain_pct", "mechanism_metric", "effort", "risk", "reversible"):
+                if k not in pr:
+                    errs.append(f"proposals[{i}] missing {k}")
+        if errs:
+            block("aiperf: fix proposal rejected:\n- " + "\n- ".join(errs))
     elif rel == "mission.json":
         if doc.get("status") == "active" and not doc.get("confirmed_by_user"):
             block("aiperf: a mission cannot be active until the user has confirmed the SLO (confirmed_by_user: true)")

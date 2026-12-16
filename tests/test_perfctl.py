@@ -114,8 +114,14 @@ class TestLoop(unittest.TestCase):
         a = self.p.run("a1", [78, 79, 78.5, 78.2, 78.1], mech={"link_bw_gbs": 88}, guards={"peak_mem_gb": 70})
         self.verdict(1, b, a)
         sc = json.loads(perfctl(self.p.perf, "stop-check").stdout)
+        self.assertFalse(sc["stop"])  # reached once, not yet confirmed by a repeated run
+        self.assertTrue(any("not yet confirmed" in n for n in sc["notes"]))
+        c = self.p.run("confirm1", [78.3, 79.1, 78.6, 78.4, 78.2], guards={"peak_mem_gb": 70})
+        perfctl(self.p.perf, "confirm", "--run", str(c))
+        sc = json.loads(perfctl(self.p.perf, "stop-check").stdout)
         self.assertTrue(sc["stop"])
         self.assertIn("target_met", [f["rule"] for f in sc["fired"]])
+        self.assertEqual(perfctl(self.p.perf, "stop-check", "--exit-code", check=False).returncode, 3)
 
     def test_diminishing_returns_from_breakdown(self):
         write(self.p.perf / "breakdowns/001.json", {"attributed_share": 0.95, "items": [
@@ -217,3 +223,58 @@ class TestHardening(unittest.TestCase):
         self.assertEqual(run["guards"]["final_loss"], 1.5)
         h = json.loads(perfctl(self.p.perf, "recipe-hash", str(recipe)).stdout)["recipe_hash"]
         self.assertEqual(run["recipe_hash"], h)
+
+
+class TestPlanningChecks(unittest.TestCase):
+    def setUp(self):
+        self.p = Project()
+        self.wrapper = self.p.dir / "wrap.py"
+        self.wrapper.write_text("print('v1')\n")
+        self.recipe = write(self.p.perf / "recipes/m.json", {
+            "command": ["python3", "wrap.py"], "cwd": str(self.p.dir), "hash_files": [str(self.wrapper)],
+            "parse": {"outcome": "t", "guards": {"peak_mem_gb": "mem"}, "mechanism": {"other": "o"}}})
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def _contract_with_recipe(self):
+        h = json.loads(perfctl(self.p.perf, "recipe-hash", str(self.recipe)).stdout)["recipe_hash"]
+        c = json.loads(self.p.contract(1, recipe=h).read_text())
+        c["recipe"]["file"] = str(self.recipe)
+        return write(self.p.perf / "contracts/001.json", c)
+
+    def test_mechanism_not_in_recipe_refused_at_planning(self):
+        r = perfctl(self.p.perf, "contract", "check", str(self._contract_with_recipe()), check=False)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("mechanism metric 'link_bw_gbs' is not captured", r.stdout)
+
+    def test_hash_files_change_the_recipe_hash(self):
+        c = self._contract_with_recipe()
+        self.wrapper.write_text("print('v2')\n")
+        r = perfctl(self.p.perf, "contract", "check", str(c), check=False)
+        self.assertIn("recipe.hash does not match", r.stdout)
+
+    def test_noise_warning_in_verdict(self):
+        self.p.run("base", [100, 101, 99, 100, 100.5])
+        perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/base.json"))
+        self.p.contract(1)
+        b = self.p.run("b1", [100, 108, 95, 103, 99], mech={"link_bw_gbs": 60}, guards={"peak_mem_gb": 70})
+        a = self.p.run("a1", [60, 66, 58, 63, 61], mech={"link_bw_gbs": 88}, guards={"peak_mem_gb": 70})
+        r = json.loads(perfctl(self.p.perf, "verdict", "--contract", str(self.p.perf / "contracts/001.json"),
+                               "--before", str(b), "--after", str(a)).stdout)
+        self.assertEqual(r["verdict"], "accept")
+        self.assertTrue(r["warnings"])
+
+    def test_rank_marks_parked(self):
+        self.p.run("base", [100, 101, 99, 100, 100.5])
+        perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/base.json"))
+        b = self.p.run("b1", [100, 101, 99, 100, 100.5], mech={"link_bw_gbs": 60}, guards={"peak_mem_gb": 70})
+        for n, key in enumerate(["k1", "k2", "k3"], start=1):
+            self.p.contract(n, key=key)
+            perfctl(self.p.perf, "verdict", "--contract", str(self.p.perf / f"contracts/{n:03d}.json"), "--before", str(b), "--after", str(b))
+        bd = write(self.p.perf / "breakdowns/004.json", {"items": [
+            {"name": "allreduce", "regime": "communication_bound", "share": 0.38},
+            {"name": "io", "regime": "io_bound", "share": 0.1}]})
+        r = json.loads(perfctl(self.p.perf, "rank", str(bd)).stdout)["ranked"]
+        self.assertEqual(r[0]["name"], "io")
+        self.assertTrue(r[1]["parked"])

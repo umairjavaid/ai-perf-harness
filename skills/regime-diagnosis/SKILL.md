@@ -23,6 +23,12 @@ Never pass on an unconfirmed guess. Name the regime, list candidate causes, then
 
 The usual kernel path is underutilized, then latency bound, then memory bound, then compute bound.
 
+**Input pipeline rule.** Any cost inside loading, decoding or preprocessing input data is owned by 3.4 (Data Loader & Preprocessing or Storage I/O), even when the cause is CPU or Python work. Use `io_bound` when the GPU or compute waits on input; use `host_or_launch_bound` only for host overhead outside the input pipeline. Name a second division in `cross_division` if another layer could fix it more cheaply.
+
+**CPU workloads.** The kernel regimes apply to CPU compute too: memory bound against measured STREAM-style bandwidth, compute bound against measured GEMM throughput.
+
+**Discriminating experiments** run as throwaway scripts under `.perf/profiles/`. They need no contract as long as they change nothing in the project; anything that edits project files waits for a contract.
+
 ## Discriminating experiments (cheapest first)
 
 - **Communication vs compute**: halve the batch size per GPU. If step time barely drops, communication or fixed overhead dominates; if it halves, compute dominates.
@@ -33,6 +39,8 @@ The usual kernel path is underutilized, then latency bound, then memory bound, t
 - **Serving**: drop the arrival rate by half. If p99 collapses, it is queueing (batching, admission); if not, it is per-request work (kernels, KV).
 
 ## Work order (`.perf/work-orders/NNN.json`)
+
+Include the mechanism metric you expect a fix to move and how it can be measured in a recipe, so the planner can make sure before and after runs capture it. The `post_write` hook checks required fields.
 
 ```json
 {"iteration": 3, "bottleneck": "exposed allreduce", "regime": "communication_bound", "share": 0.38,

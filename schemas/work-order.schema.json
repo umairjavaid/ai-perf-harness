@@ -64,6 +64,21 @@
     },
     "target_metric": {
       "type": "string"
+    },
+    "mechanism_metric": {
+      "type": "object"
+    },
+    "predicted_effect": {
+      "type": "object"
+    },
+    "guards": {
+      "type": "array"
+    },
+    "cross_division": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
   }
 }

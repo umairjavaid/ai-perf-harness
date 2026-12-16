@@ -16,6 +16,12 @@ Start wide and cheap, zoom only where the level above points. Aim to attribute a
 5. **CPU**: `perf record -g`, `py-spy record` for Python hot loops.
 6. **Comms and I/O**: `NCCL_DEBUG=INFO`, `NCCL_DEBUG_SUBSYS=INIT,GRAPH,TUNING`; `iostat -x 1`, data loader timings.
 
+## CPU-only workloads
+
+- Phase timers around data, forward, backward and optimizer (`time.perf_counter`, synchronous on CPU), median over many steps, without a profiler, to get shares.
+- `torch.profiler` with `ProfilerActivity.CPU` and `record_function("phase")` to split a phase; `py-spy record --native` for Python hot loops; `perf stat` for cache misses and page faults.
+- Ceilings: measure GEMM throughput (a large `torch.mm` in the same dtype and thread count) and copy bandwidth (STREAM-style `a.copy_(b)` on large tensors); `ceiling_fraction` = achieved / measured ceiling. For pure Python overhead, use vectorized time / current time and say so in `evidence`.
+
 ## NVTX ranges
 
 Wrap forward, backward, optimizer step, data loading and communication in named ranges (`torch.cuda.nvtx.range_push("fwd")`) so the timeline maps to code.
@@ -36,7 +42,7 @@ Wrap forward, backward, optimizer step, data loading and communication in named 
 }
 ```
 
-`ceiling_fraction` (achieved / hardware ceiling for that regime) feeds the speed-of-light stop rule. `effort` (1 low to 5 high) feeds the Amdahl ranking. Then run `perfctl rank .perf/breakdowns/NNN.json`.
+Optional fields: `method` (how it was measured), `unattributed` (what is left), `not_known` (open questions). `ceiling_fraction` (achieved / hardware ceiling for that regime) feeds the speed-of-light stop rule. `effort` (1 low to 5 high) feeds the Amdahl ranking. Then run `perfctl rank .perf/breakdowns/NNN.json`.
 
 ## Pitfalls
 

@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from aiperf import contract as C  # noqa: E402
 from aiperf import livecheck, stats, stoprules  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
-from aiperf.state import Mission, append_jsonl, now_iso, read_json, stable_hash, write_json  # noqa: E402
+from aiperf.state import Mission, append_jsonl, now_iso, read_json, recipe_hash, stable_hash, write_json  # noqa: E402
 
 
 def out(obj, as_json: bool) -> None:
@@ -48,7 +48,7 @@ def cmd_stats(a, m):
 
 def cmd_recipe_hash(a, m):
     d = load(a.file)
-    out({"recipe_hash": stable_hash(d)}, True)
+    out({"recipe_hash": recipe_hash(d, Path(a.file))}, True)
 
 
 def _validate_run(run: dict) -> list[str]:
@@ -123,7 +123,7 @@ def cmd_capture(a, m: Mission):
     import time
     recipe_path = Path(a.recipe)
     recipe = load(a.recipe)
-    rh = stable_hash(recipe)
+    rh = recipe_hash(recipe, recipe_path)
     parse = recipe.get("parse") or {}
     okey = parse.get("outcome") or recipe.get("outcome_metric")
     if not recipe.get("command") or not okey:
@@ -161,10 +161,13 @@ def cmd_capture(a, m: Mission):
                     mech.setdefault(name, []).append(float(mv))
     wall = time.time() - t0
     agg = parse.get("aggregate", "median")
-    pick = (lambda xs: xs[-1]) if agg == "last" else st.median
+
+    def picker(name):
+        how = agg.get(name, agg.get("default", "median")) if isinstance(agg, dict) else agg
+        return (lambda xs: xs[-1]) if how == "last" else st.median
     run = {"recipe_hash": rh, "recipe_file": str(recipe_path),
            "outcome": {"metric": recipe.get("outcome_metric", okey), "unit": recipe.get("unit"), "values": values},
-           "mechanism": {k: pick(v) for k, v in mech.items()}, "guards": {k: pick(v) for k, v in guards.items()},
+           "mechanism": {k: picker(k)(v) for k, v in mech.items()}, "guards": {k: picker(k)(v) for k, v in guards.items()},
            "gpu_hours": round(wall * float(recipe.get("gpus", 0)) / 3600, 4), "wall_seconds": round(wall, 1),
            "label": a.label, "captured_at": now_iso()}
     if not values:
@@ -175,8 +178,8 @@ def cmd_capture(a, m: Mission):
 
 def cmd_rank(a, m):
     bd = load(a.breakdown)
-    ranked = stoprules.rank(bd)
     th = m.mission()["thresholds"]
+    ranked = stoprules.rank(bd, stoprules.parked_bottlenecks(m.tried(), m.context_hash(), th))
     res = {"ranked": ranked}
     att = bd.get("attributed_share")
     if att is not None and att < th["min_attributed_share"]:
@@ -214,6 +217,24 @@ def cmd_verdict(a, m: Mission):
     res = V.judge(c, before, after, m.mission()["thresholds"], rerun=a.rerun)
     res = V.record(m, c, before, after, res, a.before, a.after)
     out(res, True)
+
+
+def cmd_confirm(a, m: Mission):
+    """Record a confirming run of the current baseline's recipe (stop rule: the SLO must hold across repeated runs)."""
+    run = load(a.run)
+    base = m.baseline()
+    if not base:
+        sys.exit("perfctl: no baseline to confirm")
+    if run.get("recipe_hash") != base.get("recipe_hash"):
+        sys.exit("perfctl: confirming run must use the baseline's recipe (recipe hash differs)")
+    s = stats.summarize(run["outcome"]["values"])
+    slo = m.mission().get("slo") or {}
+    t = slo.get("target")
+    meets = None if t is None else (s["median"] <= t if slo.get("direction", "lower") == "lower" else s["median"] >= t)
+    row = {"run": a.run, "median": s["median"], "noise_pct": s["noise_pct"], "baseline_iteration": base.get("iteration"),
+           "meets_target": meets, "at": now_iso()}
+    append_jsonl(m.confirmations_path, row)
+    out(row, True)
 
 
 def cmd_stop_check(a, m):
@@ -294,7 +315,10 @@ def main(argv=None):
     s = sub.add_parser("verdict", help="judge before/after runs against a contract and record it")
     s.add_argument("--contract", required=True); s.add_argument("--before", required=True); s.add_argument("--after", required=True)
     s.add_argument("--rerun", action="store_true", help="second judgment after a 'suspicious' verdict"); s.set_defaults(f=cmd_verdict)
-    s = sub.add_parser("stop-check", help="evaluate the six stop rules"); s.add_argument("--exit-code", action="store_true"); s.set_defaults(f=cmd_stop_check)
+    s = sub.add_parser("stop-check", help="evaluate the six stop rules (exit 3 with --exit-code when the mission should stop)")
+    s.add_argument("--exit-code", action="store_true"); s.set_defaults(f=cmd_stop_check)
+    s = sub.add_parser("confirm", help="record a confirming run of the baseline recipe (needed for target_met)")
+    s.add_argument("--run", required=True); s.set_defaults(f=cmd_confirm)
     s = sub.add_parser("escalate", help="record an escalation")
     s.add_argument("--type", required=True, choices=["guard_conflict", "ideas_exhausted", "budget", "other"])
     s.add_argument("--bottleneck", default=None); s.add_argument("--note", required=True); s.set_defaults(f=cmd_escalate)

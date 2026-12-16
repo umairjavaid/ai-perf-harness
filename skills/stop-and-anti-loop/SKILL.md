@@ -5,13 +5,13 @@ description: The six stop rules (target met, speed of light, diminishing returns
 
 # Stopping and convergence
 
-The baseline can only improve and rejected ideas are never retried in the same context, so every iteration either makes progress or uses up a finite supply of attempts. Run `perfctl stop-check` after every verdict.
+The baseline can only improve and rejected ideas are never retried in the same context, so every iteration either makes progress or uses up a finite supply of attempts. Run `perfctl stop-check` after every verdict (`--exit-code` exits 3 when the mission should stop).
 
 ## Stop rules (any one ends the mission)
 
 | Rule | Fires when | Outcome |
 | --- | --- | --- |
-| Target met | The SLO holds across repeated runs | Done |
+| Target met | The SLO holds across repeated runs: the baseline median meets it and `target_confirmations` (default 1) more capture(s) of the baseline recipe, recorded with `perfctl confirm --run`, meet it too | Done |
 | Speed of light | Dominant cost within ~10% of its hardware ceiling | Done; further gains need different hardware or algorithm |
 | Diminishing returns | Largest remaining ceiling below threshold (3%), or last three accepted fixes each gained less | Done |
 | Budget spent | Iterations, wall-clock or GPU-hours cap reached | Stop and report the remaining gap |

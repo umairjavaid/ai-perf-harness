@@ -97,9 +97,14 @@ def judge(contract: dict, before: dict, after: dict, th: dict, rerun: bool = Fal
         v, reason = "reject", "neither outcome nor mechanism moved beyond noise: hypothesis disproved"
         flags.append("hypothesis_disproved")
 
+    warnings = []
+    for name, sm in (("before", o["before"]), ("after", o["after"])):
+        if sm["noise_pct"] > th["max_noise_pct"]:
+            warnings.append(f"{name} run noise {sm['noise_pct']:.2f}% exceeds max_noise_pct {th['max_noise_pct']}%; "
+                            "the accept bar widened to compensate, but tighten the recipe before small changes")
     pe = contract["predicted_effect"]
     pred_mid = (pe["outcome_gain_pct_low"] + pe["outcome_gain_pct_high"]) / 2
-    return {"verdict": v, "reason": reason, "flags": flags, "outcome": o, "mechanism": mech, "guards": guards,
+    return {"verdict": v, "reason": reason, "flags": flags, "warnings": warnings, "outcome": o, "mechanism": mech, "guards": guards,
             "prediction": {"low": pe["outcome_gain_pct_low"], "high": pe["outcome_gain_pct_high"],
                            "measured": o["gain_pct"], "error_pct_points": o["gain_pct"] - pred_mid,
                            "within_range": pe["outcome_gain_pct_low"] <= o["gain_pct"] <= pe["outcome_gain_pct_high"]}}

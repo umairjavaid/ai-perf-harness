@@ -11,4 +11,5 @@ Enforcement:
 - The `pre_bash` hook classifies commands (kubectl/helm/terraform mutations, nvidia-smi device settings, sysctl writes, /proc and /sys writes, systemctl, MPS/MIG control, NIC settings, image pushes) and blocks live ones unless a human approval in `.perf/approvals/` covers the exact command prefix, the host is marked `environment.sandbox_host`, or the kube context is listed in `environment.sandbox_kube_contexts`. `--dry-run` passes.
 - Only a human writes approvals: `! python3 <harness>/scripts/perfctl.py approve ...`. The hook refuses it from Claude.
 - Ledgers, the baseline, verdicts and approvals are written only by perfctl; hooks block direct edits.
+- Throwaway measurement and discriminating experiments under `.perf/profiles/` need no contract while they change nothing in the project. Editing project code or config needs an open contract (the `pre_edit` hook enforces it).
 - Anything that affects accuracy, or cannot be undone, needs the human's yes even inside a sandbox.

@@ -18,6 +18,7 @@ DEFAULT_THRESHOLDS = {
     "speed_of_light_pct": 10.0,    # stop when the dominant cost is within this % of its ceiling
     "min_attributed_share": 0.90,  # profiling must explain this share of step time
     "min_trials": 5,               # trials required for a baseline or a before/after run
+    "target_confirmations": 1,     # extra confirming runs that must also meet the target before target_met fires
 }
 
 SUBDIRS = ["recipes", "runs", "breakdowns", "work-orders", "proposals", "contracts", "verdicts", "approvals", "reports", "profiles"]
@@ -79,6 +80,23 @@ def stable_hash(obj: Any) -> str:
     return hashlib.sha256(blob).hexdigest()[:16]
 
 
+def recipe_hash(recipe: dict, recipe_path: Path | None = None) -> str:
+    """Hash of the recipe JSON plus the contents of every file it lists in `hash_files`.
+
+    List wrappers and helper scripts the command depends on (not the code under test, which is
+    the variable the contract changes).
+    """
+    files = {}
+    base = recipe_path.parent if recipe_path else Path.cwd()
+    for f in recipe.get("hash_files") or []:
+        fp = Path(f) if Path(f).is_absolute() else base / f
+        try:
+            files[f] = hashlib.sha256(fp.read_bytes()).hexdigest()
+        except FileNotFoundError:
+            files[f] = "MISSING"
+    return stable_hash({"recipe": recipe, "files": files} if files else recipe)
+
+
 class Mission:
     """Thin accessor over the .perf/ directory."""
 
@@ -100,6 +118,8 @@ class Mission:
     def baselines_history_path(self) -> Path: return self.root / "baselines.jsonl"
     @property
     def escalations_path(self) -> Path: return self.root / "escalations.jsonl"
+    @property
+    def confirmations_path(self) -> Path: return self.root / "confirmations.jsonl"
 
     def exists(self) -> bool:
         return self.mission_path.exists()
@@ -131,6 +151,9 @@ class Mission:
 
     def escalations(self) -> list[dict]:
         return read_jsonl(self.escalations_path)
+
+    def confirmations(self) -> list[dict]:
+        return read_jsonl(self.confirmations_path)
 
     def next_iteration(self) -> int:
         nums = []

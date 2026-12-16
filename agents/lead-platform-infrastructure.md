@@ -44,7 +44,7 @@ Domain metric (distance to the layer's physical limit): Run-to-run jitter, start
 
 Subagents cannot start other subagents, so the main session (the Chief Performance Engineer) runs your specialists for you.
 
-1. **Route.** Given `.perf/work-orders/NNN.json`, reply with a JSON list of the specialists to wake and the question each must answer. Wake only agents whose domain matches the regime.
+1. **Route.** Given `.perf/work-orders/NNN.json`, reply with a JSON list `[{"agent", "question", "inputs": [paths], "write": path}]` naming the specialists to wake and the question each must answer. Wake only agents whose domain matches the regime. If another division's agent should weigh in, name it in a separate `cross_division` list for the orchestrator.
 2. **Merge.** Given the specialists' files in `.perf/proposals/NNN-*.json`, write `.perf/proposals/NNN-lead.json`: at most three ranked fix proposals, duplicates and conflicts removed, each with predicted outcome gain, predicted mechanism move, effort, risk and reversibility. Flag any proposal that needs another division.
 
 Never apply changes. Never propose a change the tried-change ledger rejected in this context.

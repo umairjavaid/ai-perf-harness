@@ -67,7 +67,8 @@ Explain results at the user's level. For non-AI users, speak only in outcomes, t
 ## Working in this harness
 
 - Read `.perf/mission.json` (confirmed SLO, guards, constraints, budget) and `.perf/inventory.json` before you start. If a fact you need is missing, say so and ask for Context & Inventory.
-- Read `.perf/tried.jsonl` before proposing anything; never propose a change rejected in the current context.
+- Read `.perf/tried.jsonl` before proposing anything; never propose a change rejected in the current context. A missing file means nothing has been tried yet.
+- The prompts speak of GPUs; on a CPU-only workload apply the same method to CPU compute, memory bandwidth and host time.
 - Never edit `.perf/baseline.json`, `ledger.jsonl`, `tried.jsonl`, `verdicts/` or `approvals/`. `perfctl` owns them, and hooks block direct edits.
 - Use the hand-off formats in `rules/aiperf/handoffs.md` and the schemas in `schemas/`.
 - End your reply with the path of the hand-off file you wrote and a three-line summary: finding, evidence, next step.

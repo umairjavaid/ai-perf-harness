@@ -1,7 +1,9 @@
 """Experiment contract validation and the anti-loop checks that run before anything is touched."""
 from __future__ import annotations
 
-from .state import Mission
+from pathlib import Path
+
+from .state import Mission, read_json, recipe_hash
 
 REQUIRED = {
     "iteration": int,
@@ -119,8 +121,34 @@ def anti_loop(c: dict, m: Mission) -> list[str]:
     return errs
 
 
+def recipe_checks(c: dict, m: Mission) -> list[str]:
+    """If the contract names its recipe file, prove before/after can actually measure what the contract judges."""
+    f = c.get("recipe", {}).get("file")
+    if not f:
+        return []
+    p = Path(f)
+    if not p.is_absolute():
+        p = (m.root.parent / f) if not (m.root / f).exists() else (m.root / f)
+    r = read_json(p)
+    if r is None:
+        return [f"recipe.file {f} not found"]
+    errs = []
+    if recipe_hash(r, p) != c["recipe"]["hash"]:
+        errs.append(f"recipe.hash does not match {f} (run perfctl recipe-hash on it)")
+    parse = r.get("parse")
+    if parse is not None:
+        mech = c["mechanism_metric"]["name"]
+        if mech not in (parse.get("mechanism") or {}):
+            errs.append(f"mechanism metric '{mech}' is not captured by the recipe (add it to parse.mechanism), so the verdict could not judge it")
+        for g in c["guards"]:
+            if g["name"] not in (parse.get("guards") or {}):
+                errs.append(f"guard '{g['name']}' is not captured by the recipe (add it to parse.guards); an unmeasured guard counts as broken")
+    return errs
+
+
 def check(c: dict, m: Mission) -> list[str]:
     errs = validate(c)
     if not errs:
+        errs += recipe_checks(c, m)
         errs += anti_loop(c, m)
     return errs

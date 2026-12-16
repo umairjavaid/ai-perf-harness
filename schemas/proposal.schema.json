@@ -49,7 +49,35 @@
             "maxItems": 2
           },
           "mechanism_metric": {
-            "type": "string"
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "name",
+                  "direction"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "direction": {
+                    "enum": [
+                      "increase",
+                      "decrease"
+                    ]
+                  },
+                  "predicted_before": {
+                    "type": "number"
+                  },
+                  "predicted_after": {
+                    "type": "number"
+                  }
+                }
+              }
+            ]
           },
           "predicted_mechanism_after": {
             "type": "number"
@@ -74,6 +102,19 @@
           },
           "live": {
             "type": "boolean"
+          },
+          "outcome_metric": {
+            "type": "string"
+          },
+          "guards": {
+            "type": "array"
+          },
+          "rollback": {
+            "type": "string"
+          },
+          "measurement": {
+            "type": "string",
+            "description": "how the mechanism metric is captured identically before and after"
           }
         }
       }

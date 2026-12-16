@@ -68,6 +68,18 @@
           }
         }
       }
+    },
+    "method": {
+      "type": "string"
+    },
+    "unattributed": {
+      "type": "object"
+    },
+    "not_known": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
   }
 }

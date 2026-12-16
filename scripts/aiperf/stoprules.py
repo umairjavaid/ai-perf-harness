@@ -24,8 +24,15 @@ def evaluate(m: Mission) -> dict:
         d = slo.get("direction", "lower")
         met = base["median"] <= slo["target"] if d == "lower" else base["median"] >= slo["target"]
         if met:
-            fired.append({"rule": "target_met", "outcome": "done",
-                          "detail": f"baseline median {base['median']} meets target {slo['target']} ({d} is better)"})
+            need = int(th.get("target_confirmations", 1))
+            conf = [c for c in m.confirmations() if c.get("baseline_iteration") == base.get("iteration") and c.get("meets_target")]
+            if len(conf) >= need:
+                fired.append({"rule": "target_met", "outcome": "done",
+                              "detail": f"baseline median {base['median']:.4g} meets target {slo['target']} ({d} is better), "
+                                        f"confirmed by {len(conf)} repeated run(s)"})
+            else:
+                notes.append(f"target reached by the baseline median ({base['median']:.4g} vs {slo['target']}) but not yet confirmed: "
+                             f"capture the baseline recipe {need - len(conf)} more time(s) and run `perfctl confirm --run <file>`")
 
     # 2. Speed of light
     if bd and bd.get("items"):
@@ -100,8 +107,9 @@ def parked_bottlenecks(tried: list[dict], ctx: str, th: dict) -> list[str]:
     return [b for b, c in counts.items() if b and c >= int(th["attempt_limit"])]
 
 
-def rank(breakdown: dict) -> list[dict]:
+def rank(breakdown: dict, parked: list[str] | None = None) -> list[dict]:
     """Amdahl ranking of a time breakdown. Effort (1 low .. 5 high) divides the ceiling when present."""
+    parked = set(parked or [])
     out = []
     for i in breakdown.get("items", []):
         share = float(i.get("share", 0))
@@ -109,5 +117,6 @@ def rank(breakdown: dict) -> list[dict]:
         effort = float(i.get("effort", 1) or 1)
         out.append({"name": i.get("name"), "regime": i.get("regime"), "share": share,
                     "ceiling_x": round(ceil, 3), "ceiling_gain_pct": round((ceil - 1) * 100, 2),
-                    "effort": effort, "score": round((ceil - 1) * 100 / effort, 2)})
-    return sorted(out, key=lambda r: r["score"], reverse=True)
+                    "effort": effort, "score": round((ceil - 1) * 100 / effort, 2),
+                    "ceiling_fraction": i.get("ceiling_fraction"), "parked": i.get("name") in parked})
+    return sorted(out, key=lambda r: (not r["parked"], r["score"]), reverse=True)
