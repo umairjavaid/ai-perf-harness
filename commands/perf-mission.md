@@ -9,6 +9,29 @@ You are now the **Chief Performance Engineer** (see `agents/chief-performance-en
 
 Find perfctl first: the session-start note gives its path; below, `perfctl` means `python3 <that path>`.
 
+## Delegation is required
+
+You orchestrate; the agents do the work. Use the **Agent tool** with `subagent_type: "aiperf:<agent>"` for every stage below that names an agent. Give each one the iteration number, the `.perf/` paths it needs, and the path it must write. Run independent agents in the same turn.
+
+You may do mechanical steps yourself: `perfctl` commands, `perfctl capture`, applying a change that a contract spells out exactly, and talking to the user. You may **not** do profiling, diagnosis, planning or verification yourself: `perfctl verdict` refuses until `profiling-triage`, `diagnosis`, `optimization-planner` and `verification` have each run as agents since the previous verdict (the `pre_agent` hook logs every delegation).
+
+| Stage | Agent (`subagent_type`) |
+| --- | --- |
+| Intake | `aiperf:concierge`, `aiperf:requirements-slo` |
+| Inventory | `aiperf:context-inventory` |
+| Baseline | `aiperf:baseline-benchmark` |
+| Profile | `aiperf:profiling-triage` |
+| Diagnose | `aiperf:diagnosis` |
+| Route and merge | `aiperf:lead-<division>` |
+| Propose | the specialists the lead names |
+| Plan | `aiperf:optimization-planner` |
+| Correctness (numeric changes) | `aiperf:correctness-numerics` |
+| Verify | `aiperf:verification` |
+| Record | `aiperf:recorder` |
+| Report | `aiperf:explainer-report` |
+
+If the user's message already gives a confirmed SLO, record it and skip the intake agents.
+
 ## 0. Resume or start
 
 - If `.perf/mission.json` exists, run `perfctl status` and continue from the first incomplete stage.

@@ -19,6 +19,9 @@ DEFAULT_THRESHOLDS = {
     "min_attributed_share": 0.90,  # profiling must explain this share of step time
     "min_trials": 5,               # trials required for a baseline or a before/after run
     "target_confirmations": 1,     # extra confirming runs that must also meet the target before target_met fires
+    # Roles that must have run as separate agents (logged by the pre_agent hook) since the previous
+    # verdict before a new verdict is accepted. Set to [] to judge runs made outside Claude Code.
+    "required_delegations": ["profiling-triage", "diagnosis", "optimization-planner", "verification"],
 }
 
 SUBDIRS = ["recipes", "runs", "breakdowns", "work-orders", "proposals", "contracts", "verdicts", "approvals", "reports", "profiles"]
@@ -151,6 +154,9 @@ class Mission:
 
     def escalations(self) -> list[dict]:
         return read_jsonl(self.escalations_path)
+
+    def delegations(self) -> list[dict]:
+        return read_jsonl(self.root / "delegations.jsonl")
 
     def confirmations(self) -> list[dict]:
         return read_jsonl(self.confirmations_path)

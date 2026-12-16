@@ -58,6 +58,7 @@ def main():
     m["slo"] = {"outcome_metric": "step_time_ms", "direction": "lower", "target": 72, "unit": "ms"}
     m["guards"] = [{"name": "peak_mem_gb", "kind": "max", "limit": 76}, {"name": "loss_step_500", "kind": "max", "limit": 2.33}]
     m["budget"] = {"max_iterations": 8, "max_gpu_hours": 20, "deadline": None}
+    m["thresholds"]["required_delegations"] = []  # synthetic demo: no agents run, so skip the delegation check
     put(perf / "mission.json", m)
     put(perf / "inventory.json", {"hardware": "2 nodes x 8 H100 SXM, 4x400G IB per node", "driver": "560.35", "cuda": "12.6",
                                   "nccl": "2.23", "framework": "torch 2.7", "model": "llama-8b bf16", "workload": "gbs 512 seq 4096"})

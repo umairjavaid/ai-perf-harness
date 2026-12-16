@@ -51,33 +51,34 @@ def main():
     ap.add_argument("--device", default="auto")
     a = ap.parse_args()
     dev = torch.device("cuda" if a.device == "auto" and torch.cuda.is_available() else ("cpu" if a.device == "auto" else a.device))
-    torch.manual_seed(0)
-    model = make_model().to(dev)
-    opt = torch.optim.AdamW(model.parameters(), lr=1e-4)
     loss_fn = nn.CrossEntropyLoss()
-    loader = DataLoader(SyntheticImages(), batch_size=a.batch, shuffle=True, num_workers=0, drop_last=True)
 
-    def batches():
-        while True:
-            for b in loader:
-                yield b
-
-    it = batches()
-    losses = []
-
-    def step():
-        x, y = next(it)
-        x, y = x.to(dev), y.to(dev)
-        opt.zero_grad()
-        loss = loss_fn(model(x), y)
-        loss.backward()
-        opt.step()
-        losses.append(loss.item())
-        print(f"loss {loss.item():.4f}", end="\r")
-
-    for _ in range(a.warmup):
-        step()
     for t in range(a.trials):
+        # every trial starts from the same weights and data order, so final_loss is comparable across trials
+        torch.manual_seed(0)
+        model = make_model().to(dev)
+        opt = torch.optim.AdamW(model.parameters(), lr=1e-4)
+        loader = DataLoader(SyntheticImages(), batch_size=a.batch, shuffle=True, num_workers=0, drop_last=True)
+        it = iter(loader)
+        losses = []
+
+        def step():
+            nonlocal it
+            try:
+                x, y = next(it)
+            except StopIteration:
+                it = iter(loader)
+                x, y = next(it)
+            x, y = x.to(dev), y.to(dev)
+            opt.zero_grad()
+            loss = loss_fn(model(x), y)
+            loss.backward()
+            opt.step()
+            losses.append(loss.item())
+            print(f"loss {loss.item():.4f}", end="\r")
+
+        for _ in range(a.warmup):
+            step()
         times = []
         for _ in range(a.steps):
             if dev.type == "cuda":

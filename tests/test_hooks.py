@@ -92,6 +92,24 @@ class TestHooks(unittest.TestCase):
         r = hook("stop_gate.py", {"cwd": str(self.p.dir), "stop_hook_active": True}, {"AIPERF_HOOK_PROFILE": "strict"})
         self.assertEqual(r.returncode, 0)
 
+    def test_verdict_requires_delegated_roles(self):
+        m = json.loads((self.p.perf / "mission.json").read_text())
+        m["thresholds"]["required_delegations"] = ["diagnosis", "verification"]
+        write(self.p.perf / "mission.json", m)
+        self.p.run("base", [100, 101, 99, 100, 100.5])
+        perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/base.json"))
+        self.p.contract(1)
+        b = self.p.run("b1", [100, 101, 99, 100, 100.5], mech={"link_bw_gbs": 60}, guards={"peak_mem_gb": 70})
+        a = self.p.run("a1", [80, 81, 79.5, 80.2, 80.1], mech={"link_bw_gbs": 88}, guards={"peak_mem_gb": 70})
+        args = ["verdict", "--contract", str(self.p.perf / "contracts/001.json"), "--before", str(b), "--after", str(a)]
+        r = perfctl(self.p.perf, *args, check=False)
+        self.assertIn("diagnosis, verification", r.stderr)
+        for st in ("aiperf:diagnosis", "aiperf:verification"):
+            self.assertEqual(hook("pre_agent.py", {"cwd": str(self.p.dir), "tool_input": {"subagent_type": st}}).returncode, 0)
+        r = perfctl(self.p.perf, *args)
+        self.assertEqual(json.loads(r.stdout)["verdict"], "accept")
+        self.assertEqual(self.bash("echo x >> .perf/delegations.jsonl").returncode, 2)
+
     def test_no_mission_no_gate(self):
         r = hook("pre_bash.py", {"cwd": "/tmp", "tool_input": {"command": "kubectl apply -f x"}})
         self.assertEqual(r.returncode, 0)

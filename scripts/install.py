@@ -44,7 +44,8 @@ def hook_entries(runtime: Path, profile: str) -> dict:
         return {"type": "command", "command": f"{env}python3 \"{runtime / 'scripts' / 'hooks' / script}\" # {MARK}", "timeout": 15}
     return {
         "PreToolUse": [{"matcher": "Bash", "hooks": [cmd("pre_bash.py")]},
-                       {"matcher": "Write|Edit|MultiEdit", "hooks": [cmd("pre_edit.py")]}],
+                       {"matcher": "Write|Edit|MultiEdit", "hooks": [cmd("pre_edit.py")]},
+                       {"matcher": "Agent|Task", "hooks": [cmd("pre_agent.py")]}],
         "PostToolUse": [{"matcher": "Write|Edit|MultiEdit", "hooks": [cmd("post_write.py")]}],
         "SessionStart": [{"hooks": [cmd("session_start.py")]}],
         "Stop": [{"hooks": [cmd("stop_gate.py")]}],

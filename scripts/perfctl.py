@@ -209,6 +209,16 @@ def cmd_verdict(a, m: Mission):
         sys.exit(f"perfctl: iteration {c['iteration']} already has a final verdict ({prior['verdict']}); open a new contract")
     if a.rerun and not (prior and prior.get("verdict") == "suspicious"):
         sys.exit("perfctl: --rerun is only valid after a 'suspicious' verdict on this iteration")
+    req = list(m.mission()["thresholds"].get("required_delegations") or [])
+    if req:
+        prev = [read_json(p) or {} for p in sorted((m.root / "verdicts").glob("*.json"))]
+        since = max([v.get("judged_at", "") for v in prev if v.get("verdict") in ("accept", "reject")] or [""])
+        done = {d.get("subagent_type", "").split(":")[-1] for d in m.delegations() if d.get("at", "") >= since}
+        missing = [r for r in req if r not in done]
+        if missing:
+            sys.exit("perfctl: refused: these method-engine roles have not run as separate agents since the last verdict: "
+                     + ", ".join(missing) + ". Delegate them with the Agent tool (subagent_type aiperf:<role>); the "
+                     "orchestrator may not do diagnosis, planning or verification itself. (thresholds.required_delegations)")
     before, after = load(a.before), load(a.after)
     for name, run in (("before", before), ("after", after)):
         e = _validate_run(run)

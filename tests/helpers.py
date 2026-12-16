@@ -42,6 +42,7 @@ class Project:
         m.update(status="active", confirmed_by_user=True)
         m["slo"] = {"outcome_metric": "step_time_ms", "direction": "lower", "target": 80.0, "unit": "ms"}
         m["budget"] = {"max_iterations": 10, "max_gpu_hours": None, "deadline": None}
+        m["thresholds"]["required_delegations"] = []
         write(self.perf / "mission.json", m)
         write(self.perf / "inventory.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6"})
 
