@@ -1,0 +1,26 @@
+# CLAUDE.md
+
+This repository is **aiperf**, a Claude Code plugin and agent harness for AI systems performance engineering. Structure follows ECC (agents, skills, commands, hooks, rules), narrowed to one domain.
+
+## Layout
+
+- `spec/roster.json` is the single source of truth for the 66 agents and 7 division leads. Edit it, then run `python3 scripts/build_agents.py`. Never edit `agents/*.md` or `rules/aiperf/agents.md` by hand.
+- `spec/base-prompt.md` is the shared base prompt every agent inherits; `spec/lead-prompt.md` is the division lead role.
+- `scripts/perfctl.py` + `scripts/aiperf/` is the deterministic engine: mission state, contract checks, verdicts, baseline ratchet, ledgers, stop rules, live-command classification. Standard library only, Python 3.9+.
+- `scripts/hooks/` are the Claude Code hooks; `hooks/hooks.json` registers them for the plugin.
+- `skills/<name>/SKILL.md` (frontmatter: name, description), `commands/<name>.md` (frontmatter: description), `rules/aiperf/*.md`, `schemas/*.schema.json`, `contexts/`.
+
+## Tests
+
+```bash
+python3 scripts/build_agents.py --check
+python3 -m unittest discover -s tests -v
+python3 examples/demo_mission.py
+```
+
+## Conventions
+
+- Agent frontmatter: `name`, `description`, `tools` (comma-separated scalar), `model`.
+- Do not add `agents` or `hooks` fields to `.claude-plugin/plugin.json`: agents are auto-discovered and `hooks/hooks.json` loads by convention (declaring it duplicates the hooks).
+- Every behavior rule that can be checked by code belongs in perfctl or a hook, with a test, not only in prose.
+- Keep the design's rigor: before/after with an identical recipe, one change per contract, per-agent success metrics, and the six stop rules.
