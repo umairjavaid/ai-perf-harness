@@ -11,7 +11,7 @@ Find perfctl first: the session-start note gives its path; below, `perfctl` mean
 
 ## 1. Check the machine (always, before anything else)
 
-Run `perfctl doctor`. It prints one line per check with the fix for each failure. If it exits non-zero, show the user the failing lines and their fixes and stop: nothing heavy runs on a machine that failed the check. Show warnings in one short list and go on.
+Run `perfctl doctor`. It prints one line per check with the fix for each failure. If it exits non-zero, show the user the failing lines and their fixes and stop: nothing heavy runs on a machine that failed the check. Show warnings in one short list and go on. If it reports missing profilers, run `perfctl tools --install` now (user space, no sudo), before any baseline: every iteration needs a profile. Show the user the root-only profiler steps it lists (GPU counter access for ncu, `perf_event_paranoid`) as optional commands they may run; never run them.
 
 ## 2. Pick the path
 

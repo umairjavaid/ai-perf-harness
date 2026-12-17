@@ -45,5 +45,17 @@ class ToolsTest(unittest.TestCase):
             self.assertEqual(tools.which("nsys"), str(exe))
 
 
+    def test_doctor_reports_profiler_permissions_before_a_run(self):
+        from aiperf import doctor, hwprobe
+        files = {"/proc/driver/nvidia/params": "RmProfilingAdminOnly: 1\n", "/proc/sys/kernel/perf_event_paranoid": "4\n"}
+        with mock.patch.object(tools, "_read", side_effect=lambda p: files.get(p, "")):
+            res = doctor.run(dict(hwprobe.probe(), **GPU))
+        names = [c["check"] for c in res["checks"]]
+        self.assertIn("profiler access: ncu", names)
+        row = next(c for c in res["checks"] if c["check"] == "profiler access: ncu")
+        self.assertEqual(row["status"], "warn")
+        self.assertIn("never runs it", row["fix"])
+
+
 if __name__ == "__main__":
     unittest.main()

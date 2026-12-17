@@ -100,6 +100,12 @@ def run(inv: dict | None = None, python: str | None = None, cwd: Path | None = N
         ("run `perfctl tools --install` (sets up " + ", ".join(user) + " from conda-forge, no sudo)" if user else "")
         + ("; " if user and len(user) < len(missing) else "")
         + ("`perfctl tools` lists the sudo steps for the rest; the harness never runs them" if len(user) < len(missing) else ""))
+    # Permissions a profiler needs: found before the run, not when the profiler fails halfway through a mission.
+    for st in T.system_steps(inv):
+        if st["for"] == "perf" and "perf" not in need:
+            continue
+        add(f"profiler access: {st['for']}", "warn", st["why"],
+            "needs root, so the harness never runs it; the user may: " + " && ".join(st["commands"]) + f" (undo: {st['undo']})")
 
     try:
         free = shutil.disk_usage(cwd).free / 2**30
