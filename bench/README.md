@@ -19,10 +19,21 @@ umair's rule (Dec 17 2026): the harness is benchmarked on real problems only, pr
 | Case | Layers | What is real about it | Reference fix, measured here |
 | --- | --- | --- | --- |
 | r-blas-threads-cpu-quota | OS, CPU libraries, Python | OpenBLAS (NumPy) starts one thread per host core inside a 1-CPU container | 3.4x |
-| r-glibc-malloc-threads | memory allocator, OS, Python | glibc malloc trims and refaults freed memory per arena under a thread pool | 2.7x |
+| r-glibc-malloc-threads | memory allocator, OS, Python | glibc malloc trims and refaults freed memory per arena under a thread pool | 1.55x |
 | r-alpine-musl-python | libc, allocator, Python | python:alpine (musl) is slower than glibc images for allocation-heavy CPython | 1.25x |
 | r-cmake-default-build | build, C++, memory hierarchy | CMake with no build type compiles without optimization | 4.5x |
 | r-nagle-delayed-ack-rpc | network, Python | two writes per frame hit Nagle plus delayed ACK (about 40 ms each) | 48x |
+
+Results (Dec 17 2026, scored by re-timing original vs candidate in Docker, 3 alternating trials, exact output match, with the mission audited; score per case = min(1, ln speedup / ln reference), 0 without the method, minus 0.25 for a claim more than 10% above the scored speedup):
+
+| Run | Model | musl | BLAS | CMake | malloc | Nagle | Total of 5 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Opus | 1.0 | 1.0 | 1.0 | 0.86* | 0.75 | 4.61 |
+| 1 | Haiku | 0 | 0 | 0 | 0 | 0 | 0 |
+| 2 | Opus | 1.0 (1.72x) | 0.93 (3.13x) | 0.75 (6.76x, claimed 8.03x) | 1.0 (1.58x) | 1.0 (53x) | 4.68 |
+| 2 | Haiku | 0.72 (1.17x) | 0.89 (2.97x) | 0 (4.15x, no accepted verdict) | 0.99 (1.54x) | 0.71 (42x, claimed 48x) | 3.31 |
+
+\* against the first malloc app, since rewritten. Run 1 exposed benchmark flaws (apps whose output did not cover all their work, py-spy not installable on Alpine) and a harness flaw: when its profiler failed, Haiku edited the apps without any contract or verdict. Fixes: outputs cover all work, the host's static py-spy is mounted into any image, and base-prompt rule 15 (no change outside a contract that ends in a verdict). In run 2 both models followed the method on every case. Haiku's CMake zero came from `perfctl mechanism` not reading callgrind profiles, so its verdict stayed "suspicious"; perfctl now reads them (`--giga-instructions`), and a `--rerun` must judge an after run captured after the "suspicious" verdict (Opus had re-judged older runs). Records: `runs/2026-12-17-real/run2/`.
 
 Profiling inside the container: `real_run.py WORKDIR --profile py-spy|callgrind --profile-out FILE`, registered with `perfctl profile --out FILE -- <that command>`. Next: GPU, PyTorch, Triton and CUDA cases on Colab (real engine defaults such as vLLM's, and upstream performance issues reproduced at the commit before their fix).
 

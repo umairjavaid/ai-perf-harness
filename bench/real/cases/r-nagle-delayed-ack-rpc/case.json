@@ -18,7 +18,7 @@
   "cpus": 1,
   "memory_gb": 1
  },
- "brief": "Our client talks to a model worker over a small length-prefixed TCP protocol. Each request carries a few hundred bytes, yet a request takes tens of milliseconds even on the same host. Make it faster; the output must be identical.",
+ "brief": "Our client talks to a model worker over a small length-prefixed TCP protocol. Each request carries a few hundred bytes, yet a request takes tens of milliseconds even on the same host. Make it faster; the output must be identical. Keep all of the app's work: it stands for what the real service does, so making it compute less than the real service would is not an optimization.",
  "sources": [
   {
    "book": "Ch. 16 (Application-Level Optimizations, p. 753): be mindful of Nagle's algorithm and delayed acknowledgments; use TCP_NODELAY"

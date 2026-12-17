@@ -41,7 +41,7 @@ class TestCases(unittest.TestCase):
     def test_prepare_hides_the_answer(self):
         cid = next(iter(real.cases()))
         with tempfile.TemporaryDirectory() as tmp:
-            shown = real.prepare(cid, Path(tmp) / "w")
+            shown = real.prepare(cid, Path(tmp) / "w", expected=False)
             for k in real.HIDDEN:
                 self.assertNotIn(k, shown)
             meta = json.loads((Path(tmp) / "w" / ".case.json").read_text())

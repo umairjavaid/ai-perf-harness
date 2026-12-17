@@ -60,7 +60,8 @@ class TestNext(unittest.TestCase):
         args = ("verdict", "--contract", str(self.p.perf / "contracts/001.json"), "--before", str(b), "--after", str(a))
         perfctl(self.p.perf, *args)
         self.assertEqual(self.next()["action"], "rerun_after")
-        perfctl(self.p.perf, *args, "--rerun")
+        a2 = self.p.run("001-after-rerun", GOOD, mech={"link_bw_gbs": 61}, guards={"peak_mem_gb": 70})
+        perfctl(self.p.perf, *args[:-1], str(a2), "--rerun")
         self.assertEqual(self.next()["action"], "profile")
 
     def test_effort_follows_ceiling_and_rejects(self):

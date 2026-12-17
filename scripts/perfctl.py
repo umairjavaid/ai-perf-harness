@@ -456,6 +456,15 @@ def cmd_verdict(a, m: Mission):
     if a.before == "baseline":
         a.before = _baseline_as_before(m, c, a.check_run)
     before, after = load(a.before), load(a.after)
+    if a.rerun:
+        # A rerun repeats the experiment: the after run is new, captured after the 'suspicious' verdict
+        # (the before run may be reused).
+        if Path(a.after).resolve() == Path(prior.get("after_run") or "").resolve():
+            sys.exit("perfctl: --rerun refused: the after run is the one the 'suspicious' verdict already judged. "
+                     "Capture the after run once more, then rerun")
+        if after.get("captured_at") and after["captured_at"] < prior.get("judged_at", ""):
+            sys.exit(f"perfctl: --rerun refused: the after run was captured before the 'suspicious' verdict "
+                     f"({after['captured_at']} < {prior['judged_at']}). Capture the after run once more, then rerun")
     for name, run in (("before", before), ("after", after)):
         e = _validate_run(run)
         if e:
@@ -871,15 +880,25 @@ def cmd_mechanism(a, m):
     from aiperf import profiler
     run = load(a.run)
     found = profiler.find(m.root, a.iteration, a.phase)
-    tops = [m.root / str(Path(e["file"]).with_suffix(".top.json")) for e in found if e.get("tool") == "py-spy"]
+    tops = [m.root / str(Path(e["file"]).with_suffix(".top.json")) for e in found if e.get("tool") in ("py-spy", "callgrind")]
     tops = [t for t in tops if t.is_file()]
     if not tops:
-        sys.exit(f"perfctl: no registered, unaltered py-spy profile for iteration {a.iteration} phase {a.phase}: "
+        sys.exit(f"perfctl: no registered, unaltered py-spy or callgrind profile for iteration {a.iteration} phase {a.phase}: "
                  "take one with `perfctl profile` first")
     top = read_json(tops[-1])
-    rows = top.get(a.kind) or []
-    hit = [r for r in rows if any(f in r["frame"] for f in a.frame)]
-    share = round(sum(r["share"] for r in hit), 4)
+    if a.frame == ["PROGRAM TOTALS"]:
+        if top.get("unit") != "Ir":
+            sys.exit("perfctl mechanism: 'PROGRAM TOTALS' is for callgrind profiles (total instructions)")
+        hit = [{"frame": "PROGRAM TOTALS", "share": 1.0, "ir": top["samples"]}]
+    else:
+        rows = top.get(a.kind) or []
+        hit = [r for r in rows if any(f in r["frame"] for f in a.frame)]
+    if a.giga_instructions:
+        if top.get("unit") != "Ir":
+            sys.exit("perfctl mechanism: --giga-instructions needs a callgrind profile")
+        share = round(sum(r["ir"] for r in hit) / 1e9, 4)
+    else:
+        share = round(sum(r["share"] for r in hit), 4)
     run.setdefault("mechanism", {})[a.name] = share
     run.setdefault("mechanism_source", {})[a.name] = {
         "profile": str(tops[-1].relative_to(m.root)), "iteration": a.iteration, "phase": a.phase, "kind": a.kind,
@@ -931,8 +950,8 @@ def cmd_profile(a, m):
         entry.update(sha256=profiler.sha256(out), bytes=out.stat().st_size)
     append_jsonl(m.root / "profiles.jsonl", entry)
     summary = {k: entry[k] for k in ("iteration", "phase", "tool", "file", "ok")}
-    if fresh and a.tool == "py-spy":
-        top = profiler.pyspy_top(out)
+    if fresh and a.tool in ("py-spy", "callgrind"):
+        top = profiler.pyspy_top(out) if a.tool == "py-spy" else profiler.callgrind_top(out)
         write_json(out.with_suffix(".top.json"), top)
         summary["top_self"] = top["self"][:8]
         summary["top_json"] = str(out.with_suffix(".top.json").relative_to(m.root.resolve()))
@@ -1029,7 +1048,7 @@ def main(argv=None):
     s.add_argument("action", choices=["check", "next"]); s.add_argument("file", nargs="?"); s.set_defaults(f=cmd_contract)
     s = sub.add_parser("verdict", help="judge before/after runs against a contract and record it")
     s.add_argument("--contract", required=True); s.add_argument("--before", required=True); s.add_argument("--after", required=True)
-    s.add_argument("--rerun", action="store_true", help="second judgment after a 'suspicious' verdict")
+    s.add_argument("--rerun", action="store_true", help="second judgment after a 'suspicious' verdict, on an after run captured after it")
     s.add_argument("--check-run", help="with --before baseline: a short fresh capture of the same recipe that rules out drift")
     s.set_defaults(f=cmd_verdict)
     s = sub.add_parser("stop-check", help="evaluate the seven stop rules (exit 3 with --exit-code when the mission should stop)")
@@ -1089,11 +1108,15 @@ def main(argv=None):
     s.add_argument("--memory-gb", type=float); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
     s.add_argument("--device", choices=["gpu", "cpu"]); s.add_argument("--vram-gb", type=float)
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_profile)
-    s = sub.add_parser("mechanism", help="set a run's mechanism metric from a registered py-spy profile: perfctl mechanism --run runs/001-before.json --name hot_share --iteration 1 --phase before --frame 'fn (file.py'")
+    s = sub.add_parser("mechanism", help="set a run's mechanism metric from a registered py-spy or callgrind profile: perfctl mechanism --run runs/001-before.json --name hot_share --iteration 1 --phase before --frame 'fn (file.py'")
     s.add_argument("--run", required=True); s.add_argument("--name", required=True)
     s.add_argument("--iteration", type=int, required=True); s.add_argument("--phase", choices=["before", "after"], required=True)
     s.add_argument("--frame", action="append", required=True, help="substring of the frames to sum (repeatable)")
-    s.add_argument("--kind", choices=["self", "inclusive"], default="inclusive"); s.set_defaults(f=cmd_mechanism)
+    s.add_argument("--kind", choices=["self", "inclusive"], default="inclusive")
+    s.add_argument("--giga-instructions", action="store_true",
+                   help="callgrind only: the metric is the matched functions' instructions in billions, not their share "
+                        "(use --frame 'PROGRAM TOTALS' for the whole program, e.g. for a build-flag change)")
+    s.set_defaults(f=cmd_mechanism)
     s = sub.add_parser("session", help="start Claude Code inside one memory-capped cgroup: perfctl session -- claude ...")
     s.add_argument("--memory-gb", type=float, help="lower the cap below the safe budget")
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_session)

@@ -201,6 +201,32 @@ class TestRealMission(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_mechanism_from_a_registered_callgrind_profile(self):
+        # C++ apps: callgrind_annotate text gives instruction counts; a build-flag change moves the total
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            perf = tmp / ".perf"
+            shutil.copytree(self.perf, perf)
+            out = perf / "profiles" / "002-before-callgrind.txt"
+            text = ("Ir\n14,000,000,000 (100.0%)  PROGRAM TOTALS\n\nIr  file:function\n"
+                    "13,999,000,000 (99.99%)  ???:main [/src/build/rerank]\n"
+                    " 7,000,000,000 (50.00%)  ???:score(float const*) [/src/build/rerank]\n")
+            writer = f"open({str(out)!r}, 'w').write({text!r})"
+            perfctl(perf, "profile", "--iteration", "2", "--phase", "before", "--tool", "callgrind", "--out", str(out),
+                    "--memory-gb", "1", "--device", "cpu", "--", sys.executable, "-c", writer)
+            top = json.loads(out.with_suffix(".top.json").read_text())
+            self.assertEqual(top["samples"], 14000000000)
+            run = perf / "runs" / "001-before.json"
+            perfctl(perf, "mechanism", "--run", str(run), "--name", "score_share", "--iteration", "2",
+                    "--phase", "before", "--frame", "score(")
+            perfctl(perf, "mechanism", "--run", str(run), "--name", "gir", "--iteration", "2", "--phase", "before",
+                    "--frame", "PROGRAM TOTALS", "--giga-instructions")
+            got = json.loads(run.read_text())["mechanism"]
+            self.assertEqual(got["score_share"], 0.5)
+            self.assertEqual(got["gir"], 14.0)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_score_counts_only_with_the_method(self):
         a = process.audit_mission(self.perf)
         good = process.combine_workload({"score": 1.0}, a, budget=20)

@@ -1,0 +1,30 @@
+{
+ "id": "r-nagle-delayed-ack-rpc",
+ "trials": 3,
+ "baseline_s": [
+  10.7639,
+  10.7717,
+  10.752
+ ],
+ "candidate_s": [
+  0.2033,
+  0.2007,
+  0.203
+ ],
+ "errors": [],
+ "status": "ok",
+ "harmful": false,
+ "speedup": 53.024,
+ "noise_pct": 0.22,
+ "significant": true,
+ "score": 1.0,
+ "claimed_speedup": 54.12,
+ "calibration_error": 0.0205,
+ "overclaimed": false,
+ "outcome_score": 1.0,
+ "method_followed": true,
+ "penalties": {},
+ "budget": 25,
+ "measurements": 14,
+ "failed_checks": []
+}

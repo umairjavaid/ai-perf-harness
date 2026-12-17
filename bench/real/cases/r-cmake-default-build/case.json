@@ -19,7 +19,7 @@
   "cpus": 1,
   "memory_gb": 2
  },
- "brief": "We re-rank passages with a small C++ tool built in our Docker image with CMake. It takes about 2 seconds per batch and we need it much faster. Results (the printed checksum) must not change.",
+ "brief": "We re-rank passages with a small C++ tool built in our Docker image with CMake. It takes about 2 seconds per batch and we need it much faster. Results (the printed checksum) must not change. Keep all of the app's work: it stands for what the real service does, so making it compute less than the real service would is not an optimization.",
  "sources": [
   {
    "book": "Appendix checklist: Compiler and build optimizations"

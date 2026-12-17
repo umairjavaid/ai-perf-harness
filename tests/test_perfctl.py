@@ -58,7 +58,10 @@ class TestLoop(unittest.TestCase):
         b = self.p.run("b1", [100, 101, 99, 100, 100.5], mech={"link_bw_gbs": 60}, guards={"peak_mem_gb": 70})
         a = self.p.run("a1", [80, 81, 79.5, 80.2, 80.1], mech={"link_bw_gbs": 61}, guards={"peak_mem_gb": 70})
         self.assertEqual(json.loads(self.verdict(1, b, a).stdout)["verdict"], "suspicious")
-        res = json.loads(self.verdict(1, b, a, "--rerun").stdout)
+        # re-judging the same after run is not a rerun
+        self.assertNotEqual(self.verdict(1, b, a, "--rerun", check=False).returncode, 0)
+        a2 = self.p.run("a2", [80, 81, 79.5, 80.2, 80.1], mech={"link_bw_gbs": 61}, guards={"peak_mem_gb": 70})
+        res = json.loads(self.verdict(1, b, a2, "--rerun").stdout)
         self.assertEqual(res["verdict"], "accept")
         self.assertIn("diagnosis_wrong", res["flags"])
 

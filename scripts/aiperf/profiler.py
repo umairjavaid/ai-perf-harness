@@ -50,6 +50,34 @@ def pyspy_top(raw_file: Path, top: int = 15) -> dict:
     return {"samples": total, "self": share(self_n) if total else [], "inclusive": share(incl_n) if total else []}
 
 
+def callgrind_top(annotate_file: Path, top: int = 15) -> dict:
+    """Instruction (Ir) counts and shares per function from callgrind_annotate text output.
+
+    "samples" is the program's total Ir. Rows go under "inclusive" when the file was annotated with
+    --inclusive=yes (some function other than the totals holds ~all instructions), else under "self"."""
+    import re
+    rows, total = [], 0
+    for line in annotate_file.read_text(errors="replace").splitlines():
+        mt = re.match(r"^\s*([\d,]+)\s+\(\s*[\d.]+%\)\s+(.+?)\s*$", line)
+        if not mt:
+            continue
+        ir, frame = int(mt.group(1).replace(",", "")), mt.group(2)
+        if frame == "PROGRAM TOTALS":
+            total = ir
+        else:
+            rows.append((frame, ir))
+    if not total:
+        return {"samples": 0, "unit": "Ir", "self": [], "inclusive": []}
+    kind = "inclusive" if any(ir >= 0.99 * total for _, ir in rows) else "self"
+    best = {}
+    for frame, ir in rows:
+        best[frame] = max(ir, best.get(frame, 0))
+    ranked = [{"frame": k, "share": round(v / total, 4), "ir": v}
+              for k, v in sorted(best.items(), key=lambda kv: -kv[1])[:top]]
+    other = "self" if kind == "inclusive" else "inclusive"
+    return {"samples": total, "unit": "Ir", kind: ranked, other: []}
+
+
 def registered(root: Path) -> list[dict]:
     p = root / "profiles.jsonl"
     if not p.exists():

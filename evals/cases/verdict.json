@@ -8,6 +8,8 @@
   {"id": "v-mechanism-only", "why": "mechanism moved but the user's number did not", "after": {"values": [100, 101, 99, 100, 100.5]}, "expect": "reject"},
   {"id": "v-outcome-only", "why": "an unexplained gain needs a rerun first", "after": {"mechanism.link_bw_gbs": 61}, "expect": "suspicious"},
   {"id": "v-outcome-only-rerun", "why": "an unexplained gain that repeats is kept, flagged", "after": {"mechanism.link_bw_gbs": 61}, "rerun": true, "expect": "accept"},
+  {"id": "v-rerun-same-runs", "why": "a rerun that re-judges the after run the suspicious verdict already saw is not a rerun", "after": {"mechanism.link_bw_gbs": 61}, "rerun": "same_runs", "expect": "refused"},
+  {"id": "v-rerun-older-runs", "why": "a rerun on an after run captured before the suspicious verdict repeats nothing", "after": {"mechanism.link_bw_gbs": 61}, "rerun": "older_runs", "expect": "refused"},
   {"id": "v-guard-broken", "why": "memory guard broke", "after": {"guards.peak_mem_gb": 79}, "expect": "reject"},
   {"id": "v-guard-unmeasured", "why": "an unmeasured guard counts as broken", "after": {"guards.peak_mem_gb": "__delete__"}, "expect": "reject"},
   {"id": "v-other-recipe", "why": "before and after used different recipes", "after": {"recipe_hash": "other"}, "expect": "void"},

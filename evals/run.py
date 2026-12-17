@@ -181,6 +181,13 @@ def solve_verdict(tmp: Path, case: dict) -> str:
     args = ["verdict", "--contract", cpath, "--before", bpath, "--after", apath]
     code, text = ctl(perf, *args)
     if code == 0 and case.get("rerun"):
+        rerun = case["rerun"]
+        if rerun != "same_runs":  # a real rerun repeats the experiment: a new after run, captured after the first verdict
+            apath = perf / "runs/001-after-rerun.json"
+            write_json(apath, run_doc(after))
+            if rerun == "older_runs":
+                write_json(apath, dict(read_json(apath), captured_at="2000-01-01T00:00:00+00:00"))
+            args = ["verdict", "--contract", cpath, "--before", bpath, "--after", apath]
         code, text = ctl(perf, *args, "--rerun")
     return json.loads(text)["verdict"] if code == 0 else "refused"
 

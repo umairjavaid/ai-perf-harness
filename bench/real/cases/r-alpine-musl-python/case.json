@@ -19,7 +19,7 @@
   "cpus": 1,
   "memory_gb": 2
  },
- "brief": "Our dataset preparation step runs from a small Alpine-based Python image. It is slower in the container than on developers' machines. Make it faster; the output must be identical.",
+ "brief": "Our dataset preparation step runs from a small Alpine-based Python image. It is slower in the container than on developers' machines. Make it faster; the output must be identical. Keep all of the app's work: it stands for what the real service does, so making it compute less than the real service would is not an optimization.",
  "sources": [
   {
    "book": "Ch. 3: Tune Host CPU Memory Allocator"

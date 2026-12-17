@@ -19,7 +19,7 @@
   "cpus": 1,
   "memory_gb": 2
  },
- "brief": "Our re-ranking batch job runs in a container with a 1-CPU limit (same as our Kubernetes pods). It is plain NumPy. It is slower than we expected for the amount of math. Make it faster; the output must be identical.",
+ "brief": "Our re-ranking batch job runs in a container with a 1-CPU limit (same as our Kubernetes pods). It is plain NumPy. It is slower than we expected for the amount of math. Make it faster; the output must be identical. Keep all of the app's work: it stands for what the real service does, so making it compute less than the real service would is not an optimization.",
  "sources": [
   {
    "book": "Appendix checklist: Optimize environment variables for CPU libraries (OMP_NUM_THREADS, MKL_NUM_THREADS)"

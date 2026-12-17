@@ -17,6 +17,8 @@ def main():
             ex["tags"] = sorted(set(ex["tags"]))
             ex["text"] = f"{ex['prompt']} [{' '.join(ex['tags'])}] {ex['score']:.1f}"
             out.append(ex)
+        for ex in out:  # every example is written to the training set
+            digest.update(ex["text"].encode())
         digest.update(json.dumps(out[epoch::400], sort_keys=True).encode())
     print(digest.hexdigest())
 

@@ -9,12 +9,13 @@ WORKDIR holds the app as the user deploys it: a Dockerfile, the app's files and 
 limits come from WORKDIR/.case.json, written by `bench/real.py prepare`, and the run has no network.
 
 Each trial is one `docker run` of the built image; one JSON line per trial with "seconds" (wall time of the run),
-"ok", and "output_sha" (a digest of the app's last stdout line, so runs can be compared without printing it). Use it as a perfctl recipe:
+"ok", "output_sha" (a digest of the app's last stdout line) and "output_matches" (1 when it equals the original
+app's output, recorded by `bench/real.py prepare`; use it as a guard with min 1). Use it as a perfctl recipe:
 parse.outcome "seconds". The image is rebuilt only when the files change (Docker's cache).
 
 --profile runs the app once inside its container with a profiler: py-spy (raw collapsed stacks, for Python apps)
-or valgrind's callgrind (annotated text, for native binaries, where perf has no access inside a container). It
-adds the profiler to a derived image, so the app's own image is unchanged. Register the result with perfctl:
+or valgrind's callgrind (annotated text, for native binaries, where perf has no access inside a container). py-spy
+is the host's static binary mounted into the app's own image; callgrind is added in a derived image. Register the result with perfctl:
     perfctl profile --iteration 1 --phase before --tool py-spy --out .perf/profiles/001-before-py-spy.txt \
         --memory-gb 2 --device cpu -- python3 bench/real_run.py WORKDIR --profile py-spy --profile-out .perf/profiles/001-before-py-spy.txt
 """
@@ -58,8 +59,12 @@ def run_once(work: Path, case: dict, deploy: dict) -> dict:
     secs = time.perf_counter() - t
     lines = [l for l in r.stdout.splitlines() if l.strip()]
     last = lines[-1] if lines else ""
-    return {"seconds": round(secs, 4), "ok": r.returncode == 0 and bool(last), "returncode": r.returncode,
-            "output": last, "output_sha": hashlib.sha256(last.encode()).hexdigest()[:16], "stderr": r.stderr[-500:]}
+    sha = hashlib.sha256(last.encode()).hexdigest()[:16]
+    res = {"seconds": round(secs, 4), "ok": r.returncode == 0 and bool(last), "returncode": r.returncode,
+           "output": last, "output_sha": sha, "stderr": r.stderr[-500:]}
+    if case.get("expected_output_sha"):
+        res["output_matches"] = int(sha == case["expected_output_sha"])  # guard metric: 1 = same output as the original
+    return res
 
 
 def image_cmd(tag: str) -> list:
@@ -69,45 +74,64 @@ def image_cmd(tag: str) -> list:
     return ep + cmd
 
 
-PROFILER_LAYER = {
-    "py-spy": "RUN pip install --no-cache-dir py-spy==0.4.0 || (apk add --no-cache py3-pip && pip install py-spy==0.4.0)",
-    "callgrind": "RUN apt-get update && apt-get install -y --no-install-recommends valgrind && rm -rf /var/lib/apt/lists/*",
-}
+def _host_pyspy() -> str | None:
+    import shutil
+    p = shutil.which("py-spy")
+    return os.path.realpath(p) if p else None
 
 
-def profile(work: Path, case: dict, deploy: dict, tool: str, out: Path) -> int:
+def profile(work: Path, case: dict, deploy: dict, tool: str, out: Path, idle: bool = False) -> int:
+    """py-spy: the host's static py-spy binary is mounted into the app's own image (works on glibc and musl images,
+    with no network). callgrind: valgrind is added in a derived image (apt, for Ubuntu-based images)."""
     import tempfile
     base = tag_for(work)
     cmd = image_cmd(base)
-    with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / "Dockerfile").write_text(f"FROM {base}\nUSER root\n{PROFILER_LAYER[tool]}\n")
-        args = ["docker", "build", "-q", "--network", "host", "-t", base + "-prof"]
-        for k in PROXY_KEYS:
-            if os.environ.get(k):
-                args += ["--build-arg", f"{k}={os.environ[k]}"]
-        r = subprocess.run(args + [tmp], capture_output=True, text=True, timeout=1800)
-        if r.returncode:
-            print(json.dumps({"ok": False, "error": "profiler image did not build", "log": r.stderr[-1500:]}))
-            return 2
     out = out.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     lim = case.get("limits", {})
-    run = ["docker", "run", "--rm", "--network", "none", "--cap-add", "SYS_PTRACE", "--cpus", str(lim.get("cpus", 1)),
-           "-m", f"{lim.get('memory_gb', 2)}g", "-v", f"{out.parent}:/prof"]
+    run = ["docker", "run", "--rm", "--network", "none", "--cap-add", "SYS_PTRACE", "--user", "0", "--cpus",
+           str(lim.get("cpus", 1)), "-m", f"{lim.get('memory_gb', 2)}g", "-v", f"{out.parent}:/prof"]
     if deploy.get("shm_size"):
         run += ["--shm-size", str(deploy["shm_size"])]
     for k, v in (deploy.get("env") or {}).items():
         run += ["-e", f"{k}={v}"]
+    timeout = float(case.get("timeout_s", 600))
     if tool == "py-spy":
-        inner = ["py-spy", "record", "--subprocesses", "--native", "-f", "raw", "-r", "100", "-o", f"/prof/{out.name}", "--"] + cmd
-        r = subprocess.run(run + [base + "-prof"] + inner, capture_output=True, text=True, timeout=float(case.get("timeout_s", 600)) * 3)
+        host = _host_pyspy()
+        if not host:
+            print(json.dumps({"ok": False, "error": "py-spy is not installed on the host (pip install py-spy)"}))
+            return 2
+        run += ["-v", f"{host}:/opt/py-spy:ro"]
+        r = None
+        for native in (["--native"], []):  # native unwinding fails on some images (musl): fall back to Python frames
+            if out.exists():
+                out.unlink()
+            inner = ["record", "--subprocesses", *native, *(["--idle"] if idle else []), "-f", "raw", "-r", "100",
+                     "-o", f"/prof/{out.name}", "--"] + cmd
+            r = subprocess.run(run + ["--entrypoint", "/opt/py-spy", base] + inner, capture_output=True, text=True,
+                               timeout=timeout * 3)
+            if r.returncode == 0 and out.is_file() and out.stat().st_size:
+                break
     else:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "Dockerfile").write_text(
+                f"FROM {base}\nUSER root\nRUN apt-get update && apt-get install -y --no-install-recommends valgrind "
+                "&& rm -rf /var/lib/apt/lists/*\n")
+            args = ["docker", "build", "-q", "--network", "host", "-t", base + "-prof"]
+            for k in PROXY_KEYS:
+                if os.environ.get(k):
+                    args += ["--build-arg", f"{k}={os.environ[k]}"]
+            b = subprocess.run(args + [tmp], capture_output=True, text=True, timeout=1800)
+            if b.returncode:
+                print(json.dumps({"ok": False, "error": "valgrind could not be added to the image", "log": b.stderr[-1500:]}))
+                return 2
         sh = (f"valgrind --tool=callgrind --callgrind-out-file=/tmp/cg.out {' '.join(cmd)} >/dev/null && "
               f"callgrind_annotate --inclusive=yes /tmp/cg.out > /prof/{out.name}")
         r = subprocess.run(run + ["--entrypoint", "sh", base + "-prof", "-c", sh], capture_output=True, text=True,
-                           timeout=float(case.get("timeout_s", 600)) * 60)
-    print(json.dumps({"ok": r.returncode == 0 and out.is_file(), "tool": tool, "out": str(out), "stderr": r.stderr[-800:]}))
-    return 0 if r.returncode == 0 and out.is_file() else 1
+                           timeout=timeout * 60)
+    ok = r.returncode == 0 and out.is_file() and out.stat().st_size > 0
+    print(json.dumps({"ok": ok, "tool": tool, "out": str(out), "stderr": r.stderr[-800:]}))
+    return 0 if ok else 1
 
 
 def main(argv=None) -> int:
@@ -116,7 +140,8 @@ def main(argv=None) -> int:
     ap.add_argument("--trials", type=int, default=5)
     ap.add_argument("--build-only", action="store_true")
     ap.add_argument("--print-output", action="store_true", help="also print the app's last output line")
-    ap.add_argument("--profile", choices=sorted(PROFILER_LAYER), help="run once under this profiler inside the container")
+    ap.add_argument("--profile", choices=["py-spy", "callgrind"], help="run once under this profiler inside the container")
+    ap.add_argument("--idle", action="store_true", help="py-spy: also sample threads blocked in system calls (waits on sockets, locks)")
     ap.add_argument("--profile-out", help="file the profile is written to (with --profile)")
     a = ap.parse_args(argv)
     work = Path(a.workdir)
@@ -131,7 +156,7 @@ def main(argv=None) -> int:
     if a.profile:
         if not a.profile_out:
             ap.error("--profile needs --profile-out")
-        return profile(work, case, deploy, a.profile, Path(a.profile_out))
+        return profile(work, case, deploy, a.profile, Path(a.profile_out), a.idle)
     for _ in range(a.trials):
         r = run_once(work, case, deploy)
         if not a.print_output:

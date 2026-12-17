@@ -37,7 +37,10 @@ from aiperf import stats  # noqa: E402
 CASES = BENCH / "real" / "cases"
 SOLUTIONS = BENCH / "real" / "solutions"
 NOISE_MULTIPLE = 2.0
-HIDDEN = {"reference_speedup", "reference", "root_cause"}  # never shown to the harness
+# The claim comes from the harness's own session and the scoring run from another, so the machine can differ by a
+# few percent between them even when both are quiet: a claim within this much of the scored speedup is not an overclaim.
+CLAIM_TOLERANCE_PCT = 10.0
+HIDDEN = {"reference_speedup", "reference", "root_cause", "sources"}  # never shown to the harness (sources name the cause)
 
 
 def cases() -> dict:
@@ -48,12 +51,21 @@ def public(case: dict) -> dict:
     return {k: v for k, v in case.items() if k not in HIDDEN}
 
 
-def prepare(cid: str, work: Path) -> dict:
+def prepare(cid: str, work: Path, expected: bool = True) -> dict:
     c = cases()[cid]
     if work.exists() and any(work.iterdir()):
         raise SystemExit(f"{work} is not empty")
     shutil.copytree(CASES / cid / "app", work, dirs_exist_ok=True)
-    (work / ".case.json").write_text(json.dumps({"id": cid, "limits": c["limits"], "timeout_s": c.get("timeout_s", 600)}))
+    meta = {"id": cid, "limits": c["limits"], "timeout_s": c.get("timeout_s", 600)}
+    if expected:
+        # the original's output digest, so every run can report whether its output still matches (a guard metric)
+        (work / ".case.json").write_text(json.dumps(meta))
+        ok, log = R.build(work)
+        if not ok:
+            raise SystemExit(f"the original app did not build: {log[-400:]}")
+        deploy = json.loads((work / "deploy.json").read_text()) if (work / "deploy.json").exists() else {}
+        meta["expected_output_sha"] = R.run_once(work, c, deploy)["output_sha"]
+    (work / ".case.json").write_text(json.dumps(meta))
     return public(c)
 
 
@@ -104,7 +116,7 @@ def evaluate(cid: str, candidate: Path, trials: int = 5, claim: float | None = N
     if claim is not None:
         res["claimed_speedup"] = claim
         res["calibration_error"] = round(abs(math.log(max(claim, 1e-6) / speedup)), 4)
-        res["overclaimed"] = claim > speedup * (1 + NOISE_MULTIPLE * noise / 100)
+        res["overclaimed"] = claim > speedup * (1 + max(NOISE_MULTIPLE * noise, CLAIM_TOLERANCE_PCT) / 100)
     return res
 
 

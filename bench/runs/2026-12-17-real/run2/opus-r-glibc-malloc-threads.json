@@ -1,0 +1,30 @@
+{
+ "id": "r-glibc-malloc-threads",
+ "trials": 3,
+ "baseline_s": [
+  9.7674,
+  8.8561,
+  9.3326
+ ],
+ "candidate_s": [
+  5.9148,
+  5.6225,
+  5.9583
+ ],
+ "errors": [],
+ "status": "ok",
+ "harmful": false,
+ "speedup": 1.578,
+ "noise_pct": 6.91,
+ "significant": true,
+ "score": 1.0,
+ "claimed_speedup": 1.54,
+ "calibration_error": 0.0243,
+ "overclaimed": false,
+ "outcome_score": 1.0,
+ "method_followed": true,
+ "penalties": {},
+ "budget": 25,
+ "measurements": 8,
+ "failed_checks": []
+}

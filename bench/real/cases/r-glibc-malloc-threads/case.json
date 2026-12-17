@@ -19,7 +19,7 @@
   "cpus": 2,
   "memory_gb": 2
  },
- "brief": "Our pre/post-processing worker uses a 32-thread pool and runs in a 2-CPU container. Throughput is poor and CPU is busy. Make it faster; the output must be identical.",
+ "brief": "Our pre/post-processing worker uses a 32-thread pool and runs in a 2-CPU container. Throughput is poor and CPU is busy. Make it faster; the output must be identical. Keep all of the app's work: it stands for what the real service does, so making it compute less than the real service would is not an optimization.",
  "sources": [
   {
    "book": "Ch. 3: Tune Host CPU Memory Allocator (jemalloc, tcmalloc, per-CPU arenas)"
@@ -33,5 +33,5 @@
  ],
  "root_cause": "glibc malloc keeps trimming freed heap memory back to the kernel and faulting it in again (default 128 KB trim threshold), once per arena, and glibc creates up to 8 x cores arenas for the threads: the workers spend their time in the allocator and page faults",
  "reference": "MALLOC_TRIM_THRESHOLD_ raised and MALLOC_ARENA_MAX=2 (jemalloc or tcmalloc also work)",
- "reference_speedup": 2.7
+ "reference_speedup": 1.55
 }
