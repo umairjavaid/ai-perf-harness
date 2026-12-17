@@ -37,7 +37,7 @@ class Project:
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
         self.perf = self.dir / ".perf"
-        perfctl(self.perf, "init", "--title", "test")
+        perfctl(self.perf, "init", "--title", "test", "--mode", "full")
         m = json.loads((self.perf / "mission.json").read_text())
         m.update(status="active")
         m["slo"] = {"outcome_metric": "step_time_ms", "direction": "lower", "target": 80.0, "unit": "ms"}

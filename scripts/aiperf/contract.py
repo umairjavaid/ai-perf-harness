@@ -174,6 +174,34 @@ def recipe_checks(c: dict, m: Mission) -> list[str]:
     return errs
 
 
+SWEEP_MAX_VALUES = 6
+
+
+def sweep_errors(c: dict) -> list[str]:
+    """A sweep explores one parameter. More than one is a search over combinations, which breaks one-change-per-contract."""
+    change = c.get("change") or {}
+    sw = change.get("sweep")
+    if sw is None:
+        return []
+    if not isinstance(sw, dict):
+        return ["change.sweep must be an object: {param, env, values}"]
+    errs = []
+    if "params" in sw or isinstance(sw.get("param"), (list, dict)):
+        errs.append("change.sweep covers one parameter only: use `param` (a name), not several. Sweep the next parameter in a later contract")
+    elif not isinstance(sw.get("param"), str) or not sw.get("param"):
+        errs.append("change.sweep.param (the one parameter's name) is required")
+    if not isinstance(sw.get("env"), str) or not sw.get("env"):
+        errs.append("change.sweep.env is required: the environment variable the recipe's command reads the value from")
+    vals = sw.get("values")
+    if not isinstance(vals, list) or len(vals) < 2:
+        errs.append("change.sweep.values needs at least two values")
+    elif len(vals) > SWEEP_MAX_VALUES:
+        errs.append(f"change.sweep.values has {len(vals)} values; at most {SWEEP_MAX_VALUES} (each value costs a capture)")
+    elif any(isinstance(v, (list, dict)) for v in vals):
+        errs.append("change.sweep.values must be plain values of the one parameter")
+    return errs
+
+
 def owner_checks(c: dict, m: Mission) -> list[str]:
     """The change is applied by a real agent that fits this machine and task."""
     from . import roster
@@ -188,6 +216,7 @@ def owner_checks(c: dict, m: Mission) -> list[str]:
 def check(c: dict, m: Mission) -> list[str]:
     errs = validate(c)
     if not errs:
+        errs += sweep_errors(c)
         errs += owner_checks(c, m)
         errs += recipe_checks(c, m)
         errs += mission_guards(c, m)

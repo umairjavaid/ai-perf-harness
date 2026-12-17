@@ -62,7 +62,7 @@ def main():
     print(f"# demo mission in {tmp} (synthetic numbers)\n")
 
     print("## init + confirmed SLO: step time <= 72 ms on 16x H100, loss unchanged")
-    sh(perf, "init", "--title", "Llama-8B pretraining step time")
+    sh(perf, "init", "--title", "Llama-8B pretraining step time", "--mode", "full")
     m = json.loads((perf / "mission.json").read_text())
     m.update(status="active", persona="ai_engineer", task_type="speed_up_training")
     m["slo"] = {"outcome_metric": "step_time_ms", "direction": "lower", "target": 72, "unit": "ms"}

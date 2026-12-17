@@ -68,6 +68,9 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
     fb = fallback_approval(m) if m.exists() else None
     if acc.get("status") == "present_unusable" and not fb:
         fails.append(f"{acc.get('summary')}. {acc.get('fix', '')}".strip())
+    if device == "gpu" and (inv.get("power") or {}).get("on_battery"):
+        fails.append("the machine is on battery: a GPU job would be throttled and could drain it mid-run. Plug in the charger and "
+                     "re-run `perfctl inventory`")
     if device == "gpu" and acc.get("status") != "usable":
         fails.append(f"recipe needs a GPU but the accelerator status is '{acc.get('status')}'")
     if device in ("cpu", "any") and acc.get("status") == "usable":

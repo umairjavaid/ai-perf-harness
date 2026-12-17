@@ -33,7 +33,8 @@ LOOSER = {"max_noise_pct": 1, "attempt_limit": 1, "noise_multiple": -1, "min_eff
 
 CONTEXT_KEYS = ["hardware", "driver", "cuda", "nccl", "framework", "engine", "model", "workload"]
 
-SUBDIRS = ["inventory", "recipes", "runs", "breakdowns", "work-orders", "proposals", "contracts", "verdicts", "approvals", "reports", "profiles"]
+SUBDIRS = ["inventory", "recipes", "runs", "breakdowns", "work-orders", "proposals", "contracts", "verdicts", "approvals", "reports", "profiles", "sweeps",
+           "approval-requests"]
 
 
 def now_iso() -> str:
@@ -120,8 +121,11 @@ def confirmed_hash(mission: dict) -> str:
         slo.pop("target", None)
     th = dict(DEFAULT_THRESHOLDS)
     th.update(mission.get("thresholds") or {})
-    return stable_hash({"slo": slo, "guards": mission.get("guards") or [], "budget": mission.get("budget") or {},
-                        "constraints": mission.get("constraints") or {}, "thresholds": th})
+    d = {"slo": slo, "guards": mission.get("guards") or [], "budget": mission.get("budget") or {},
+         "constraints": mission.get("constraints") or {}, "thresholds": th}
+    if mission.get("mode") not in (None, "full"):
+        d["mode"] = mission["mode"]  # quick mode asks for fewer separate agents, so the user confirms it too
+    return stable_hash(d)
 
 
 def run_digest(run: dict) -> str:

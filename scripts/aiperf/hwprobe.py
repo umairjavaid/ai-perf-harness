@@ -240,6 +240,27 @@ def amd_info():
         return {"usable": False, "gpus": []}
 
 
+def power_info():
+    """Mains or battery, and the platform power profile. A laptop on battery or in power-saver throttles CPU and GPU."""
+    base = Path("/sys/class/power_supply")
+    mains, battery = None, False
+    try:
+        for d in sorted(base.iterdir()):
+            kind = (_read(d / "type", "") or "").strip()
+            if kind == "Battery" and (_read(d / "scope", "") or "").strip() != "Device":
+                battery = True
+            elif kind in ("Mains", "USB", "USB_C", "USB_PD"):
+                online = (_read(d / "online", "") or "").strip()
+                if online in ("0", "1"):
+                    mains = bool(mains) or online == "1"
+    except OSError:
+        pass
+    profile = (_read("/sys/firmware/acpi/platform_profile", "") or "").strip() or None
+    if profile is None:
+        profile = ((_run(["powerprofilesctl", "get"]) or "").strip() or None)
+    return {"battery_present": battery, "on_mains": mains, "on_battery": bool(battery and mains is False), "profile": profile}
+
+
 def display_info():
     """Is a person using this machine's desktop right now? Then the harness must leave it headroom."""
     env = {k: os.environ.get(k) for k in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP") if os.environ.get(k)}
@@ -356,7 +377,7 @@ def probe(extra_paths=()):
     inv = {"schema": "aiperf.hardware/1", "host": host_info(), "cpu": cpu_info(), "numa": numa_info(),
            "memory": memory_info(), "pci_accelerators": pci, "nvidia": nvidia_info(), "display": display_info(),
            "storage": storage_info([os.getcwd(), "~", os.environ.get("HF_HOME", "~/.cache/huggingface"), "/tmp", *extra_paths]),
-           "network": network_info(), "software": software_info(), "tools": tools_info()}
+           "network": network_info(), "software": software_info(), "tools": tools_info(), "power": power_info()}
     if any(d["vendor"] == "AMD" and d["class"] != "0x0300" for d in pci) or shutil.which("rocm-smi"):
         inv["amd"] = amd_info()
     inv["accelerator"] = accelerator_status(inv)
@@ -438,6 +459,13 @@ def findings(inv):
     if cpu.get("governor") and cpu["governor"] not in ("performance",):
         add("CPU_GOVERNOR", "info", f"CPU frequency governor is '{cpu['governor']}': expect clock ramp noise; "
             "pin threads and warm up, or (live change, needs approval) set 'performance'.")
+    pw = inv.get("power") or {}
+    if pw.get("on_battery"):
+        add("ON_BATTERY", "warn", "This machine is running on battery: the CPU and GPU are throttled, numbers will not repeat, and a "
+            "heavy job can drain it mid-run. GPU recipes are refused until it is on mains power.", "Plug in the charger and re-run `perfctl inventory`.")
+    if pw.get("profile") in ("low-power", "power-saver", "quiet", "cool"):
+        add("POWER_SAVER", "warn", f"The platform power profile is '{pw['profile']}': clocks are capped, so measurements understate "
+            "what the machine can do.", "Switch to the balanced or performance profile (a system setting the human changes).")
     if mem.get("thp") == "always":
         add("THP_ALWAYS", "info", "Transparent hugepages = always: can cause latency spikes from compaction (book ch. 3).")
     if inv.get("numa", {}).get("count", 1) > 1:

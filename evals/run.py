@@ -96,7 +96,7 @@ def must(result: tuple[int, str]) -> str:
 
 def setup(tmp: Path, case: dict) -> Path:
     perf = tmp / ".perf"
-    must(ctl(perf, "init", "--title", "eval"))
+    must(ctl(perf, "init", "--title", "eval", "--mode", "full"))
     mission = read_json(perf / "mission.json")
     mission.update(status="active")
     mission["slo"] = {"outcome_metric": "step_time_ms", "direction": "lower", "target": 70.0, "unit": "ms"}
@@ -149,6 +149,19 @@ def solve_verdict(tmp: Path, case: dict) -> str:
         write_json(perf / "recipes/main.json", recipe)
         contract["recipe"]["hash"] = recipe_hash(recipe)
         write_json(cpath, contract)
+        reuse = case.get("reuse_baseline")
+        if reuse:
+            # The baseline is the before run: captured once, then a short check capture rules out drift.
+            capture(tmp, perf, "base2", before)
+            must(ctl(perf, "baseline", "set", "--run", perf / "runs/base2.json", "--rebaseline", "--reason", "eval: captured baseline"))
+            if reuse.get("rebooted"):
+                b = read_json(perf / "baseline.json")
+                write_json(perf / "baseline.json", dict(b, boot_id="an-earlier-boot"))
+            capture(tmp, perf, "001-check", dict(before, values=reuse["check"]))
+            capture(tmp, perf, "001-after", after)
+            code, text = ctl(perf, "verdict", "--contract", cpath, "--before", "baseline", "--after", apath,
+                             "--check-run", perf / "runs/001-check.json")
+            return json.loads(text)["verdict"] if code == 0 else "refused"
         capture(tmp, perf, "001-before", before)
         capture(tmp, perf, "001-after", after)
         then = case.get("then_edit") or {}

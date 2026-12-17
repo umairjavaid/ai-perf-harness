@@ -37,10 +37,31 @@ def load(path: str) -> dict:
     return d
 
 
+QUICK_DELEGATIONS = ["diagnosis", "optimization-planner", "verification"]
+
+
 def cmd_init(a, m: Mission):
+    from aiperf import doctor
+    fresh = not m.mission_path.exists()
     m.init(a.title)
-    out(f"initialized {m.root} (mission status: draft). Next: fill mission.json with the SLO, guards and budget, "
-        f"then the user confirms it with `perfctl confirm-slo --by <name>`.", a.json)
+    mode = a.mode
+    if mode == "auto":
+        inv = read_json(preflight.inventory_path(m))
+        if inv is None:  # study the machine first: fast and observe-only
+            inv = hwprobe.probe()
+            write_json(preflight.inventory_path(m), inv)
+        mode = "quick" if doctor.quick(inv) else "full"
+    if fresh:
+        raw = read_json(m.mission_path)
+        raw["mode"] = mode
+        if mode == "quick":
+            raw["thresholds"]["required_delegations"] = list(QUICK_DELEGATIONS)
+        write_json(m.mission_path, raw)
+    out(f"initialized {m.root} (mission status: draft, mode: {mode}). "
+        + ("Quick mode: one GPU or none on one machine, so `diagnosis` profiles, confirms and proposes in one call; the planner and "
+           "verification stay separate. " if mode == "quick" else "Full mode: the whole team. ")
+        + "Next: fill mission.json with the SLO, guards and budget, then the user confirms it with `perfctl confirm-slo --by <name>`.",
+        a.json)
 
 
 def cmd_stats(a, m):
@@ -96,6 +117,7 @@ def cmd_baseline(a, m: Mission):
     base = {"metric": run["outcome"]["metric"], "direction": slo.get("direction", "lower"), "unit": run["outcome"].get("unit"),
             "values": run["outcome"]["values"], "median": s["median"], "noise_pct": s["noise_pct"],
             "recipe_hash": run["recipe_hash"], "guards": run.get("guards") or {}, "source_run": a.run, "iteration": 0,
+            "boot_id": hwprobe.boot_id(),
             "set_at": now_iso(), "reason": a.reason or "initial baseline"}
     write_json(m.baseline_path, base)
     append_jsonl(m.baselines_history_path, base)
@@ -183,15 +205,16 @@ def _budget_env(pf: dict) -> dict:
     return env
 
 
-def cmd_capture(a, m: Mission):
-    """Run a recipe and write a run capture, so before and after runs are produced identically."""
+def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = None, extra_env: dict | None = None,
+               repeat: int | None = None) -> dict:
+    """Run a recipe under preflight and the guard and write a run capture. Returns the summary perfctl prints."""
     import os
     import shlex
     import statistics as st
     import subprocess
     import time
-    recipe_path = Path(a.recipe)
-    recipe = load(a.recipe)
+    recipe_path = Path(recipe_file)
+    recipe = load(recipe_file)
     rh = recipe_hash(recipe, recipe_path)
     parse = recipe.get("parse") or {}
     okey = parse.get("outcome") or recipe.get("outcome_metric")
@@ -207,9 +230,10 @@ def cmd_capture(a, m: Mission):
     if not pf["ok"]:
         sys.exit("perfctl: preflight refused to run this recipe:\n  - " + "\n  - ".join(pf["failures"]))
     env.update(_budget_env(pf))
+    env.update({k: str(v) for k, v in (extra_env or {}).items()})
     values, guards, mech, lines, reports = [], {}, {}, 0, []
     t0 = time.time()
-    for _ in range(int(recipe.get("repeat", 1))):
+    for _ in range(int(repeat or recipe.get("repeat", 1))):
         try:
             g = guard.run(cmd, pf["budget"], cwd=cwd, env=env, timeout=recipe.get("timeout_s"))
         except guard.GuardRefused as e:
@@ -221,14 +245,7 @@ def cmd_capture(a, m: Mission):
                      "Shrink the job (model, cache, batch) or raise limits.memory_gb if the machine truly has room.")
         if g["returncode"] != 0:
             sys.exit(f"perfctl: recipe command failed ({g['returncode']}):\n{g['stderr'][-2000:]}")
-        for line in g["stdout"].splitlines():
-            line = line.strip().split("\r")[-1]
-            if not line.startswith("{"):
-                continue
-            try:
-                d = json.loads(line)
-            except ValueError:
-                continue
+        for d in _result_rows(g["stdout"], parse, cwd):
             v = _dig(d, okey)
             if v is None:
                 continue
@@ -252,19 +269,71 @@ def cmd_capture(a, m: Mission):
            "outcome": {"metric": recipe.get("outcome_metric", okey), "unit": recipe.get("unit"), "values": values},
            "mechanism": {k: picker(k)(v) for k, v in mech.items()}, "guards": {k: picker(k)(v) for k, v in guards.items()},
            "gpu_hours": round(wall * float(recipe.get("gpus", 0)) / 3600, 4), "wall_seconds": round(wall, 1),
-           "label": a.label, "captured_at": now_iso(), "device": pf["device"], "accelerator": pf["accelerator"],
+           "label": label, "captured_at": now_iso(), "device": pf["device"], "accelerator": pf["accelerator"],
            "guard": {"peak_rss_gb": max(r["peak_rss_gb"] for r in reports), "memory_cap_gb": reports[0]["memory_cap_gb"],
                      "peak_gpu_used_gb": max((r.get("peak_gpu_used_gb") or 0) for r in reports) or None,
                      "cpus": reports[0]["cpus"], "cgroup": reports[0]["cgroup"]},
            "telemetry": _merge_telemetry([r.get("telemetry") for r in reports])}
     if not values:
-        sys.exit(f"perfctl: no JSON lines with key '{okey}' in the command's output")
-    write_json(Path(a.out), run)
-    n = _after_iteration(a.out)
+        where = f"the result file {parse['file']}" if parse.get("file") else "the command's output"
+        sys.exit(f"perfctl: no rows with key '{okey}' in {where}")
+    if extra_env:
+        run["sweep_env"] = {k: str(v) for k, v in extra_env.items()}
+    write_json(Path(out_file), run)
+    n = _after_iteration(out_file)
     contract = read_json(m.contract_path(n)) if n is not None else None
-    append_jsonl(m.captures_path, {"run": str(Path(a.out).resolve()), "digest": run_digest(run), "iteration": n, "gpu_hours": run["gpu_hours"],
+    append_jsonl(m.captures_path, {"run": str(Path(out_file).resolve()), "digest": run_digest(run), "iteration": n, "gpu_hours": run["gpu_hours"],
                                    "judging_hash": C.judging_hash(contract) if contract else None, "at": now_iso()})
-    out({"out": a.out, "recipe_hash": rh, "guard": run["guard"], **stats.summarize(values), "guards": run["guards"], "mechanism": run["mechanism"]}, True)
+    return {"out": out_file, "recipe_hash": rh, "guard": run["guard"], **stats.summarize(values), "guards": run["guards"],
+            "mechanism": run["mechanism"], "telemetry": run["telemetry"]}
+
+
+def cmd_capture(a, m: Mission):
+    """Run a recipe and write a run capture, so before and after runs are produced identically."""
+    out(do_capture(m, a.recipe, a.out, a.label), True)
+
+
+def _result_rows(stdout: str, parse: dict, cwd: Path) -> list:
+    """Result rows as dicts: JSON lines on stdout (default), or a result file the tool wrote (parse.file).
+
+    parse.format for a file: json (an object, or a list of objects), jsonl, csv (header row), or regex
+    (parse.pattern with named groups, one row per match). A tool's own result file needs no wrapper script.
+    """
+    import csv
+    import io
+    f = parse.get("file")
+    if not f:
+        text, fmt = stdout, "jsonl"
+    else:
+        path = Path(f) if Path(f).is_absolute() else cwd / f
+        if not path.is_file():
+            sys.exit(f"perfctl: parse.file {path} was not written by the command")
+        text, fmt = path.read_text(errors="replace"), parse.get("format") or ("csv" if f.endswith(".csv") else "json")
+    rows = []
+    if fmt == "json":
+        try:
+            d = json.loads(text)
+        except ValueError as e:
+            sys.exit(f"perfctl: parse.file is not valid JSON: {e}")
+        rows = d if isinstance(d, list) else [d]
+    elif fmt == "jsonl":
+        for line in text.splitlines():
+            line = line.strip().split("\r")[-1]
+            if line.startswith("{"):
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    pass
+    elif fmt == "csv":
+        rows = list(csv.DictReader(io.StringIO(text)))
+    elif fmt == "regex":
+        if not parse.get("pattern"):
+            sys.exit("perfctl: parse.format regex needs parse.pattern with named groups")
+        rows = [mm.groupdict() for mm in re.finditer(parse["pattern"], text, re.M)]
+    else:
+        sys.exit(f"perfctl: unknown parse.format '{fmt}' (json, jsonl, csv or regex)")
+    return [r for r in rows if isinstance(r, dict)]
+
 
 
 def cmd_rank(a, m):
@@ -290,6 +359,43 @@ def cmd_contract(a, m: Mission):
     out({"ok": True, "iteration": c["iteration"], "change_key": c["change"]["key"]}, True)
 
 
+def _baseline_as_before(m: Mission, c: dict, check_run: str | None) -> str:
+    """Reuse the run that set the baseline as the before run, when it is still a fair picture of the machine.
+
+    Fair means: same recipe as the contract, captured in this boot, and a short fresh check capture (two trials
+    or more) lands within the drift allowance. Otherwise a full before run is needed, as always.
+    """
+    base = m.baseline()
+    no = "perfctl: cannot reuse the baseline as the before run: "
+    if not base:
+        sys.exit(no + "there is no baseline")
+    if base.get("recipe_hash") != c["recipe"]["hash"]:
+        sys.exit(no + "the baseline used a different recipe than this contract. Capture a full before run")
+    if not base.get("boot_id") or base["boot_id"] != hwprobe.boot_id():
+        sys.exit(no + "the baseline was captured before the last reboot (or its boot is unknown). Capture a full before run")
+    src = base.get("source_run")
+    run = read_json(Path(src)) if src else None
+    if not run or run_digest(run) != run_digest(dict(run, outcome=dict(run["outcome"], values=base["values"]))):
+        sys.exit(no + "the run that set the baseline is missing or no longer matches it. Capture a full before run")
+    if not check_run:
+        sys.exit(no + "pass --check-run with a short fresh capture of the same recipe (two trials are enough), so drift since the "
+                 "baseline is ruled out")
+    chk = load(check_run)
+    logged = [x for x in m.captures() if x.get("run") == str(Path(check_run).resolve())]
+    if not logged or logged[-1]["digest"] != run_digest(chk):
+        sys.exit(no + "the check run was not produced by `perfctl capture`")
+    if chk.get("recipe_hash") != base["recipe_hash"] or len(chk["outcome"]["values"]) < 2:
+        sys.exit(no + "the check run must use the baseline's recipe and hold at least two trials")
+    th = m.mission()["thresholds"]
+    s = stats.summarize(chk["outcome"]["values"])
+    off = abs(stats.gain_pct(base["median"], s["median"], c["outcome_metric"]["direction"]))
+    allowed = max(float(th["noise_multiple"]) * max(s["noise_pct"], base.get("noise_pct") or 0), float(th["max_noise_pct"]))
+    if off > allowed:
+        sys.exit(no + f"the check run is {off:.1f}% away from the baseline (allowed {allowed:.1f}%): the machine drifted. "
+                 "Capture a full before run")
+    return src
+
+
 def cmd_verdict(a, m: Mission):
     c = load(a.contract)
     errs = C.validate(c) or C.mission_guards(c, m)
@@ -310,6 +416,8 @@ def cmd_verdict(a, m: Mission):
             sys.exit("perfctl: refused: these method-engine roles have not run as separate agents since the last verdict: "
                      + ", ".join(missing) + ". Delegate them with the Agent tool (subagent_type aiperf:<role>); the "
                      "orchestrator may not do diagnosis, planning or verification itself. (thresholds.required_delegations)")
+    if a.before == "baseline":
+        a.before = _baseline_as_before(m, c, a.check_run)
     before, after = load(a.before), load(a.after)
     for name, run in (("before", before), ("after", after)):
         e = _validate_run(run)
@@ -470,6 +578,123 @@ def cmd_pause(a, m: Mission):
     out("mission paused: the contract gate on edits is off until `perfctl resume`." if on else "mission resumed.", a.json)
 
 
+def cmd_doctor(a, m: Mission):
+    from aiperf import doctor
+    inv = hwprobe.probe()
+    write_json(preflight.inventory_path(m), inv)
+    res = doctor.run(inv, python=a.python)
+    out(res if a.json else doctor.render(res), a.json)
+    if not res["ok"]:
+        sys.exit(4)
+
+
+def cmd_recipe(a, m: Mission):
+    from aiperf import recipes
+    inv = read_json(preflight.inventory_path(m))
+    if inv is None:
+        sys.exit("perfctl: no hardware inventory. Run `perfctl doctor` or `perfctl inventory` first: the limits come from it.")
+    recipe = recipes.build(a.kind, inv, model=a.model, port=a.port)
+    path = Path(a.out) if a.out else m.root / "recipes" / "main.json"
+    if path.exists() and not a.force:
+        sys.exit(f"perfctl: {path} exists; pass --force to replace it, or --out for another file")
+    write_json(path, recipe)
+    pf = preflight.check(m, recipe, path)
+    out({"written": str(path), "device": recipe["device"], "limits": recipe["limits"], "preflight_ok": pf["ok"],
+         "preflight_failures": pf["failures"], "next": "edit `command` and `parse` for your workload, then `perfctl preflight --recipe "
+         + str(path) + "`"}, True)
+
+
+def cmd_checklist(a, m: Mission):
+    from aiperf import checklist
+    if a.set:
+        try:
+            checklist.set_state(m, a.set)
+        except ValueError as e:
+            sys.exit(f"perfctl: {e}")
+    res = checklist.listing(m)
+    if a.json:
+        out(res, True)
+        return
+    print(f"quick wins to check ({len(res['todo'])} open, {len(res['done'])} done, {len(res['not_applicable_here'])} not for this machine or task):")
+    for it in res["todo"]:
+        tag = " [outside the book]" if it.get("outside_book") else f" [{it.get('book_ref')}]"
+        print(f"- {it['id']} ({it['state']}): {it['title']}{tag}\n    check: {it['how_to_check']}\n    change_key: {it['change_key']}")
+    if not res["todo"]:
+        print("nothing open: go on to profiling-led iterations")
+    else:
+        print("record each with: perfctl checklist --set <id>=met|unmet|na. Every unmet item gets its own contract, before and after.")
+
+
+def cmd_report(a, m: Mission):
+    from aiperf import report
+    text = report.build(m)
+    path = Path(a.out) if a.out else m.root / "reports" / "report.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    print(text if a.print else f"written: {path}")
+
+
+def cmd_sweep(a, m: Mission):
+    """Try up to six values of one parameter, two short captures each, and name the best. The winner still needs before/after."""
+    c = load(a.contract)
+    errs = C.sweep_errors(c)
+    sw = (c.get("change") or {}).get("sweep")
+    if not sw:
+        sys.exit("perfctl: this contract declares no change.sweep")
+    if errs:
+        sys.exit("perfctl: " + "; ".join(errs))
+    recipe = a.recipe or c["recipe"].get("file")
+    if not recipe:
+        sys.exit("perfctl: pass --recipe (the contract's recipe file)")
+    if recipe_hash(load(recipe), Path(recipe)) != c["recipe"]["hash"]:
+        sys.exit("perfctl: refused: the recipe's hash differs from the contract's recipe hash")
+    n, direction = int(c["iteration"]), c["outcome_metric"]["direction"]
+    rows = []
+    for i, value in enumerate(sw["values"]):
+        outp = m.root / "runs" / f"{n:03d}-sweep-{i}.json"
+        res = do_capture(m, recipe, str(outp), label=f"sweep {sw['param']}={value}",
+                         extra_env={sw["env"]: value, "AIPERF_SWEEP_TRIALS": a.trials}, repeat=1)
+        rows.append({"value": value, "median": res["median"], "noise_pct": res["noise_pct"], "n": res["n"], "run": str(outp)})
+    best = (min if direction == "lower" else max)(rows, key=lambda r: r["median"])
+    spread = max(r["noise_pct"] for r in rows)
+    others = [r for r in rows if r is not best]
+    margin = min(abs(stats.gain_pct(r["median"], best["median"], direction)) for r in others) if others else 0.0
+    res = {"iteration": n, "param": sw["param"], "env": sw["env"], "rows": rows, "best": best["value"],
+           "clear_winner": margin > spread, "margin_pct": round(margin, 2), "noise_pct": round(spread, 2),
+           "next": f"set {sw['param']}={best['value']} as the contract's one change, then run the normal before and after and `perfctl verdict`. "
+                   "A sweep picks a value; it does not prove a gain."}
+    write_json(m.root / "sweeps" / f"{n:03d}.json", res)
+    out(res, True)
+
+
+def cmd_regress(a, m: Mission):
+    """Capture the baseline recipe and compare with the stored baseline. Exit 3 when it is worse beyond noise."""
+    base = m.baseline()
+    if not base:
+        sys.exit("perfctl: no baseline to compare with")
+    if recipe_hash(load(a.recipe), Path(a.recipe)) != base.get("recipe_hash"):
+        sys.exit("perfctl: refused: this is not the baseline's recipe (hash differs), so the comparison would mean nothing")
+    outp = a.out or str(m.root / "runs" / f"regress-{now_iso().replace(':', '').replace('+0000', 'Z')}.json")
+    res = do_capture(m, a.recipe, outp, label="regression check")
+    th = m.mission()["thresholds"]
+    worse = -stats.gain_pct(base["median"], res["median"], base.get("direction", "lower"))
+    bar = max(float(th["noise_multiple"]) * max(res["noise_pct"], base.get("noise_pct") or 0), float(th["min_effect_pct"]))
+    guards = []
+    for g in m.mission().get("guards") or []:
+        v, lim, k = (res.get("guards") or {}).get(g["name"]), g["limit"], g["kind"]
+        if v is not None and k in ("max", "min") and not (v <= lim if k == "max" else v >= lim):
+            guards.append(f"{g['name']} = {v} breaks {k} {lim}")
+    regressed = worse > bar or bool(guards)
+    row = {"regressed": regressed, "baseline": base["median"], "now": res["median"], "worse_pct": round(worse, 2),
+           "bar_pct": round(bar, 2), "broken_guards": guards, "run": outp,
+           "summary": (f"REGRESSION: {worse:.1f}% worse than the baseline (noise bar {bar:.1f}%)" if worse > bar else
+                       "REGRESSION: " + "; ".join(guards) if guards else
+                       f"no regression: {worse:+.1f}% against the baseline, inside the noise bar of {bar:.1f}%")}
+    out(row, True)
+    if regressed:
+        sys.exit(3)
+
+
 def cmd_roster(a, m: Mission):
     from aiperf import roster
     res = roster.applicable(m)
@@ -485,6 +710,30 @@ def cmd_roster(a, m: Mission):
 
 
 def cmd_approve(a, m: Mission):
+    if a.last:
+        # The newest request an agent wrote. The human reads it here and answers on the keyboard; a pipe cannot answer.
+        reqs = sorted((m.root / "approval-requests").glob("*.json"))
+        if not reqs:
+            sys.exit("perfctl: no approval request in .perf/approval-requests/")
+        req = read_json(reqs[-1]) or {}
+        cmds = req.get("commands") or ([req["command"]] if req.get("command") else [])
+        if not cmds or not req.get("rollback"):
+            sys.exit(f"perfctl: {reqs[-1].name} must name the exact `command` (or `commands`) and the `rollback`")
+        print(f"Approval request {reqs[-1].name}")
+        for c in cmds:
+            print(f"  command:  {c}")
+        print(f"  reason:   {req.get('reason', '(none given)')}")
+        print(f"  affects:  {req.get('blast_radius', '(not stated)')}")
+        print(f"  rollback: {req['rollback']}")
+        if not sys.stdin.isatty():
+            sys.exit("perfctl: refused: `approve --last` asks a person on a terminal. Run it yourself in your own terminal, "
+                     "or use the explicit form: perfctl approve --iteration N --command \"...\" --by NAME --rollback \"...\"")
+        if input("Approve exactly this? [y/N] ").strip().lower() not in ("y", "yes"):
+            sys.exit("not approved")
+        a.iteration = int(req.get("iteration") or (reqs[-1].stem if reqs[-1].stem.isdigit() else 0))
+        a.command, a.rollback = cmds, req["rollback"]
+    if a.iteration is None or not a.command or not a.rollback:
+        sys.exit("perfctl: approve needs --iteration, --command and --rollback (or --last to approve the newest request)")
     n = a.iteration
     path = m.root / "approvals" / f"{n:03d}.json"
     row = {"iteration": n, "command_prefixes": a.command, "approved_by": a.by, "rollback": a.rollback,
@@ -623,7 +872,8 @@ def main(argv=None):
     p.add_argument("--json", action="store_true", help="machine-readable output")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    s = sub.add_parser("init", help="create .perf/ with a draft mission"); s.add_argument("--title", default=""); s.set_defaults(f=cmd_init)
+    s = sub.add_parser("init", help="create .perf/ with a draft mission; picks quick or full mode from the hardware")
+    s.add_argument("--title", default=""); s.add_argument("--mode", choices=["auto", "quick", "full"], default="auto"); s.set_defaults(f=cmd_init)
     s = sub.add_parser("stats", help="median and robust noise of values"); s.add_argument("values", nargs="+"); s.set_defaults(f=cmd_stats)
     s = sub.add_parser("recipe-hash", help="stable hash of a recipe JSON"); s.add_argument("file"); s.set_defaults(f=cmd_recipe_hash)
     s = sub.add_parser("baseline", help="set or show the baseline")
@@ -637,7 +887,9 @@ def main(argv=None):
     s.add_argument("action", choices=["check", "next"]); s.add_argument("file", nargs="?"); s.set_defaults(f=cmd_contract)
     s = sub.add_parser("verdict", help="judge before/after runs against a contract and record it")
     s.add_argument("--contract", required=True); s.add_argument("--before", required=True); s.add_argument("--after", required=True)
-    s.add_argument("--rerun", action="store_true", help="second judgment after a 'suspicious' verdict"); s.set_defaults(f=cmd_verdict)
+    s.add_argument("--rerun", action="store_true", help="second judgment after a 'suspicious' verdict")
+    s.add_argument("--check-run", help="with --before baseline: a short fresh capture of the same recipe that rules out drift")
+    s.set_defaults(f=cmd_verdict)
     s = sub.add_parser("stop-check", help="evaluate the seven stop rules (exit 3 with --exit-code when the mission should stop)")
     s.add_argument("--exit-code", action="store_true"); s.set_defaults(f=cmd_stop_check)
     s = sub.add_parser("confirm", help="record a confirming run of the baseline recipe (needed for target_met)")
@@ -646,8 +898,10 @@ def main(argv=None):
     s.add_argument("--type", required=True, choices=["guard_conflict", "ideas_exhausted", "budget", "other"])
     s.add_argument("--bottleneck", default=None); s.add_argument("--note", required=True); s.set_defaults(f=cmd_escalate)
     s = sub.add_parser("approve", help="HUMAN ONLY: approve live command prefixes for an iteration")
-    s.add_argument("--iteration", type=int, required=True); s.add_argument("--command", action="append", required=True)
-    s.add_argument("--by", required=True); s.add_argument("--rollback", required=True); s.set_defaults(f=cmd_approve)
+    s.add_argument("--iteration", type=int); s.add_argument("--command", action="append")
+    s.add_argument("--by", required=True); s.add_argument("--rollback")
+    s.add_argument("--last", action="store_true", help="show the newest request in .perf/approval-requests/ and ask y/N on the terminal")
+    s.set_defaults(f=cmd_approve)
     s = sub.add_parser("confirm-slo", help="HUMAN ONLY: confirm the SLO, guards, budget and thresholds in mission.json and activate the mission")
     s.add_argument("--by", required=True); s.add_argument("--revoke", action="store_true"); s.set_defaults(f=cmd_confirm_slo)
     s = sub.add_parser("sandbox", help="HUMAN ONLY: mark this host or a kube context as a sandbox where live changes may run")
@@ -656,6 +910,21 @@ def main(argv=None):
     for name in ("pause", "resume"):
         s = sub.add_parser(name, help="HUMAN ONLY: turn the contract gate on edits off (pause) or back on (resume)")
         s.add_argument("--by", default="user"); s.set_defaults(f=cmd_pause)
+    s = sub.add_parser("doctor", help="check this machine before anything heavy runs: one line per check, with the fix (exit 4 on a blocking failure)")
+    s.add_argument("--python", help="the workload's Python, to check that its torch sees the GPU"); s.set_defaults(f=cmd_doctor)
+    s = sub.add_parser("recipe", help="recipe init --kind vllm|sglang|train|script: a recipe with device and limits from the inventory")
+    s.add_argument("action", choices=["init"]); s.add_argument("--kind", required=True, choices=["vllm", "sglang", "train", "script"])
+    s.add_argument("--model"); s.add_argument("--port", type=int); s.add_argument("--out"); s.add_argument("--force", action="store_true")
+    s.set_defaults(f=cmd_recipe)
+    s = sub.add_parser("checklist", help="quick wins that apply to this machine and task and are not yet checked")
+    s.add_argument("--set", action="append", metavar="ID=met|unmet|na"); s.set_defaults(f=cmd_checklist)
+    s = sub.add_parser("report", help="write .perf/reports/report.md from the ledger, verdicts and baseline")
+    s.add_argument("--out"); s.add_argument("--print", action="store_true"); s.set_defaults(f=cmd_report)
+    s = sub.add_parser("sweep", help="try the values of a contract's change.sweep (one parameter, at most six values) and name the best")
+    s.add_argument("--contract", required=True); s.add_argument("--recipe"); s.add_argument("--trials", type=int, default=2)
+    s.set_defaults(f=cmd_sweep)
+    s = sub.add_parser("regress", help="capture the baseline recipe and compare with the baseline (exit 3 when worse beyond noise)")
+    s.add_argument("--recipe", required=True); s.add_argument("--out"); s.set_defaults(f=cmd_regress)
     s = sub.add_parser("roster", help="the agent roster; --applicable filters it by the hardware inventory and the task")
     s.add_argument("--applicable", action="store_true"); s.set_defaults(f=cmd_roster)
     s = sub.add_parser("inventory", help="probe hardware/OS/drivers and write .perf/inventory/hardware.json (exit 4 on a blocking finding)")
@@ -691,7 +960,7 @@ def main(argv=None):
 
     a = p.parse_args(argv)
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster") and not m.exists():
+    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     a.f(a, m)
 

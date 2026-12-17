@@ -10,14 +10,18 @@ from .preflight import inventory_path
 from .state import Mission, read_json
 
 EFFORT = {
+    # Quick mode (one GPU or none, one node): `diagnosis` profiles, confirms the cause and proposes in one call.
+    "solo": {"specialists": 0, "lead_merge": False, "rival_causes": 1, "plan_critic": False, "one_call": "diagnosis"},
     "low": {"specialists": 1, "lead_merge": False, "rival_causes": 1, "plan_critic": False},
     "medium": {"specialists": 2, "lead_merge": True, "rival_causes": 2, "plan_critic": False},
     "high": {"specialists": 4, "lead_merge": True, "rival_causes": 3, "plan_critic": True},
 }
 
 
-def effort(item: dict | None, rejects: int, th: dict) -> dict:
+def effort(item: dict | None, rejects: int, th: dict, mode: str | None = None) -> dict:
     """Spend more on big ceilings and on bottlenecks that already resisted a fix."""
+    if mode == "quick" and not rejects:
+        return dict(EFFORT["solo"], tier="solo", why="quick mode and no rejected fix on this bottleneck yet")
     if not item:
         return dict(EFFORT["medium"], tier="medium", why="no ranked bottleneck yet")
     ceiling = (stats.amdahl_ceiling(float(item.get("share", 0))) - 1) * 100
@@ -60,6 +64,7 @@ def _after_verdict(m: Mission, last: dict) -> tuple[str, str, list[str]]:
 def decide(m: Mission) -> dict:
     mission = m.mission()
     th = mission["thresholds"]
+    mode = mission.get("mode")
 
     def step(action: str, why: str, **extra) -> dict:
         return dict({"action": action, "why": why}, **extra)
@@ -114,7 +119,12 @@ def decide(m: Mission) -> dict:
         last = ledger[-1]["bottleneck"] if ledger and ledger[-1]["verdict"] == "reject" else None
         item = next((i for i in (m.latest_breakdown() or {}).get("items", []) if i.get("name") == last), None)
         if item and last not in stoprules.parked_bottlenecks(m.tried(), m.context_hash(), th):
-            extra["effort"] = effort(item, len(_rejects(m, last)), th)
+            extra["effort"] = effort(item, len(_rejects(m, last)), th, mode)
+        elif mode == "quick":
+            extra["effort"] = effort(None, 0, th, mode)
+        if extra.get("effort", {}).get("tier") == "solo":
+            extra["hint"] = ("quick mode: one `diagnosis` call writes the breakdown, the work order and its proposal "
+                             f"(.perf/proposals/{new}-diagnosis.json); then the planner. Work through `perfctl checklist` first")
         return step(action, why, **extra)
 
     bd = read_json(m.root / "breakdowns" / f"{new}.json")
@@ -127,9 +137,9 @@ def decide(m: Mission) -> dict:
     # The work order says what is being worked on, which may differ from the top of the ranking.
     if order and order.get("bottleneck") != top["name"]:
         top = next((r for r in ranked if r["name"] == order.get("bottleneck")), top)
-    extra.update(bottleneck=top["name"], effort=effort(top, len(_rejects(m, top["name"])), th))
+    extra.update(bottleneck=top["name"], effort=effort(top, len(_rejects(m, top["name"])), th, mode))
     if not order:
-        if extra["effort"]["tier"] != "low":
+        if extra["effort"]["tier"] not in ("low", "solo"):
             extra.update(also_call=["code-intelligence"],
                          hint="first ask code-intelligence to map the top breakdown items to source lines, config keys or flags")
         return step("diagnose", "the breakdown is ready", **extra)

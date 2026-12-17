@@ -5,7 +5,7 @@ contract and the mission thresholds, which were fixed before the change ran.
 """
 from __future__ import annotations
 
-from . import stats
+from . import hwprobe, stats
 from .state import Mission, append_jsonl, now_iso, write_json
 
 
@@ -149,7 +149,8 @@ def record(m: Mission, contract: dict, before: dict, after: dict, result: dict, 
         new_base = {"metric": o["name"], "direction": o["direction"], "unit": o.get("unit"),
                     "values": after["outcome"]["values"], "median": result["outcome"]["after"]["median"],
                     "noise_pct": result["outcome"]["after"]["noise_pct"], "recipe_hash": contract["recipe"]["hash"],
-                    "source_run": after_path, "iteration": n, "set_at": now_iso(), "reason": "accepted change (ratchet)"}
+                    "source_run": after_path, "iteration": n, "set_at": now_iso(), "reason": "accepted change (ratchet)",
+                    "boot_id": hwprobe.boot_id()}
         old = m.baseline()
         if old:
             better = stats.gain_pct(old["median"], new_base["median"], o["direction"]) > 0
