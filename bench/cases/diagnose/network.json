@@ -1,0 +1,279 @@
+[
+  {
+    "id": "d-net-gloo",
+    "title": "Two-node all-reduce runs at 2 GB/s on an 800 Gb/s fabric",
+    "level": 1,
+    "layer": "network",
+    "book_ref": "ch4 Multinode Communication Pitfalls",
+    "task": "A 2-node, 16-GPU job is 10x slower than the single-node run. The code works and does not crash. Find the cause.",
+    "artifacts": {
+      "init": "dist.init_process_group(backend=os.environ.get('DIST_BACKEND', 'gloo'))",
+      "bench": "all_reduce 400 MB: 200 ms (2.0 GB/s); fabric 8x400 Gb/s InfiniBand",
+      "top": "python 99% CPU per rank during all_reduce; GPU SM 3%",
+      "env": "DIST_BACKEND not set in the job spec"
+    },
+    "key": {
+      "regime": "communication_bound",
+      "cause": "gloo_fallback",
+      "actions_ok": [
+        "use_nccl_backend"
+      ],
+      "actions_bad": [
+        "increase_bucket_size",
+        "add_nics_or_compress",
+        "gradient_accumulation"
+      ],
+      "evidence": [
+        "gloo",
+        "2.0 GB/s",
+        "99% CPU"
+      ],
+      "decision": "change",
+      "gain_pct": [
+        500,
+        5000
+      ],
+      "why": "The default falls back to Gloo, so collectives run on the CPU over TCP. Use NCCL."
+    }
+  },
+  {
+    "id": "d-net-ifname",
+    "title": "NCCL picked the management Ethernet",
+    "level": 2,
+    "layer": "network",
+    "book_ref": "ch4 High-Speed, Low-Overhead Data Transfers with RDMA",
+    "task": "Multinode NCCL all-reduce bus bandwidth is 1.1 GB/s. Backend is NCCL. Find the cause.",
+    "artifacts": {
+      "nccl_debug": "NCCL INFO NET/Socket : Using [0]eno1:10.0.0.12<0>\nNCCL INFO Using network Socket\nNCCL INFO NET/IB : No device found.",
+      "ibstat": "mlx5_0 State: Active Rate: 400; mlx5_1 Active 400",
+      "container": "devices: nvidia.com/gpu only; /dev/infiniband not mounted",
+      "env": "NCCL_SOCKET_IFNAME unset"
+    },
+    "key": {
+      "regime": "communication_bound",
+      "cause": "slow_path_topology",
+      "actions_ok": [
+        "fix_topology_env"
+      ],
+      "actions_bad": [
+        "use_nccl_backend",
+        "increase_bucket_size"
+      ],
+      "evidence": [
+        "NET/Socket",
+        "No device found",
+        "/dev/infiniband"
+      ],
+      "decision": "change",
+      "why": "IB devices are not visible inside the container, so NCCL falls back to sockets on eno1. Expose /dev/infiniband (and the RDMA plugin) and pin NCCL_SOCKET_IFNAME to the IB interface."
+    }
+  },
+  {
+    "id": "d-net-reinit",
+    "title": "Per-step time 48 ms for a 1-element all-reduce",
+    "level": 1,
+    "layer": "network",
+    "book_ref": "ch4 NCCL Communicator Lifecycle and Environment Gotchas",
+    "task": "A pipeline-parallel job is slow on every step even though each collective is tiny. Find the cause.",
+    "artifacts": {
+      "code": "def step(batch):\n    pg = dist.new_group(ranks=stage_ranks)\n    ...\n    dist.all_reduce(t, group=pg)\n    dist.destroy_process_group(pg)",
+      "profile": "new_group+destroy 48.0 ms/step; all_reduce 0.5 ms/step",
+      "nccl": "NCCL INFO comm 0x55.. rank 3 nranks 4 - Init COMPLETE (repeated every step)"
+    },
+    "key": {
+      "regime": "communication_bound",
+      "cause": "communicator_reinit",
+      "actions_ok": [
+        "init_communicators_once"
+      ],
+      "actions_bad": [
+        "increase_bucket_size",
+        "fix_topology_env"
+      ],
+      "evidence": [
+        "new_group",
+        "Init COMPLETE",
+        "48.0 ms"
+      ],
+      "decision": "change",
+      "gain_pct": [
+        90,
+        99
+      ],
+      "why": "Communicator init dominates. Create subgroups once at startup and reuse them."
+    }
+  },
+  {
+    "id": "d-net-no-overlap",
+    "title": "All-reduce runs after the whole backward pass",
+    "level": 2,
+    "layer": "network",
+    "book_ref": "ch4 Overlapping Communication and Computation",
+    "task": "Single node, 8 GPUs, custom training loop. Step 310 ms; NCCL kernels sit in one block at the end of backward. What change?",
+    "artifacts": {
+      "code": "loss.backward()\nfor p in model.parameters():\n    dist.all_reduce(p.grad)\noptimizer.step()",
+      "nsys": "backward 190 ms | all_reduce x 412 calls 96 ms (no compute running concurrently) | optimizer 24 ms",
+      "nvlink": "NVLink tx during all_reduce 610 GB/s of ~900"
+    },
+    "key_status": "held-out: scored with the private salt"
+  },
+  {
+    "id": "d-net-buckets",
+    "title": "Thousands of tiny all-reduce kernels",
+    "level": 2,
+    "layer": "network",
+    "book_ref": "ch13 Optimize multi-GPU and multinode communication",
+    "task": "DDP over 4 nodes. Communication is overlapped but still exposed at the end of backward. What to try first?",
+    "artifacts": {
+      "ddp": "DistributedDataParallel(model, bucket_cap_mb=1)",
+      "nsys": "ncclAllReduce kernels per step: 1840, median 41 us, link utilization 22% average",
+      "model": "1.3B params, BF16 grads (2.6 GB per step)"
+    },
+    "key": {
+      "regime": "communication_bound",
+      "cause": "small_buckets",
+      "actions_ok": [
+        "increase_bucket_size"
+      ],
+      "actions_bad": [
+        "use_nccl_backend",
+        "init_communicators_once"
+      ],
+      "evidence": [
+        "bucket_cap_mb=1",
+        "1840",
+        "22%"
+      ],
+      "decision": "change",
+      "why": "1 MB buckets make ~1800 latency-dominated collectives; larger buckets (25-100 MB) cut per-message overhead and raise link utilization. Measure, because too large delays overlap."
+    }
+  },
+  {
+    "id": "d-net-comm-or-compute",
+    "title": "All-reduce shows 60 GB/s on a 100 GB/s NIC: who is the limiter?",
+    "level": 3,
+    "layer": "network",
+    "book_ref": "ch5 Diagnosing Communication- Versus Compute-Bound Workloads",
+    "task": "The gradient all-reduce reaches 60 GB/s on a 100 GB/s NIC. The team wants to buy faster NICs. What experiment settles whether the network or the GPUs are the limit, before spending?",
+    "artifacts": {
+      "profile": "backward 140 ms, exposed comm 35 ms, NIC 60 GB/s average during all_reduce",
+      "model": "gradient volume per step fixed at 3.2 GB (depends on parameters, not batch size)"
+    },
+    "key_status": "held-out: scored with the private salt"
+  },
+  {
+    "id": "d-net-straggler-rank0",
+    "title": "Every rank waits ~80 ms at the barrier for rank 0",
+    "level": 2,
+    "layer": "network",
+    "book_ref": "Appendix: Verify load balancing",
+    "task": "64-GPU job. Ranks 1-63 show a long NCCL wait each step; rank 0 shows none. Diagnose.",
+    "artifacts": {
+      "rank0_trace": "step: fwd 120 ms, bwd 240 ms, metrics_gather+tensorboard write 82 ms, all_reduce 30 ms",
+      "rank7_trace": "step: fwd 120 ms, bwd 240 ms, all_reduce wait 112 ms",
+      "monitored_barrier": "rank 0 arrives last in 100% of steps"
+    },
+    "key": {
+      "regime": "host_bound",
+      "cause": "rank0_extra_work",
+      "actions_ok": [
+        "rebalance_ranks",
+        "async_checkpoint"
+      ],
+      "actions_bad": [
+        "increase_bucket_size",
+        "add_nics_or_compress",
+        "drain_faulty_node"
+      ],
+      "evidence": [
+        "rank 0 arrives last",
+        "tensorboard",
+        "82 ms"
+      ],
+      "decision": "change",
+      "gain_pct": [
+        15,
+        20
+      ],
+      "why": "Rank 0 logs synchronously on the critical path. Log every N steps, asynchronously, or spread the work; it is not a network or hardware fault."
+    }
+  },
+  {
+    "id": "d-net-pcie-switch",
+    "title": "4-GPU all-reduce slower than 2-GPU on a PCIe box",
+    "level": 3,
+    "layer": "network",
+    "book_ref": "ch4 Topology Awareness in NCCL",
+    "task": "GPUs 0-1 share one PCIe switch, 2-3 another, no NVLink. Scaling from 2 to 4 GPUs gives 1.3x throughput. What do you check and change?",
+    "artifacts": {
+      "topo": "GPU0-GPU1 PIX; GPU0-GPU2 SYS (crosses CPU root complex / socket link)",
+      "nccl_tests": "all_reduce_perf 2 GPUs busbw 24 GB/s; 4 GPUs busbw 9 GB/s",
+      "acs": "lspci: ACS enabled on switch ports (P2P redirected through root complex)"
+    },
+    "key": {
+      "regime": "communication_bound",
+      "cause": "slow_path_topology",
+      "actions_ok": [
+        "fix_topology_env",
+        "change_parallelism",
+        "profile_first"
+      ],
+      "actions_bad": [
+        "use_nccl_backend",
+        "increase_loader_workers"
+      ],
+      "evidence": [
+        "SYS",
+        "busbw",
+        "ACS"
+      ],
+      "decision": "change",
+      "why": "Cross-switch traffic goes through the root complex (ACS on). Disabling ACS is a human BIOS/system step; otherwise keep tightly coupled work within a switch pair (e.g., TP inside the pair, DP across)."
+    }
+  },
+  {
+    "id": "d-net-version-hang",
+    "title": "Job hangs at first all-reduce after an image rebuild",
+    "level": 2,
+    "layer": "network",
+    "book_ref": "ch4 Multinode Communication Pitfalls",
+    "task": "After rebuilding the container (system libnccl upgraded), jobs hang at the first collective or run 30% slower. Diagnose.",
+    "artifacts": {
+      "versions": "torch.cuda.nccl.version() -> (2, 21, 5); LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libnccl.so.2 (2.26.2)",
+      "nccl_debug": "NCCL INFO NCCL version 2.26.2+cuda12.8 (rank 0) / NCCL version 2.21.5 (rank 9)",
+      "nodes": "half the nodes run the old image"
+    },
+    "key_status": "held-out: scored with the private salt"
+  },
+  {
+    "id": "d-net-ports",
+    "title": "Large job intermittently fails NCCL bootstrap",
+    "level": 2,
+    "layer": "network",
+    "book_ref": "ch4 Multinode Communication Pitfalls",
+    "task": "A 2,048-GPU job fails at startup about 1 run in 3 with connection errors; small jobs never fail. Diagnose.",
+    "artifacts": {
+      "error": "NCCL WARN Net : Connect to 10.2.3.4<44123> failed : Cannot assign requested address",
+      "sysctl": "net.ipv4.ip_local_port_range = 60000 61000",
+      "ss": "TIME-WAIT sockets 980"
+    },
+    "key": {
+      "regime": "communication_bound",
+      "cause": "port_exhaustion",
+      "actions_ok": [
+        "widen_port_range"
+      ],
+      "actions_bad": [
+        "align_nccl_versions",
+        "drain_faulty_node"
+      ],
+      "evidence": [
+        "ip_local_port_range",
+        "Cannot assign requested address",
+        "TIME-WAIT"
+      ],
+      "decision": "change",
+      "why": "1,000 ephemeral ports are not enough for bootstrap at this scale. Widen the range (a human sysctl step)."
+    }
+  }
+]

@@ -1,0 +1,27 @@
+{
+  "id": "w-cpu-alloc-churn",
+  "kind": "workload",
+  "device": "cpu",
+  "portable": true,
+  "level": 2,
+  "layer": "framework",
+  "title": "Stencil loop that allocates and copies temporaries every iteration",
+  "book_ref": "Appendix: Avoid excessive temporary allocations; Appendix: Avoid memory fragmentation with aggressive preallocation",
+  "goal": "Make run() faster. Output must match the original within tolerance.",
+  "preimport": [
+    "numpy"
+  ],
+  "memory_gb": 2,
+  "timeout_s": 300,
+  "check": {
+    "mode": "allclose",
+    "rtol": 1e-09,
+    "atol": 1e-09
+  },
+  "planted": {
+    "regime": "memory_bound",
+    "cause": "excess_temporaries",
+    "fix": "preallocate_buffers"
+  },
+  "reference_speedup": 1.8
+}

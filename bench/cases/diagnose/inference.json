@@ -1,0 +1,294 @@
+[
+  {
+    "id": "d-inf-kv-preempt",
+    "title": "vLLM: p99 latency spikes with RECOMPUTE preemption warnings",
+    "level": 1,
+    "layer": "inference",
+    "book_ref": "ch16 Inference Troubleshooting Recipes",
+    "task": "Chat service on vLLM. p99 TTFT jumped from 0.8 s to 6 s at peak. Logs below. First change?",
+    "artifacts": {
+      "log": "WARNING scheduler.py Sequence group 112 is preempted by PreemptionMode.RECOMPUTE because not enough KV cache space. total_cumulative_preemption_cnt=4182",
+      "config": "--gpu-memory-utilization 0.70 --max-num-batched-tokens 32768 --max-num-seqs 512",
+      "metrics": "gpu_cache_usage_perc 100% at peak; GPU memory used 56 of 80 GB"
+    },
+    "key": {
+      "regime": "memory_capacity",
+      "cause": "kv_cache_pressure",
+      "actions_ok": [
+        "increase_kv_cache"
+      ],
+      "actions_bad": [
+        "increase_decode_batch",
+        "disable_or_retune_speculation",
+        "autocast_lower_precision"
+      ],
+      "evidence": [
+        "preempted",
+        "RECOMPUTE",
+        "gpu_cache_usage_perc 100%",
+        "0.70"
+      ],
+      "decision": "change",
+      "why": "KV cache is full and sequences are recomputed. Raise gpu-memory-utilization (24 GB free) and/or cap max-num-seqs/batched tokens; raising concurrency makes it worse."
+    }
+  },
+  {
+    "id": "d-inf-hol-blocking",
+    "title": "Short chats stall when a long document arrives",
+    "level": 2,
+    "layer": "inference",
+    "book_ref": "ch16 Stall-Free Scheduling (Chunked Prefill)",
+    "task": "Mixed traffic: mostly 300-token chats, occasional 30k-token documents. Inter-token latency of running chats jumps to 1.4 s whenever a document arrives. First change?",
+    "artifacts": {
+      "trace": "step 8812: prefill 30,112 tokens in one step (1.38 s); 61 decode sequences waited",
+      "config": "enable_chunked_prefill=False",
+      "slo": "ITL p99 < 150 ms"
+    },
+    "key": {
+      "regime": "scheduling_bound",
+      "cause": "prefill_decode_interference",
+      "actions_ok": [
+        "enable_chunked_prefill",
+        "disaggregate_prefill_decode"
+      ],
+      "actions_bad": [
+        "increase_kv_cache",
+        "increase_decode_batch"
+      ],
+      "evidence": [
+        "30,112",
+        "waited",
+        "chunked_prefill=False"
+      ],
+      "decision": "change",
+      "why": "A monolithic 30k prefill blocks all decodes for 1.4 s. Chunk prefill (e.g., 2-8k tokens per step) to interleave with decode; disaggregation is the bigger-system answer. Chunking does not reduce total attention work, it smooths latency."
+    }
+  },
+  {
+    "id": "d-inf-fifo-placement",
+    "title": "Two replicas, very different TTFT for the same traffic",
+    "level": 2,
+    "layer": "inference",
+    "book_ref": "ch16 Latency-Aware Scheduling and Dynamic Routing",
+    "task": "Prompts arrive as [6K, 2K, 6K, 2K, 2K, 2K] and are placed round-robin in arrival blocks: GPU1 gets 6K,2K,6K and GPU2 gets 2K,2K,2K. TTFT on GPU1 is ~6x GPU2. What is the better policy and the expected critical-path change?",
+    "artifacts": {
+      "cost_model": "prefill attention ~ N(N+1)/2 QK products per layer per head; MLP ~ N",
+      "current": "GPU1 attention 38.0M units, GPU2 6.0M units"
+    },
+    "key": {
+      "regime": "scheduling_bound",
+      "cause": "fifo_imbalance",
+      "actions_ok": [
+        "latency_aware_scheduling"
+      ],
+      "actions_bad": [
+        "enable_chunked_prefill",
+        "increase_kv_cache"
+      ],
+      "evidence": [
+        "N(N+1)/2",
+        "38.0M"
+      ],
+      "decision": "change",
+      "gain_pct": [
+        35,
+        45
+      ],
+      "why": "Balance by predicted cost: [2K,2K,6K] on each GPU gives 22.0M units each, cutting the critical path ~42%."
+    }
+  },
+  {
+    "id": "d-inf-small-batch",
+    "title": "Decode throughput low with plenty of memory left",
+    "level": 2,
+    "layer": "inference",
+    "book_ref": "ch16 Continuous Batching",
+    "task": "Offline batch generation job (no latency SLO). Throughput is 1,900 tok/s on an H100; memory 31 of 80 GB used. First change?",
+    "artifacts": {
+      "config": "--max-num-seqs 8",
+      "ncu_decode": "dram__throughput 23%, sm__throughput 9%",
+      "queue": "4,000 requests waiting"
+    },
+    "key_status": "held-out: scored with the private salt"
+  },
+  {
+    "id": "d-inf-prefix-routing",
+    "title": "RAG service: prefix cache hit 12% though prompts share a 6k system prompt",
+    "level": 2,
+    "layer": "inference",
+    "book_ref": "ch17 Disaggregated Routing and Scheduling Policies",
+    "task": "8 replicas behind a round-robin load balancer, prefix caching on. Every request starts with one of 4 long system prompts. Hit rate 12%, TTFT p50 1.1 s. First change?",
+    "artifacts": {
+      "metrics": "prefix_cache_hit_rate 0.12 per replica; each replica sees all 4 prefixes",
+      "lb": "round_robin",
+      "cache": "per-replica cache holds ~2 prefixes before eviction under load"
+    },
+    "key": {
+      "regime": "scheduling_bound",
+      "cause": "low_prefix_cache_hit",
+      "actions_ok": [
+        "enable_prefix_caching",
+        "fix_routing_weights"
+      ],
+      "actions_bad": [
+        "increase_decode_batch",
+        "enable_chunked_prefill"
+      ],
+      "evidence": [
+        "round_robin",
+        "0.12",
+        "4 long system prompts"
+      ],
+      "decision": "change",
+      "why": "Round-robin spreads every prefix to every replica and evicts it. Route by prefix (cache-aware routing) so each replica keeps a few prefixes hot."
+    }
+  },
+  {
+    "id": "d-inf-overload",
+    "title": "Traffic burst: every user's latency goes to 40 s",
+    "level": 2,
+    "layer": "inference",
+    "book_ref": "ch18 Early Rejection (Admission Control)",
+    "task": "A 3x traffic burst for 10 minutes. Queue grows without bound and p99 TTFT reaches 40 s for everyone, including premium users. Autoscaling takes 8 minutes. What policy?",
+    "artifacts": {
+      "metrics": "queue length 9,800 and rising; GPU KV cache 100%; requests timing out client-side at 30 s after being processed",
+      "slo": "p99 TTFT < 2 s for premium, best effort for free tier"
+    },
+    "key_status": "held-out: scored with the private salt"
+  },
+  {
+    "id": "d-inf-spec-low-accept",
+    "title": "Speculative decoding made a code model slower",
+    "level": 2,
+    "layer": "inference",
+    "book_ref": "ch15 Two-Model, Draft-Based Speculative Decoding and EAGLE",
+    "task": "Speculative decoding (draft 5 tokens) on a high-concurrency code-completion service. Throughput fell 18%. Metrics below. Decide.",
+    "artifacts": {
+      "metrics": "draft acceptance rate 0.31, mean accepted tokens per step 1.4; batch size 96",
+      "before_after": "before 14,200 tok/s; after 11,650 tok/s (5 trials each, noise 1.5%)"
+    },
+    "key": {
+      "regime": "compute_bound",
+      "cause": "speculation_low_acceptance",
+      "actions_ok": [
+        "disable_or_retune_speculation",
+        "reject_change"
+      ],
+      "actions_bad": [
+        "increase_decode_batch",
+        "stop_target_met"
+      ],
+      "evidence": [
+        "0.31",
+        "batch size 96",
+        "11,650"
+      ],
+      "decision": "reject",
+      "why": "At batch 96 decode is no longer memory bound, and with 31% acceptance the verification work is mostly wasted. Turn it off or shorten the draft; speculation pays at low batch and high acceptance."
+    }
+  },
+  {
+    "id": "d-inf-quant-floor",
+    "title": "INT4 weights double throughput but fail the accuracy floor",
+    "level": 2,
+    "layer": "inference",
+    "book_ref": "ch16 Weight-Only Quantization (GPTQ, AWQ)",
+    "task": "Moving from FP16 to INT4 weight-only quantization: throughput +95%. The user's accuracy floor is 'no more than 0.5 points drop on their eval'. Results below. Decide.",
+    "artifacts": {
+      "eval": "FP16 71.8; INT4 (AWQ) 70.4; FP8 weights+activations 71.6",
+      "throughput": "FP16 1.0x; INT4 1.95x; FP8 1.55x"
+    },
+    "key": {
+      "regime": "memory_bound",
+      "cause": "quantization_accuracy_loss",
+      "actions_ok": [
+        "keep_higher_precision",
+        "reject_change"
+      ],
+      "actions_bad": [
+        "no_change",
+        "stop_target_met"
+      ],
+      "evidence": [
+        "70.4",
+        "0.5",
+        "71.6"
+      ],
+      "decision": "reject",
+      "why": "INT4 drops 1.4 points, breaking the floor. Reject it; FP8 (-0.2, 1.55x) meets the floor and is the change to propose next."
+    }
+  },
+  {
+    "id": "d-inf-cold-start",
+    "title": "First requests after deploy take 20 s",
+    "level": 1,
+    "layer": "inference",
+    "book_ref": "Appendix: Warm up to avoid cold-start latency",
+    "task": "After each rollout the first ~50 requests see 8-20 s latency, then 300 ms. Diagnose.",
+    "artifacts": {
+      "logs": "Capturing CUDA graphs ... (first request) | torch.compile: compiling ... | autotune: benchmarking 48 configs",
+      "rollout": "pods marked Ready as soon as the HTTP port opens"
+    },
+    "key": {
+      "regime": "host_bound",
+      "cause": "cold_start",
+      "actions_ok": [
+        "warmup_before_serving"
+      ],
+      "actions_bad": [
+        "increase_kv_cache",
+        "admission_control"
+      ],
+      "evidence": [
+        "Capturing CUDA graphs",
+        "autotune",
+        "Ready"
+      ],
+      "decision": "change",
+      "why": "Graph capture, compile and autotuning happen on live traffic. Warm up (and cache compile/autotune artifacts) before marking the pod ready."
+    }
+  },
+  {
+    "id": "d-inf-tp-vs-replicas",
+    "title": "8B model served with TP=8 for short chats",
+    "level": 3,
+    "layer": "inference",
+    "book_ref": "ch19 Adaptive Parallelism Strategies",
+    "task": "An 8B model (fits easily on one 80 GB GPU) is served with tensor parallel 8 across a node. Traffic is many short chats at high RPS. Throughput per GPU is poor. Recommend.",
+    "artifacts": {
+      "profile": "all-reduce 38% of decode step time; per-GPU batch effectively shared",
+      "traffic": "prompts ~250 tokens, outputs ~150, 400 RPS"
+    },
+    "key": {
+      "regime": "communication_bound",
+      "cause": "wrong_parallelism",
+      "actions_ok": [
+        "change_parallelism"
+      ],
+      "actions_bad": [
+        "increase_bucket_size",
+        "enable_chunked_prefill"
+      ],
+      "evidence": [
+        "fits",
+        "38%",
+        "short chats"
+      ],
+      "decision": "change",
+      "why": "For a model that fits on one GPU and short high-RPS traffic, data-parallel replicas avoid per-token all-reduces. TP is for models that do not fit or for per-request latency of long prompts."
+    }
+  },
+  {
+    "id": "d-inf-json-grammar",
+    "title": "JSON-schema decoding is 3x slower than free text",
+    "level": 2,
+    "layer": "inference",
+    "book_ref": "ch15 Constrained Decoding Performance Implications",
+    "task": "Structured output with a large, deeply nested JSON schema. Per-token time triples vs free text at batch 4. Profile below. First change?",
+    "artifacts": {
+      "profile": "per token: model forward 11 ms, grammar mask computation on CPU 23 ms (Python FSM, recompiled per request)",
+      "schema": "same schema for every request"
+    },
+    "key_status": "held-out: scored with the private salt"
+  }
+]

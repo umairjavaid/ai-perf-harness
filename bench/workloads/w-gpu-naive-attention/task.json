@@ -1,0 +1,10 @@
+{
+  "id": "w-gpu-naive-attention", "kind": "workload", "device": "cuda", "portable": true, "colab": true, "level": 2, "layer": "kernel",
+  "title": "Attention that writes the full S x S score matrix to memory",
+  "book_ref": "Appendix: Utilize memory-efficient attention like FlashAttention; ch13 PyTorch Optimized Attention Mechanisms",
+  "goal": "Make run() faster. Output must match within tolerance.",
+  "preimport": ["torch"], "memory_gb": 4, "gpu_memory_gb": 3, "timeout_s": 600,
+  "check": {"mode": "allclose", "rtol": 5e-3, "atol": 1e-3},
+  "planted": {"regime": "memory_bound", "cause": "naive_attention", "fix": "use_fused_attention"},
+  "reference_speedup": 3
+}

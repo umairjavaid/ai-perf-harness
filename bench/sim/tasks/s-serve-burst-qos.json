@@ -1,0 +1,65 @@
+{
+  "kind": "serving_sim",
+  "simulator": "bench/sim/serving.py",
+  "portable": true,
+  "hardware": {
+    "_doc": "8B-parameter model, FP16 weights, GQA KV cache, on one 80 GB H100-class GPU. Constants are illustrative.",
+    "weight_gb": 16,
+    "gpu_mem_gb": 80,
+    "flops": 400000000000000.0,
+    "hbm_bw": 2500000000000.0,
+    "flops_per_token": 16000000000.0,
+    "attn_flops_per_pair": 520000.0,
+    "kv_bytes_per_token": 131072,
+    "act_bytes_per_batched_token": 200000,
+    "act_bytes_per_seq": 2000000,
+    "non_budgeted_gb": 3.0,
+    "launch_overhead_s": 0.004,
+    "graph_overhead_s": 0.0012
+  },
+  "baseline_config": {
+    "max_num_seqs": 32,
+    "max_num_batched_tokens": 32768,
+    "gpu_memory_utilization": 0.8,
+    "chunked_prefill": false,
+    "cuda_graphs": false,
+    "prefix_caching": false,
+    "policy": "fifo",
+    "max_queue": 0
+  },
+  "metric": "goodput_rps",
+  "dev_seeds": [
+    11,
+    12,
+    13
+  ],
+  "knobs": "see KNOBS in bench/sim/serving.py",
+  "id": "s-serve-burst-qos",
+  "title": "3x traffic burst with 20% premium users",
+  "level": 3,
+  "book_ref": "ch18 Early Rejection (Admission Control); ch18 Quality of Service",
+  "goal": "Maximize goodput (TTFT <= 2 s, TPOT <= 100 ms) through a two-minute 3x burst. Premium requests are never rejected by admission control. Reject at most 35% of requests, and every accepted request must finish.",
+  "traffic": {
+    "duration_s": 300,
+    "drain_s": 120,
+    "rps": 12,
+    "prompt_median": 800,
+    "output_median": 250,
+    "premium_frac": 0.2,
+    "bursts": [
+      {
+        "start_s": 60,
+        "len_s": 120,
+        "x": 3.0
+      }
+    ]
+  },
+  "slo": {
+    "ttft_s": 2.0,
+    "tpot_s": 0.1
+  },
+  "guards": {
+    "max_reject_rate": 0.35
+  },
+  "reference_score": 14.5867
+}

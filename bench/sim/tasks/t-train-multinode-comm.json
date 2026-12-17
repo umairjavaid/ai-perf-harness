@@ -1,0 +1,68 @@
+{
+  "kind": "training_sim",
+  "simulator": "bench/sim/training.py",
+  "portable": true,
+  "metric": "samples_per_s",
+  "dev_seeds": [
+    21,
+    22,
+    23
+  ],
+  "id": "t-train-multinode-comm",
+  "title": "1.3B LM across 4 nodes, communication exposed",
+  "level": 2,
+  "book_ref": "ch4 Multinode Communication Pitfalls; ch4 Overlapping Communication and Computation; ch13 Optimize multi-GPU and multinode communication",
+  "goal": "Maximize training samples/s (2048-token sequences) with the global batch fixed at 512.",
+  "hardware": {
+    "_doc": "4 nodes x 8 H100-80GB-class with NVLink inside a node and one 200 Gb/s NIC per node. Illustrative.",
+    "nodes": 4,
+    "gpus_per_node": 8,
+    "gpu_mem_gb": 80,
+    "precisions": [
+      "fp32",
+      "tf32",
+      "bf16",
+      "fp16"
+    ],
+    "tflops": {
+      "fp32": 45,
+      "tf32": 250,
+      "bf16": 500,
+      "fp16": 500
+    },
+    "hbm_gbs": 3000,
+    "workspace_gb": 3,
+    "launch_s_per_micro": 0.003,
+    "cpu_cores_per_node": 96,
+    "sample_per_core_s": 2000,
+    "h2d_gbs": 50,
+    "intra_gbs": 300,
+    "intra_lat_s": 2e-05,
+    "inter_lat_s": 8e-05,
+    "nic_gbs_per_node": 25,
+    "gloo_gbs": 1.5,
+    "noise": 0.02
+  },
+  "model": {
+    "params": 1300000000.0,
+    "flops_per_sample": 16000000000000.0,
+    "act_gb_per_sample": 1.6,
+    "sample_mb": 0.016,
+    "global_batch": 512,
+    "half_eff_batch": 2,
+    "fp16_stable": false
+  },
+  "baseline_config": {
+    "micro_batch": 4,
+    "grad_accum": 4,
+    "precision": "bf16",
+    "activation_checkpointing": false,
+    "num_workers": 4,
+    "pin_memory": true,
+    "backend": "gloo",
+    "bucket_cap_mb": 1,
+    "overlap_comm": false,
+    "zero_stage": 0
+  },
+  "reference_score": 866.22
+}

@@ -8,6 +8,7 @@ This repository is **aiperf**, a Claude Code plugin and agent harness for AI sys
 - `spec/base-prompt.md` is the shared base prompt every agent inherits; `spec/lead-prompt.md` is the division lead role.
 - `scripts/perfctl.py` + `scripts/aiperf/` is the deterministic engine: mission state, contract checks, verdicts, baseline ratchet, ledgers, stop rules, live-command classification, hardware inventory (`hwprobe.py`), failure-point preflight (`preflight.py`), the resource guard (`guard.py`), the heavy-job gate (`heavycheck.py`), the team filter (`roster.py`), the machine check (`doctor.py`), recipe templates (`recipes.py`), the quick-win checklist (`checklist.py`, items in `spec/checklist.json`), profiler setup without sudo (`tools.py`) and the report (`report.py`). Standard library only, Python 3.9+.
 - `scripts/hooks/` are the Claude Code hooks; `hooks/hooks.json` registers them for the plugin.
+- `bench/` is the self-improvement benchmark built from the book: diagnose cases, simulators, planted-bottleneck workloads and cloud specs, with a held-out test split whose keys are sealed (see `bench/README.md`). Never commit plain test keys, the salt or `bench/solutions` hints into prompts or skills.
 - `skills/<name>/SKILL.md` (frontmatter: name, description), `commands/<name>.md` (frontmatter: description), `rules/aiperf/*.md`, `schemas/*.schema.json`, `contexts/`.
 
 ## Tests
