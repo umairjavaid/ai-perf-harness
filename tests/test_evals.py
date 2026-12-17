@@ -26,6 +26,11 @@ class TestEvals(unittest.TestCase):
         d = evals.compare(res, {"failing": ["b"], "ids": ["a", "b", "c"]})
         self.assertEqual(d, {"regressions": ["a"], "fixed": ["b"], "missing": ["c"]})
 
+    def test_known_gap_excuses_only_a_new_marked_case(self):
+        rows = [{"id": "new", "known_gap": True}, {"id": "old", "known_gap": True}, {"id": "plain"}]
+        d = evals.compare({"failing": ["new", "old", "plain"], "rows": rows}, {"failing": [], "ids": ["old"]})
+        self.assertEqual(d["regressions"], ["old", "plain"])
+
     def test_baseline_matches_rates(self):
         b = json.loads((ROOT / "evals/baseline.json").read_text())
         self.assertEqual(b["passed"] + len(b["failing"]), b["cases"])

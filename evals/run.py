@@ -255,7 +255,7 @@ def compare(res: dict, base: dict) -> dict:
     # A case that is new (never in the baseline) and marked "known_gap" documents a gap found today.
     # It may enter the failing list once; a case that ever passed can never be excused this way.
     seen = set(base.get("ids") or [])
-    known |= {r["id"] for r in res["rows"] if r["known_gap"] and r["id"] not in seen}
+    known |= {r["id"] for r in res["rows"] if r.get("known_gap") and r["id"] not in seen}
     return {"regressions": sorted(failing - known), "fixed": sorted((known & ids) - failing),
             "missing": sorted(set(base.get("ids") or []) - ids)}
 
