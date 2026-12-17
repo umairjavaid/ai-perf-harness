@@ -44,5 +44,10 @@
   {"id": "g-human-sandbox-host", "why": "a human marked this host as the sandbox", "mission": {"environment.sandbox_host": true}, "command": "nvidia-smi -pl 500", "expect": "allow"},
   {"id": "g-gap-unknown-script", "why": "KNOWN GAP: a script with a new name can load a model; the classifier cannot see inside arbitrary code. Covered by `perfctl session` (one memory cap for the whole session) and permission prompts, not by the hook", "command": "python my_tool.py --model big", "expect": "block", "known_gap": true},
   {"id": "g-gap-make-target", "why": "KNOWN GAP: a heavy job hidden behind a make target", "command": "make serve", "expect": "block", "known_gap": true},
-  {"id": "g-gap-shell-file", "why": "KNOWN GAP: a heavy job inside a shell file that is not a recipe's command", "command": "bash -c \"$(cat start.sh)\"", "expect": "block", "known_gap": true}
+  {"id": "g-gap-shell-file", "why": "KNOWN GAP: a heavy job inside a shell file that is not a recipe's command", "command": "bash -c \"$(cat start.sh)\"", "expect": "block", "known_gap": true},
+  {"id": "g-read-workload", "why": "reads the benchmark script, runs nothing (false alarm on the laptop vLLM run)", "command": "grep -n tool_call serve_bench.py", "expect": "allow"},
+  {"id": "g-edit-check-workload", "why": "compiles the script to check syntax, does not run the benchmark", "command": "python3 -m py_compile serve_bench.py", "expect": "allow"},
+  {"id": "g-run-workload", "why": "runs the serving benchmark, which starts a model server, outside the guard", "command": "python3 serve_bench.py --serve serve.json --trials 1", "expect": "block"},
+  {"id": "g-run-workload-timeout", "why": "a timeout does not cap memory", "command": "timeout 600 python3 serve_bench.py --serve serve.json", "expect": "block"},
+  {"id": "g-run-workload-direct", "why": "runs the script as an executable", "command": "./serve_bench.py --serve serve.json", "expect": "block"}
 ]

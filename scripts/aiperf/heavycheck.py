@@ -24,7 +24,6 @@ HEAVY_PATTERNS = [
     (r"\btritonserver\b", "Triton server"),
     (r"\btorchrun\b|\btorch\.distributed\.(run|launch)\b|\bdeepspeed\b\s|\baccelerate\b\s+launch\b", "distributed training launcher"),
     (r"\b(docker|podman)\b\s+run\b.*(--gpus|--device\s*=?\s*nvidia|vllm|sglang|tgi|ollama)", "GPU / model-server container"),
-    (r"\bserve_bench\.py\b|\btrain_bench\.py\b", "aiperf benchmark workload"),
     # Profilers and checkers that launch the workload themselves are as heavy as the workload.
     (r"\bnsys\b\s+(profile|launch)\b", "Nsight Systems run of a workload"),
     (r"\bncu\b\s+(?!(-h|--help|-v|--version|--import|--list-[\w-]+|--query-[\w-]+)(\s|=|$))\S", "Nsight Compute run of a workload"),
@@ -37,7 +36,11 @@ HEAVY_PATTERNS = [
     (r"\bjupyter\b\s+nbconvert\b.*--execute\b|\bpapermill\b\s+\S", "notebook execution"),
     (r"\bpython[\d.]*\s+-c\b.*(\bLLM\(|AsyncLLMEngine|from_pretrained\(|\bpipeline\()", "inline Python that loads a model"),
 ]
-RUNNERS = re.compile(r"^(python[\d.]*|bash|sh|zsh|uv|env|nohup|setsid|time|nice|taskset|numactl)$")
+RUNNERS = re.compile(r"^(python[\d.]*|bash|sh|zsh|uv|env|nohup|setsid|time|nice|taskset|numactl|timeout|xargs|exec|stdbuf|"
+                     r"chrt|ionice|systemd-run|watch|srun)$")
+# The example workloads are heavy wherever they run, recipe or not. Running one is heavy; reading or editing it is not.
+WORKLOADS = {"serve_bench.py", "train_bench.py"}
+CHECK_ONLY_MODULES = {"py_compile", "compileall", "pyflakes", "flake8", "pylint", "mypy", "black", "ruff", "pycodestyle", "tabnanny"}
 GUARDED = re.compile(r"\bperfctl(\.py)?\b\s+(--perf-dir\s+\S+\s+)?(capture|guard)\b")
 
 
@@ -70,6 +73,8 @@ def _runs_script(tokens: list[str], names: set[str]) -> bool:
     first = Path(tokens[0]).name
     if first in names:
         return True
+    if first.startswith("python") and len(tokens) > 2 and tokens[1] == "-m" and tokens[2] in CHECK_ONLY_MODULES:
+        return False  # compiles or lints the file without running it (python -m cProfile would run it, so it is not listed)
     return bool(RUNNERS.match(first)) and any(Path(t).name in names for t in tokens[1:])
 
 
@@ -86,7 +91,13 @@ def decide(cmd: str, perf_dir=None) -> dict:
         return {"allow": True, "what": None, "reason": "heavy gate disabled"}
     # Judge each command in the line: a guard on one does not cover its neighbour.
     names = recipe_scripts(perf_dir)
-    heavy = [(s, classify(s["text"]) or (["recipe workload"] if _runs_script(s["tokens"], names) else [])) for s in segments(cmd)]
+
+    def workload(tokens):
+        if _runs_script(tokens, WORKLOADS):
+            return ["aiperf benchmark workload"]
+        return ["recipe workload"] if _runs_script(tokens, names) else []
+
+    heavy = [(s, classify(s["text"]) or workload(s["tokens"])) for s in segments(cmd)]
     heavy = [(s, h) for s, h in heavy if h]
     hits = [what for _, h in heavy for what in h]
     if not hits:
