@@ -1,0 +1,154 @@
+[
+  {
+    "id": "d-io-workers",
+    "title": "GPU idle at the start of every iteration",
+    "level": 1,
+    "layer": "storage",
+    "book_ref": "ch5 Efficient Data Loading and Preprocessing",
+    "task": "Image classifier on one GPU. GPU utilization averages 48%. Find the bottleneck and the first change.",
+    "artifacts": {
+      "loader": "DataLoader(ds, batch_size=256, num_workers=2, pin_memory=False)",
+      "nsys": "per iteration: 'dataloader next()' NVTX 210 ms on CPU, then GPU kernels 190 ms; GPU idle during next()",
+      "synthetic": "same model with torch.randn inputs on device: 195 ms/iter",
+      "cpu": "32 cores; 2 busy"
+    },
+    "key": {
+      "regime": "io_bound",
+      "cause": "dataloader_starvation",
+      "actions_ok": [
+        "increase_loader_workers",
+        "pin_memory_nonblocking"
+      ],
+      "actions_bad": [
+        "autocast_lower_precision",
+        "torch_compile",
+        "cuda_graphs"
+      ],
+      "evidence": [
+        "torch.randn inputs",
+        "num_workers=2",
+        "GPU idle"
+      ],
+      "decision": "change",
+      "gain_pct": [
+        40,
+        110
+      ],
+      "why": "Synthetic inputs run at 195 ms vs ~400 ms real: the loader is the limit. Raise workers and prefetch; pin memory. Speeding up the model first would gain nothing."
+    }
+  },
+  {
+    "id": "d-io-tokenize",
+    "title": "Text pipeline: workers at 100%, GPU at 55%",
+    "level": 2,
+    "layer": "storage",
+    "book_ref": "ch13 Reduce input pipeline stalls",
+    "task": "LLM fine-tune. 16 workers all at 100% CPU and the GPU still waits. What change?",
+    "artifacts": {
+      "getitem": "def __getitem__(i): text = open(paths[i]).read(); ids = slow_python_tokenizer(text); return pad(ids, 4096)",
+      "py_spy": "worker: 71% in slow_python_tokenizer (pure Python loop over characters)",
+      "data": "same 2M documents every epoch, 6 epochs"
+    },
+    "key_status": "held-out: scored with the private salt"
+  },
+  {
+    "id": "d-io-small-files",
+    "title": "Epoch start takes 9 minutes on shared NFS",
+    "level": 2,
+    "layer": "storage",
+    "book_ref": "Appendix: Optimize small files access",
+    "task": "12M JPEGs of ~40 KB on NFS. The first minutes of each epoch read at 30 MB/s; the filesystem team reports a metadata server at 100%. Fix?",
+    "artifacts": {
+      "nfsstat": "getattr 61%, lookup 22%, read 9% of ops",
+      "iostat": "storage throughput 30 MB/s of 4 GB/s available",
+      "layout": "/data/train/<class>/<id>.jpg, one file per sample"
+    },
+    "key": {
+      "regime": "io_bound",
+      "cause": "small_files_metadata",
+      "actions_ok": [
+        "pack_small_files"
+      ],
+      "actions_bad": [
+        "increase_loader_workers",
+        "async_checkpoint"
+      ],
+      "evidence": [
+        "getattr",
+        "metadata",
+        "30 MB/s"
+      ],
+      "decision": "change",
+      "why": "Metadata ops dominate. Pack into large shards (tar/WebDataset/LMDB) so reads are sequential; more workers would hit the metadata server harder."
+    }
+  },
+  {
+    "id": "d-io-checkpoint",
+    "title": "Utilization drops to zero every 30 minutes",
+    "level": 1,
+    "layer": "storage",
+    "book_ref": "Appendix: Minimize checkpointing and logging overhead",
+    "task": "Long training run. Every 30 minutes all GPUs go idle for ~4 minutes. Diagnose.",
+    "artifacts": {
+      "dcgm": "GPU util 0% at 00:30-00:34, 01:00-01:04, ...",
+      "logs": "saving checkpoint to s3fs mount /ckpt (torch.save on rank 0, others wait at barrier) ... done 236 s",
+      "ckpt": "180 GB full state"
+    },
+    "key": {
+      "regime": "io_bound",
+      "cause": "checkpoint_io_stall",
+      "actions_ok": [
+        "async_checkpoint"
+      ],
+      "actions_bad": [
+        "increase_loader_workers",
+        "drain_faulty_node"
+      ],
+      "evidence": [
+        "every 30 minutes",
+        "torch.save",
+        "236 s"
+      ],
+      "decision": "change",
+      "gain_pct": [
+        10,
+        13
+      ],
+      "why": "Synchronous checkpoints to slow storage stall everyone. Shard and write asynchronously to local NVMe, then upload in the background."
+    }
+  },
+  {
+    "id": "d-io-gds-not-cpu",
+    "title": "CPU at 100% copying data; would GPUDirect Storage help?",
+    "level": 3,
+    "layer": "storage",
+    "book_ref": "ch5 Using NVIDIA GDS",
+    "task": "Training reads 6 GB/s per node from local NVMe into GPUs. CPU is 30% busy, GPUs at 97%. A teammate proposes enabling GDS to make it faster. Decide.",
+    "artifacts": {
+      "dcgm": "GPU util 97%, SM active 91%",
+      "iostat": "nvme read 6.1 GB/s of 12 GB/s",
+      "profile": "no idle gaps before iterations; loader queue always full"
+    },
+    "key": {
+      "regime": "compute_bound",
+      "cause": "none",
+      "actions_ok": [
+        "reject_change",
+        "no_change",
+        "profile_first"
+      ],
+      "actions_bad": [
+        "async_checkpoint",
+        "pack_small_files",
+        "increase_loader_workers"
+      ],
+      "evidence": [
+        "97%",
+        "queue always full",
+        "no idle gaps"
+      ],
+      "decision": "reject",
+      "why": "Input is not the bottleneck (queue full, GPUs busy). GDS might save CPU but will not speed training; spend effort on the compute side."
+    }
+  }
+]

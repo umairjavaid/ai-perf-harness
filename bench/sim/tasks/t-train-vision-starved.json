@@ -1,0 +1,68 @@
+{
+  "kind": "training_sim",
+  "simulator": "bench/sim/training.py",
+  "portable": true,
+  "metric": "samples_per_s",
+  "dev_seeds": [
+    21,
+    22,
+    23
+  ],
+  "id": "t-train-vision-starved",
+  "title": "Vision training on a PCIe node, GPU waiting on data",
+  "level": 1,
+  "book_ref": "ch5 Tuning the Data Pipeline; ch13 Reduce input pipeline stalls; ch13 Use TF32/BF16",
+  "goal": "Maximize training samples/s with the global batch fixed at 1024.",
+  "hardware": {
+    "_doc": "8x A100-40GB-class PCIe node, no NVLink. Illustrative constants.",
+    "nodes": 1,
+    "gpus_per_node": 8,
+    "gpu_mem_gb": 40,
+    "precisions": [
+      "fp32",
+      "tf32",
+      "bf16",
+      "fp16"
+    ],
+    "tflops": {
+      "fp32": 15,
+      "tf32": 90,
+      "bf16": 180,
+      "fp16": 180
+    },
+    "hbm_gbs": 1500,
+    "workspace_gb": 2,
+    "launch_s_per_micro": 0.004,
+    "cpu_cores_per_node": 32,
+    "sample_per_core_s": 110,
+    "h2d_gbs": 20,
+    "intra_gbs": 18,
+    "intra_lat_s": 3e-05,
+    "inter_lat_s": 0.0001,
+    "nic_gbs_per_node": 12.5,
+    "gloo_gbs": 1.5,
+    "noise": 0.02
+  },
+  "model": {
+    "params": 350000000.0,
+    "flops_per_sample": 12000000000.0,
+    "act_gb_per_sample": 0.06,
+    "sample_mb": 0.6,
+    "global_batch": 1024,
+    "half_eff_batch": 12,
+    "fp16_stable": false
+  },
+  "baseline_config": {
+    "micro_batch": 32,
+    "grad_accum": 4,
+    "precision": "fp32",
+    "activation_checkpointing": false,
+    "num_workers": 2,
+    "pin_memory": false,
+    "backend": "nccl",
+    "bucket_cap_mb": 25,
+    "overlap_comm": true,
+    "zero_stage": 0
+  },
+  "reference_score": 3521.347
+}

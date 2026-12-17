@@ -16,6 +16,7 @@ The team is the 66-agent design from the project's [agent specifications](https:
 | State engine | `perfctl` | `scripts/perfctl.py`, `scripts/aiperf/` |
 | Hand-off schemas | 6 | `schemas/` |
 | Tests | unit tests + labelled engine evals | `tests/`, `evals/` |
+| Self-improvement benchmark | 63 diagnose cases, 6 simulator tasks, 12 workloads, 14 cloud specs | `bench/` |
 
 ## How a mission runs
 

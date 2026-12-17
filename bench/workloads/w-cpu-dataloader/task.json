@@ -1,0 +1,27 @@
+{
+  "id": "w-cpu-dataloader",
+  "kind": "workload",
+  "device": "cpu",
+  "portable": true,
+  "level": 2,
+  "layer": "storage",
+  "title": "Training step starved by per-pixel Python augmentation",
+  "book_ref": "ch5 Efficient Data Loading and Preprocessing; ch13 Profile and possibly offload CPU-side data transformations",
+  "goal": "Make run() faster without changing what the model is trained on. Output must match within tolerance.",
+  "preimport": [
+    "torch"
+  ],
+  "memory_gb": 3,
+  "timeout_s": 600,
+  "check": {
+    "mode": "allclose",
+    "rtol": 0.0001,
+    "atol": 1e-05
+  },
+  "planted": {
+    "regime": "io_bound",
+    "cause": "python_preprocessing",
+    "fix": "vectorize_host_code"
+  },
+  "reference_speedup": 15
+}
