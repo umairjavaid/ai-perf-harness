@@ -1,7 +1,7 @@
 {
   "name": "aiperf",
   "version": "0.1.0",
-  "description": "AI systems performance engineering harness: 66 agents across six levels, a before/after experiment loop enforced by hooks, deterministic verdicts and stop rules (perfctl), 32 skills and 16 commands for training and inference speed, cost and efficiency.",
+  "description": "AI systems performance engineering harness: 66 agents across six levels, a before/after experiment loop enforced by hooks, deterministic verdicts and stop rules (perfctl), 32 skills and 17 commands for training and inference speed, cost and efficiency.",
   "author": {
     "name": "umairjavaid"
   },

@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from helpers import Project, hook, perfctl, write
+from helpers import ROOT, Project, hook, perfctl, write
 
 
 class TestHooks(unittest.TestCase):
@@ -66,6 +66,19 @@ class TestHooks(unittest.TestCase):
         perfctl(self.p.perf, "approve", "--iteration", "1", "--command", line, "--by", "human", "--rollback", "undo")
         self.assertEqual(self.bash(line).returncode, 0)
         self.assertEqual(self.bash(line + " && kubectl delete ns prod").returncode, 2)
+
+    def test_harness_cannot_be_edited_during_a_mission(self):
+        self.p.contract(1)  # a contract is open, so ordinary project edits are allowed
+        def edit(path):
+            return hook("pre_edit.py", {"cwd": str(self.p.dir), "tool_input": {"file_path": str(path)}}).returncode
+        self.assertEqual(edit(self.p.dir / "scripts/train.py"), 0)
+        for path in (ROOT / "scripts/aiperf/verdict.py", ROOT / "evals/cases/verdict.json", self.p.dir / ".claude/settings.json",
+                     self.p.dir / ".claude/rules/aiperf/permissions.md"):
+            self.assertEqual(edit(path), 2, path)
+        m = json.loads((self.p.perf / "mission.json").read_text())
+        m["status"] = "paused"
+        write(self.p.perf / "mission.json", m)
+        self.assertEqual(edit(ROOT / "scripts/aiperf/verdict.py"), 0)
 
     def test_state_file_write_blocked(self):
         r = hook("pre_edit.py", {"cwd": str(self.p.dir), "tool_input": {"file_path": str(self.p.perf / "baseline.json")}})
