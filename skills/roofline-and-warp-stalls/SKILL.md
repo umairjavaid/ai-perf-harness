@@ -17,7 +17,7 @@ Always take peaks from the Knowledge Base or the vendor sheet for the exact SKU,
 ## Nsight Compute
 
 ```bash
-ncu --set full -k regex:"<kernel>" -c 3 -o .perf/profiles/NNN-k <cmd>
+perfctl guard --memory-gb N --device gpu --vram-gb V -- ncu --set full -k regex:"<kernel>" -c 3 -o .perf/profiles/NNN-k <cmd>
 ncu --import .perf/profiles/NNN-k.ncu-rep --page details --section SpeedOfLight --section Occupancy --section WarpStateStats --section MemoryWorkloadAnalysis
 ```
 

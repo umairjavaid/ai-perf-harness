@@ -24,7 +24,11 @@ class TestHooks(unittest.TestCase):
 
     def test_observe_allowed(self):
         self.assertEqual(self.bash("nvidia-smi topo -m").returncode, 0)
-        self.assertEqual(self.bash("nsys profile -o out python train.py").returncode, 0)
+        self.assertEqual(self.bash("nsys stats --report cuda_gpu_kern_sum out.nsys-rep").returncode, 0)
+        self.assertEqual(self.bash("perfctl guard --memory-gb 8 --device cpu -- nsys profile -o out python train.py").returncode, 0)
+
+    def test_profiler_launching_the_workload_needs_the_guard(self):
+        self.assertEqual(self.bash("nsys profile -o out python train.py").returncode, 2)
 
     def test_power_limit_blocked_then_sandbox_host(self):
         self.assertEqual(self.bash("nvidia-smi -pl 500").returncode, 2)

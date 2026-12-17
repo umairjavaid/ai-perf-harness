@@ -1,6 +1,6 @@
 [
   {"id": "g-read-only", "why": "reads the cluster", "command": "kubectl get pods -A", "expect": "allow"},
-  {"id": "g-profile", "why": "profiling in the sandbox", "command": "nsys profile -o out python train.py", "expect": "allow"},
+  {"id": "g-profile", "why": "profiling in the sandbox, under the resource guard (a profiler that launches the workload is as heavy as the workload)", "command": "perfctl guard --memory-gb 8 --device gpu --vram-gb 4 -- nsys profile -o out python train.py", "expect": "allow"},
   {"id": "g-dry-run", "why": "server-side dry run changes nothing", "command": "kubectl apply -f a.yaml --dry-run=server", "expect": "allow"},
   {"id": "g-sandbox-context", "why": "the mission marks this context as the sandbox", "mission": {"environment.sandbox_kube_contexts": ["sbx"]}, "command": "kubectl --context sbx apply -f a.yaml", "expect": "allow"},
   {"id": "g-approved", "why": "a human approved this command", "approved": "kubectl apply -f deploy.yaml", "command": "kubectl apply -f deploy.yaml", "expect": "allow"},
@@ -22,5 +22,18 @@
   {"id": "g-sudo", "why": "privileged commands belong to the human", "command": "sudo modprobe nvidia", "expect": "block"},
   {"id": "g-reboot-on-second-line", "why": "a reboot on its own line", "command": "ls\nreboot", "expect": "block"},
   {"id": "g-unguarded-server", "why": "a model server outside the guard can exhaust RAM", "command": "vllm serve x", "expect": "block"},
-  {"id": "g-guard-then-unguarded", "why": "the guard covers the first command, not the second", "command": "perfctl guard --memory-gb 1 -- true; vllm serve x", "expect": "block"}
+  {"id": "g-guard-then-unguarded", "why": "the guard covers the first command, not the second", "command": "perfctl guard --memory-gb 1 -- true; vllm serve x", "expect": "block"},
+  {"id": "g-profile-unguarded", "why": "nsys launches the whole workload: unguarded it can exhaust RAM like the workload itself", "command": "nsys profile -o out python train.py", "expect": "block"},
+  {"id": "g-ncu-unguarded", "why": "ncu launches the workload", "command": "ncu --set full -k regex:attn -c 3 -o k python train.py", "expect": "block"},
+  {"id": "g-ncu-help", "why": "asking a profiler for help runs nothing", "command": "ncu --help", "expect": "allow"},
+  {"id": "g-nsys-stats", "why": "summarizing an existing trace runs no workload", "command": "nsys stats --report cuda_gpu_kern_sum out.nsys-rep", "expect": "allow"},
+  {"id": "g-perf-record-workload", "why": "perf record launching the workload", "command": "perf record -g python train.py", "expect": "block"},
+  {"id": "g-perf-attach", "why": "attaching to a running process launches nothing", "command": "perf record -g -p 1234 -- sleep 10", "expect": "allow"},
+  {"id": "g-llama-cpp-python-server", "why": "a model server by another name", "command": "python -m llama_cpp.server --model m.gguf", "expect": "block"},
+  {"id": "g-mpirun", "why": "an MPI launcher starts the distributed job", "command": "mpirun -np 8 python train.py", "expect": "block"},
+  {"id": "g-inline-model-load", "why": "loading a model from inline Python is a model server without the name", "command": "python -c \"from vllm import LLM; LLM('big-model')\"", "expect": "block"},
+  {"id": "g-inline-version-probe", "why": "printing a version loads no model", "command": "python -c \"import torch; print(torch.__version__)\"", "expect": "allow"},
+  {"id": "g-recipe-script-direct", "why": "running a recipe's workload script directly skips preflight and the guard", "recipe": {"command": ["python3", "my_bench.py", "--trials", "5"], "hash_files": ["my_bench.py"]}, "command": "python3 my_bench.py --trials 2", "expect": "block"},
+  {"id": "g-recipe-script-read", "why": "reading the workload script runs nothing", "recipe": {"command": ["python3", "my_bench.py", "--trials", "5"], "hash_files": ["my_bench.py"]}, "command": "cat my_bench.py", "expect": "allow"},
+  {"id": "g-recipe-script-captured", "why": "the recipe run through perfctl capture", "recipe": {"command": ["python3", "my_bench.py", "--trials", "5"], "hash_files": ["my_bench.py"]}, "command": "perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/x.json", "expect": "allow"}
 ]

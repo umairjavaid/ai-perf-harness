@@ -139,6 +139,16 @@ def _integrity(m: Mission, c: dict, runs: dict[str, tuple[str, dict]]) -> tuple[
     return None, warnings
 
 
+def _budget_env(pf: dict) -> dict:
+    """What the job may use, for workloads that size themselves (vLLM --gpu-memory-utilization, KV cache, threads)."""
+    b, env = pf["budget"], {}
+    env["AIPERF_MEMORY_CAP_GB"] = str(b["memory_cap_gb"])
+    if pf.get("vram"):
+        env["AIPERF_VRAM_BUDGET_GB"] = str(pf["vram"]["vram_cap_gb"])
+        env["AIPERF_GPU_MEMORY_FRACTION"] = str(pf["vram"]["fraction"])
+    return env
+
+
 def cmd_capture(a, m: Mission):
     """Run a recipe and write a run capture, so before and after runs are produced identically."""
     import os
@@ -162,10 +172,14 @@ def cmd_capture(a, m: Mission):
         print(f"perfctl: preflight warning: {w}", file=sys.stderr)
     if not pf["ok"]:
         sys.exit("perfctl: preflight refused to run this recipe:\n  - " + "\n  - ".join(pf["failures"]))
+    env.update(_budget_env(pf))
     values, guards, mech, lines, reports = [], {}, {}, 0, []
     t0 = time.time()
     for _ in range(int(recipe.get("repeat", 1))):
-        g = guard.run(cmd, pf["budget"], cwd=cwd, env=env, timeout=recipe.get("timeout_s"))
+        try:
+            g = guard.run(cmd, pf["budget"], cwd=cwd, env=env, timeout=recipe.get("timeout_s"))
+        except guard.GuardRefused as e:
+            sys.exit(f"perfctl: the resource guard refused this command: {e}")
         reports.append(g["guard"])
         if g["guard"]["killed"]:
             sys.exit(f"perfctl: the resource guard stopped the job to protect the machine: {g['guard']['reason']}. "
@@ -206,6 +220,7 @@ def cmd_capture(a, m: Mission):
            "gpu_hours": round(wall * float(recipe.get("gpus", 0)) / 3600, 4), "wall_seconds": round(wall, 1),
            "label": a.label, "captured_at": now_iso(), "device": pf["device"], "accelerator": pf["accelerator"],
            "guard": {"peak_rss_gb": max(r["peak_rss_gb"] for r in reports), "memory_cap_gb": reports[0]["memory_cap_gb"],
+                     "peak_gpu_used_gb": max((r.get("peak_gpu_used_gb") or 0) for r in reports) or None,
                      "cpus": reports[0]["cpus"], "cgroup": reports[0]["cgroup"]}}
     if not values:
         sys.exit(f"perfctl: no JSON lines with key '{okey}' in the command's output")
@@ -373,13 +388,12 @@ def cmd_approve(a, m: Mission):
 
 def cmd_inventory(a, m: Mission):
     inv = hwprobe.probe()
-    if m.exists():
-        write_json(preflight.inventory_path(m), inv)
+    write_json(preflight.inventory_path(m), inv)  # the mission's file, or ~/.aiperf/inventory when there is no mission
     if a.json:
         out(inv, True)
     else:
         print("\n".join(hwprobe.summary_lines(inv)))
-        print(f"\nwritten: {preflight.inventory_path(m)}" if m.exists() else "\n(no mission: not written)")
+        print(f"\nwritten: {preflight.inventory_path(m)}")
     if any(f["severity"] == "block" for f in inv["findings"]):
         sys.exit(4)
 
@@ -402,22 +416,54 @@ def cmd_preflight(a, m: Mission):
 
 
 def cmd_guard(a, m):
+    """Run one heavy command under the same checks and limits as a recipe: inventory, preflight, then the guard."""
     import os
     cmd = a.cmd_args[1:] if a.cmd_args[:1] == ["--"] else a.cmd_args
     if not cmd:
         sys.exit("perfctl guard: give the command after --")
-    inv = read_json(preflight.inventory_path(m)) if m.exists() else None
-    b = guard.budget(inv, None, a.cpus)
     if a.memory_gb is None:
         sys.exit("perfctl guard: --memory-gb (expected peak RAM of the job) is required")
-    if a.memory_gb > b["memory_cap_gb"]:
-        sys.exit(f"perfctl guard: refused: job needs ~{a.memory_gb} GB but only {b['memory_cap_gb']} GB can be used safely "
-                 f"({b['available_gb']} GB available, {b['reserve_gb']} GB kept for the OS{' and desktop' if b['desktop'] else ''})")
-    b["memory_cap_gb"] = round(min(b["memory_cap_gb"], a.memory_gb * 1.5), 2)
-    print(f"perfctl guard: cap {b['memory_cap_gb']} GB RAM, CPUs {b['cpus']}, cgroup={guard.cgroup_available()}", file=sys.stderr)
-    g = guard.run(cmd, b, env=dict(os.environ), timeout=a.timeout, stdout=None, stderr=None)
+    if a.device is None:
+        sys.exit("perfctl guard: --device gpu|cpu is required (decided from `perfctl inventory`, never assumed)")
+    limits = {"memory_gb": a.memory_gb, "cpus": a.cpus}
+    if a.vram_gb is not None:
+        limits["vram_gb"] = a.vram_gb
+    if a.disk_gb is not None:
+        limits["disk_gb"] = a.disk_gb
+    pf = preflight.check(m, {"device": a.device, "limits": limits, "ports": a.port or [], "command": cmd})
+    for w in pf["warnings"]:
+        print(f"perfctl guard: warning: {w}", file=sys.stderr)
+    if not pf["ok"]:
+        sys.exit("perfctl guard: refused:\n  - " + "\n  - ".join(pf["failures"]))
+    b = pf["budget"]
+    print(f"perfctl guard: cap {b['memory_cap_gb']} GB RAM, CPUs {b['cpus']}, cgroup={guard.cgroup_available()}"
+          + (f", GPU memory budget {pf['vram']['vram_cap_gb']} GB" if pf.get("vram") else ""), file=sys.stderr)
+    try:
+        g = guard.run(cmd, b, env=dict(os.environ, **_budget_env(pf)), timeout=a.timeout, stdout=None, stderr=None)
+    except guard.GuardRefused as e:
+        sys.exit(f"perfctl guard: refused: {e}")
     print("perfctl guard: " + json.dumps(g["guard"]), file=sys.stderr)
     sys.exit(g["returncode"] if not g["guard"]["killed"] else 137)
+
+
+def cmd_session(a, m):
+    """Start Claude Code (or any command) inside one memory-capped cgroup, so everything it launches is capped."""
+    import os
+    cmd = a.cmd_args[1:] if a.cmd_args[:1] == ["--"] else a.cmd_args
+    cmd = cmd or ["claude"]
+    inv = read_json(preflight.inventory_path(m))
+    b = guard.budget(inv, a.memory_gb, None)
+    if not guard.cgroup_available():
+        sys.exit("perfctl session: `systemd-run --user --scope` does not work here, so the session cannot be capped. "
+                 "Start the command directly; the per-job guard still applies.")
+    if b["memory_cap_gb"] < 2:
+        sys.exit(f"perfctl session: only {b['memory_cap_gb']} GB can be used safely right now; free memory first")
+    cap = int(b["memory_cap_gb"] * 1024)
+    os.environ["AIPERF_SESSION_SCOPE"] = "1"
+    print(f"perfctl session: everything started from this session shares a {b['memory_cap_gb']} GB memory cap, no swap "
+          f"({b['reserve_gb']} GB stays free for the OS{' and desktop' if b['desktop'] else ''})", file=sys.stderr)
+    os.execvp("systemd-run", ["systemd-run", "--user", "--scope", "--quiet", "-p", f"MemoryMax={cap}M", "-p", f"MemoryHigh={int(cap * 0.9)}M",
+                              "-p", "MemorySwapMax=0", "--", *cmd])
 
 
 def cmd_approve_fallback(a, m: Mission):
@@ -499,9 +545,14 @@ def main(argv=None):
     s.set_defaults(f=cmd_inventory)
     s = sub.add_parser("preflight", help="list failure points for a recipe before it runs (exit 4 if refused)")
     s.add_argument("--recipe", required=True); s.set_defaults(f=cmd_preflight)
-    s = sub.add_parser("guard", help="run a heavy command under the resource guard: perfctl guard --memory-gb N -- cmd ...")
+    s = sub.add_parser("guard", help="run a heavy command under preflight and the resource guard: perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- cmd ...")
     s.add_argument("--memory-gb", type=float); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
+    s.add_argument("--device", choices=["gpu", "cpu"]); s.add_argument("--vram-gb", type=float); s.add_argument("--disk-gb", type=float)
+    s.add_argument("--port", type=int, action="append")
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_guard)
+    s = sub.add_parser("session", help="start Claude Code inside one memory-capped cgroup: perfctl session -- claude ...")
+    s.add_argument("--memory-gb", type=float, help="lower the cap below the safe budget")
+    s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_session)
     s = sub.add_parser("approve-fallback", help="HUMAN ONLY: allow running on CPU although a GPU is present but unusable")
     s.add_argument("--to", choices=["cpu"], default="cpu"); s.add_argument("--by", required=True); s.add_argument("--reason", required=True)
     s.set_defaults(f=cmd_approve_fallback)
@@ -523,7 +574,7 @@ def main(argv=None):
 
     a = p.parse_args(argv)
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "memory") and not m.exists():
+    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     a.f(a, m)
 

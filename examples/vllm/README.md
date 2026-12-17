@@ -33,7 +33,7 @@ cd ~/temp/serve-mission && cp /path/to/examples/vllm/{serve_bench.py,cc_task.py}
 cp /path/to/examples/vllm/serve.default.json serve.json
 cp /path/to/examples/vllm/recipe.serve.json .perf/recipes/serve.json
 $PERFCTL preflight --recipe .perf/recipes/serve.json      # memory, disk, port, driver checks before anything starts
-$PERFCTL guard --memory-gb 12 -- python3 serve_bench.py --serve serve.json --trials 2   # guarded smoke test
+$PERFCTL guard --memory-gb 12 --device gpu --vram-gb 4 -- python3 serve_bench.py --serve serve.json --trials 2   # guarded smoke test (CPU backend: --device cpu, no --vram-gb)
 ```
 
 Never start `vllm serve` or `serve_bench.py` directly: the aiperf hooks block it, because an

@@ -17,8 +17,10 @@ Standard library only.
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -54,6 +56,37 @@ def budget(inv: dict | None = None, memory_gb: float | None = None, cpus: int | 
             "available_gb": round(avail / GIB, 2), "min_available_gb": round(max(reserve * 0.5, 1 * GIB) / GIB, 2),
             "cpus": use, "cpu_count": len(use), "reserved_cpus": allowed[len(use):], "desktop": desktop,
             "max_swap_growth_gb": 0.5, "max_pressure_pct": 60.0}
+
+
+def vram_budget(inv: dict | None = None, gpu_index: int = 0, live: list | None = None) -> dict | None:
+    """GPU memory a guarded job may use on one NVIDIA GPU right now, or None when it cannot be known.
+
+    The card's free memory minus a reserve. A GPU that also drives the display keeps max(1 GB, 15%)
+    for the compositor: a server that takes the whole card freezes the desktop (book ch. 3, "GPU Memory
+    Oversubscription, Fragmentation, and Out-of-Memory Handling").
+    """
+    inv = inv or {}
+    rows = live if live is not None else hwprobe.gpu_memory()
+    gpus = (inv.get("nvidia") or {}).get("gpus") or []
+    if not rows:
+        for g in gpus:
+            try:
+                rows.append({"index": int(g.get("index", 0)), "total_mib": float(g["memory.total"]), "used_mib": float(g["memory.used"])})
+            except (KeyError, ValueError, TypeError):
+                pass
+    row = next((r for r in rows if r["index"] == gpu_index), None)
+    if not row or row["total_mib"] <= 0:
+        return None
+    meta = next((g for g in gpus if str(g.get("index")) == str(gpu_index)), {})
+    display = (str(meta.get("display_active", "")).lower() == "enabled"
+               or any(f.get("code") == "GPU_DRIVES_DISPLAY" for f in inv.get("findings") or [])
+               or (len(rows) == 1 and (inv.get("display") or {}).get("graphical_session", False) and row["used_mib"] > 64))
+    total, used = row["total_mib"] / 1024, row["used_mib"] / 1024
+    reserve = max(1.0, 0.15 * total) if display else 0.3
+    cap = max(0.0, total - used - reserve)
+    return {"gpu_index": gpu_index, "total_gb": round(total, 2), "used_gb": round(used, 2), "reserve_gb": round(reserve, 2),
+            "vram_cap_gb": round(cap, 2), "drives_display": bool(display),
+            "fraction": round(int(cap / total * 100) / 100, 2), "kill_used_gb": round(total - reserve / 2, 2)}
 
 
 def cgroup_available() -> bool:
@@ -154,12 +187,94 @@ def kill_tree(proc: subprocess.Popen, grace: float = 5.0) -> None:
             continue
 
 
+class GuardRefused(ValueError):
+    """The guard will not start this command as written."""
+
+
+_BOOL_FLAGS = {"--rm", "-i", "-t", "-it", "-ti", "--init", "--privileged", "--read-only", "-P", "--publish-all", "-d", "--detach", "--tty", "--interactive"}
+
+
+def _size_gb(v: str) -> float | None:
+    got = re.match(r"^([\d.]+)\s*([bkmgt]?)i?b?$", v.strip().lower())
+    if not got:
+        return None
+    return float(got.group(1)) * {"": 1 / GIB, "b": 1 / GIB, "k": 1 / 1024 ** 2, "m": 1 / 1024, "g": 1, "t": 1024}[got.group(2)]
+
+
+def contain_container(cmd: list, b: dict) -> tuple[list, str | None]:
+    """Make `docker run` / `podman run` obey the budget. Returns (command, cidfile), or (cmd, None) for other commands.
+
+    A container is a child of the container daemon, not of the guard: the guard's cgroup, process-tree
+    watch and kill do not reach it. So the limits go on the container itself (book ch. 3, "Memory
+    Isolation and Avoiding the OOM Killer"), and the guard keeps its id to stop it.
+    """
+    if len(cmd) < 2 or Path(str(cmd[0])).name not in ("docker", "podman") or cmd[1] != "run":
+        return list(cmd), None
+    opts, i = [], 2
+    while i < len(cmd):  # options end at the image name
+        t = str(cmd[i])
+        if not t.startswith("-"):
+            break
+        opts.append(t)
+        if "=" not in t and t not in _BOOL_FLAGS and i + 1 < len(cmd):
+            opts.append(str(cmd[i + 1]))
+            i += 1
+        i += 1
+    rest = [str(x) for x in cmd[i:]]
+
+    def value(*names):
+        for j, t in enumerate(opts):
+            for n in names:
+                if t == n and j + 1 < len(opts):
+                    return opts[j + 1]
+                if t.startswith(n + "="):
+                    return t.split("=", 1)[1]
+        return None
+
+    if any(t in ("-d", "--detach") or re.match(r"^-[a-zA-Z]*d[a-zA-Z]*$", t) for t in opts):
+        raise GuardRefused("a detached container (-d) outlives the guard: run it in the foreground so the guard can stop it")
+    cap = b["memory_cap_gb"]
+    mem = value("--memory", "-m")
+    if mem is not None:
+        got = _size_gb(mem)
+        if got is None or got > cap:
+            raise GuardRefused(f"container --memory {mem} is above the safe budget of {cap} GB")
+    else:
+        opts += [f"--memory={max(256, int(cap * 1024))}m"]
+    if value("--memory-swap") is None:
+        opts += [f"--memory-swap={value('--memory', '-m') or str(max(256, int(cap * 1024))) + 'm'}"]  # equal to memory: no swap
+    if value("--cpus") is None and value("--cpuset-cpus") is None and b.get("cpus"):
+        opts += [f"--cpuset-cpus={','.join(map(str, b['cpus']))}"]
+    cid = value("--cidfile")
+    if cid is None:
+        fd, cid = tempfile.mkstemp(prefix="aiperf-cid-")
+        os.close(fd)
+        os.unlink(cid)  # docker refuses an existing cidfile
+        opts += [f"--cidfile={cid}"]
+    return [str(cmd[0]), "run", *opts, *rest], cid
+
+
+def kill_container(runtime: str, cidfile: str | None) -> None:
+    try:
+        cid = Path(cidfile).read_text().strip() if cidfile else ""
+    except OSError:
+        cid = ""
+    if cid:
+        try:
+            subprocess.run([runtime, "kill", cid], capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
 class Watchdog(threading.Thread):
-    def __init__(self, proc, b, interval=0.2, cgroup=False):
+    def __init__(self, proc, b, interval=0.2, cgroup=False, on_kill=None):
         super().__init__(daemon=True)
-        self.proc, self.b, self.interval, self.cgroup = proc, b, interval, cgroup
+        self.proc, self.b, self.interval, self.cgroup, self.on_kill = proc, b, interval, cgroup, on_kill
         self.killed, self.reason, self.peak_rss = False, None, 0
         self.swap0 = self._swap_used()
+        self.vram = b.get("vram")  # set by preflight for GPU jobs
+        self.peak_vram = 0.0
+        self._vram_at = 0.0
         self._done = threading.Event()  # not _stop: Thread uses that name on Python < 3.13
 
     @staticmethod
@@ -185,6 +300,21 @@ class Watchdog(threading.Thread):
         psi = hwprobe.memory_pressure()
         if psi is not None and psi > b["max_pressure_pct"]:
             return f"memory pressure {psi:.0f}% (PSI some avg10) above {b['max_pressure_pct']}%"
+        return self.check_vram()
+
+    def check_vram(self):
+        """Once a second: stop the job before the card is full, so the display keeps its share."""
+        if not self.vram or time.time() - self._vram_at < 1.0:
+            return None
+        self._vram_at = time.time()
+        row = next((r for r in hwprobe.gpu_memory() if r["index"] == self.vram["gpu_index"]), None)
+        if not row:
+            return None
+        used = row["used_mib"] / 1024
+        self.peak_vram = max(self.peak_vram, used)
+        if used > self.vram["kill_used_gb"]:
+            return (f"GPU {self.vram['gpu_index']} memory in use reached {used:.2f} of {self.vram['total_gb']} GB "
+                    f"(limit {self.vram['kill_used_gb']} GB, the rest is kept for the display and other users)")
         return None
 
     def run(self):
@@ -192,6 +322,8 @@ class Watchdog(threading.Thread):
             why = self.check()
             if why:
                 self.killed, self.reason = True, why
+                if self.on_kill:
+                    self.on_kill()
                 kill_tree(self.proc)
                 return
             self._done.wait(self.interval)
@@ -230,16 +362,20 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
         except OSError:
             pass
 
+    cmd, cidfile = contain_container(cmd, b)  # raises GuardRefused
+    stop_container = (lambda: kill_container(str(cmd[0]), cidfile)) if cidfile else None
     full = wrap_command(cmd, b)
     t0 = time.time()
     proc = subprocess.Popen(full, cwd=cwd, env=env, stdout=stdout, stderr=stderr, text=True, preexec_fn=pre)
-    wd = Watchdog(proc, b, cgroup=full[0] == "systemd-run")
+    wd = Watchdog(proc, b, cgroup=full[0] == "systemd-run", on_kill=stop_container)
     wd.start()
     timed_out = False
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         timed_out = True
+        if stop_container:
+            stop_container()
         kill_tree(proc)
         out, err = proc.communicate()
     finally:
@@ -251,7 +387,12 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
         wd.killed = True
         wd.reason = (f"the system stopped the job with signal {-proc.returncode} inside its {b['memory_cap_gb']} GB cgroup: "
                      "most likely it exceeded its memory cap")
-    report = {"memory_cap_gb": b["memory_cap_gb"], "cpus": b["cpu_count"], "cgroup": in_cgroup,
-              "peak_rss_gb": round(wd.peak_rss / GIB, 3), "killed": wd.killed or timed_out,
+    if cidfile:
+        try:
+            os.unlink(cidfile)
+        except OSError:
+            pass
+    report = {"memory_cap_gb": b["memory_cap_gb"], "cpus": b["cpu_count"], "cgroup": in_cgroup, "container": bool(cidfile),
+              "peak_rss_gb": round(wd.peak_rss / GIB, 3), "peak_gpu_used_gb": round(wd.peak_vram, 3) if wd.vram else None, "killed": wd.killed or timed_out,
               "reason": wd.reason or ("timeout" if timed_out else None), "wall_seconds": round(time.time() - t0, 1)}
     return {"returncode": proc.returncode, "stdout": out or "", "stderr": err or "", "guard": report}

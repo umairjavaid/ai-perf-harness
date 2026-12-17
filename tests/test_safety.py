@@ -175,7 +175,113 @@ class GuardTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("--memory-gb", r.stderr)
         r = perfctl("/nonexistent/.perf", "guard", "--memory-gb", "0.5", "--", sys.executable, "-c", "print(1)", check=False)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("--device", r.stderr)
+
+    def test_perfctl_guard_needs_an_inventory_and_runs_preflight(self):
+        import os, subprocess, tempfile
+        from helpers import PERFCTL
+        with tempfile.TemporaryDirectory() as home:
+            env = dict(os.environ, AIPERF_HOME=home)
+            base = [sys.executable, str(PERFCTL), "--perf-dir", "/nonexistent/.perf"]
+            job = ["guard", "--memory-gb", "0.5", "--device", "cpu", "--", sys.executable, "-c", "print(1)"]
+            r = subprocess.run(base + job, capture_output=True, text=True, env=env)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("perfctl inventory", r.stderr)
+            subprocess.run(base + ["inventory"], capture_output=True, text=True, env=env)
+            self.assertTrue((Path(home) / "inventory" / "hardware.json").exists())
+            r = subprocess.run(base + job, capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = subprocess.run(base + ["guard", "--memory-gb", "100000", "--device", "cpu", "--", "true"], capture_output=True, text=True, env=env)
+            self.assertIn("can be used safely", r.stderr)
+
+
+GPU6 = {"nvidia": {"usable": True, "gpus": [{"index": "0", "memory.total": "6144", "memory.used": "820", "display_active": "Enabled"}]},
+        "display": {"graphical_session": True}, "findings": []}
+
+
+class VramTest(unittest.TestCase):
+    """A 6 GB laptop GPU that also drives the display (the machine this harness crashed once)."""
+
+    def live(self, used=820):
+        return [{"index": 0, "total_mib": 6144.0, "used_mib": float(used)}]
+
+    def test_budget_keeps_a_reserve_for_the_display(self):
+        v = guard.vram_budget(GPU6, 0, self.live())
+        self.assertTrue(v["drives_display"])
+        self.assertEqual(v["reserve_gb"], 1.0)
+        self.assertAlmostEqual(v["vram_cap_gb"], 6.0 - 0.8 - 1.0, places=1)
+        self.assertLessEqual(v["fraction"], 0.70)
+        self.assertEqual(v["kill_used_gb"], 5.5)
+
+    def test_headless_gpu_keeps_a_small_reserve(self):
+        inv = {"nvidia": {"usable": True, "gpus": [{"index": "0", "display_active": "Disabled"}]}, "display": {"graphical_session": False}}
+        self.assertEqual(guard.vram_budget(inv, 0, [{"index": 0, "total_mib": 81920.0, "used_mib": 0.0}])["reserve_gb"], 0.3)
+
+    def check(self, limits):
+        p = Project()
+        inv = hwprobe.probe()
+        inv.update(GPU6, accelerator={"status": "usable", "kind": "nvidia", "count": 1, "summary": "RTX 3050"})
+        write(p.perf / "inventory" / "hardware.json", inv)
+        with mock.patch.object(hwprobe, "gpu_memory", return_value=self.live()):
+            return preflight.check(Mission(p.perf), {"device": "gpu", "limits": dict({"memory_gb": 0.5}, **limits), "command": ["python3"]})
+
+    def test_gpu_recipe_must_declare_vram(self):
+        r = self.check({})
+        self.assertFalse(r["ok"])
+        self.assertTrue(any("limits.vram_gb" in f for f in r["failures"]))
+
+    def test_job_larger_than_the_free_card_is_refused(self):
+        r = self.check({"vram_gb": 5.5})
+        self.assertFalse(r["ok"])
+        self.assertTrue(any("GPU memory" in f and "display" in f for f in r["failures"]), r["failures"])
+
+    def test_job_that_fits_passes_and_gets_a_fraction(self):
+        r = self.check({"vram_gb": 4.0})
+        self.assertTrue(r["ok"], r["failures"])
+        self.assertEqual(r["budget"]["vram"]["gpu_index"], 0)
+
+    def test_watchdog_stops_a_job_when_the_card_fills(self):
+        import subprocess
+        b = guard.budget(None, 1.0)
+        b["vram"] = guard.vram_budget(GPU6, 0, self.live())
+        with mock.patch.object(hwprobe, "gpu_memory", return_value=self.live(used=5900)):
+            g = guard.run([sys.executable, "-c", "import time; time.sleep(30)"], b, timeout=20)
+        self.assertTrue(g["guard"]["killed"])
+        self.assertIn("GPU 0 memory", g["guard"]["reason"])
+
+
+class ContainerTest(unittest.TestCase):
+    B = {"memory_cap_gb": 8.0, "cpus": [0, 1]}
+
+    def test_limits_are_injected(self):
+        cmd, cid = guard.contain_container(["docker", "run", "--rm", "--gpus", "all", "vllm/vllm-openai", "--model", "x", "-d"], self.B)
+        self.assertIn("--memory=8192m", cmd)
+        self.assertIn("--memory-swap=8192m", cmd)
+        self.assertTrue(any(t.startswith("--cidfile=") for t in cmd))
+        self.assertTrue(cid)
+        self.assertEqual(cmd[-4:], ["vllm/vllm-openai", "--model", "x", "-d"])  # the container's own arguments are untouched
+
+    def test_detached_or_oversized_container_is_refused(self):
+        with self.assertRaises(guard.GuardRefused):
+            guard.contain_container(["docker", "run", "-d", "--gpus", "all", "img"], self.B)
+        with self.assertRaises(guard.GuardRefused):
+            guard.contain_container(["podman", "run", "--memory", "64g", "img"], self.B)
+        cmd, _ = guard.contain_container(["docker", "run", "-m", "4g", "img"], self.B)
+        self.assertIn("--memory-swap=4g", cmd)
+
+    def test_other_commands_untouched(self):
+        self.assertEqual(guard.contain_container(["python3", "x.py"], self.B), (["python3", "x.py"], None))
+
+    def test_guard_kills_the_container_by_id(self):
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            fake = Path(d) / "docker"
+            fake.write_text("#!/bin/sh\necho \"$@\" >> %s/calls\nif [ \"$1\" = run ]; then for a in \"$@\"; do case $a in --cidfile=*) echo abc123 > ${a#--cidfile=};; esac; done; sleep 30; fi\n" % d)
+            fake.chmod(0o755)
+            b = guard.budget(None, 1.0)
+            g = guard.run([str(fake), "run", "--gpus", "all", "img"], b, timeout=2)
+            self.assertTrue(g["guard"]["killed"])
+            self.assertIn("kill abc123", (Path(d) / "calls").read_text())
 
 
 class GateTest(unittest.TestCase):

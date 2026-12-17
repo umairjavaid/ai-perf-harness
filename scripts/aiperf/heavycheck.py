@@ -2,13 +2,15 @@
 
 An unguarded model server on a workstation can exhaust RAM, swap the desktop to a standstill and
 force a hard reboot. These commands may run only through `perfctl capture` (which runs preflight
-and the guard) or `perfctl guard --memory-gb N -- ...`. Active whenever the aiperf hooks are on;
+and the guard) or `perfctl guard --memory-gb N --device gpu|cpu -- ...`. Active whenever the aiperf hooks are on;
 set AIPERF_HEAVY_GATE=off to disable (for example on a dedicated, headless benchmark node).
 """
 from __future__ import annotations
 
+import json
 import os
 import re
+from pathlib import Path
 
 from .livecheck import segments
 
@@ -23,12 +25,52 @@ HEAVY_PATTERNS = [
     (r"\btorchrun\b|\btorch\.distributed\.(run|launch)\b|\bdeepspeed\b\s|\baccelerate\b\s+launch\b", "distributed training launcher"),
     (r"\b(docker|podman)\b\s+run\b.*(--gpus|--device\s*=?\s*nvidia|vllm|sglang|tgi|ollama)", "GPU / model-server container"),
     (r"\bserve_bench\.py\b|\btrain_bench\.py\b", "aiperf benchmark workload"),
+    # Profilers and checkers that launch the workload themselves are as heavy as the workload.
+    (r"\bnsys\b\s+(profile|launch)\b", "Nsight Systems run of a workload"),
+    (r"\bncu\b\s+(?!(-h|--help|-v|--version|--import|--list-[\w-]+|--query-[\w-]+)(\s|=|$))\S", "Nsight Compute run of a workload"),
+    (r"\bperf\b\s+(record|stat)\b(?!.*\s(-p|--pid|-a|--all-cpus)(\s|=|$))", "perf run of a workload"),
+    (r"\bpy-spy\b\s+record\b(?!.*\s(-p|--pid)(\s|=|$))", "py-spy run of a workload"),
+    (r"\bcompute-sanitizer\b\s+(?!(-h|--help|--version)(\s|$))\S", "Compute Sanitizer run of a workload"),
+    (r"\bllama_cpp\.server\b", "llama.cpp server"),
+    (r"\b(mpirun|mpiexec)\b\s+\S", "MPI launcher"),
+    (r"\blmdeploy\b\s+serve\b|\bmlc_llm\b\s+serve\b", "model server"),
+    (r"\bjupyter\b\s+nbconvert\b.*--execute\b|\bpapermill\b\s+\S", "notebook execution"),
+    (r"\bpython[\d.]*\s+-c\b.*(\bLLM\(|AsyncLLMEngine|from_pretrained\(|\bpipeline\()", "inline Python that loads a model"),
 ]
+RUNNERS = re.compile(r"^(python[\d.]*|bash|sh|zsh|uv|env|nohup|setsid|time|nice|taskset|numactl)$")
 GUARDED = re.compile(r"\bperfctl(\.py)?\b\s+(--perf-dir\s+\S+\s+)?(capture|guard)\b")
 
 
 def classify(cmd: str) -> list[str]:
     return [what for pat, what in HEAVY_PATTERNS if re.search(pat, cmd)]
+
+
+def recipe_scripts(perf_dir) -> set[str]:
+    """Script names that a mission's recipes run or hash: running one directly is running the workload."""
+    names: set[str] = set()
+    if not perf_dir:
+        return names
+    for p in sorted(Path(perf_dir).glob("recipes/*.json")):
+        try:
+            r = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue
+        cmd = r.get("command") or []
+        cmd = cmd if isinstance(cmd, list) else str(cmd).split()
+        for t in [*cmd, *(r.get("hash_files") or [])]:
+            if isinstance(t, str) and t.endswith((".py", ".sh")):
+                names.add(Path(t).name)
+    return names
+
+
+def _runs_script(tokens: list[str], names: set[str]) -> bool:
+    """True when the command executes one of the scripts (not when it only reads or edits it)."""
+    if not names or not tokens:
+        return False
+    first = Path(tokens[0]).name
+    if first in names:
+        return True
+    return bool(RUNNERS.match(first)) and any(Path(t).name in names for t in tokens[1:])
 
 
 def _guarded(tokens: list[str]) -> bool:
@@ -39,11 +81,12 @@ def _guarded(tokens: list[str]) -> bool:
     return False
 
 
-def decide(cmd: str) -> dict:
+def decide(cmd: str, perf_dir=None) -> dict:
     if os.environ.get("AIPERF_HEAVY_GATE", "on").strip().lower() in ("off", "0", "false", "no"):
         return {"allow": True, "what": None, "reason": "heavy gate disabled"}
     # Judge each command in the line: a guard on one does not cover its neighbour.
-    heavy = [(s, classify(s["text"])) for s in segments(cmd)]
+    names = recipe_scripts(perf_dir)
+    heavy = [(s, classify(s["text"]) or (["recipe workload"] if _runs_script(s["tokens"], names) else [])) for s in segments(cmd)]
     heavy = [(s, h) for s, h in heavy if h]
     hits = [what for _, h in heavy for what in h]
     if not hits:
@@ -53,4 +96,5 @@ def decide(cmd: str) -> dict:
     return {"allow": False, "what": ", ".join(hits),
             "reason": "Heavy jobs run only under the resource guard so they cannot exhaust RAM or starve the desktop: "
                       "`perfctl inventory` first, then `perfctl capture --recipe ...` (preflight + guard) or "
-                      "`perfctl guard --memory-gb <expected peak GB> -- <command>`. Do not background it (&, nohup)."}
+                      "`perfctl guard --memory-gb <peak RAM GB> --device gpu|cpu [--vram-gb <peak GPU GB>] -- <command>`. "
+                      "Do not background it (&, nohup)."}

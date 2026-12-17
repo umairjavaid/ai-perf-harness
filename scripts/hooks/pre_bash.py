@@ -35,7 +35,7 @@ def main():
     if tampers(cmd):
         block("aiperf: ledgers, baseline, verdicts and approvals change only through perfctl (ratchet and audit trail). "
               "Use scripts/perfctl.py verdict/baseline instead of editing them.")
-    h = heavycheck.decide(cmd)
+    h = heavycheck.decide(cmd, m.root if m.exists() else None)
     if not h["allow"]:
         block(f"aiperf resource gate: blocked ({h['what']}). {h['reason']}")
     sysd = livecheck.decide_system(cmd)

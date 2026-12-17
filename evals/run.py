@@ -162,9 +162,11 @@ def solve_gate(tmp: Path, case: dict) -> str:
     perf = setup(tmp, dict(case, baseline=None))
     if case.get("approved"):
         must(ctl(perf, "approve", "--iteration", 1, "--command", case["approved"], "--by", "human", "--rollback", "undo"))
+    if case.get("recipe"):
+        write_json(perf / "recipes/main.json", case["recipe"])
     os.environ.pop("AIPERF_HEAVY_GATE", None)  # judge the gate as shipped, whatever this shell has set
     live = json.loads(must(ctl(perf, "check-live", case["command"])))["allow"]
-    return "allow" if live and heavycheck.decide(case["command"])["allow"] else "block"
+    return "allow" if live and heavycheck.decide(case["command"], perf)["allow"] else "block"
 
 
 def solve_stop(tmp: Path, case: dict) -> str:

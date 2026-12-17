@@ -61,3 +61,24 @@ class ServeBenchTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GpuMemoryArgsTest(unittest.TestCase):
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("serve_bench", BENCH)
+        self.sb = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.sb)
+
+    def test_fraction_from_the_guard_is_passed_to_vllm(self):
+        cmd = self.sb.gpu_memory_args(["vllm", "serve", "m"], {"AIPERF_GPU_MEMORY_FRACTION": "0.68"})
+        self.assertEqual(cmd[-2:], ["--gpu-memory-utilization", "0.68"])
+
+    def test_config_may_lower_but_not_raise_it(self):
+        env = {"AIPERF_GPU_MEMORY_FRACTION": "0.68"}
+        self.assertEqual(self.sb.gpu_memory_args(["vllm", "--gpu-memory-utilization", "0.9"], env)[-1], "0.68")
+        self.assertEqual(self.sb.gpu_memory_args(["vllm", "--gpu-memory-utilization", "0.5"], env)[-1], "0.5")
+
+    def test_cpu_backend_and_unguarded_runs_untouched(self):
+        self.assertEqual(self.sb.gpu_memory_args(["vllm"], {}), ["vllm"])
+        self.assertEqual(self.sb.gpu_memory_args(["vllm"], {"AIPERF_GPU_MEMORY_FRACTION": "0.6", "VLLM_MODE": "cpu"}), ["vllm"])

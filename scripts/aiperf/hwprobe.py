@@ -216,6 +216,19 @@ def nvidia_info():
             "nvlink": _run(["nvidia-smi", "nvlink", "-s"], timeout=15)}
 
 
+def gpu_memory():
+    """Live per-GPU memory in MiB from nvidia-smi: [{index, total_mib, used_mib}], or [] when it cannot be read."""
+    out = _run(["nvidia-smi", "--query-gpu=index,memory.total,memory.used", "--format=csv,noheader,nounits"], timeout=10)
+    rows = []
+    for line in (out or "").strip().splitlines():
+        try:
+            i, total, used = [float(x) for x in line.split(",")]
+            rows.append({"index": int(i), "total_mib": total, "used_mib": used})
+        except ValueError:
+            pass
+    return rows
+
+
 def amd_info():
     out = _run(["rocm-smi", "--showproductname", "--showmeminfo", "vram", "--json"], timeout=15)
     if out is None:

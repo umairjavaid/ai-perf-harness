@@ -10,10 +10,10 @@ Start wide and cheap, zoom only where the level above points. Aim to attribute a
 ## Depth ladder (cheapest first)
 
 1. **Counters**: `nvidia-smi dmon -s pucvmet`, DCGM (`dcgmi dmon -e 1001,1002,1003,1004,1005`): SM activity, memory bandwidth, PCIe/NVLink traffic, clocks, power. Tells you if the GPU is idle.
-2. **System timeline**: Nsight Systems. `nsys profile -t cuda,nvtx,osrt,cudnn,cublas --cuda-memory-usage=true -o .perf/profiles/NNN python train.py`. Shows GPU gaps, CPU stalls, syncs, stream overlap, NCCL kernels.
+2. **System timeline**: Nsight Systems. `perfctl guard --memory-gb N --device gpu --vram-gb V -- nsys profile -t cuda,nvtx,osrt,cudnn,cublas --cuda-memory-usage=true -o .perf/profiles/NNN python train.py`. Shows GPU gaps, CPU stalls, syncs, stream overlap, NCCL kernels.
 3. **Framework view**: PyTorch profiler with `record_shapes=True, with_stack=True`, view in Perfetto; for multi-GPU use Holistic Trace Analysis (`TraceAnalysis(trace_dir=...)`: temporal breakdown, idle time, comm/compute overlap, kernel breakdown).
-4. **Kernel**: Nsight Compute on a named kernel only. `ncu --set full -k regex:<kernel> -c 3 -o .perf/profiles/NNN-k python ...`.
-5. **CPU**: `perf record -g`, `py-spy record` for Python hot loops.
+4. **Kernel**: Nsight Compute on a named kernel only. `perfctl guard --memory-gb N --device gpu --vram-gb V -- ncu --set full -k regex:<kernel> -c 3 -o .perf/profiles/NNN-k python ...`.
+5. **CPU**: `perf record -g`, `py-spy record` for Python hot loops (outside the book). Attach to the running job with `-p <pid>`, or launch it through `perfctl guard`.
 6. **Comms and I/O**: `NCCL_DEBUG=INFO`, `NCCL_DEBUG_SUBSYS=INIT,GRAPH,TUNING`; `iostat -x 1`, data loader timings.
 
 ## CPU-only workloads
@@ -43,6 +43,10 @@ Wrap forward, backward, optimizer step, data loading and communication in named 
 ```
 
 Optional fields: `method` (how it was measured), `unattributed` (what is left), `not_known` (open questions). `ceiling_fraction` (achieved / hardware ceiling for that regime) feeds the speed-of-light stop rule. `effort` (1 low to 5 high) feeds the Amdahl ranking. Then run `perfctl rank .perf/breakdowns/NNN.json`.
+
+## Profilers run the workload
+
+A profiler that launches the job is as heavy as the job: hooks block `nsys profile`, `ncu`, `perf record`, `py-spy record` and `compute-sanitizer` unless they run under `perfctl guard` (same `--memory-gb`, `--device` and `--vram-gb` as the recipe; profilers add memory, so add 1-2 GB). Reading an existing trace (`nsys stats`, `ncu --import`) needs no guard.
 
 ## Pitfalls
 

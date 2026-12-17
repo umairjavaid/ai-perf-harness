@@ -43,6 +43,7 @@ Only work on a kernel that Profiling showed matters, after Kernel Analyst named 
 ## Correctness gate (always)
 
 ```bash
+# each under: perfctl guard --memory-gb N --device gpu --vram-gb V -- ...
 compute-sanitizer --tool memcheck <cmd>; compute-sanitizer --tool racecheck <cmd>
 compute-sanitizer --tool initcheck <cmd>; compute-sanitizer --tool synccheck <cmd>
 ```
