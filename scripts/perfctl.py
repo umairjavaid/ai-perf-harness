@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import contract as C  # noqa: E402
-from aiperf import guard, hwprobe, livecheck, memory, metrics, preflight, stats, stoprules  # noqa: E402
+from aiperf import guard, hwprobe, livecheck, memory, metrics, nextstep, preflight, stats, stoprules  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import Mission, append_jsonl, loosened, now_iso, read_json, recipe_hash, run_digest, write_json  # noqa: E402
 
@@ -349,6 +349,10 @@ def cmd_memory(a, m: Mission):
     out(res, True)
 
 
+def cmd_next(a, m: Mission):
+    out(nextstep.decide(m), True)
+
+
 def cmd_approve(a, m: Mission):
     n = a.iteration
     path = m.root / "approvals" / f"{n:03d}.json"
@@ -502,6 +506,7 @@ def main(argv=None):
     s.add_argument("--regime", choices=sorted(C.REGIMES)); s.add_argument("--limit", type=int, default=5)
     s.add_argument("--include-untraced", action="store_true", help="also store results whose runs did not come from perfctl capture")
     s.add_argument("--mission", help="mission id to forget"); s.set_defaults(f=cmd_memory)
+    s = sub.add_parser("next", help="the next step of the loop, why, and how many agents it deserves"); s.set_defaults(f=cmd_next)
     s = sub.add_parser("status", help="mission summary"); s.set_defaults(f=cmd_status)
 
     a = p.parse_args(argv)

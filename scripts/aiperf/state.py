@@ -19,6 +19,8 @@ DEFAULT_THRESHOLDS = {
     "min_attributed_share": 0.90,  # profiling must explain this share of step time
     "min_trials": 5,               # trials required for a baseline or a before/after run
     "target_confirmations": 1,     # extra confirming runs that must also meet the target before target_met fires
+    "effort_low_ceiling_pct": 10.0,  # below this Amdahl ceiling, perfctl next suggests one specialist
+    "effort_high_ceiling_pct": 30.0, # from this ceiling up, or after a reject, it suggests the full team
     # Roles that must have run as separate agents (logged by the pre_agent hook) since the previous
     # verdict before a new verdict is accepted. Set to [] to judge runs made outside Claude Code.
     "required_delegations": ["profiling-triage", "diagnosis", "optimization-planner", "verification"],
