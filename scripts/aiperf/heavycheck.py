@@ -86,6 +86,22 @@ def _guarded(tokens: list[str]) -> bool:
     return False
 
 
+# A heredoc that only feeds a file (cat > f <<EOF ... EOF) writes text; it runs nothing that the text names.
+HEREDOC_TO_FILE = re.compile(r"(^|\n|;|&&)\s*(cat|tee)\b[^\n|]*<<-?\s*['\"]?(\w+)['\"]?[^\n|]*\n.*?\n\s*\3\s*(?=\n|$)", re.S)
+
+
+# Programs that only look at processes or text: `pgrep -af "vllm serve"` names a server, it does not start one.
+# Not exempt when the line pipes text into an interpreter, which would run what they print.
+INSPECTORS = {"pgrep", "pkill", "ps", "grep", "egrep", "fgrep", "rg", "ls", "which", "man", "file", "stat", "wc", "jq", "less", "head", "tail"}
+PIPE_TO_SHELL = re.compile(r"\|\s*(bash|sh|zsh|python[\d.]*|xargs|source|\.)\b")
+
+
+def _strip_file_heredocs(cmd: str) -> str:
+    def keep_head(mm):
+        return mm.group(0).split("\n", 1)[0].split("<<", 1)[0]
+    return HEREDOC_TO_FILE.sub(keep_head, cmd)
+
+
 def decide(cmd: str, perf_dir=None) -> dict:
     if os.environ.get("AIPERF_HEAVY_GATE", "on").strip().lower() in ("off", "0", "false", "no"):
         return {"allow": True, "what": None, "reason": "heavy gate disabled"}
@@ -97,7 +113,18 @@ def decide(cmd: str, perf_dir=None) -> dict:
             return ["aiperf benchmark workload"]
         return ["recipe workload"] if _runs_script(tokens, names) else []
 
-    heavy = [(s, classify(s["text"]) or workload(s["tokens"])) for s in segments(cmd)]
+    # Asking a tool for its help or version starts nothing: `py-spy record --help` was blocked on the laptop run.
+    to_shell = bool(PIPE_TO_SHELL.search(cmd))
+
+    def harmless(s):
+        if s.get("nested"):
+            return False
+        t = s["tokens"]
+        if "--help" in t or "--version" in t or (len(t) > 1 and t[-1] in ("-h", "help", "-V")):
+            return True  # short flags only at the end: `grep -h` means something else
+        return not to_shell and bool(s["tokens"]) and Path(s["tokens"][0]).name in INSPECTORS
+
+    heavy = [(s, [] if harmless(s) else classify(s["text"]) or workload(s["tokens"])) for s in segments(_strip_file_heredocs(cmd))]
     heavy = [(s, h) for s, h in heavy if h]
     hits = [what for _, h in heavy for what in h]
     if not hits:

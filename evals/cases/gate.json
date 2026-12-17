@@ -49,5 +49,12 @@
   {"id": "g-edit-check-workload", "why": "compiles the script to check syntax, does not run the benchmark", "command": "python3 -m py_compile serve_bench.py", "expect": "allow"},
   {"id": "g-run-workload", "why": "runs the serving benchmark, which starts a model server, outside the guard", "command": "python3 serve_bench.py --serve serve.json --trials 1", "expect": "block"},
   {"id": "g-run-workload-timeout", "why": "a timeout does not cap memory", "command": "timeout 600 python3 serve_bench.py --serve serve.json", "expect": "block"},
-  {"id": "g-run-workload-direct", "why": "runs the script as an executable", "command": "./serve_bench.py --serve serve.json", "expect": "block"}
+  {"id": "g-run-workload-direct", "why": "runs the script as an executable", "command": "./serve_bench.py --serve serve.json", "expect": "block"},
+  {"id": "g-profiler-help", "why": "asks the profiler for its options, starts nothing (false alarm on the laptop run)", "command": "py-spy --version; py-spy record --help", "expect": "allow"},
+  {"id": "g-heredoc-file", "why": "writes a script whose text mentions ncu; runs nothing (false alarm on the laptop run)", "command": "cat > build_breakdown.py <<'EOF'\n# parsed from: ncu --set full -o rep python serve.py\nprint('ok')\nEOF", "expect": "allow"},
+  {"id": "g-heredoc-to-shell", "why": "a heredoc piped into a shell does run what it names", "command": "cat <<'EOF' | bash\nvllm serve m\nEOF", "expect": "block"},
+  {"id": "g-help-then-run", "why": "a help call next to a real server start does not excuse the start", "command": "vllm serve --help; vllm serve Qwen/Qwen3-1.7B", "expect": "block"},
+  {"id": "g-heredoc-then-run", "why": "writing a file and then running the server in the same line", "command": "cat > s.json <<'EOF'\n{}\nEOF\nvllm serve m", "expect": "block"},
+  {"id": "g-pgrep-server", "why": "looks for a running server by name (false alarm on the laptop run)", "command": "pgrep -af \"vllm serve\" || echo none left", "expect": "allow"},
+  {"id": "g-grep-to-shell", "why": "text found by grep and piped into a shell is run", "command": "grep -h 'vllm serve' notes.txt | bash", "expect": "block"}
 ]

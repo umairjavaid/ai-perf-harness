@@ -204,3 +204,17 @@ Edit `spec/roster.json` (role prompt, skills, tools with O/S/L tags and a real `
 - Scorekeeping is code (`perfctl`), so verdicts and stop rules are deterministic and testable.
 - Hooks enforce the method loop and the live-change gate rather than code-style checks.
 - Subagents cannot start subagents in Claude Code, so division leads work in two calls (route, then merge), the main session runs the specialists, and every cross-cutting agent has a named step that calls it.
+
+## Running a mission unattended
+
+To let a mission run on its own (for example overnight on a workstation), start Claude Code headless inside the session cap, from the mission directory:
+
+```bash
+perfctl session --memory-gb 6 -- claude -p "/perf <goal>" --plugin-dir /path/to/ai-perf-harness \
+    --permission-mode auto --max-turns 400 --output-format stream-json > logs/mission.jsonl
+```
+
+- `--permission-mode auto` is needed: in `acceptEdits` every `perfctl` call waits for an approval nobody gives.
+- If you start it from a clean environment (`env -i ...`), keep `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, or `perfctl session` cannot create its memory-capped scope.
+- Confirm the SLO yourself first (`perfctl confirm-slo --by <you>`): an unattended session cannot do it for you.
+- Every GPU job still runs only under the guard, and the stop rules end the run.

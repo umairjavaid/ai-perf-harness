@@ -63,6 +63,17 @@ class TestHooks(unittest.TestCase):
         self.assertEqual(self.bash("python3 scripts/perfctl.py baseline show > /tmp/b.json").returncode, 0)
         self.assertEqual(self.bash("python3 bench.py 2>&1 | tail -5").returncode, 0)
 
+    def test_reading_state_is_not_tampering(self):
+        # Found on the laptop vLLM run: four read-only commands were blocked because they named a ledger file.
+        for cmd in ("cat .perf/baseline.json 2>/dev/null", "cat .perf/mission.json .perf/baseline.json | head",
+                    "python3 -c \"import json;print(json.load(open('.perf/baseline.json'))['median'])\"",
+                    "grep -c accept .perf/ledger.jsonl", "jq . .perf/verdicts/001.json > /tmp/v.json"):
+            self.assertEqual(self.bash(cmd).returncode, 0, cmd)
+        for cmd in ("python3 -c \"open('.perf/baseline.json','w').write('{}')\"", "cp /tmp/x.json .perf/baseline.json",
+                    "sed -i s/accept/reject/ .perf/ledger.jsonl", "cat /tmp/x 2>/dev/null > .perf/verdicts/001.json",
+                    "tee -a .perf/tried.jsonl < /tmp/x", "bash -c 'echo {} > .perf/baseline.json'"):
+            self.assertEqual(self.bash(cmd).returncode, 2, cmd)
+
     def test_every_command_in_a_line_is_judged(self):
         for cmd in ("ls\nkubectl delete ns prod", "kubectl \\\n delete ns prod", "for i in a b; do kubectl scale deploy/$i --replicas=0; done",
                     "cat a.yaml | kubectl apply -f -", "echo 1 | sudo tee /proc/sys/vm/swappiness", "kubectl apply -f 'unbalanced"):
