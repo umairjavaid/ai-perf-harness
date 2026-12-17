@@ -1,0 +1,133 @@
+"""Decide the next step of the loop from the files on disk, and how much agent effort it deserves.
+
+The four method-engine roles (profiling, diagnosis, planning, verification) run at every effort
+level. Effort only changes how many specialists and rival ideas surround them.
+"""
+from __future__ import annotations
+
+from . import stats, stoprules
+from .preflight import inventory_path
+from .state import Mission, read_json
+
+EFFORT = {
+    "low": {"specialists": 1, "lead_merge": False, "rival_causes": 1, "plan_critic": False},
+    "medium": {"specialists": 2, "lead_merge": True, "rival_causes": 2, "plan_critic": False},
+    "high": {"specialists": 4, "lead_merge": True, "rival_causes": 3, "plan_critic": True},
+}
+
+
+def effort(item: dict | None, rejects: int, th: dict) -> dict:
+    """Spend more on big ceilings and on bottlenecks that already resisted a fix."""
+    if not item:
+        return dict(EFFORT["medium"], tier="medium", why="no ranked bottleneck yet")
+    ceiling = (stats.amdahl_ceiling(float(item.get("share", 0))) - 1) * 100
+    if rejects:
+        tier, why = "high", f"{rejects} rejected fix(es) on this bottleneck in this context"
+    elif ceiling >= float(th["effort_high_ceiling_pct"]):
+        tier, why = "high", f"ceiling {ceiling:.0f}% >= {th['effort_high_ceiling_pct']:g}%"
+    elif ceiling < float(th["effort_low_ceiling_pct"]):
+        tier, why = "low", f"ceiling {ceiling:.0f}% < {th['effort_low_ceiling_pct']:g}%"
+    else:
+        tier, why = "medium", f"ceiling {ceiling:.0f}%"
+    return dict(EFFORT[tier], tier=tier, why=why)
+
+
+def _rejects(m: Mission, name: str | None) -> list[dict]:
+    ctx = m.context_hash()
+    return [t for t in m.tried() if t.get("bottleneck") == name and t.get("verdict") == "reject" and t.get("context_hash") == ctx]
+
+
+def _untried(m: Mission, iteration: int) -> list[str]:
+    """Proposals the division lead ranked for this iteration that were never judged."""
+    from .contract import norm_key
+    lead = read_json(m.root / "proposals" / f"{iteration:03d}-lead.json", {}) or {}
+    tried = {norm_key(t.get("change_key")) for t in m.tried()}
+    return [p["change_key"] for p in lead.get("proposals") or [] if p.get("change_key") and norm_key(p["change_key"]) not in tried]
+
+
+def _after_verdict(m: Mission, last: dict) -> tuple[str, str, list[str]]:
+    """What the last final verdict says about where to resume: (action, why, proposals worth another look)."""
+    flags, n = last.get("flags") or [], int(last["iteration"])
+    if last["verdict"] == "accept":
+        return "profile", "the last change was accepted, so the time breakdown is out of date", []
+    if "bottleneck_shifted" in flags:
+        return "profile", "the mechanism moved but the outcome did not: the bottleneck is somewhere else", []
+    why = ("the hypothesis was disproved: test rival causes before another fix" if "hypothesis_disproved" in flags
+           else "a guard broke: look for a fix with the same effect that respects it")
+    return "profile", why + ". Reuse the last breakdown if nothing else changed", _untried(m, n)
+
+
+def decide(m: Mission) -> dict:
+    mission = m.mission()
+    th = mission["thresholds"]
+
+    def step(action: str, why: str, **extra) -> dict:
+        return dict({"action": action, "why": why}, **extra)
+
+    if not mission.get("confirmed_by_user"):
+        return step("intake", "the user has not confirmed the SLO")
+    if mission.get("status") in ("done", "stopped", "paused"):
+        return step("none", f"the mission is {mission['status']}")
+    if not inventory_path(m).exists():
+        return step("inventory", "the hardware has not been studied: run `perfctl inventory`")
+    if not m.inventory():
+        return step("inventory", "the workload fingerprint is missing: context-inventory writes inventory.json")
+    if not m.baseline():
+        return step("baseline", "there is no baseline")
+
+    numbers = [int(p.stem) for p in (m.root / "contracts").glob("*.json") if p.stem.isdigit()]
+    n = max(numbers, default=0)
+    new = f"{m.next_iteration():03d}"
+    started = (m.root / "breakdowns" / f"{new}.json").exists()
+
+    # Finish the experiment in progress first, even if a stop rule fired meanwhile.
+    if n and not started:
+        v = read_json(m.verdict_path(n))
+        tag = f"{n:03d}"
+        if not v:
+            for name, action, why in (("before", "capture_before", "the contract is open and nothing has been measured"),
+                                      ("after", "change_and_capture_after", "the before run exists")):
+                if not (m.root / "runs" / f"{tag}-{name}.json").exists():
+                    return step(action, why, iteration=n)
+            return step("verdict", "both runs exist", iteration=n)
+        if v.get("verdict") == "suspicious":
+            return step("rerun_after", "the gain is unexplained: capture the after run once more and judge with --rerun", iteration=n)
+        if v.get("verdict") == "void":
+            return step("recapture", f"the last verdict was void: {v.get('reason')}", iteration=n)
+
+    stop = stoprules.evaluate(m)
+    if stop["stop"]:
+        return step("close", "; ".join(f"{f['rule']}: {f['detail']}" for f in stop["fired"]))
+    confirm = [x for x in stop["notes"] if "not yet confirmed" in x]
+    if confirm:
+        return step("confirm", confirm[0])
+
+    extra: dict = {"iteration": int(new)}
+    if not started:
+        ledger = m.ledger()
+        action, why, again = _after_verdict(m, ledger[-1]) if ledger else ("profile", "first iteration", [])
+        if again:
+            extra["untried_proposals"] = again
+        last = ledger[-1]["bottleneck"] if ledger and ledger[-1]["verdict"] == "reject" else None
+        item = next((i for i in (m.latest_breakdown() or {}).get("items", []) if i.get("name") == last), None)
+        if item and last not in stoprules.parked_bottlenecks(m.tried(), m.context_hash(), th):
+            extra["effort"] = effort(item, len(_rejects(m, last)), th)
+        return step(action, why, **extra)
+
+    bd = read_json(m.root / "breakdowns" / f"{new}.json")
+    ranked = stoprules.rank(bd, stoprules.parked_bottlenecks(m.tried(), m.context_hash(), th))
+    top = next((r for r in ranked if not r["parked"]), None)
+    if not top:
+        return step("escalate", "every bottleneck in the breakdown is parked", **extra)
+    order = read_json(m.root / "work-orders" / f"{new}.json")
+    # The work order says what is being worked on, which may differ from the top of the ranking.
+    if order and order.get("bottleneck") != top["name"]:
+        top = next((r for r in ranked if r["name"] == order.get("bottleneck")), top)
+    extra.update(bottleneck=top["name"], effort=effort(top, len(_rejects(m, top["name"])), th))
+    if not order:
+        return step("diagnose", "the breakdown is ready", **extra)
+    if not list((m.root / "proposals").glob(f"{new}-*.json")):
+        return step("propose", "the cause is confirmed", **extra)
+    if extra["effort"]["lead_merge"] and not (m.root / "proposals" / f"{new}-lead.json").exists():
+        return step("merge", "specialist proposals are waiting for the division lead", **extra)
+    return step("plan", "proposals are ready for a contract", **extra)

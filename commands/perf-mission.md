@@ -34,7 +34,7 @@ If the user's message already gives a confirmed SLO, record it and skip the inta
 
 ## 0. Resume or start
 
-- If `.perf/mission.json` exists, run `perfctl status` and continue from the first incomplete stage.
+- If `.perf/mission.json` exists, run `perfctl status`, then `perfctl next`, and continue from the step it names.
 - Otherwise run `perfctl init --title "<short goal>"`.
 
 ## 1. Intake (agents `concierge`, then `requirements-slo`)
@@ -55,7 +55,18 @@ It writes the recipe to `.perf/recipes/main.json` (format in the `baseline-bench
 
 ## 4. The loop (repeat)
 
-For iteration N (`perfctl contract next`):
+For iteration N (`perfctl contract next`). When unsure where you are, run `perfctl next`: it reads the files and names the step.
+
+**Effort.** Once the breakdown exists, `perfctl next` also returns `effort`. Follow it, so a small bottleneck does not get a large team:
+
+| Tier | When | Specialists | Lead merge | Rival causes to test | Contract critic |
+| --- | --- | --- | --- | --- | --- |
+| low | small ceiling, first attempt | 1 | skip; the specialist's file goes to the planner | 1 | no |
+| medium | in between | up to 2 | yes | 2 | no |
+| high | large ceiling, or a fix was already rejected | up to 4, one from another division if the cause may lie there | yes | 3 | yes |
+
+Profiling, diagnosis, planning and verification run at every tier. *Contract critic*: before the before run, ask a fresh `verification` agent to argue why the contract's prediction could be wrong, and have the planner answer or revise. After a reject, `untried_proposals` lists ideas already on file; give them to `diagnosis` and the lead.
+
 
 1. **Profile**: `profiling-triage` writes `.perf/breakdowns/NNN.json`. Run `perfctl rank`.
 2. **Pick**: choose the top-scoring bottleneck that is not parked.
