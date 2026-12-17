@@ -152,10 +152,12 @@ class TestHooks(unittest.TestCase):
         write(self.p.perf / "breakdowns/001.json", {"attributed_share": 0.95, "items": [item]})
         self.assertEqual(post(p).returncode, 2)  # the cited report does not exist
         (self.p.perf / "profiles/001.txt").write_text("nsys stats: NCCL 38 ms")
-        self.assertEqual(post(p).returncode, 0)
         hw = self.p.perf / "inventory/hardware.json"
         d = json.loads(hw.read_text())
-        d["tools"] = dict(d.get("tools") or {}, nsys=False)
+        d["tools"] = dict(d.get("tools") or {}, nsys=True)
+        write(hw, d)
+        self.assertEqual(post(p).returncode, 0)
+        d["tools"]["nsys"] = False
         write(hw, d)
         r = post(p)
         self.assertEqual(r.returncode, 2)

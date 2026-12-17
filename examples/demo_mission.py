@@ -21,6 +21,16 @@ def sh(perf, *args):
     return r.stdout.strip() or r.stderr.strip()
 
 
+def breakdown(perf, n, attributed, items):
+    """Every share cites the tool that measured it and a report on disk (synthetic here)."""
+    for i in items:
+        tool = "ncu" if "ceiling_fraction" in i else "nsys"
+        i.update(source_tool=tool, evidence_file=f"profiles/{n:03d}-{tool}.txt")
+        (perf / "profiles").mkdir(parents=True, exist_ok=True)
+        (perf / i["evidence_file"]).write_text(f"synthetic {tool} report for the demo\n")
+    put(perf / f"breakdowns/{n:03d}.json", {"iteration": n, "attributed_share": attributed, "items": items})
+
+
 def put(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, indent=2))
@@ -73,10 +83,10 @@ def main():
     print(f"baseline {b['median']} ms, noise {b['noise_pct']:.2f}%")
 
     print("\n## iteration 1: profile -> exposed all-reduce 38%")
-    put(perf / "breakdowns/001.json", {"iteration": 1, "attributed_share": 0.93, "items": [
+    breakdown(perf, 1, 0.93, [
         {"name": "exposed allreduce", "regime": "communication_bound", "share": 0.38, "effort": 2},
         {"name": "dataloader wait", "regime": "io_bound", "share": 0.12, "effort": 1},
-        {"name": "attention", "regime": "memory_bound", "share": 0.21, "effort": 4, "ceiling_fraction": 0.62}]})
+        {"name": "attention", "regime": "memory_bound", "share": 0.21, "effort": 4, "ceiling_fraction": 0.62}])
     print(sh(perf, "rank", str(perf / "breakdowns/001.json")))
     put(perf / "contracts/001.json", contract(1, "nccl.ib_hca=mlx5_0-3", "inter-node traffic on TCP sockets; pin NCCL to the IB HCAs",
                                              "exposed allreduce", "communication_bound", 0.38, "busbw_gbs", 40, 15, 25, "collectives"))
@@ -87,9 +97,9 @@ def main():
     print(f"verdict: {v['verdict']} ({v['reason']}), gain {v['outcome']['gain_pct']:.1f}%")
 
     print("\n## iteration 2: data loader workers (reject: neither moved)")
-    put(perf / "breakdowns/002.json", {"iteration": 2, "attributed_share": 0.92, "items": [
+    breakdown(perf, 2, 0.92, [
         {"name": "dataloader wait", "regime": "io_bound", "share": 0.15, "effort": 1},
-        {"name": "attention", "regime": "memory_bound", "share": 0.27, "effort": 4, "ceiling_fraction": 0.62}]})
+        {"name": "attention", "regime": "memory_bound", "share": 0.27, "effort": 4, "ceiling_fraction": 0.62}])
     put(perf / "contracts/002.json", contract(2, "dataloader.num_workers=12", "loader starved; raise workers 4 -> 12",
                                              "dataloader wait", "io_bound", 0.15, "gpu_idle_ms", 3, 8, 14, "data-loader-preprocessing"))
     put(perf / "runs/002-before.json", run([79.5, 79.8, 79.2, 79.6, 79.4], {"gpu_idle_ms": 11.9}))
