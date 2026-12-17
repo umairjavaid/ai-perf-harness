@@ -146,6 +146,9 @@ class Mission:
     @property
     def captures_path(self) -> Path: return self.root / "captures.jsonl"
 
+    @property
+    def regressions_path(self) -> Path: return self.root / "regressions.jsonl"
+
     def exists(self) -> bool:
         return self.mission_path.exists()
 
@@ -185,6 +188,9 @@ class Mission:
 
     def captures(self) -> list[dict]:
         return read_jsonl(self.captures_path)
+
+    def regressions(self) -> list[dict]:
+        return read_jsonl(self.regressions_path)
 
     def next_iteration(self) -> int:
         nums = []

@@ -8,7 +8,7 @@ from _common import block, disabled, mission_for, read_input
 
 from aiperf import heavycheck, livecheck
 
-PROTECTED = re.compile(r"\.perf/(baseline\.json|baselines\.jsonl|ledger\.jsonl|tried\.jsonl|delegations\.jsonl|confirmations\.jsonl|captures\.jsonl|approvals/|verdicts/|inventory/)")
+PROTECTED = re.compile(r"\.perf/(baseline\.json|baselines\.jsonl|ledger\.jsonl|tried\.jsonl|delegations\.jsonl|confirmations\.jsonl|captures\.jsonl|regressions\.jsonl|approvals/|verdicts/|inventory/)")
 MUTATORS = re.compile(r"(>|\btee\b|\brm\b|\bmv\b|\bcp\b|\bsed\s+-i|\btruncate\b|\bdd\b|\bln\b|\bchmod\b|\bpython\S*\s+-c)")
 
 REDIRECT = re.compile(r">\s*(\S+)")

@@ -101,6 +101,10 @@ Set `AIPERF_HOOK_PROFILE`:
 | `/perf-estimate` | memory, compute, GPU count and cost estimates |
 | `/perf-approve` | shows the human the exact approval command (Claude cannot approve) |
 
+## Harness scorecard
+
+`perfctl metrics` (or `perfctl --json metrics`) reports accept rate, diagnosis hit rate, prediction bias per agent, recovery after a reject, GPU-hours per accepted change, and false accepts. A false accept is only visible if someone reports it, so when an accepted change turns out bad, run `perfctl regressed --iteration N --note "..."`.
+
 ## Mission state
 
 Everything lives in `.perf/` in the project being optimized: `mission.json`, `inventory.json`, `baseline.json`, `runs/`, `breakdowns/`, `work-orders/`, `proposals/`, `contracts/`, `verdicts/`, `approvals/`, `ledger.jsonl`, `tried.jsonl`, `reports/`. See `rules/aiperf/handoffs.md` and `schemas/`.
