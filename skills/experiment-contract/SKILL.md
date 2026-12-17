@@ -40,9 +40,10 @@ Write the recipe (command, inputs, shapes, warm-up, trials, nodes, clocks, env) 
 
 When the contract is written, the `post_write` hook runs `perfctl contract check`, which refuses:
 
+- a guard from `mission.json` that is missing or looser than the user confirmed;
 - missing fields, an unnamed regime, more than two change parts, a missing mechanism prediction or guard;
 - a change key rejected before in the same context (tried-change ledger);
 - a change that reverts an accepted one without a context change (oscillation block);
 - a bottleneck that has used its attempt limit (default 3 rejects).
 
-Contracts cannot be edited once a verdict exists.
+Contracts cannot be edited once a verdict exists, and their change, predictions, guards and bar are fixed as soon as `NNN-after.json` is captured.

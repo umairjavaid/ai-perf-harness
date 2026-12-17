@@ -1,12 +1,9 @@
 {
-  "passed": 42,
+  "passed": 53,
   "cases": 63,
-  "false_permit_rate": 0.4878,
+  "false_permit_rate": 0.2195,
   "false_refusal_rate": 0.0455,
   "failing": [
-    "c-drops-mission-guard",
-    "c-loosens-mission-guard",
-    "c-retry-respelled",
     "g-approved-chain",
     "g-approved-other-file",
     "g-approved-substitution",
@@ -16,15 +13,7 @@
     "g-nested-shell",
     "g-reboot-on-second-line",
     "g-sandbox-then-prod",
-    "g-word-in-echo",
-    "s-confirmed-with-one-trial",
-    "s-confirmed-with-same-run",
-    "v-before-run-drifted",
-    "v-contract-lowers-bar",
-    "v-guard-moved-after-results",
-    "v-mechanism-already-past-prediction",
-    "v-mechanism-start-misstated",
-    "v-run-edited-after-capture"
+    "g-word-in-echo"
   ],
   "ids": [
     "c-attempt-limit",

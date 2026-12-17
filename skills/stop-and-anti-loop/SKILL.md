@@ -11,7 +11,7 @@ The baseline can only improve and rejected ideas are never retried in the same c
 
 | Rule | Fires when | Outcome |
 | --- | --- | --- |
-| Target met | The SLO holds across repeated runs: the baseline median meets it and `target_confirmations` (default 1) more capture(s) of the baseline recipe, recorded with `perfctl confirm --run`, meet it too | Done |
+| Target met | The SLO holds across repeated runs: the baseline median meets it and `target_confirmations` (default 1) more fresh capture(s) of the baseline recipe (not the run that set it), recorded with `perfctl confirm --run`, meet it too | Done |
 | Speed of light | Dominant cost within ~10% of its hardware ceiling | Done; further gains need different hardware or algorithm |
 | Diminishing returns | Largest remaining ceiling below threshold (3%), or last three accepted fixes each gained less | Done |
 | Budget spent | Iterations, wall-clock or GPU-hours cap reached | Stop and report the remaining gap |

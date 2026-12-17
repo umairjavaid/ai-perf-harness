@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -19,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from aiperf import contract as C  # noqa: E402
 from aiperf import guard, hwprobe, livecheck, preflight, stats, stoprules  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
-from aiperf.state import Mission, append_jsonl, now_iso, read_json, recipe_hash, stable_hash, write_json  # noqa: E402
+from aiperf.state import Mission, append_jsonl, loosened, now_iso, read_json, recipe_hash, run_digest, write_json  # noqa: E402
 
 
 def out(obj, as_json: bool) -> None:
@@ -116,6 +117,28 @@ def _dig(obj, path: str):
     return obj
 
 
+def _after_iteration(path: str) -> int | None:
+    """Iteration number of an after run (runs/NNN-after*.json), else None."""
+    got = re.match(r"(\d+)-after", Path(path).name)
+    return int(got.group(1)) if got else None
+
+
+def _integrity(m: Mission, c: dict, runs: dict[str, tuple[str, dict]]) -> tuple[str | None, list[str]]:
+    """Compare runs and contract with what `perfctl capture` logged. Returns (void reason, warnings)."""
+    caps, warnings = m.captures(), []
+    for name, (path, run) in runs.items():
+        logged = [x for x in caps if x.get("run") == str(Path(path).resolve())]
+        if not logged:
+            warnings.append(f"{name} run was not produced by `perfctl capture`, so its timings cannot be traced to a command")
+        elif logged[-1]["digest"] != run_digest(run):
+            return f"{name} run's timings or recipe hash differ from what perfctl captured: capture it again", warnings
+    now = C.judging_hash(c)
+    if any(x.get("judging_hash") not in (None, now) for x in caps if x.get("iteration") == int(c["iteration"])):
+        return ("the contract's change, predictions, guards or bar were edited after an after run was captured: "
+                "the bar is fixed before the result is known. Open a new iteration"), warnings
+    return None, warnings
+
+
 def cmd_capture(a, m: Mission):
     """Run a recipe and write a run capture, so before and after runs are produced identically."""
     import os
@@ -187,6 +210,10 @@ def cmd_capture(a, m: Mission):
     if not values:
         sys.exit(f"perfctl: no JSON lines with key '{okey}' in the command's output")
     write_json(Path(a.out), run)
+    n = _after_iteration(a.out)
+    contract = read_json(m.contract_path(n)) if n is not None else None
+    append_jsonl(m.captures_path, {"run": str(Path(a.out).resolve()), "digest": run_digest(run), "iteration": n,
+                                   "judging_hash": C.judging_hash(contract) if contract else None, "at": now_iso()})
     out({"out": a.out, "recipe_hash": rh, "guard": run["guard"], **stats.summarize(values), "guards": run["guards"], "mechanism": run["mechanism"]}, True)
 
 
@@ -215,7 +242,7 @@ def cmd_contract(a, m: Mission):
 
 def cmd_verdict(a, m: Mission):
     c = load(a.contract)
-    errs = C.validate(c)
+    errs = C.validate(c) or C.mission_guards(c, m)
     if errs:
         sys.exit("perfctl: contract invalid: " + "; ".join(errs))
     prior = read_json(m.verdict_path(int(c["iteration"])))
@@ -238,7 +265,12 @@ def cmd_verdict(a, m: Mission):
         e = _validate_run(run)
         if e:
             sys.exit(f"perfctl: {name} run invalid: " + "; ".join(e))
-    res = V.judge(c, before, after, m.mission()["thresholds"], rerun=a.rerun)
+    th = m.mission()["thresholds"]
+    void, warnings = _integrity(m, c, {"before": (a.before, before), "after": (a.after, after)})
+    res = {"verdict": "void", "reason": void} if void else V.judge(c, before, after, th, rerun=a.rerun, baseline=m.baseline())
+    if loosened(th):
+        warnings.append("mission thresholds are looser than the defaults: " + "; ".join(loosened(th)))
+    res["warnings"] = (res.get("warnings") or []) + warnings
     res = V.record(m, c, before, after, res, a.before, a.after)
     out(res, True)
 
@@ -251,12 +283,18 @@ def cmd_confirm(a, m: Mission):
         sys.exit("perfctl: no baseline to confirm")
     if run.get("recipe_hash") != base.get("recipe_hash"):
         sys.exit("perfctl: confirming run must use the baseline's recipe (recipe hash differs)")
+    digest = run_digest(run)
+    if digest == run_digest({"recipe_hash": base.get("recipe_hash"), "outcome": base}) or digest in {c.get("digest") for c in m.confirmations()}:
+        sys.exit("perfctl: refused: this is the run that set the baseline, or one already used to confirm it. Capture a fresh run")
+    need = int(m.mission()["thresholds"]["min_trials"])
+    if len(run["outcome"]["values"]) < need:
+        sys.exit(f"perfctl: refused: a confirming run needs at least min_trials={need} trials")
     s = stats.summarize(run["outcome"]["values"])
     slo = m.mission().get("slo") or {}
     t = slo.get("target")
     meets = None if t is None else (s["median"] <= t if slo.get("direction", "lower") == "lower" else s["median"] >= t)
     row = {"run": a.run, "median": s["median"], "noise_pct": s["noise_pct"], "baseline_iteration": base.get("iteration"),
-           "meets_target": meets, "at": now_iso()}
+           "meets_target": meets, "digest": digest, "at": now_iso()}
     append_jsonl(m.confirmations_path, row)
     out(row, True)
 
@@ -369,6 +407,8 @@ def cmd_status(a, m: Mission):
         lines.append(f"Open contracts awaiting verdict: {', '.join(str(x) for x in oc)}")
     for f in sc["fired"]:
         lines.append(f"STOP RULE {f['rule']} -> {f['outcome']}: {f['detail']}")
+    if loosened(mi["thresholds"]):
+        lines.append("note: thresholds looser than the defaults: " + "; ".join(loosened(mi["thresholds"])))
     for n in sc["notes"]:
         lines.append(f"note: {n}")
     out("\n".join(lines), False)

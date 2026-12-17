@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .state import Mission, read_json, recipe_hash
+from .state import Mission, read_json, recipe_hash, stable_hash
 
 REQUIRED = {
     "iteration": int,
@@ -95,6 +95,32 @@ def validate(c: dict) -> list[str]:
     return errs
 
 
+def norm_key(key: str | None) -> str:
+    """Change keys are compared without case or spacing, so respelling a rejected change does not revive it."""
+    return "".join(str(key or "").split()).lower()
+
+
+def judging_hash(c: dict) -> str:
+    """Hash of the fields that decide the verdict. They are fixed once the after run exists."""
+    return stable_hash({k: c.get(k) for k in ("change", "outcome_metric", "mechanism_metric", "predicted_effect", "guards", "acceptance_bar")})
+
+
+def mission_guards(c: dict, m: Mission) -> list[str]:
+    """Every guard the user confirmed must be in the contract, at the mission's limit or tighter."""
+    errs = []
+    for g in m.mission().get("guards") or []:
+        name, kind, lim = g.get("name"), g.get("kind"), g.get("limit")
+        if not name:
+            continue
+        mine = [x for x in c["guards"] if x.get("name") == name]
+        if not mine:
+            errs.append(f"mission guard '{name}' is missing from the contract, so nothing would check it")
+        elif kind in GUARD_KINDS and isinstance(lim, (int, float)):
+            if not any(x["kind"] == kind and (x["limit"] >= lim if kind == "min" else x["limit"] <= lim) for x in mine):
+                errs.append(f"mission guard '{name}' must keep kind '{kind}' with limit {lim} or tighter")
+    return errs
+
+
 def anti_loop(c: dict, m: Mission) -> list[str]:
     """Tried-change ledger, oscillation block and attempt limit."""
     errs: list[str] = []
@@ -105,15 +131,16 @@ def anti_loop(c: dict, m: Mission) -> list[str]:
     tried = m.tried()
 
     for t in tried:
-        if t.get("change_key") == key and t.get("verdict") == "reject" and t.get("context_hash") == ctx:
+        if norm_key(t.get("change_key")) == norm_key(key) and t.get("verdict") == "reject" and t.get("context_hash") == ctx:
             errs.append(f"tried-change ledger: '{key}' was rejected in iteration {t.get('iteration')} in this same context; "
                         "it may return only after the environment changes (update inventory.json)")
 
-    accepted = {t.get("change_key"): t for t in tried if t.get("verdict") == "accept"}
+    accepted = {norm_key(t.get("change_key")): t for t in tried if t.get("verdict") == "accept"}
     for rk in c.get("change", {}).get("reverts") or []:
-        if rk in accepted and accepted[rk].get("context_hash") == ctx:
+        prior = accepted.get(norm_key(rk))
+        if prior and prior.get("context_hash") == ctx:
             errs.append(f"oscillation block: this change reverts accepted change '{rk}' (iteration "
-                        f"{accepted[rk].get('iteration')}) and the context has not changed")
+                        f"{prior.get('iteration')}) and the context has not changed")
 
     rejects = [t for t in tried if t.get("bottleneck") == bname and t.get("verdict") == "reject" and t.get("context_hash") == ctx]
     if len(rejects) >= int(th["attempt_limit"]):
@@ -150,5 +177,6 @@ def check(c: dict, m: Mission) -> list[str]:
     errs = validate(c)
     if not errs:
         errs += recipe_checks(c, m)
+        errs += mission_guards(c, m)
         errs += anti_loop(c, m)
     return errs

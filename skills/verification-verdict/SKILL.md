@@ -28,7 +28,14 @@ perfctl verdict --contract .perf/contracts/NNN.json --before .perf/runs/NNN-befo
 | no | yes | held | reject, `bottleneck_shifted`: go back to profiling |
 | no | no | held | reject, `hypothesis_disproved` |
 
-Outcome beat noise means median gain > max(noise_multiple x noise, min_effect_pct). Mechanism moved means it moved in the predicted direction by at least `mechanism_min_fraction` (default 50%) of the predicted move.
+Outcome beat noise means median gain > max(noise_multiple x noise, min_effect_pct). A contract can raise the mission's bar, not lower it. Mechanism moved means it covered at least `mechanism_min_fraction` (default 50%) of the distance from the **measured** before value to `predicted_after`.
+
+The verdict is `void` (nothing learned, nothing rejected) when:
+
+- recipe hashes differ, or a run has too few trials;
+- the before run is clearly worse than the baseline on the same recipe: the environment drifted;
+- a run's timings differ from what `perfctl capture` logged in `.perf/captures.jsonl`;
+- the contract's change, predictions, guards or bar changed after an after run was captured. Open a new iteration.
 
 ## After the verdict
 
