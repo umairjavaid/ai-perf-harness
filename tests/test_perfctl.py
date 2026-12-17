@@ -148,10 +148,6 @@ class TestLoop(unittest.TestCase):
         self.assertAlmostEqual(r["ranked"][0]["ceiling_x"], 1.613, places=2)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestHardening(unittest.TestCase):
     def setUp(self):
         self.p = Project()
@@ -263,7 +259,7 @@ class TestPlanningChecks(unittest.TestCase):
         r = json.loads(perfctl(self.p.perf, "verdict", "--contract", str(self.p.perf / "contracts/001.json"),
                                "--before", str(b), "--after", str(a)).stdout)
         self.assertEqual(r["verdict"], "accept")
-        self.assertTrue(r["warnings"])
+        self.assertTrue(any("exceeds max_noise_pct" in w for w in r["warnings"]))
 
     def test_rank_marks_parked(self):
         self.p.run("base", [100, 101, 99, 100, 100.5])
@@ -278,3 +274,50 @@ class TestPlanningChecks(unittest.TestCase):
         r = json.loads(perfctl(self.p.perf, "rank", str(bd)).stdout)["ranked"]
         self.assertEqual(r[0]["name"], "io")
         self.assertTrue(r[1]["parked"])
+
+
+class TestIntegrity(unittest.TestCase):
+    def setUp(self):
+        self.p = Project()
+        self.p.run("base", [100, 101, 99, 100, 100.5])
+        perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/base.json"))
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def judge(self, n=1):
+        b = self.p.run("b", [100, 101, 99, 100, 100.5], mech={"link_bw_gbs": 60}, guards={"peak_mem_gb": 70})
+        a = self.p.run("a", [80, 81, 79.5, 80.2, 80.1], mech={"link_bw_gbs": 88}, guards={"peak_mem_gb": 70})
+        return perfctl(self.p.perf, "verdict", "--contract", str(self.p.perf / f"contracts/{n:03d}.json"),
+                       "--before", str(b), "--after", str(a), check=False)
+
+    def test_hand_written_runs_are_flagged_not_refused(self):
+        self.p.contract(1)
+        r = json.loads(self.judge().stdout)
+        self.assertEqual(r["verdict"], "accept")
+        self.assertEqual(sum("not produced by" in w for w in r["warnings"]), 2)
+
+    def test_contract_can_still_raise_the_bar(self):
+        c = json.loads(self.p.contract(1).read_text())
+        c["acceptance_bar"] = {"noise_multiple": 2, "min_effect_pct": 30}
+        write(self.p.perf / "contracts/001.json", c)
+        self.assertEqual(json.loads(self.judge().stdout)["verdict"], "reject")
+
+    def test_mission_guard_checked_at_verdict_too(self):
+        m = json.loads((self.p.perf / "mission.json").read_text())
+        m["guards"] = [{"name": "final_loss", "kind": "max", "limit": 2.3}]
+        write(self.p.perf / "mission.json", m)
+        self.p.contract(1)
+        r = self.judge()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("final_loss", r.stderr)
+
+    def test_loosened_thresholds_are_shown(self):
+        m = json.loads((self.p.perf / "mission.json").read_text())
+        m["thresholds"]["noise_multiple"] = 0.5
+        write(self.p.perf / "mission.json", m)
+        self.assertIn("noise_multiple=0.5", perfctl(self.p.perf, "status").stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

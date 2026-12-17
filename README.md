@@ -41,6 +41,9 @@ perfctl inventory (hardware first) -> intake -> confirmed SLO -> preflight -> ba
 | Before and after use the identical recipe | `perfctl verdict` voids runs whose recipe hash differs |
 | Verdict logic (accept, suspicious then rerun, reject on mechanism-only, neither, or any broken guard) | `scripts/aiperf/verdict.py`, unit-tested |
 | An unmeasured guard counts as broken | `verdict.py` |
+| Every guard the user confirmed is in the contract, no looser | `perfctl contract check` and `verdict` |
+| The bar is fixed before the result is known; captured timings are not edited | `perfctl capture` log, checked by `verdict` |
+| A before run that drifted from the baseline proves nothing | `verdict.py` |
 | Baseline only improves (ratchet); noisy baselines refused | `perfctl baseline` and `verdict` |
 | Rejected changes never retried in the same context | tried-change ledger, keyed by change key + inventory context hash |
 | Oscillation block, attempt limit per bottleneck | `perfctl contract check` |

@@ -15,8 +15,10 @@ def _outcome(contract: dict, before: dict, after: dict, th: dict) -> dict:
     bs, as_ = stats.summarize(bv), stats.summarize(av)
     gain = stats.gain_pct(bs["median"], as_["median"], direction)
     noise = max(bs["noise_pct"], as_["noise_pct"])
-    mult = float(contract.get("acceptance_bar", {}).get("noise_multiple", th["noise_multiple"]))
-    bar = max(mult * noise, float(contract.get("acceptance_bar", {}).get("min_effect_pct", th["min_effect_pct"])))
+    # A contract may ask for more evidence than the mission does, never for less.
+    asked = contract.get("acceptance_bar") or {}
+    mult = max(float(asked.get("noise_multiple", 0)), float(th["noise_multiple"]))
+    bar = max(mult * noise, float(asked.get("min_effect_pct", 0)), float(th["min_effect_pct"]))
     return {"before": bs, "after": as_, "gain_pct": gain, "noise_pct": noise, "bar_pct": bar, "moved": gain > bar}
 
 
@@ -29,16 +31,15 @@ def _mechanism(contract: dict, before: dict, after: dict, th: dict) -> dict:
         return {"name": name, "before": b, "after": a, "moved": False, "reason": "mechanism metric not captured in both runs"}
     sign = 1 if mm["direction"] == "increase" else -1
     actual = (a - b) * sign
-    pred_after = mm.get("predicted_after")
-    pred_before = mm.get("predicted_before", b)
-    predicted = (pred_after - pred_before) * sign if pred_after is not None else None
+    # Measure the predicted move from where the metric really started, not from the planner's
+    # predicted_before: overstating that start would shrink the move the mechanism has to make.
+    predicted = (mm["predicted_after"] - b) * sign
     frac = float(th["mechanism_min_fraction"])
-    if predicted is None or predicted <= 0:
-        moved = actual > 0.05 * abs(b) if b else actual > 0
-    else:
-        moved = actual >= frac * predicted
-    return {"name": name, "before": b, "after": a, "actual_move": actual, "predicted_move": predicted,
-            "min_fraction": frac, "moved": bool(moved)}
+    res = {"name": name, "before": b, "after": a, "actual_move": actual, "predicted_move": predicted, "min_fraction": frac}
+    if predicted <= 0:
+        return dict(res, moved=False, reason=f"the before run ({b}) was already at or past predicted_after ({mm['predicted_after']}), "
+                                             "so this metric cannot explain a gain")
+    return dict(res, moved=bool(actual >= frac * predicted))
 
 
 def _guards(contract: dict, before: dict, after: dict) -> list[dict]:
@@ -66,7 +67,20 @@ def _guards(contract: dict, before: dict, after: dict) -> list[dict]:
     return out
 
 
-def judge(contract: dict, before: dict, after: dict, th: dict, rerun: bool = False) -> dict:
+def _drift(contract: dict, before: dict, baseline: dict | None, th: dict) -> str | None:
+    """A before run worse than the baseline on the same recipe means the environment moved, not the change."""
+    if not baseline or baseline.get("recipe_hash") != contract["recipe"]["hash"]:
+        return None
+    s = stats.summarize(before["outcome"]["values"])
+    worse = -stats.gain_pct(baseline["median"], s["median"], contract["outcome_metric"]["direction"])
+    allowed = max(float(th["noise_multiple"]) * max(s["noise_pct"], baseline.get("noise_pct") or 0), float(th["max_noise_pct"]))
+    if worse <= allowed:
+        return None
+    return (f"the before run is {worse:.1f}% worse than the baseline on the same recipe (allowed {allowed:.1f}%): the environment "
+            "drifted, so a gain against it is not real. Find the drift and capture again, or re-baseline with a reason")
+
+
+def judge(contract: dict, before: dict, after: dict, th: dict, rerun: bool = False, baseline: dict | None = None) -> dict:
     rh = contract["recipe"]["hash"]
     if before.get("recipe_hash") != rh or after.get("recipe_hash") != rh:
         return {"verdict": "void", "reason": "recipe hash mismatch: before, after and contract must share the identical recipe",
@@ -74,6 +88,9 @@ def judge(contract: dict, before: dict, after: dict, th: dict, rerun: bool = Fal
     short = [n for n, r in (("before", before), ("after", after)) if len(r["outcome"]["values"]) < int(th["min_trials"])]
     if short:
         return {"verdict": "void", "reason": f"{' and '.join(short)} run has fewer than min_trials={th['min_trials']} trials"}
+    drift = _drift(contract, before, baseline, th)
+    if drift:
+        return {"verdict": "void", "reason": drift}
     o = _outcome(contract, before, after, th)
     mech = _mechanism(contract, before, after, th)
     guards = _guards(contract, before, after)

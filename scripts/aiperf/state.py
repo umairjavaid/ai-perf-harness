@@ -24,6 +24,10 @@ DEFAULT_THRESHOLDS = {
     "required_delegations": ["profiling-triage", "diagnosis", "optimization-planner", "verification"],
 }
 
+# Thresholds where a higher (+1) or lower (-1) value than the default demands less evidence.
+LOOSER = {"max_noise_pct": 1, "attempt_limit": 1, "noise_multiple": -1, "min_effect_pct": -1, "mechanism_min_fraction": -1,
+          "min_trials": -1, "target_confirmations": -1}
+
 SUBDIRS = ["inventory", "recipes", "runs", "breakdowns", "work-orders", "proposals", "contracts", "verdicts", "approvals", "reports", "profiles"]
 
 
@@ -100,6 +104,21 @@ def recipe_hash(recipe: dict, recipe_path: Path | None = None) -> str:
     return stable_hash({"recipe": recipe, "files": files} if files else recipe)
 
 
+def run_digest(run: dict) -> str:
+    """Digest of the measured timings. Mechanism and guard values may be added later by other agents."""
+    return stable_hash({"recipe_hash": run.get("recipe_hash"), "values": (run.get("outcome") or {}).get("values")})
+
+
+def loosened(th: dict) -> list[str]:
+    """Thresholds set below the harness defaults. Allowed, but never silent."""
+    out = [f"{k}={th[k]} (default {DEFAULT_THRESHOLDS[k]})" for k, sign in LOOSER.items()
+           if (float(th[k]) - float(DEFAULT_THRESHOLDS[k])) * sign > 0]
+    gone = [r for r in DEFAULT_THRESHOLDS["required_delegations"] if r not in (th.get("required_delegations") or [])]
+    if gone:
+        out.append("required_delegations without " + ", ".join(gone))
+    return out
+
+
 class Mission:
     """Thin accessor over the .perf/ directory."""
 
@@ -123,6 +142,9 @@ class Mission:
     def escalations_path(self) -> Path: return self.root / "escalations.jsonl"
     @property
     def confirmations_path(self) -> Path: return self.root / "confirmations.jsonl"
+
+    @property
+    def captures_path(self) -> Path: return self.root / "captures.jsonl"
 
     def exists(self) -> bool:
         return self.mission_path.exists()
@@ -160,6 +182,9 @@ class Mission:
 
     def confirmations(self) -> list[dict]:
         return read_jsonl(self.confirmations_path)
+
+    def captures(self) -> list[dict]:
+        return read_jsonl(self.captures_path)
 
     def next_iteration(self) -> int:
         nums = []
