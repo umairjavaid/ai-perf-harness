@@ -1,8 +1,9 @@
-"""The quick-win checklist: cheap, well-known settings to check before deep profiling work.
+"""The quick-win checklist: cheap, well-known settings worth checking against the first profile.
 
 Items live in spec/checklist.json. `perfctl checklist` lists the ones that apply to this machine
 and task and are not yet checked; their state is kept in .perf/checklist.json. An unmet item still
-goes through a contract and a verdict: the list says where to look first, not what is true.
+goes through a contract and a verdict, and the verdict needs a profile in which the share it targets
+was measured: the list says where to look first, not what is true, and never replaces the profile.
 """
 from __future__ import annotations
 

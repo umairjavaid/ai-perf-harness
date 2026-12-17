@@ -136,7 +136,7 @@ def decide(m: Mission) -> dict:
                 extra["setup"] = f"missing profilers {', '.join(missing)}: run `perfctl tools --install` first (no sudo)"
         if extra.get("effort", {}).get("tier") == "solo":
             extra["hint"] = ("quick mode: one `diagnosis` call writes the breakdown, the work order and its proposal "
-                             f"(.perf/proposals/{new}-diagnosis.json); then the planner. Work through `perfctl checklist` first")
+                             f"(.perf/proposals/{new}-diagnosis.json); then the planner. Profile first; then check `perfctl checklist` items against the measured shares")
         return step(action, why, **extra)
 
     bd = read_json(m.root / "breakdowns" / f"{new}.json")
