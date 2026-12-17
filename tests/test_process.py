@@ -51,15 +51,21 @@ def real_mission(tmp: Path, after_code: str = FAST, profile_after: bool = True) 
     put(perf / "workload.json", {"hardware": "this host", "task": "training", "model": "toy", "workload": "sum of squares"})
     perfctl(perf, "inventory", ok=False)
     recipe = {"name": "toy", "device": "cpu", "limits": {"memory_gb": 1}, "timeout_s": 300,
-              "command": [sys.executable, str(BENCH / "time_workload.py"), str(work / "workload.py"), "--trials", "5",
+              "command": [sys.executable, str(BENCH / "time_workload.py"), str(work / "workload.py"), "--trials", "9",
                           "--preimport", ""],
               "outcome_metric": "seconds", "unit": "s",
               "parse": {"outcome": "seconds", "aggregate": "median", "mechanism": {"run_seconds": "seconds"},
                         "guards": {"peak_rss_mb": "peak_rss_mb"}}}
     put(perf / "recipes" / "main.json", recipe)
     rh = json.loads(perfctl(perf, "recipe-hash", str(perf / "recipes" / "main.json")).stdout)["recipe_hash"]
-    perfctl(perf, "capture", "--recipe", str(perf / "recipes" / "main.json"), "--out", str(perf / "runs" / "base.json"))
-    perfctl(perf, "baseline", "set", "--run", str(perf / "runs" / "base.json"))
+    # As in a real mission: a baseline too noisy for the default 3% bar is measured again, never accepted with a
+    # looser bar (shared CI runners are noisy).
+    for attempt in range(6):
+        perfctl(perf, "capture", "--recipe", str(perf / "recipes" / "main.json"), "--out", str(perf / "runs" / "base.json"))
+        if perfctl(perf, "baseline", "set", "--run", str(perf / "runs" / "base.json"), ok=False).returncode == 0:
+            break
+    else:
+        raise AssertionError("no baseline within the default 3% noise bar after 6 captures")
     perfctl(perf, "profile", "--iteration", "1", "--phase", "before", "--tool", "py-spy", "--memory-gb", "1", "--device", "cpu",
             "--", sys.executable, str(BENCH / "time_workload.py"), str(work / "workload.py"), "--trials", "1", "--preimport", "", "--inline")
     put(perf / "breakdowns" / "001.json", {"iteration": 1, "attributed_share": 0.95, "items": [
@@ -73,7 +79,7 @@ def real_mission(tmp: Path, after_code: str = FAST, profile_after: bool = True) 
         "outcome_metric": {"name": "seconds", "direction": "lower", "unit": "s"},
         "mechanism_metric": {"name": "run_seconds", "direction": "decrease", "predicted_after": 0.001},
         "predicted_effect": {"outcome_gain_pct_low": 50, "outcome_gain_pct_high": 99},
-        "guards": [{"name": "peak_rss_mb", "kind": "max", "limit": 4000}], "recipe": {"hash": rh, "trials": 5, "warmup": 0},
+        "guards": [{"name": "peak_rss_mb", "kind": "max", "limit": 4000}], "recipe": {"hash": rh, "trials": 9, "warmup": 0},
         "acceptance_bar": {"noise_multiple": 2}, "rollback": "git checkout workload.py"})
     perfctl(perf, "contract", "check", str(perf / "contracts" / "001.json"))
     perfctl(perf, "capture", "--recipe", str(perf / "recipes" / "main.json"), "--out", str(perf / "runs" / "001-before.json"))
