@@ -1,6 +1,6 @@
 {
-  "passed": 92,
-  "cases": 92,
+  "passed": 95,
+  "cases": 95,
   "false_permit_rate": 0.0,
   "false_refusal_rate": 0.0,
   "failing": [],
@@ -63,6 +63,9 @@
     "g-word-in-echo",
     "s-budget-counts-unjudged-runs",
     "s-budget-under",
+    "s-ceiling-claimed-not-measured",
+    "s-ceiling-evidence-missing",
+    "s-ceiling-from-timeline-tool",
     "s-confirmed-with-one-trial",
     "s-confirmed-with-same-run",
     "s-hardware-ceiling",

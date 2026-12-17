@@ -194,6 +194,9 @@ def solve_stop(tmp: Path, case: dict) -> str:
             path = perf / "runs/confirm.json"
             write_json(path, run_doc(dict(BEFORE, values=case["confirm"])))
         ctl(perf, "confirm", "--run", path)  # a refusal is fine: it simply confirms nothing
+    for name, text in (case.get("files") or {}).items():
+        (perf / name).parent.mkdir(parents=True, exist_ok=True)
+        (perf / name).write_text(text)
     if case.get("breakdown"):
         write_json(perf / "breakdowns/001.json", case["breakdown"])
     return "stop" if json.loads(must(ctl(perf, "stop-check")))["stop"] else "continue"

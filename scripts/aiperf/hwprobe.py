@@ -335,12 +335,28 @@ def gpu_compute_pids():
     return {int(x) for x in (out or "").split() if x.strip().isdigit()}
 
 
+TOOLS = ("nvidia-smi", "nsys", "ncu", "compute-sanitizer", "dcgmi", "perf", "py-spy", "numactl", "lscpu", "iostat", "fio",
+         "docker", "podman", "kubectl", "systemd-run", "mpirun", "genai-perf", "vllm", "nvcc", "ibstat", "ethtool")
+
+
+def tools_info():
+    """Which measurement tools are on PATH. Agents plan only with tools that exist; a breakdown cannot cite a missing one."""
+    t = {name: shutil.which(name) is not None for name in TOOLS}
+    try:
+        from importlib import util
+        t["torch-profiler"] = util.find_spec("torch") is not None
+    except (ImportError, ValueError):
+        t["torch-profiler"] = False
+    t["timers"] = True
+    return t
+
+
 def probe(extra_paths=()):
     pci = pci_accelerators()
     inv = {"schema": "aiperf.hardware/1", "host": host_info(), "cpu": cpu_info(), "numa": numa_info(),
            "memory": memory_info(), "pci_accelerators": pci, "nvidia": nvidia_info(), "display": display_info(),
            "storage": storage_info([os.getcwd(), "~", os.environ.get("HF_HOME", "~/.cache/huggingface"), "/tmp", *extra_paths]),
-           "network": network_info(), "software": software_info()}
+           "network": network_info(), "software": software_info(), "tools": tools_info()}
     if any(d["vendor"] == "AMD" and d["class"] != "0x0300" for d in pci) or shutil.which("rocm-smi"):
         inv["amd"] = amd_info()
     inv["accelerator"] = accelerator_status(inv)

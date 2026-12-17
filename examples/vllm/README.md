@@ -9,7 +9,7 @@ before/after recipe.
 | `setup_vllm.sh` | Installs uv, Python 3.12 and vLLM (GPU or the official CPU wheel) into one directory. No sudo. |
 | `serve.default.json` | The "before" deployment: vLLM's documented Claude Code setup, no tuning. |
 | `serve_bench.py` | Launches a serve config and replays Claude Code style agent sessions on `/v1/messages` (streaming, tools, long shared system prompt, growing tool results, two concurrent sessions). One JSON line per trial. |
-| `recipe.serve.json` | The aiperf recipe for `perfctl capture`. Outcome `session_ms`; guards for answer quality, tool-call accuracy and memory; mechanism metrics TTFT, TPOT, prefix-cache hit rate, prefill and decode throughput. |
+| `recipe.serve.gpu.json`, `recipe.serve.cpu.json` | The aiperf recipes (pick the one for your machine; the GPU one declares `limits.vram_gb`) for `perfctl capture`. Outcome `session_ms`; guards for answer quality, tool-call accuracy and memory; mechanism metrics TTFT, TPOT, prefix-cache hit rate, prefill and decode throughput. |
 | `cc_task.py` | Times a real `claude -p` task (fix a failing test in `fixture/`) against the local server. |
 
 ## 0. Study the machine first
@@ -31,7 +31,7 @@ the CPU backend instead, run `$PERFCTL approve-fallback --to cpu --by <you> --re
 source ~/temp/vllm/env.sh
 cd ~/temp/serve-mission && cp /path/to/examples/vllm/{serve_bench.py,cc_task.py} . && cp -r /path/to/examples/vllm/fixture .
 cp /path/to/examples/vllm/serve.default.json serve.json
-cp /path/to/examples/vllm/recipe.serve.json .perf/recipes/serve.json
+cp /path/to/examples/vllm/recipe.serve.gpu.json .perf/recipes/serve.json   # or recipe.serve.cpu.json on a machine without a usable GPU
 $PERFCTL preflight --recipe .perf/recipes/serve.json      # memory, disk, port, driver checks before anything starts
 $PERFCTL guard --memory-gb 12 --device gpu --vram-gb 4 -- python3 serve_bench.py --serve serve.json --trials 2   # guarded smoke test (CPU backend: --device cpu, no --vram-gb)
 ```
@@ -59,7 +59,7 @@ cd ~/temp/serve-mission && git init -q && git add -A && git commit -qm before
 claude --plugin-dir /path/to/ai-perf-harness
 > /perf-mission make Claude Code faster on this local vLLM deployment: cut session_ms by 30% without
   losing answer quality or tool-call accuracy. The deployment is serve.json; the workload is
-  serve_bench.py and must not change. Use .perf/recipes/serve.json (copy of recipe.serve.json).
+  serve_bench.py and must not change. Use .perf/recipes/serve.json (copy of recipe.serve.gpu.json or recipe.serve.cpu.json).
 ```
 
 The mission edits `serve.json` (engine flags and environment), never `serve_bench.py`, which is in the

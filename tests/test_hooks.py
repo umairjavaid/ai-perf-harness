@@ -141,6 +141,26 @@ class TestHooks(unittest.TestCase):
         perfctl(self.p.perf, "confirm-slo", "--by", "human")
         self.assertNotIn("CONFIRM", perfctl(self.p.perf, "status").stdout)
 
+    def test_breakdown_needs_a_measurement_behind_every_share(self):
+        item = {"name": "allreduce", "regime": "communication_bound", "share": 0.38}
+        post = lambda p: hook("post_write.py", {"cwd": str(self.p.dir), "tool_input": {"file_path": str(p)}})
+        p = write(self.p.perf / "breakdowns/001.json", {"attributed_share": 0.95, "items": [item]})
+        r = post(p)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("source_tool", r.stderr)
+        item.update(source_tool="nsys", evidence_file="profiles/001.txt")
+        write(self.p.perf / "breakdowns/001.json", {"attributed_share": 0.95, "items": [item]})
+        self.assertEqual(post(p).returncode, 2)  # the cited report does not exist
+        (self.p.perf / "profiles/001.txt").write_text("nsys stats: NCCL 38 ms")
+        self.assertEqual(post(p).returncode, 0)
+        hw = self.p.perf / "inventory/hardware.json"
+        d = json.loads(hw.read_text())
+        d["tools"] = dict(d.get("tools") or {}, nsys=False)
+        write(hw, d)
+        r = post(p)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("not installed", r.stderr)
+
     def test_agent_cannot_run_human_switches(self):
         bash = lambda c: hook("pre_bash.py", {"cwd": str(self.p.dir), "tool_input": {"command": c}}).returncode
         for c in ("python3 scripts/perfctl.py confirm-slo --by me", "perfctl pause", "perfctl resume --by x",

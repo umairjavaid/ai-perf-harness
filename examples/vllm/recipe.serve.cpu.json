@@ -1,9 +1,9 @@
 {
-  "_comment": "Copy to .perf/recipes/serve.json in the mission directory. The workload (serve_bench.py and these flags) is fixed; serve.json is the deployment under change and is deliberately not hashed. device/limits/ports feed perfctl preflight and the resource guard: memory_gb covers a 1.5B bf16 model (~3 GB), a 4 GiB CPU KV cache, a load-time copy of the weights and the runtime.",
-  "name": "claude-code-agent-sessions",
+  "_comment": "CPU recipe, for a machine with no usable GPU or after a human-approved CPU fallback. Copy to .perf/recipes/serve.json. memory_gb covers a 1.5B bf16 model (~3 GB), a 4 GiB CPU KV cache, a load-time copy of the weights and the runtime.",
+  "name": "claude-code-agent-sessions-cpu",
   "outcome_metric": "session_ms",
   "unit": "ms",
-  "device": "any",
+  "device": "cpu",
   "limits": {
     "memory_gb": 12,
     "disk_gb": 8

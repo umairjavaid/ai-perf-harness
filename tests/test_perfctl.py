@@ -156,7 +156,9 @@ class TestLoop(unittest.TestCase):
         self.assertIn("diminishing_returns", [f["rule"] for f in sc["fired"]])
 
     def test_speed_of_light(self):
-        write(self.p.perf / "breakdowns/001.json", {"items": [{"name": "gemm", "regime": "compute_bound", "share": 0.7, "ceiling_fraction": 0.93}]})
+        write(self.p.perf / "breakdowns/001.json", {"items": [{"name": "gemm", "regime": "compute_bound", "share": 0.7, "ceiling_fraction": 0.93,
+                                                                    "source_tool": "ncu", "evidence_file": "profiles/gemm.txt"}]})
+        write(self.p.perf / "profiles/gemm.txt", {"report": "ncu"})
         sc = json.loads(perfctl(self.p.perf, "stop-check").stdout)
         self.assertIn("speed_of_light", [f["rule"] for f in sc["fired"]])
 

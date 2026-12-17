@@ -8,6 +8,7 @@ from _common import at_least, block, disabled, mission_for, read_input, rel_to_p
 
 from aiperf import contract as C
 from aiperf import stoprules
+from aiperf.preflight import inventory_path
 from aiperf.state import read_json
 
 
@@ -44,6 +45,24 @@ def main():
         items = doc.get("items")
         if not isinstance(items, list) or not items:
             block("aiperf: time breakdown needs items[] with name, regime and share")
+        errs = []
+        tools = ((read_json(inventory_path(m)) or {}).get("tools")) or {}
+        for i in items:
+            name = i.get("name")
+            if not i.get("source_tool"):
+                errs.append(f"'{name}': source_tool missing (the tool that measured this share: nsys, ncu, torch-profiler, perf, "
+                            "py-spy, timers, nvidia-smi, ...)")
+            elif tools.get(i["source_tool"]) is False:
+                errs.append(f"'{name}': source_tool {i['source_tool']} is not installed on this machine (perfctl inventory); "
+                            "a share cannot come from a tool that did not run")
+            if not stoprules.evidence_path(i, m.root):
+                errs.append(f"'{name}': evidence_file must name an existing, non-empty file under .perf/profiles/ "
+                            "(profiler report, counters log or timing output) that shows this share")
+            if isinstance(i.get("ceiling_fraction"), (int, float)) and stoprules.ceiling_unproven(i, m.root):
+                sys.stderr.write(f"aiperf: '{name}': ceiling_fraction will not count for the speed-of-light stop rule: "
+                                 + stoprules.ceiling_unproven(i, m.root) + "\n")
+        if errs:
+            block("aiperf: time breakdown rejected: every share needs a measurement behind it, not an estimate:\n- " + "\n- ".join(errs))
         total = sum(float(i.get("share", 0)) for i in items)
         if total > 1.05:
             block(f"aiperf: breakdown shares sum to {total:.2f}; shares are fractions of step time and cannot exceed 1")

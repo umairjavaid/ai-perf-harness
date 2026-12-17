@@ -35,12 +35,16 @@ Wrap forward, backward, optimizer step, data loading and communication in named 
   "total": 100.9,
   "attributed_share": 0.93,
   "items": [
-    {"name": "exposed allreduce", "regime": "communication_bound", "share": 0.38, "evidence": "nsys: NCCL kernels 38 ms not overlapped", "effort": 2},
-    {"name": "dataloader wait", "regime": "io_bound", "share": 0.12, "evidence": "GPU idle 12 ms at step start", "effort": 1},
-    {"name": "attention fwd/bwd", "regime": "memory_bound", "share": 0.21, "evidence": "ncu: 82% of HBM peak", "ceiling_fraction": 0.82, "effort": 4}
+    {"name": "exposed allreduce", "regime": "communication_bound", "share": 0.38, "source_tool": "nsys", "evidence_file": "profiles/003-nsys-stats.txt", "evidence": "NCCL kernels 38 ms not overlapped", "effort": 2},
+    {"name": "dataloader wait", "regime": "io_bound", "share": 0.12, "source_tool": "nsys", "evidence_file": "profiles/003-nsys-stats.txt", "evidence": "GPU idle 12 ms at step start", "effort": 1},
+    {"name": "attention fwd/bwd", "regime": "memory_bound", "share": 0.21, "source_tool": "ncu", "evidence_file": "profiles/003-attn-ncu.txt", "evidence": "82% of HBM peak", "ceiling_fraction": 0.82, "effort": 4}
   ]
 }
 ```
+
+Every item needs `source_tool` (the tool that measured the share: `nsys`, `ncu`, `torch-profiler`, `perf`, `py-spy`, `timers`, `nvidia-smi`, `dcgmi`, `ceiling-benchmark`) and `evidence_file` (an existing file under `.perf/profiles/` that shows it: `nsys stats` output, an `ncu` report export, the profiler table, the timer log). The hook rejects a share with no file behind it and a tool that `perfctl inventory` says is not installed (`tools` in `.perf/inventory/hardware.json`). Check `tools` first and plan the ladder with what exists; if `nsys` or `ncu` is missing, use the framework profiler and timers and say what could not be measured in `not_known`.
+
+`ceiling_fraction` counts for the speed-of-light stop rule only when `source_tool` is `ncu` or `ceiling-benchmark` (a measured GEMM, STREAM, nccl-tests or fio ceiling) and the file exists. A ceiling from memory or a datasheet does not end a mission.
 
 Optional fields: `method` (how it was measured), `unattributed` (what is left), `not_known` (open questions). `ceiling_fraction` (achieved / hardware ceiling for that regime) feeds the speed-of-light stop rule. `effort` (1 low to 5 high) feeds the Amdahl ranking. Then run `perfctl rank .perf/breakdowns/NNN.json`.
 

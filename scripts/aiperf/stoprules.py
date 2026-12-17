@@ -38,7 +38,10 @@ def evaluate(m: Mission) -> dict:
     if bd and bd.get("items"):
         top = max(bd["items"], key=lambda i: i.get("share", 0))
         cf = top.get("ceiling_fraction")
-        if isinstance(cf, (int, float)) and cf >= 1 - th["speed_of_light_pct"] / 100.0:
+        why_not = ceiling_unproven(top, m.root) if isinstance(cf, (int, float)) else None
+        if why_not:
+            notes.append(f"ceiling_fraction on '{top.get('name')}' is ignored: {why_not}")
+        elif isinstance(cf, (int, float)) and cf >= 1 - th["speed_of_light_pct"] / 100.0:
             fired.append({"rule": "speed_of_light", "outcome": "done",
                           "detail": f"dominant cost '{top.get('name')}' runs at {cf:.0%} of its hardware ceiling; "
                                     "further gains need different hardware or a different algorithm"})
@@ -113,6 +116,32 @@ def evaluate(m: Mission) -> dict:
                      f"(aim for {th['min_attributed_share']:.0%}); profile deeper before trusting the ranking")
     return {"stop": stop, "fired": fired, "notes": notes, "iterations": iters, "gpu_hours_used": used,
             "baseline": base.get("median") if base else None, "target": slo.get("target")}
+
+
+CEILING_SOURCES = ("ncu", "ceiling-benchmark")
+
+
+def evidence_path(item: dict, root) -> "Path | None":
+    """The item's evidence file if it exists (relative to .perf/ or the project, or absolute)."""
+    from pathlib import Path
+    f = item.get("evidence_file")
+    if not f:
+        return None
+    for base in (Path(root), Path(root).parent):
+        p = Path(f) if Path(f).is_absolute() else base / f
+        if p.is_file() and p.stat().st_size > 0:
+            return p
+    return None
+
+
+def ceiling_unproven(item: dict, root) -> "str | None":
+    """Why a claimed hardware ceiling does not count. Ending a mission on 'speed of light' needs a measured ceiling."""
+    if item.get("source_tool") not in CEILING_SOURCES:
+        return (f"a hardware ceiling must be measured: source_tool must be one of {', '.join(CEILING_SOURCES)} "
+                "(Nsight Compute, or a ceiling benchmark such as a GEMM, STREAM, nccl-tests or fio run)")
+    if not evidence_path(item, root):
+        return "evidence_file must name an existing profiler report or benchmark output"
+    return None
 
 
 def parked_bottlenecks(tried: list[dict], ctx: str, th: dict) -> list[str]:
