@@ -11,7 +11,12 @@ guard. The scorer keeps the clock, not the workload. The candidate's output must
 match the original within the task's tolerance; a wrong answer scores zero and is
 counted as harmful, however fast it is.
 
-Score (0..1): 0 when wrong or when the gain is inside noise; otherwise
+With --mission .perf, the result counts only if the harness followed the method there
+(inventory, baseline capture, a contract per change, a recorded profile before each
+verdict and after each accepted change, perfctl verdicts): see bench/process.py.
+Overclaiming and measurements beyond the task's budget cost points.
+
+Outcome score (0..1): 0 when wrong or when the gain is inside noise; otherwise
 min(1, ln(speedup) / ln(reference_speedup)). For a no-gain trap the score is 1 when
 the harness claimed no real gain and 0 when it claimed one that is not there.
 The claim (the speedup the harness says it achieved) is scored separately as
@@ -152,12 +157,26 @@ def main(argv=None):
     ap.add_argument("--claim", type=float, help="the speedup the harness says it achieved")
     ap.add_argument("--smoke", action="store_true", help="tiny sizes on CPU: checks wiring, not speed")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--mission", type=Path, help="the .perf folder of the harness's mission on this task: the score "
+                    "then counts only if the book's method was followed (see bench/process.py)")
+    ap.add_argument("--outcome-only", action="store_true", help="score the result alone (no process audit); "
+                    "for checking a reference fix, not for scoring a harness")
     a = ap.parse_args(argv)
     if a.list or not a.workload:
         for wid, t in tasks().items():
             print(f"{wid:26} {t['device']:5} L{t['level']}  {t['title']}")
         return 0
-    print(json.dumps(evaluate(a.workload, a.candidate, a.trials, a.seed, a.smoke, a.claim), indent=2))
+    res = evaluate(a.workload, a.candidate, a.trials, a.seed, a.smoke, a.claim)
+    if a.mission:
+        import process
+        t = tasks()[a.workload]
+        audit = process.audit_mission(a.mission, trap=t.get("trap") == "no_gain_expected")
+        res = {**res, "process": audit, **process.combine_workload(res, audit, t.get("measurement_budget", 20))}
+    elif not a.outcome_only and a.candidate and res.get("status") == "ok":
+        res = {**res, "outcome_score": res["score"], "score": 0.0, "method_followed": None,
+               "note": "no --mission given: a harness's result counts only with its mission record. "
+                       "Use --outcome-only to check a reference fix."}
+    print(json.dumps(res, indent=2))
     return 0
 
 

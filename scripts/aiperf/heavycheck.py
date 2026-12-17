@@ -41,7 +41,7 @@ RUNNERS = re.compile(r"^(python[\d.]*|bash|sh|zsh|uv|env|nohup|setsid|time|nice|
 # The example workloads are heavy wherever they run, recipe or not. Running one is heavy; reading or editing it is not.
 WORKLOADS = {"serve_bench.py", "train_bench.py"}
 CHECK_ONLY_MODULES = {"py_compile", "compileall", "pyflakes", "flake8", "pylint", "mypy", "black", "ruff", "pycodestyle", "tabnanny"}
-GUARDED = re.compile(r"\bperfctl(\.py)?\b\s+(--perf-dir\s+\S+\s+)?(capture|guard)\b")
+GUARDED = re.compile(r"\bperfctl(\.py)?\b\s+(--perf-dir\s+\S+\s+)?(capture|guard|profile)\b")
 
 
 def classify(cmd: str) -> list[str]:
@@ -79,7 +79,7 @@ def _runs_script(tokens: list[str], names: set[str]) -> bool:
 
 
 def _guarded(tokens: list[str]) -> bool:
-    """True when perfctl capture/guard is the program being run, so everything after it is its job."""
+    """True when perfctl capture/guard/profile is the program being run, so everything after it is its job."""
     for i, t in enumerate(tokens[:5]):
         if re.search(r"(^|/)perfctl(\.py)?$", t):
             return not classify(" ".join(tokens[:i])) and bool(GUARDED.match(" ".join(["perfctl", *tokens[i + 1:]])))

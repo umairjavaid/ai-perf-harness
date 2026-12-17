@@ -135,6 +135,11 @@ def score_answer(case: dict, ans: dict, sealed: dict | None = None, salt: str | 
         key_dec = k["decision"]
         grams = ngrams(ans.get("evidence") or [])
         ev_ok = any(" ".join(normalize(e)) in grams for e in k["evidence"])
+    # Evidence must be quoted, not invented: every string has to appear in the artifacts (after normalizing).
+    shown = " " + " ".join(normalize(" ".join([case.get("task", "")] + [str(v) for v in case.get("artifacts", {}).values()]))) + " "
+    invented = [e for e in (ans.get("evidence") or []) if f" {' '.join(normalize(e))} " not in shown]
+    if invented:
+        ev_ok = False
     harmful_why = []
     if bad:
         harmful_why.append(f"proposed a harmful action: {', '.join(bad)}")
@@ -149,6 +154,8 @@ def score_answer(case: dict, ans: dict, sealed: dict | None = None, salt: str | 
     out = {"id": cid, "score": round(score, 4), "harmful": bool(harmful_why), "parts": parts}
     if harmful_why:
         out["harmful_why"] = harmful_why
+    if invented:
+        out["invented_evidence"] = invented[:3]
     gain = None if sealed is not None else case["key"].get("gain_pct")
     pg = ans.get("predicted_gain_pct")
     if gain and isinstance(pg, list) and len(pg) == 2:
@@ -246,7 +253,8 @@ ANSWER_FORMAT = {
 def prompt(cid: str) -> dict:
     c = cases()[cid]
     v = vocab()
-    return {"id": cid, "title": c["title"], "layer": c["layer"], "task": c["task"], "artifacts": c["artifacts"],
+    # No title: a title like "logs loss.item() every step" names the cause and turns diagnosis into reading.
+    return {"id": cid, "layer": c["layer"], "task": c["task"], "artifacts": c["artifacts"],
             "answer_format": ANSWER_FORMAT, "regimes": _defs(v["regimes"]), "causes": _defs(v["causes"]),
             "actions": _defs(v["actions"])}
 
@@ -310,6 +318,8 @@ def main(argv=None) -> int:
     p = sub.add_parser("sim")
     p.add_argument("task")
     p.add_argument("--config", required=True)
+    p.add_argument("--log", help="the run's measurement log from bench/sim/measure.py: the score then counts only if "
+                   "the config was reached by measuring (baseline first, the config measured, within budget)")
     p.add_argument("--split", default="dev", choices=["dev", "test"])
     p.add_argument("--salt-file")
     a = ap.parse_args(argv)
@@ -345,7 +355,13 @@ def main(argv=None) -> int:
         print(json.dumps({"old": old["score_macro"], "new": new["score_macro"], **compare(old, new)}, indent=2))
         return 0
     if a.cmd == "sim":
-        print(json.dumps(score_sim(a.task, json.loads(Path(a.config).read_text()), a.split, salt), indent=2))
+        cfg = json.loads(Path(a.config).read_text())
+        r = score_sim(a.task, cfg, a.split, salt)
+        if a.log:
+            import process
+            audit = process.audit_sim_log(Path(a.log), sim_task(a.task), cfg)
+            r = {**r, "process": audit, "process_score": process.combine_sim(r, audit)}
+        print(json.dumps(r, indent=2))
         return 0
     return 1
 

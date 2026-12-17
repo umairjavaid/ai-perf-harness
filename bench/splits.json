@@ -63,7 +63,16 @@
     "d-net-ports": "dev",
     "d-net-reinit": "dev",
     "d-net-straggler-rank0": "dev",
-    "d-net-version-hang": "test"
+    "d-net-version-hang": "test",
+    "d-h-sync-not-loader": "dev",
+    "d-h-straggler-thermal": "dev",
+    "d-h-queue-not-kv": "dev",
+    "d-h-unfused-chain": "dev",
+    "d-h-amdahl-near-ceiling": "dev",
+    "d-h-compile-prod-slower": "dev",
+    "d-h-compress-hidden-comm": "dev",
+    "d-h-swap-not-governor": "dev",
+    "d-h-fp8-launch-bound": "dev"
   },
   "sim": {
     "dev": "dev_seeds in each task",

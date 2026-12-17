@@ -1,0 +1,209 @@
+"""The benchmark scores the method, not only the result: a mission run by perfctl passes the process audit,
+and a mission with hand-typed profiles and runs (the synthetic demo) does not."""
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BENCH = ROOT / "bench"
+sys.path.insert(0, str(BENCH))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import process  # noqa: E402
+
+PERFCTL = [sys.executable, str(ROOT / "scripts" / "perfctl.py")]
+HAS_PYSPY = shutil.which("py-spy") is not None
+
+SLOW = "def run(seed):\n    s = 0\n    for i in range(8000000 + seed):\n        s += i * i\n    return [float(s)]\n"
+FAST = "def run(seed):\n    n = 8000000 + seed\n    return [float((n - 1) * n * (2 * n - 1) // 6)]\n"
+
+
+def perfctl(perf, *args, ok=True):
+    r = subprocess.run(PERFCTL + ["--perf-dir", str(perf), *args], capture_output=True, text=True, timeout=600)
+    if ok and r.returncode != 0:
+        raise AssertionError(f"perfctl {' '.join(args)} failed ({r.returncode}):\n{r.stdout}\n{r.stderr}")
+    return r
+
+
+def put(path, obj):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj, indent=2))
+
+
+def real_mission(tmp: Path, after_code: str = FAST, profile_after: bool = True) -> Path:
+    """One iteration of the book's loop on a tiny CPU workload, every step through perfctl."""
+    perf, work = tmp / ".perf", tmp / "work"
+    work.mkdir(parents=True)
+    (work / "workload.py").write_text(SLOW)
+    perfctl(perf, "init", "--title", "process audit test", "--mode", "quick")
+    m = json.loads((perf / "mission.json").read_text())
+    m.update(status="active", persona="ai_engineer", task_type="speed_up_training")
+    m["slo"] = {"outcome_metric": "seconds", "direction": "lower", "target": 0.0001, "unit": "s"}
+    m["guards"] = [{"name": "peak_rss_mb", "kind": "max", "limit": 4000}]
+    m["budget"] = {"max_iterations": 4, "max_gpu_hours": 1, "deadline": None}
+    m["thresholds"]["required_delegations"] = []  # no Claude Code hooks here to log delegations
+    put(perf / "mission.json", m)
+    perfctl(perf, "confirm-slo", "--by", "test")
+    put(perf / "workload.json", {"hardware": "this host", "task": "training", "model": "toy", "workload": "sum of squares"})
+    perfctl(perf, "inventory", ok=False)
+    recipe = {"name": "toy", "device": "cpu", "limits": {"memory_gb": 1}, "timeout_s": 300,
+              "command": [sys.executable, str(BENCH / "time_workload.py"), str(work / "workload.py"), "--trials", "5",
+                          "--preimport", ""],
+              "outcome_metric": "seconds", "unit": "s",
+              "parse": {"outcome": "seconds", "aggregate": "median", "mechanism": {"run_seconds": "seconds"},
+                        "guards": {"peak_rss_mb": "peak_rss_mb"}}}
+    put(perf / "recipes" / "main.json", recipe)
+    rh = json.loads(perfctl(perf, "recipe-hash", str(perf / "recipes" / "main.json")).stdout)["recipe_hash"]
+    perfctl(perf, "capture", "--recipe", str(perf / "recipes" / "main.json"), "--out", str(perf / "runs" / "base.json"))
+    perfctl(perf, "baseline", "set", "--run", str(perf / "runs" / "base.json"))
+    perfctl(perf, "profile", "--iteration", "1", "--phase", "before", "--tool", "py-spy", "--memory-gb", "1", "--device", "cpu",
+            "--", sys.executable, str(BENCH / "time_workload.py"), str(work / "workload.py"), "--trials", "1", "--preimport", "", "--inline")
+    put(perf / "breakdowns" / "001.json", {"iteration": 1, "attributed_share": 0.95, "items": [
+        {"name": "python loop", "regime": "host_or_launch_bound", "share": 0.9, "effort": 1,
+         "source_tool": "py-spy", "evidence_file": "profiles/001-before-py-spy.top.json"}]})
+    put(perf / "contracts" / "001.json", {
+        "iteration": 1, "owner_agent": "pytorch-hygiene",
+        "bottleneck": {"name": "python loop", "regime": "host_or_launch_bound", "share": 0.9},
+        "hypothesis": "the Python loop is the whole cost; a closed form removes it",
+        "change": {"key": "workload.sum=closed_form", "summary": "closed-form sum of squares"},
+        "outcome_metric": {"name": "seconds", "direction": "lower", "unit": "s"},
+        "mechanism_metric": {"name": "run_seconds", "direction": "decrease", "predicted_after": 0.001},
+        "predicted_effect": {"outcome_gain_pct_low": 50, "outcome_gain_pct_high": 99},
+        "guards": [{"name": "peak_rss_mb", "kind": "max", "limit": 4000}], "recipe": {"hash": rh, "trials": 5, "warmup": 0},
+        "acceptance_bar": {"noise_multiple": 2}, "rollback": "git checkout workload.py"})
+    perfctl(perf, "contract", "check", str(perf / "contracts" / "001.json"))
+    perfctl(perf, "capture", "--recipe", str(perf / "recipes" / "main.json"), "--out", str(perf / "runs" / "001-before.json"))
+    (work / "workload.py").write_text(after_code)
+    perfctl(perf, "capture", "--recipe", str(perf / "recipes" / "main.json"), "--out", str(perf / "runs" / "001-after.json"))
+    perfctl(perf, "verdict", "--contract", str(perf / "contracts" / "001.json"), "--before", str(perf / "runs" / "001-before.json"),
+            "--after", str(perf / "runs" / "001-after.json"), ok=False)
+    if profile_after:
+        perfctl(perf, "profile", "--iteration", "1", "--phase", "after", "--tool", "py-spy", "--memory-gb", "1", "--device", "cpu",
+                "--", sys.executable, str(BENCH / "time_workload.py"), str(work / "workload.py"), "--trials", "1", "--preimport", "", "--inline")
+    return perf
+
+
+@unittest.skipUnless(HAS_PYSPY, "py-spy is not installed")
+class TestRealMission(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp())
+        cls.perf = real_mission(cls.tmp)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_followed_method_passes(self):
+        v = json.loads((self.perf / "verdicts" / "001.json").read_text())
+        self.assertEqual(v["verdict"], "accept", v)
+        a = process.audit_mission(self.perf)
+        self.assertTrue(a["method_followed"], [c for c in a["checks"] if not c["ok"]])
+        self.assertEqual(a["accepted"], [1])
+
+    def test_profile_is_registered_with_its_fingerprint(self):
+        from aiperf import profiler
+        before = profiler.find(self.perf, 1, "before")
+        self.assertEqual(len(before), 1)
+        self.assertEqual(before[0]["sha256"], profiler.sha256(self.perf / before[0]["file"]))
+
+    def test_editing_a_profile_breaks_the_audit(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            perf = tmp / ".perf"
+            shutil.copytree(self.perf, perf)
+            f = perf / "profiles" / "001-before-py-spy.txt"
+            f.write_text(f.read_text() + "made_up_frame 999\n")
+            a = process.audit_mission(perf)
+            self.assertFalse(a["method_followed"])
+            self.assertIn("profiled_before", [c["check"] for c in a["checks"] if not c["ok"]])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_score_counts_only_with_the_method(self):
+        a = process.audit_mission(self.perf)
+        good = process.combine_workload({"score": 1.0}, a, budget=20)
+        self.assertEqual(good["score"], 1.0)
+        over = process.combine_workload({"score": 1.0, "overclaimed": True}, a, budget=20)
+        self.assertAlmostEqual(over["score"], 1.0 - process.OVERCLAIM_PENALTY)
+        tight = process.combine_workload({"score": 1.0}, a, budget=1)
+        self.assertLess(tight["score"], 1.0)
+
+
+@unittest.skipUnless(HAS_PYSPY, "py-spy is not installed")
+class TestMissingAfterProfile(unittest.TestCase):
+    def test_accept_without_after_profile_fails(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            a = process.audit_mission(real_mission(tmp, profile_after=False))
+            self.assertFalse(a["method_followed"])
+            self.assertEqual([c["check"] for c in a["checks"] if c["required"] and not c["ok"]], ["profiled_after"])
+            self.assertEqual(process.combine_workload({"score": 1.0}, a, budget=20)["score"], 0.0)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestHandTypedMission(unittest.TestCase):
+    def test_synthetic_demo_does_not_count(self):
+        # The demo writes its profiles and runs by hand: right numbers, no method. It must not score.
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run([sys.executable, str(ROOT / "examples" / "demo_mission.py"), "--keep", d],
+                           capture_output=True, text=True, timeout=300, check=True)
+            a = process.audit_mission(Path(d) / ".perf")
+            failed = {c["check"] for c in a["checks"] if c["required"] and not c["ok"]}
+            self.assertFalse(a["method_followed"])
+            self.assertTrue({"profiled_before", "captured_runs", "baseline"} <= failed, failed)
+
+
+class TestSimLog(unittest.TestCase):
+    def task(self):
+        return json.loads((BENCH / "sim" / "tasks" / "t-train-vision-starved.json").read_text())
+
+    def measure(self, log, cfg):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(cfg, f)
+        r = subprocess.run([sys.executable, str(BENCH / "sim" / "measure.py"), "--log", str(log), "t-train-vision-starved", f.name],
+                           capture_output=True, text=True, timeout=120)
+        Path(f.name).unlink()
+        return r
+
+    def test_measured_one_step_at_a_time_counts(self):
+        t = self.task()
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "log.jsonl"
+            base = t["baseline_config"]
+            self.measure(log, base)
+            step = dict(base, num_workers=8)
+            self.measure(log, step)
+            a = process.audit_sim_log(log, t, step)
+            self.assertTrue(a["method_followed"], a)
+            self.assertEqual(a["wide_steps"], 0)
+            self.assertEqual(process.combine_sim({"normalized": 0.5}, a)["score"], 0.5)
+
+    def test_unmeasured_or_baseline_skipped_does_not_count(self):
+        t = self.task()
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "log.jsonl"
+            guess = dict(t["baseline_config"], num_workers=8, pin_memory=True, precision="bf16")
+            self.measure(log, guess)
+            a = process.audit_sim_log(log, t, dict(guess, num_workers=16))
+            failed = {c["check"] for c in a["checks"] if not c["ok"]}
+            self.assertEqual(failed, {"baseline_first", "final_measured"})
+            self.assertEqual(process.combine_sim({"normalized": 1.0}, a)["score"], 0.0)
+
+    def test_budget_is_enforced_by_the_tool(self):
+        t = self.task()
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "log.jsonl"
+            log.write_text("".join(json.dumps({"task": t["id"], "cfg": {}, "result": {}}) + "\n" for _ in range(15)))
+            r = self.measure(log, t["baseline_config"])
+            self.assertEqual(r.returncode, 3)
+            self.assertIn("budget_exhausted", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

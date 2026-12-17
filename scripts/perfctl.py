@@ -863,6 +863,61 @@ def cmd_guard(a, m):
     sys.exit(g["returncode"] if not g["guard"]["killed"] else 137)
 
 
+def cmd_profile(a, m):
+    """Run a profiler under preflight and the guard, and register what it wrote (iteration, phase, SHA-256)."""
+    import os
+    import time
+    from aiperf import profiler
+    cmd = a.cmd_args[1:] if a.cmd_args[:1] == ["--"] else a.cmd_args
+    if not cmd:
+        sys.exit("perfctl profile: give the workload command (or, with --out, the full profiler command) after --")
+    if a.memory_gb is None or a.device is None:
+        sys.exit("perfctl profile: --memory-gb and --device gpu|cpu are required, as for `perfctl guard`")
+    if a.tool in profiler.WRAPPED:
+        out = profiler.output_path(m.root, a.iteration, a.phase, a.tool)
+        full = profiler.WRAPPED[a.tool][1](out, a.rate) + cmd
+    elif a.out:
+        out, full = Path(a.out).resolve(), cmd
+    else:
+        sys.exit(f"perfctl profile: for {a.tool} give the full profiler command after -- and the file it writes with --out "
+                 f"(perfctl builds the command itself only for {', '.join(profiler.WRAPPED)})")
+    try:
+        rel = out.relative_to(m.root.resolve())
+    except ValueError:
+        sys.exit(f"perfctl profile: the profile must be written under {m.root}/profiles, not {out}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    limits = {"memory_gb": a.memory_gb, "cpus": a.cpus}
+    if a.vram_gb is not None:
+        limits["vram_gb"] = a.vram_gb
+    pf = preflight.check(m, {"device": a.device, "limits": limits, "ports": [], "command": full})
+    if not pf["ok"]:
+        sys.exit("perfctl profile: refused:\n  - " + "\n  - ".join(pf["failures"]))
+    started = time.time()
+    try:
+        g = guard.run(full, pf["budget"], env=dict(os.environ, **_budget_env(pf)), timeout=a.timeout, stdout=None, stderr=None)
+    except guard.GuardRefused as e:
+        sys.exit(f"perfctl profile: refused: {e}")
+    fresh = out.is_file() and out.stat().st_mtime >= started - 1 and out.stat().st_size > 0
+    entry = {"iteration": a.iteration, "phase": a.phase, "tool": a.tool, "command": cmd, "file": str(rel),
+             "ok": bool(fresh and g["returncode"] == 0 and not g["guard"]["killed"]), "returncode": g["returncode"],
+             "seconds": round(time.time() - started, 2), "at": now_iso()}
+    if fresh:
+        entry.update(sha256=profiler.sha256(out), bytes=out.stat().st_size)
+    append_jsonl(m.root / "profiles.jsonl", entry)
+    summary = {k: entry[k] for k in ("iteration", "phase", "tool", "file", "ok")}
+    if fresh and a.tool == "py-spy":
+        top = profiler.pyspy_top(out)
+        write_json(out.with_suffix(".top.json"), top)
+        summary["top_self"] = top["self"][:8]
+        summary["top_json"] = str(out.with_suffix(".top.json").relative_to(m.root.resolve()))
+    out_obj = summary
+    print(json.dumps(out_obj, indent=2))
+    if not entry["ok"]:
+        why = (f"exit {g['returncode']}" if g["returncode"] or g["guard"]["killed"]
+               else "it wrote no samples: the run was too short to profile, so profile a longer run or more trials")
+        sys.exit(f"perfctl profile: no usable profile ({why}); recorded as not ok")
+
+
 def cmd_session(a, m):
     """Start Claude Code (or any command) inside one memory-capped cgroup, so everything it launches is capped."""
     import os
@@ -1000,6 +1055,14 @@ def main(argv=None):
     s.add_argument("--device", choices=["gpu", "cpu"]); s.add_argument("--vram-gb", type=float); s.add_argument("--disk-gb", type=float)
     s.add_argument("--port", type=int, action="append")
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_guard)
+    s = sub.add_parser("profile", help="run a profiler under the guard and register its output: perfctl profile --iteration N --phase before|after --tool py-spy --memory-gb M --device cpu -- cmd ...")
+    s.add_argument("--iteration", type=int, required=True); s.add_argument("--phase", choices=["before", "after"], required=True)
+    s.add_argument("--tool", required=True, choices=["py-spy", "nsys", "ncu", "torch-profiler", "perf", "rocprof", "rocprofv3"])
+    s.add_argument("--out", help="file the profiler writes (only for tools perfctl does not wrap)")
+    s.add_argument("--rate", type=int, default=100, help="py-spy samples per second")
+    s.add_argument("--memory-gb", type=float); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
+    s.add_argument("--device", choices=["gpu", "cpu"]); s.add_argument("--vram-gb", type=float)
+    s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_profile)
     s = sub.add_parser("session", help="start Claude Code inside one memory-capped cgroup: perfctl session -- claude ...")
     s.add_argument("--memory-gb", type=float, help="lower the cap below the safe budget")
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_session)

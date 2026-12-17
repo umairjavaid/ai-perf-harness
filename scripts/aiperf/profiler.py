@@ -1,0 +1,79 @@
+"""Profiles the engine can vouch for: `perfctl profile` runs the profiler itself and records what it wrote.
+
+A breakdown's `evidence_file` is only a path an agent typed. A profile run through `perfctl profile` is
+registered in `.perf/profiles.jsonl` (a perfctl-owned file the hooks protect) with the iteration, the
+phase (before or after the change), the command, and the SHA-256 of the file the profiler wrote. Anyone
+reviewing a mission, the benchmark's process scorer included, can then check that a profile was really
+taken, of what, and that the file was not edited afterwards. Standard library only.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+PHASES = ("before", "after")
+# Profilers perfctl can wrap itself (it builds the command line and names the output file).
+WRAPPED = {"py-spy": ("txt", lambda out, rate: ["py-spy", "record", "--subprocesses", "-f", "raw", "-r", str(rate),
+                                                "-o", str(out), "--"])}
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def output_path(root: Path, iteration: int, phase: str, tool: str) -> Path:
+    ext = WRAPPED.get(tool, ("out",))[0]
+    return root / "profiles" / f"{iteration:03d}-{phase}-{tool}.{ext}"
+
+
+def pyspy_top(raw_file: Path, top: int = 15) -> dict:
+    """Self and inclusive sample shares per function from py-spy's raw (collapsed stack) output."""
+    self_n, incl_n, total = {}, {}, 0
+    for line in raw_file.read_text(errors="replace").splitlines():
+        stack, _, count = line.rpartition(" ")
+        if not stack or not count.isdigit():
+            continue
+        n = int(count)
+        total += n
+        frames = [f.strip() for f in stack.split(";") if f.strip()]
+        if not frames:
+            continue
+        self_n[frames[-1]] = self_n.get(frames[-1], 0) + n
+        for f in set(frames):
+            incl_n[f] = incl_n.get(f, 0) + n
+    share = lambda d: [{"frame": k, "share": round(v / total, 4)} for k, v in sorted(d.items(), key=lambda kv: -kv[1])[:top]]
+    return {"samples": total, "self": share(self_n) if total else [], "inclusive": share(incl_n) if total else []}
+
+
+def registered(root: Path) -> list[dict]:
+    p = root / "profiles.jsonl"
+    if not p.exists():
+        return []
+    out = []
+    for line in p.read_text().splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            pass
+    return out
+
+
+def verify(root: Path, entry: dict) -> str | None:
+    """Why a registered profile can no longer be trusted, or None."""
+    f = root / entry["file"]
+    if not f.is_file():
+        return f"{entry['file']} is missing"
+    if sha256(f) != entry["sha256"]:
+        return f"{entry['file']} changed after perfctl recorded it"
+    return None
+
+
+def find(root: Path, iteration: int, phase: str) -> list[dict]:
+    """Registered, unaltered profiles for one iteration and phase."""
+    return [e for e in registered(root) if e.get("iteration") == iteration and e.get("phase") == phase
+            and e.get("ok") and verify(root, e) is None]

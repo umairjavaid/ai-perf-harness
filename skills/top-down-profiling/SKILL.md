@@ -50,7 +50,9 @@ Optional fields: `method` (how it was measured), `unattributed` (what is left), 
 
 ## Profilers run the workload
 
-A profiler that launches the job is as heavy as the job: hooks block `nsys profile`, `ncu`, `perf record`, `py-spy record` and `compute-sanitizer` unless they run under `perfctl guard` (same `--memory-gb`, `--device` and `--vram-gb` as the recipe; profilers add memory, so add 1-2 GB). Reading an existing trace (`nsys stats`, `ncu --import`) needs no guard.
+**Run profilers through `perfctl profile`.** `perfctl profile --iteration N --phase before|after --tool py-spy --memory-gb M --device cpu -- <workload command>` runs the profiler under preflight and the guard, writes `.perf/profiles/NNN-<phase>-py-spy.txt` plus a `.top.json` of the hottest frames, and records the file's SHA-256 in `.perf/profiles.jsonl`. For nsys, ncu, perf or the torch profiler give the full profiler command after `--` and the file it writes with `--out`. Cite the registered file as `evidence_file`: a profile perfctl recorded is one a reviewer can trust, a file typed by hand is not. Take a `before` profile for every iteration and an `after` profile for every accepted change.
+
+A profiler that launches the job is as heavy as the job: hooks block `nsys profile`, `ncu`, `perf record`, `py-spy record` and `compute-sanitizer` unless they run under `perfctl profile` or `perfctl guard` (same `--memory-gb`, `--device` and `--vram-gb` as the recipe; profilers add memory, so add 1-2 GB). Reading an existing trace (`nsys stats`, `ncu --import`) needs no guard.
 
 ## Pitfalls
 
