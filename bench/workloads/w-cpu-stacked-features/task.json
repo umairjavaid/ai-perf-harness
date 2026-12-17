@@ -1,0 +1,23 @@
+{
+  "id": "w-cpu-stacked-features",
+  "kind": "workload",
+  "device": "cpu",
+  "portable": true,
+  "level": 3,
+  "layer": "framework",
+  "title": "Feature scaling with three stacked bottlenecks",
+  "book_ref": "Appendix: Optimize the expensive first; Appendix: Avoid excessive temporary allocations; Appendix: Profile before and after",
+  "goal": "Make run() faster. Output must match the original within tolerance. More than one thing is slow; after each fix, profile again: the next bottleneck is not the one you saw first.",
+  "preimport": ["numpy"],
+  "memory_gb": 2,
+  "timeout_s": 600,
+  "check": {"mode": "allclose", "rtol": 1e-07, "atol": 1e-07},
+  "planted": {"regime": "host_bound", "cause": "python_preprocessing", "fix": "preprocess_offline"},
+  "stacked": [
+    {"cause": "python_preprocessing", "fix": "preprocess_offline", "note": "loop-invariant weight table rebuilt every row"},
+    {"cause": "excess_temporaries", "fix": "preallocate_buffers", "note": "np.concatenate grows the output: quadratic copies"},
+    {"cause": "python_preprocessing", "fix": "vectorize_host_code", "note": "per-element Python arithmetic"}
+  ],
+  "measurement_budget": 30,
+  "reference_speedup": 180
+}
