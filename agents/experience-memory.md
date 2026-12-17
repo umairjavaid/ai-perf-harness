@@ -45,7 +45,7 @@ Remember what worked on this user's systems and what did not.
 
 | Tool | Class |
 | --- | --- |
-| experience store read and write | observe |
+| experience store (`perfctl memory search`, `perfctl memory promote`) | observe |
 
 ## Harness skills to load
 

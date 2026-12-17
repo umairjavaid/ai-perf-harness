@@ -60,7 +60,7 @@ For iteration N (`perfctl contract next`):
 1. **Profile**: `profiling-triage` writes `.perf/breakdowns/NNN.json`. Run `perfctl rank`.
 2. **Pick**: choose the top-scoring bottleneck that is not parked.
 3. **Diagnose**: `diagnosis` writes `.perf/work-orders/NNN.json` with a confirmed cause and owning division.
-4. **Route**: call the division's lead agent (`lead-*`) with the work order; it names the specialists to wake.
+4. **Route**: call the division's lead agent (`lead-*`) with the work order; it names the specialists to wake. Give it the output of `perfctl memory search "<bottleneck>" --regime <regime>`.
 5. **Propose**: run those specialists, in parallel when independent; each writes `.perf/proposals/NNN-<agent>.json`.
 6. **Merge**: call the lead again to write `.perf/proposals/NNN-lead.json` (at most three ranked fixes).
 7. **Plan**: `optimization-planner` writes `.perf/contracts/NNN.json`. The hook validates it. Fix any refusal.
@@ -74,6 +74,6 @@ For iteration N (`perfctl contract next`):
 
 ## 5. Close
 
-Set `mission.status` to `done` or `stopped`. Call `explainer-report` at the user's level. If the target was missed, list the options that need a human decision.
+Set `mission.status` to `done` or `stopped`. Run `perfctl memory promote` so later missions can learn from this one. Call `explainer-report` at the user's level. If the target was missed, list the options that need a human decision.
 
 Never skip inventory, preflight, baseline or verification. Never apply a live change without the human's approval file. Never run a heavy job outside the guard.

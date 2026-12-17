@@ -51,7 +51,7 @@ Turn the time breakdown into a confirmed root cause. Classify the regime, list c
 | Measurement Lab | observe |
 | Experiment Sandbox for discriminating runs | sandbox |
 | Knowledge Base symptom tables | observe |
-| Experience Memory of past causes on this system | observe |
+| Experience Memory of past causes (`perfctl memory search --regime <regime>`) | observe |
 
 ## Harness skills to load
 
