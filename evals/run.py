@@ -97,10 +97,22 @@ def setup(tmp: Path, case: dict) -> Path:
     perf = tmp / ".perf"
     must(ctl(perf, "init", "--title", "eval"))
     mission = read_json(perf / "mission.json")
-    mission.update(status="active", confirmed_by_user=True)
+    mission.update(status="active")
     mission["slo"] = {"outcome_metric": "step_time_ms", "direction": "lower", "target": 70.0, "unit": "ms"}
     mission["thresholds"]["required_delegations"] = []
-    write_json(perf / "mission.json", override(mission, case.get("mission")))
+    changes = dict(case.get("mission") or {})
+    sandbox = []  # sandbox marks are human-only switches, so a case sets them the way a human would
+    if changes.pop("environment.sandbox_host", False):
+        sandbox += ["--host", "on"]
+    for c in changes.pop("environment.sandbox_kube_contexts", []):
+        sandbox += ["--kube-context", c]
+    write_json(perf / "mission.json", override(mission, changes))
+    if not case.get("unconfirmed"):
+        must(ctl(perf, "confirm-slo", "--by", "eval"))
+    if sandbox:
+        must(ctl(perf, "sandbox", "--by", "eval", *sandbox))
+    for path, doc in (case.get("agent_writes") or {}).items():  # what an agent could write on its own
+        write_json(perf / path, override(read_json(perf / path) or {}, doc))
     write_json(perf / "inventory.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6"})
     write_json(perf / "inventory/hardware.json", dict(HARDWARE, host={"boot_id": hwprobe.boot_id()}))
     base = case.get("baseline", BEFORE["values"])

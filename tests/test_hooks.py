@@ -33,8 +33,11 @@ class TestHooks(unittest.TestCase):
     def test_power_limit_blocked_then_sandbox_host(self):
         self.assertEqual(self.bash("nvidia-smi -pl 500").returncode, 2)
         m = json.loads((self.p.perf / "mission.json").read_text())
-        m["environment"]["sandbox_host"] = True
-        write(self.p.perf / "mission.json", m)
+        m["environment"] = {"sandbox_host": True}  # an agent can write this; it must not count
+        self.p.put_mission(m, confirm=False)
+        self.assertEqual(self.bash("nvidia-smi -pl 500").returncode, 2)
+        self.assertEqual(self.bash("python3 scripts/perfctl.py sandbox --host on --by me").returncode, 2)  # nor may it run the switch
+        perfctl(self.p.perf, "sandbox", "--host", "on", "--by", "human")
         self.assertEqual(self.bash("nvidia-smi -pl 500").returncode, 0)
         self.assertEqual(self.bash("sudo nvidia-smi -pl 500").returncode, 2)  # sudo stays with the human, even on a sandbox
 
@@ -80,9 +83,13 @@ class TestHooks(unittest.TestCase):
                      self.p.dir / ".claude/rules/aiperf/permissions.md"):
             self.assertEqual(edit(path), 2, path)
         m = json.loads((self.p.perf / "mission.json").read_text())
-        m["status"] = "paused"
-        write(self.p.perf / "mission.json", m)
+        m["status"] = "paused"  # an agent pausing the mission to slip past the gate does nothing
+        self.p.put_mission(m, confirm=False)
+        self.assertEqual(edit(ROOT / "scripts/aiperf/verdict.py"), 2)
+        perfctl(self.p.perf, "pause", "--by", "human")
         self.assertEqual(edit(ROOT / "scripts/aiperf/verdict.py"), 0)
+        perfctl(self.p.perf, "resume", "--by", "human")
+        self.assertEqual(edit(ROOT / "scripts/aiperf/verdict.py"), 2)
 
     def test_state_file_write_blocked(self):
         r = hook("pre_edit.py", {"cwd": str(self.p.dir), "tool_input": {"file_path": str(self.p.perf / "baseline.json")}})
@@ -113,10 +120,33 @@ class TestHooks(unittest.TestCase):
 
     def test_unconfirmed_mission_cannot_be_active(self):
         m = json.loads((self.p.perf / "mission.json").read_text())
-        m["confirmed_by_user"] = False
-        p = write(self.p.perf / "mission.json", m)
+        perfctl(self.p.perf, "confirm-slo", "--by", "human", "--revoke")
+        m["confirmed_by_user"] = True  # the old agent-writable flag is ignored
+        p = self.p.put_mission(m, confirm=False)
         r = hook("post_write.py", {"cwd": str(self.p.dir), "tool_input": {"file_path": str(p)}})
         self.assertEqual(r.returncode, 2)
+
+    def test_changing_the_slo_after_confirmation_unconfirms_it(self):
+        m = json.loads((self.p.perf / "mission.json").read_text())
+        m["slo"]["target"] = 99.5  # easier target, written by an agent
+        p = self.p.put_mission(m, confirm=False)
+        r = hook("post_write.py", {"cwd": str(self.p.dir), "tool_input": {"file_path": str(p)}})
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("confirm-slo", r.stderr)
+        self.assertIn("CHANGED SINCE CONFIRMATION", perfctl(self.p.perf, "status").stdout)
+        m["thresholds"]["min_gain_pct"] = 0.0
+        m["slo"]["target"] = 80.0
+        self.p.put_mission(m, confirm=False)
+        self.assertIn("CHANGED SINCE CONFIRMATION", perfctl(self.p.perf, "status").stdout)
+        perfctl(self.p.perf, "confirm-slo", "--by", "human")
+        self.assertNotIn("CONFIRM", perfctl(self.p.perf, "status").stdout)
+
+    def test_agent_cannot_run_human_switches(self):
+        bash = lambda c: hook("pre_bash.py", {"cwd": str(self.p.dir), "tool_input": {"command": c}}).returncode
+        for c in ("python3 scripts/perfctl.py confirm-slo --by me", "perfctl pause", "perfctl resume --by x",
+                  "perfctl sandbox --kube-context prod --by me"):
+            self.assertEqual(bash(c), 2, c)
+        self.assertEqual(bash("perfctl status"), 0)
 
     def test_session_start_prints_status(self):
         r = hook("session_start.py", {"cwd": str(self.p.dir)})
@@ -134,7 +164,7 @@ class TestHooks(unittest.TestCase):
     def test_verdict_requires_delegated_roles(self):
         m = json.loads((self.p.perf / "mission.json").read_text())
         m["thresholds"]["required_delegations"] = ["diagnosis", "verification"]
-        write(self.p.perf / "mission.json", m)
+        self.p.put_mission(m)
         self.p.run("base", [100, 101, 99, 100, 100.5])
         perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/base.json"))
         self.p.contract(1)

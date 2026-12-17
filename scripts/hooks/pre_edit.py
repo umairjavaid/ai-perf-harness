@@ -57,7 +57,7 @@ def main():
     if not m.open_contracts():
         block("aiperf method gate: this mission is active and no experiment contract is open, so no change may be made yet. "
               "Run the loop: baseline -> profile -> diagnose -> plan (write .perf/contracts/NNN.json) -> then change one thing. "
-              "Set mission.status to 'paused' to edit freely.")
+              "To edit outside the loop, ask the user to run `perfctl pause` (a human-only switch).")
 
 
 if __name__ == "__main__":

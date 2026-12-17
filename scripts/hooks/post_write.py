@@ -76,11 +76,16 @@ def main():
         if errs:
             block("aiperf: fix proposal rejected:\n- " + "\n- ".join(errs))
     elif rel == "mission.json":
-        if doc.get("status") == "active" and not doc.get("confirmed_by_user"):
-            block("aiperf: a mission cannot be active until the user has confirmed the SLO (confirmed_by_user: true)")
-        slo = doc.get("slo") or {}
-        if doc.get("confirmed_by_user") and (slo.get("target") is None or not slo.get("outcome_metric")):
-            block("aiperf: a confirmed SLO needs slo.outcome_metric and a numeric slo.target")
+        raw_paused = doc.get("status") == "paused"
+        eff = m.mission()
+        if doc.get("confirmed_by_user") or doc.get("environment") or raw_paused:
+            sys.stderr.write("aiperf: confirmed_by_user, environment.sandbox_* and status 'paused' in mission.json are ignored. "
+                             "They are human-only switches: perfctl confirm-slo, perfctl sandbox, perfctl pause.\n")
+        if eff.get("confirmation_stale"):
+            block("aiperf: mission.json no longer matches what the user confirmed (SLO, guards, budget, constraints or thresholds "
+                  "changed). The mission is a draft until the user runs `perfctl confirm-slo --by <name>` again. Show them the change.")
+        if doc.get("status") == "active" and not eff.get("confirmed_by_user"):
+            block("aiperf: a mission becomes active only when the user confirms the SLO with `perfctl confirm-slo --by <name>`")
 
 
 if __name__ == "__main__":

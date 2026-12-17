@@ -25,4 +25,4 @@ description: Making the host invisible to the GPU - NUMA-local CPU and memory bi
 | Allocator | jemalloc or tcmalloc for Python-heavy data loading |
 | Isolation | keep system daemons off the cores used by data loader workers (`isolcpus`, cgroups `cpuset`) |
 
-Mark the host as sandbox in `mission.json` (`environment.sandbox_host: true`) only when it is a dedicated test machine. Otherwise the live-change hook will ask for a human approval for `sysctl -w`, `/proc` and `/sys` writes and `cpupower`.
+Only the user can mark the host as a sandbox, and only when it is a dedicated test machine: they run `! perfctl sandbox --host on --by <name>`. Nothing in `mission.json` does it. Otherwise the live-change hook will ask for a human approval for `sysctl -w`, `/proc` and `/sys` writes and `cpupower`.

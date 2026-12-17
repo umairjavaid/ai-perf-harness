@@ -8,8 +8,8 @@
 
 Enforcement:
 
-- The `pre_bash` hook classifies commands (kubectl/helm/terraform mutations, nvidia-smi device settings, sysctl writes, /proc and /sys writes, systemctl, MPS/MIG control, NIC settings, image pushes) and blocks live ones unless a human approval in `.perf/approvals/` covers the exact command prefix, the host is marked `environment.sandbox_host`, or the kube context is listed in `environment.sandbox_kube_contexts`. A `--dry-run` passes. Each command in a chained line (`&&`, `;`, `|`, `$(...)`) is judged on its own, and an approval matches whole words only.
-- Only a human writes approvals: `! python3 <harness>/scripts/perfctl.py approve ...`. The hook refuses it from Claude.
+- The `pre_bash` hook classifies commands (kubectl/helm/terraform mutations, nvidia-smi device settings, sysctl writes, /proc and /sys writes, systemctl, MPS/MIG control, NIC settings, image pushes) and blocks live ones unless a human approval in `.perf/approvals/` covers the exact command prefix, or a human marked the host or the kube context as a sandbox with `perfctl sandbox`. A `--dry-run` passes. Each command in a chained line (`&&`, `;`, `|`, `$(...)`) is judged on its own, and an approval matches whole words only.
+- Only a human writes approvals and flips the mission switches: `perfctl approve`, `approve-fallback`, `confirm-slo`, `sandbox`, `pause`, `resume` (run as `! python3 <harness>/scripts/perfctl.py ...`). The hook refuses them from Claude, and they are stored under `.perf/approvals/`, which agents cannot write. `confirmed_by_user`, `environment.sandbox_*` and `status: paused` inside `mission.json` are ignored.
 - Ledgers, the baseline, verdicts and approvals are written only by perfctl; hooks block direct edits.
 - Throwaway measurement and discriminating experiments under `.perf/profiles/` need no contract while they change nothing in the project. Editing project code or config needs an open contract (the `pre_edit` hook enforces it).
 - Anything that affects accuracy, or cannot be undone, needs the human's yes even inside a sandbox.

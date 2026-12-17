@@ -65,7 +65,10 @@ def decide(m: Mission) -> dict:
         return dict({"action": action, "why": why}, **extra)
 
     if not mission.get("confirmed_by_user"):
-        return step("intake", "the user has not confirmed the SLO")
+        if mission.get("confirmation_stale"):
+            return step("intake", "the SLO, guards, budget or thresholds changed after the user confirmed them: "
+                                  "show the change and ask the user to run `perfctl confirm-slo` again")
+        return step("intake", "the user has not confirmed the SLO: show it and ask them to run `perfctl confirm-slo --by <name>`")
     if mission.get("status") in ("done", "stopped", "paused"):
         return step("none", f"the mission is {mission['status']}")
     if not inventory_path(m).exists():

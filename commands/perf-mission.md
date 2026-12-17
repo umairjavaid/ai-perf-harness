@@ -39,7 +39,7 @@ If the user's message already gives a confirmed SLO, record it and skip the inta
 
 ## 1. Intake (agents `concierge`, then `requirements-slo`)
 
-Delegate intake to `concierge`, then `requirements-slo`. They write `.perf/intake.json` and a draft `.perf/mission.json`. Show the user the targets, guards, constraints and budget in plain words and **ask them to confirm**. Only after a yes, set `confirmed_by_user: true` and `status: "active"`.
+Delegate intake to `concierge`, then `requirements-slo`. They write `.perf/intake.json` and a draft `.perf/mission.json`. Show the user the targets, guards, constraints and budget in plain words and **ask them to confirm by running `! perfctl confirm-slo --by <name>`**. You cannot confirm for them: the hook refuses it, and any later change to the SLO, guards, budget or thresholds needs a new confirmation.
 
 ## 2. Inventory and failure points (agent `context-inventory`) - before anything runs
 

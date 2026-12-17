@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from aiperf import contract as C  # noqa: E402
 from aiperf import failures, guard, hwprobe, livecheck, memory, metrics, nextstep, preflight, stats, stoprules  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
-from aiperf.state import Mission, append_jsonl, loosened, now_iso, read_json, recipe_hash, run_digest, write_json  # noqa: E402
+from aiperf.state import confirmed_hash, Mission, append_jsonl, loosened, now_iso, read_json, recipe_hash, run_digest, write_json  # noqa: E402
 
 
 def out(obj, as_json: bool) -> None:
@@ -39,8 +39,8 @@ def load(path: str) -> dict:
 
 def cmd_init(a, m: Mission):
     m.init(a.title)
-    out(f"initialized {m.root} (mission status: draft). Next: fill mission.json with the confirmed SLO and set "
-        f"confirmed_by_user=true, then record the inventory.", a.json)
+    out(f"initialized {m.root} (mission status: draft). Next: fill mission.json with the SLO, guards and budget, "
+        f"then the user confirms it with `perfctl confirm-slo --by <name>`.", a.json)
 
 
 def cmd_stats(a, m):
@@ -74,8 +74,7 @@ def cmd_baseline(a, m: Mission):
     th = mission["thresholds"]
     slo = mission.get("slo") or {}
     if not mission.get("confirmed_by_user"):
-        sys.exit("perfctl: refused: the user has not confirmed the SLO yet (mission.confirmed_by_user is false). "
-                 "Requirements come before measurement.")
+        sys.exit("perfctl: refused: " + _unconfirmed(mission) + " Requirements come before measurement.")
     if not preflight.inventory_path(m).exists():
         sys.exit("perfctl: refused: no hardware inventory. Run `perfctl inventory` before measuring (study the machine first).")
     if slo.get("outcome_metric") and run["outcome"]["metric"] != slo["outcome_metric"]:
@@ -377,6 +376,61 @@ def cmd_failures(a, m: Mission):
     out(failures.mine(list(unique.values()), a.min_count), True)
 
 
+def _unconfirmed(mission: dict) -> str:
+    if mission.get("confirmation_stale"):
+        return ("the SLO, guards, budget or thresholds changed after the user confirmed them. Show the user the change and ask "
+                "them to run `perfctl confirm-slo --by <name>` again.")
+    return "the user has not confirmed the SLO yet. Show it to them and ask them to run `perfctl confirm-slo --by <name>`."
+
+
+def _switch(m: Mission, **changes) -> dict:
+    sw = m.switches()
+    sw.update(changes)
+    write_json(m.switches_path, sw)
+    return sw
+
+
+def cmd_confirm_slo(a, m: Mission):
+    raw = read_json(m.mission_path)
+    if raw is None:
+        sys.exit("perfctl: no mission yet. Run `perfctl init` and fill mission.json first.")
+    slo = raw.get("slo") or {}
+    if not slo.get("outcome_metric") or (slo.get("target") is None and slo.get("target_ratio_to_baseline") is None):
+        sys.exit("perfctl: refused: a confirmed SLO needs slo.outcome_metric and slo.target (or slo.target_ratio_to_baseline)")
+    if a.revoke:
+        _switch(m, slo_confirmed=None)
+        out("SLO confirmation withdrawn; the mission is a draft again.", a.json)
+        return
+    row = {"by": a.by, "at": now_iso(), "hash": confirmed_hash(raw), "slo": slo, "guards": raw.get("guards") or [],
+           "budget": raw.get("budget") or {}}
+    _switch(m, slo_confirmed=row)
+    if raw.get("status") in (None, "draft", "paused"):
+        raw["status"] = "active"
+    raw.pop("confirmed_by_user", None)
+    write_json(m.mission_path, raw)
+    out(row, True)
+
+
+def cmd_sandbox(a, m: Mission):
+    sb = dict(m.switches().get("sandbox") or {"host": False, "kube_contexts": []})
+    if a.host:
+        sb["host"] = a.host == "on"
+    for c in a.kube_context or []:
+        if c not in sb["kube_contexts"]:
+            sb["kube_contexts"].append(c)
+    if a.clear:
+        sb = {"host": False, "kube_contexts": []}
+    sb.update(by=a.by, at=now_iso())
+    _switch(m, sandbox=sb)
+    out(sb, True)
+
+
+def cmd_pause(a, m: Mission):
+    on = a.cmd == "pause"
+    _switch(m, paused=on, paused_by=a.by, paused_at=now_iso())
+    out("mission paused: the contract gate on edits is off until `perfctl resume`." if on else "mission resumed.", a.json)
+
+
 def cmd_approve(a, m: Mission):
     n = a.iteration
     path = m.root / "approvals" / f"{n:03d}.json"
@@ -489,7 +543,7 @@ def cmd_status(a, m: Mission):
         out({"mission": mi, "baseline": base, "ledger_tail": led[-5:], "open_contracts": m.open_contracts(), "stop_check": sc}, True)
         return
     slo = mi.get("slo") or {}
-    lines = [f"AI-perf mission: {mi.get('title')} [{mi.get('status')}]" + ("" if mi.get("confirmed_by_user") else " (SLO NOT CONFIRMED)"),
+    lines = [f"AI-perf mission: {mi.get('title')} [{mi.get('status')}]" + ("" if mi.get("confirmed_by_user") else " (SLO CHANGED SINCE CONFIRMATION)" if mi.get("confirmation_stale") else " (SLO NOT CONFIRMED)"),
              f"SLO: {slo.get('outcome_metric')} {('<=' if slo.get('direction') == 'lower' else '>=')} {slo.get('target')} {slo.get('unit') or ''}".rstrip()]
     if base:
         lines.append(f"Baseline: {base['median']:.4g} {base.get('unit') or ''} (noise {base['noise_pct']:.2f}%, iteration {base.get('iteration')})")
@@ -541,6 +595,14 @@ def main(argv=None):
     s = sub.add_parser("approve", help="HUMAN ONLY: approve live command prefixes for an iteration")
     s.add_argument("--iteration", type=int, required=True); s.add_argument("--command", action="append", required=True)
     s.add_argument("--by", required=True); s.add_argument("--rollback", required=True); s.set_defaults(f=cmd_approve)
+    s = sub.add_parser("confirm-slo", help="HUMAN ONLY: confirm the SLO, guards, budget and thresholds in mission.json and activate the mission")
+    s.add_argument("--by", required=True); s.add_argument("--revoke", action="store_true"); s.set_defaults(f=cmd_confirm_slo)
+    s = sub.add_parser("sandbox", help="HUMAN ONLY: mark this host or a kube context as a sandbox where live changes may run")
+    s.add_argument("--host", choices=["on", "off"]); s.add_argument("--kube-context", action="append"); s.add_argument("--clear", action="store_true")
+    s.add_argument("--by", required=True); s.set_defaults(f=cmd_sandbox)
+    for name in ("pause", "resume"):
+        s = sub.add_parser(name, help="HUMAN ONLY: turn the contract gate on edits off (pause) or back on (resume)")
+        s.add_argument("--by", default="user"); s.set_defaults(f=cmd_pause)
     s = sub.add_parser("inventory", help="probe hardware/OS/drivers and write .perf/inventory/hardware.json (exit 4 on a blocking finding)")
     s.set_defaults(f=cmd_inventory)
     s = sub.add_parser("preflight", help="list failure points for a recipe before it runs (exit 4 if refused)")

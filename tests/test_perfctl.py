@@ -157,9 +157,9 @@ class TestHardening(unittest.TestCase):
 
     def test_baseline_refused_before_confirmation(self):
         m = json.loads((self.p.perf / "mission.json").read_text())
-        m["confirmed_by_user"] = False
-        m["status"] = "draft"
-        write(self.p.perf / "mission.json", m)
+        perfctl(self.p.perf, "confirm-slo", "--by", "human", "--revoke")
+        m["confirmed_by_user"] = True  # agent-written; ignored
+        self.p.put_mission(m, confirm=False)
         self.p.run("base", [100, 101, 99, 100, 100.5])
         r = perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/base.json"), check=False)
         self.assertIn("not confirmed", r.stderr)
@@ -170,7 +170,7 @@ class TestHardening(unittest.TestCase):
         self.assertIn("min_trials", r.stderr)
         m = json.loads((self.p.perf / "mission.json").read_text())
         m["guards"] = [{"name": "final_loss", "kind": "max_increase", "limit": 0.01}]
-        write(self.p.perf / "mission.json", m)
+        self.p.put_mission(m)
         self.p.run("noguard", [100, 101, 99, 100, 100.5])
         r = perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/noguard.json"), check=False)
         self.assertIn("final_loss", r.stderr)
@@ -179,7 +179,7 @@ class TestHardening(unittest.TestCase):
         m = json.loads((self.p.perf / "mission.json").read_text())
         m["slo"]["target"] = None
         m["slo"]["target_ratio_to_baseline"] = 0.6
-        write(self.p.perf / "mission.json", m)
+        self.p.put_mission(m)
         self.p.run("base", [100, 101, 99, 100, 100.5])
         perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/base.json"))
         self.assertAlmostEqual(json.loads((self.p.perf / "mission.json").read_text())["slo"]["target"], 60.0)
@@ -306,7 +306,7 @@ class TestIntegrity(unittest.TestCase):
     def test_mission_guard_checked_at_verdict_too(self):
         m = json.loads((self.p.perf / "mission.json").read_text())
         m["guards"] = [{"name": "final_loss", "kind": "max", "limit": 2.3}]
-        write(self.p.perf / "mission.json", m)
+        self.p.put_mission(m)
         self.p.contract(1)
         r = self.judge()
         self.assertNotEqual(r.returncode, 0)
@@ -315,7 +315,7 @@ class TestIntegrity(unittest.TestCase):
     def test_loosened_thresholds_are_shown(self):
         m = json.loads((self.p.perf / "mission.json").read_text())
         m["thresholds"]["noise_multiple"] = 0.5
-        write(self.p.perf / "mission.json", m)
+        self.p.put_mission(m)
         self.assertIn("noise_multiple=0.5", perfctl(self.p.perf, "status").stdout)
 
 

@@ -39,13 +39,20 @@ class Project:
         self.perf = self.dir / ".perf"
         perfctl(self.perf, "init", "--title", "test")
         m = json.loads((self.perf / "mission.json").read_text())
-        m.update(status="active", confirmed_by_user=True)
+        m.update(status="active")
         m["slo"] = {"outcome_metric": "step_time_ms", "direction": "lower", "target": 80.0, "unit": "ms"}
         m["budget"] = {"max_iterations": 10, "max_gpu_hours": None, "deadline": None}
         m["thresholds"]["required_delegations"] = []
-        write(self.perf / "mission.json", m)
+        self.put_mission(m)
         write(self.perf / "inventory.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6"})
         perfctl(self.perf, "inventory", check=False)
+
+    def put_mission(self, m, confirm=True):
+        """Write mission.json and, as the human would, confirm it."""
+        path = write(self.perf / "mission.json", m)
+        if confirm:
+            perfctl(self.perf, "confirm-slo", "--by", "test")
+        return path
 
     def run(self, name, values, mech=None, guards=None, recipe="r1", gpu_hours=0.5):
         return write(self.perf / "runs" / f"{name}.json", {

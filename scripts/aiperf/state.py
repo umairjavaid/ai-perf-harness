@@ -106,6 +106,21 @@ def recipe_hash(recipe: dict, recipe_path: Path | None = None) -> str:
     return stable_hash({"recipe": recipe, "files": files} if files else recipe)
 
 
+def confirmed_hash(mission: dict) -> str:
+    """Hash of what the user confirms: the SLO, guards, budget, constraints and thresholds.
+
+    perfctl fills slo.target from target_ratio_to_baseline when the baseline is set, so a ratio
+    target is hashed without the derived number.
+    """
+    slo = dict(mission.get("slo") or {})
+    if slo.get("target_ratio_to_baseline") is not None:
+        slo.pop("target", None)
+    th = dict(DEFAULT_THRESHOLDS)
+    th.update(mission.get("thresholds") or {})
+    return stable_hash({"slo": slo, "guards": mission.get("guards") or [], "budget": mission.get("budget") or {},
+                        "constraints": mission.get("constraints") or {}, "thresholds": th})
+
+
 def run_digest(run: dict) -> str:
     """Digest of the measured timings. Mechanism and guard values may be added later by other agents."""
     return stable_hash({"recipe_hash": run.get("recipe_hash"), "values": (run.get("outcome") or {}).get("values")})
@@ -154,11 +169,36 @@ class Mission:
     def exists(self) -> bool:
         return self.mission_path.exists()
 
+    @property
+    def switches_path(self) -> Path: return self.root / "approvals" / "mission.json"
+
+    def switches(self) -> dict:
+        """What a human decided for this mission. Lives under approvals/, which agents cannot write."""
+        return read_json(self.switches_path, {}) or {}
+
     def mission(self) -> dict:
+        """mission.json with the human-only switches laid over it.
+
+        Agents draft mission.json, so nothing in it can confirm the SLO, mark a sandbox or pause the
+        method gate. Those come from approvals/mission.json (perfctl confirm-slo, sandbox, pause), and
+        the confirmation holds only while the SLO, guards, budget, constraints and thresholds are the
+        ones the human saw.
+        """
         m = read_json(self.mission_path, {}) or {}
         th = dict(DEFAULT_THRESHOLDS)
         th.update(m.get("thresholds") or {})
         m["thresholds"] = th
+        sw = self.switches()
+        conf = sw.get("slo_confirmed") or {}
+        m["confirmed_by_user"] = bool(conf) and conf.get("hash") == confirmed_hash(m)
+        m["confirmation_stale"] = bool(conf) and not m["confirmed_by_user"]
+        sb = sw.get("sandbox") or {}
+        m["environment"] = dict(m.get("environment") or {}, sandbox_host=bool(sb.get("host")),
+                                sandbox_kube_contexts=list(sb.get("kube_contexts") or []))
+        if m.get("status") == "paused" or sw.get("paused"):
+            m["status"] = "paused" if sw.get("paused") else "active"
+        if m.get("status") == "active" and not m["confirmed_by_user"]:
+            m["status"] = "draft"
         return m
 
     def baseline(self) -> dict | None:
@@ -236,7 +276,6 @@ class Mission:
                 "title": title or "untitled mission",
                 "created": now_iso(),
                 "status": "draft",
-                "confirmed_by_user": False,
                 "persona": None,
                 "task_type": None,
                 "slo": {"outcome_metric": None, "direction": "lower", "target": None, "unit": None,
@@ -244,7 +283,6 @@ class Mission:
                 "guards": [],
                 "constraints": {"allowed_changes": [], "forbidden_changes": [], "compliance": []},
                 "budget": {"max_iterations": 10, "max_gpu_hours": None, "deadline": None},
-                "environment": {"sandbox_host": False, "sandbox_kube_contexts": []},
                 "thresholds": dict(DEFAULT_THRESHOLDS),
             })
         gi = self.root / ".gitignore"
