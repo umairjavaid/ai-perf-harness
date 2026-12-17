@@ -266,6 +266,10 @@ def kill_container(runtime: str, cidfile: str | None) -> None:
             pass
 
 
+GPU_THROTTLE_C = 87  # around here consumer and laptop GPUs start to lower clocks
+GPU_MAX_C = 92       # the guard stops the job at this temperature
+
+
 class Watchdog(threading.Thread):
     def __init__(self, proc, b, interval=0.2, cgroup=False, on_kill=None):
         super().__init__(daemon=True)
@@ -275,6 +279,8 @@ class Watchdog(threading.Thread):
         self.vram = b.get("vram")  # set by preflight for GPU jobs
         self.peak_vram = 0.0
         self._vram_at = 0.0
+        # What the GPU did while the job ran. A run that never touched the GPU, or ran hot, is not a clean measurement.
+        self.vram0, self.util, self.peak_temp, self.peak_power, self.seen_pid, self.hot = None, [], None, None, False, 0
         self._done = threading.Event()  # not _stop: Thread uses that name on Python < 3.13
 
     @staticmethod
@@ -303,19 +309,45 @@ class Watchdog(threading.Thread):
         return self.check_vram()
 
     def check_vram(self):
-        """Once a second: stop the job before the card is full, so the display keeps its share."""
+        """Once a second: stop the job before the card is full or too hot, and record what the GPU did."""
         if not self.vram or time.time() - self._vram_at < 1.0:
             return None
         self._vram_at = time.time()
-        row = next((r for r in hwprobe.gpu_memory() if r["index"] == self.vram["gpu_index"]), None)
+        row = next((r for r in hwprobe.gpu_telemetry() if r["index"] == self.vram["gpu_index"]), None)
         if not row:
             return None
         used = row["used_mib"] / 1024
+        self.vram0 = used if self.vram0 is None else self.vram0
         self.peak_vram = max(self.peak_vram, used)
+        if row.get("util_pct") is not None:
+            self.util.append(row["util_pct"])
+        if row.get("power_w") is not None:
+            self.peak_power = max(self.peak_power or 0, row["power_w"])
+        if not self.seen_pid:
+            self.seen_pid = bool(hwprobe.gpu_compute_pids() & set(_tree_pids(self.proc.pid)))
         if used > self.vram["kill_used_gb"]:
             return (f"GPU {self.vram['gpu_index']} memory in use reached {used:.2f} of {self.vram['total_gb']} GB "
                     f"(limit {self.vram['kill_used_gb']} GB, the rest is kept for the display and other users)")
+        t = row.get("temp_c")
+        if t is not None:
+            self.peak_temp = max(self.peak_temp or 0, t)
+            self.hot += t >= self.b.get("gpu_throttle_temp_c", GPU_THROTTLE_C)
+            if t >= self.b.get("max_gpu_temp_c", GPU_MAX_C):
+                return (f"GPU {self.vram['gpu_index']} reached {t:.0f} C (limit {self.b.get('max_gpu_temp_c', GPU_MAX_C)} C): "
+                        "stopped to protect the hardware. Let it cool, check airflow or lower the load")
         return None
+
+    def telemetry(self) -> dict | None:
+        if not self.vram or self.vram0 is None:
+            return None
+        grew = self.peak_vram - self.vram0
+        return {"gpu_index": self.vram["gpu_index"], "samples": len(self.util),
+                "gpu_util_mean_pct": round(sum(self.util) / len(self.util), 1) if self.util else None,
+                "gpu_temp_peak_c": self.peak_temp, "gpu_power_peak_w": self.peak_power,
+                "gpu_memory_growth_gb": round(grew, 3),
+                # Seen by process id, or (inside a container, where ids differ) by memory the job took on the card.
+                "job_seen_on_gpu": bool(self.seen_pid or grew >= 0.2),
+                "thermal_throttle_likely": self.hot >= 3}
 
     def run(self):
         while not self._done.is_set() and self.proc.poll() is None:
@@ -393,6 +425,6 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
         except OSError:
             pass
     report = {"memory_cap_gb": b["memory_cap_gb"], "cpus": b["cpu_count"], "cgroup": in_cgroup, "container": bool(cidfile),
-              "peak_rss_gb": round(wd.peak_rss / GIB, 3), "peak_gpu_used_gb": round(wd.peak_vram, 3) if wd.vram else None, "killed": wd.killed or timed_out,
+              "peak_rss_gb": round(wd.peak_rss / GIB, 3), "peak_gpu_used_gb": round(wd.peak_vram, 3) if wd.vram else None, "killed": wd.killed or timed_out, "telemetry": wd.telemetry(),
               "reason": wd.reason or ("timeout" if timed_out else None), "wall_seconds": round(time.time() - t0, 1)}
     return {"returncode": proc.returncode, "stdout": out or "", "stderr": err or "", "guard": report}

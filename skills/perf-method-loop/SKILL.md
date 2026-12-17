@@ -17,7 +17,7 @@ Every mission runs the same loop. One iteration fixes exactly one bottleneck, th
 | # | Stage | Agent | Writes | perfctl |
 | --- | --- | --- | --- | --- |
 | 0 | Intake and SLO | concierge, requirements-slo | `.perf/mission.json` (confirmed) | `perfctl init` |
-| 1 | Inventory | context-inventory | `.perf/inventory.json` | |
+| 1 | Inventory | context-inventory | `.perf/workload.json` | |
 | 2 | Baseline | baseline-benchmark | `.perf/recipes/main.json`, `.perf/runs/base.json` | `perfctl capture`, `perfctl baseline set --run` |
 | 3 | Profile | profiling-triage | `.perf/breakdowns/NNN.json` | `perfctl rank` |
 | 4 | Diagnose | diagnosis | `.perf/work-orders/NNN.json` | |

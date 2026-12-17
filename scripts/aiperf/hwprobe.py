@@ -310,6 +310,31 @@ def software_info():
             "systemd_run": shutil.which("systemd-run") is not None}
 
 
+def gpu_telemetry():
+    """Live per-GPU sample: [{index, total_mib, used_mib, util_pct, temp_c, power_w}] plus the pids computing on GPUs."""
+    out = _run(["nvidia-smi", "--query-gpu=index,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw",
+                "--format=csv,noheader,nounits"], timeout=10)
+    rows = []
+    for line in (out or "").strip().splitlines():
+        parts = [x.strip() for x in line.split(",")]
+
+        def num(i):
+            try:
+                return float(parts[i])
+            except (ValueError, IndexError):
+                return None  # "[N/A]" on some cards
+        if num(0) is None or num(1) is None or num(2) is None:
+            continue
+        rows.append({"index": int(num(0)), "total_mib": num(1), "used_mib": num(2), "util_pct": num(3), "temp_c": num(4),
+                     "power_w": num(5)})
+    return rows
+
+
+def gpu_compute_pids():
+    out = _run(["nvidia-smi", "--query-compute-apps=pid", "--format=csv,noheader,nounits"], timeout=10)
+    return {int(x) for x in (out or "").split() if x.strip().isdigit()}
+
+
 def probe(extra_paths=()):
     pci = pci_accelerators()
     inv = {"schema": "aiperf.hardware/1", "host": host_info(), "cpu": cpu_info(), "numa": numa_info(),

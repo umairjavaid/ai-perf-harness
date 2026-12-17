@@ -84,9 +84,35 @@ class TestLoop(unittest.TestCase):
         r = perfctl(self.p.perf, "contract", "check", str(c2), check=False)
         self.assertEqual(r.returncode, 2)
         self.assertIn("tried-change ledger", r.stdout)
-        write(self.p.perf / "inventory.json", {"hardware": "8xH100", "driver": "570", "cuda": "12.8"})
+        write(self.p.perf / "workload.json", {"hardware": "8xH100", "driver": "570", "cuda": "12.8"})
         r = perfctl(self.p.perf, "contract", "check", str(c2), check=False)
         self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_agent_cannot_reopen_a_rejected_idea_by_retyping_machine_facts(self):
+        hw = self.p.perf / "inventory/hardware.json"
+        d = json.loads(hw.read_text())
+        d["nvidia"] = {"usable": True, "driver_cuda": "12.6", "gpus": [{"name": "H100", "driver_version": "560.35"}]}
+        write(hw, d)  # as `perfctl inventory` reads it from the machine
+        self.p.contract(1)
+        b = self.p.run("b1", [100, 101, 99, 100, 100.5], mech={"link_bw_gbs": 60}, guards={"peak_mem_gb": 70})
+        self.verdict(1, b, b)
+        c2 = self.p.contract(2)
+        write(self.p.perf / "workload.json", {"hardware": "8xH100", "driver": "999", "cuda": "13"})  # agent-written
+        self.assertEqual(perfctl(self.p.perf, "contract", "check", str(c2), check=False).returncode, 2)
+        d["nvidia"]["gpus"][0]["driver_version"] = "570.10"
+        write(hw, d)  # the machine really changed
+        self.assertEqual(perfctl(self.p.perf, "contract", "check", str(c2), check=False).returncode, 0)
+
+    def test_void_loop_stops_the_mission(self):
+        self.p.contract(1)
+        b = self.p.run("b1", [100, 101, 99, 100, 100.5], mech={"link_bw_gbs": 60}, guards={"peak_mem_gb": 70})
+        a = self.p.run("a1", [80, 81, 79.5, 80.2, 80.1], mech={"link_bw_gbs": 88}, guards={"peak_mem_gb": 70}, recipe="other")
+        self.assertEqual(json.loads(self.verdict(1, b, a, check=False).stdout)["verdict"], "void")
+        self.assertFalse(json.loads(perfctl(self.p.perf, "stop-check").stdout)["stop"])
+        self.assertEqual(json.loads(self.verdict(1, b, a, check=False).stdout)["verdict"], "void")
+        res = json.loads(perfctl(self.p.perf, "stop-check").stdout)
+        self.assertTrue(res["stop"])
+        self.assertEqual(res["fired"][0]["rule"], "void_loop")
 
     def test_oscillation_block(self):
         self.p.contract(1)

@@ -74,7 +74,7 @@ def decide(m: Mission) -> dict:
     if not inventory_path(m).exists():
         return step("inventory", "the hardware has not been studied: run `perfctl inventory`")
     if not m.inventory():
-        return step("inventory", "the workload fingerprint is missing: context-inventory writes inventory.json")
+        return step("inventory", "the workload fingerprint is missing: context-inventory writes .perf/workload.json")
     if not m.baseline():
         return step("baseline", "there is no baseline")
 

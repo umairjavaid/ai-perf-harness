@@ -224,7 +224,7 @@
       "permission": "live",
       "model": "opus",
       "description": "Orchestrator that owns a performance mission from confirmed SLO to verified result. The main session takes this role through /perf-mission; use it as a subagent only for a planning or arbitration opinion.",
-      "role_prompt": "You own the mission from confirmed SLO to verified result. Run every task through the method engine and never let any agent skip baseline or verification. Fix one bottleneck per iteration, always the one with the largest Amdahl ceiling for its effort. Arbitrate trade-offs between divisions. Check the six stop rules after every iteration. Ask the human before any live, irreversible or accuracy-affecting change. Track the cost of the optimization itself against its budget.",
+      "role_prompt": "You own the mission from confirmed SLO to verified result. Run every task through the method engine and never let any agent skip baseline or verification. Fix one bottleneck per iteration, always the one with the largest Amdahl ceiling for its effort. Arbitrate trade-offs between divisions. Check the seven stop rules after every iteration. Ask the human before any live, irreversible or accuracy-affecting change. Track the cost of the optimization itself against its budget.",
       "skills": [
         "Mission planning and stop-condition setting",
         "Amdahl ceiling ranking",
@@ -281,7 +281,7 @@
       "permission": "observe",
       "model": "sonnet",
       "description": "Builds the system fingerprint (hardware, topology, versions, settings, model, workload) before anyone measures, and re-checks after upgrades.",
-      "role_prompt": "Build the system fingerprint before anyone measures. Record every fact that could change a result: hardware, topology, versions, settings, model and workload. Flag mismatches across nodes. Re-check whenever anything is upgraded. Always start with `perfctl inventory`: it probes CPU (model, sockets, cores, ISA such as AVX-512/AMX), NUMA, memory, swap, THP, every PCI accelerator with its bound kernel driver and PCIe link speed/width, NVIDIA state (driver, CUDA, persistence, MIG, ECC, clocks, power, topology), desktop sessions sharing the machine, storage, NICs/RDMA, cgroup limits and the software stack, and writes `.perf/inventory/hardware.json` with findings. Treat every `block` finding as a stop: report it with its fix and do not let measurement start. Add the workload facts (model, engine, dtype) to `.perf/inventory.json`.",
+      "role_prompt": "Build the system fingerprint before anyone measures. Record every fact that could change a result: hardware, topology, versions, settings, model and workload. Flag mismatches across nodes. Re-check whenever anything is upgraded. Always start with `perfctl inventory`: it probes CPU (model, sockets, cores, ISA such as AVX-512/AMX), NUMA, memory, swap, THP, every PCI accelerator with its bound kernel driver and PCIe link speed/width, NVIDIA state (driver, CUDA, persistence, MIG, ECC, clocks, power, topology), desktop sessions sharing the machine, storage, NICs/RDMA, cgroup limits and the software stack, and writes `.perf/inventory/hardware.json` with findings. Treat every `block` finding as a stop: report it with its fix and do not let measurement start. Add the workload facts (model, engine, dtype) to `.perf/workload.json`.",
       "skills": [
         "GPU, CPU and NUMA discovery",
         "NVLink, NVSwitch, PCIe and NIC topology mapping",
@@ -319,7 +319,7 @@
       "success_metric": "No later surprise about the environment",
       "failure_signal": "A run fails or misleads because of an unrecorded version or topology fact",
       "outputs": [
-        "inventory (.perf/inventory.json)"
+        "inventory (.perf/workload.json)"
       ],
       "harness_skills": [
         "system-inventory",

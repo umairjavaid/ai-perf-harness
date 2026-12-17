@@ -32,7 +32,7 @@ Exit code 4 means a blocking finding: stop and report it with its fix. What it c
 | Host | OS, kernel, cmdline, virtualization, container, cgroup memory/CPU limits | budgets must use cgroup limits, not host totals |
 | Software | Python, torch/vLLM/SGLang/TensorRT-LLM/transformers/triton versions, nvcc, docker, NVIDIA container toolkit | compatibility and the context hash |
 
-## Step 2: workload fingerprint (`.perf/inventory.json`)
+## Step 2: workload fingerprint (`.perf/workload.json`)
 
 Add what the probe cannot know: model, engine, dtype, workload shape, nodes. The keys in
 `context_keys` form the context hash that lets a rejected idea be retried after an upgrade.

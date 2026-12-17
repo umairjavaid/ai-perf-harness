@@ -3,7 +3,7 @@
 
 Agents reason; perfctl keeps score. It owns the mission state in .perf/, validates experiment
 contracts, computes verdicts from the before/after protocol, ratchets the baseline, keeps the
-iteration and tried-change ledgers, and evaluates the six stop rules.
+iteration and tried-change ledgers, and evaluates the seven stop rules.
 
 Run `perfctl.py -h` or `perfctl.py <command> -h`.
 """
@@ -138,6 +138,41 @@ def _integrity(m: Mission, c: dict, runs: dict[str, tuple[str, dict]]) -> tuple[
     return None, warnings
 
 
+def _merge_telemetry(rows: list) -> dict | None:
+    rows = [r for r in rows if r]
+    if not rows:
+        return None
+    n = sum(r["samples"] for r in rows) or 1
+    utils = [r for r in rows if r.get("gpu_util_mean_pct") is not None]
+    temps = [r["gpu_temp_peak_c"] for r in rows if r.get("gpu_temp_peak_c") is not None]
+    return {"gpu_index": rows[0]["gpu_index"], "samples": sum(r["samples"] for r in rows),
+            "gpu_util_mean_pct": round(sum(r["gpu_util_mean_pct"] * r["samples"] for r in utils) / n, 1) if utils else None,
+            "gpu_temp_peak_c": max(temps) if temps else None,
+            "gpu_memory_growth_gb": max(r["gpu_memory_growth_gb"] for r in rows),
+            "job_seen_on_gpu": all(r["job_seen_on_gpu"] for r in rows),
+            "thermal_throttle_likely": any(r["thermal_throttle_likely"] for r in rows)}
+
+
+def _telemetry_void(runs: dict) -> tuple[str | None, list[str]]:
+    """A GPU run that never used the GPU, or a pair where only one side ran hot, is not a fair before/after."""
+    warnings, tel = [], {}
+    for name, (_, run) in runs.items():
+        t = tel[name] = run.get("telemetry") or {}
+        if run.get("device") == "gpu" and t and t.get("samples", 0) >= 3 and t.get("job_seen_on_gpu") is False:
+            return (f"{name} run was declared a GPU run but the job was never seen on the GPU (no process on it, no memory "
+                    "taken): it most likely fell back to CPU. Fix the environment (CUDA build, device flag) and capture again"), warnings
+        if run.get("device") == "gpu" and not t:
+            warnings.append(f"{name} run has no GPU telemetry, so a silent CPU fallback or thermal throttling cannot be ruled out")
+    hot = {n: bool(t.get("thermal_throttle_likely")) for n, t in tel.items()}
+    if len(set(hot.values())) > 1:
+        side = next(n for n, h in hot.items() if h)
+        return (f"only the {side} run was thermally throttled (GPU at or above {guard.GPU_THROTTLE_C} C), so the two runs did not "
+                "have the same clocks. Let the machine cool and capture both again"), warnings
+    if all(hot.values()) and hot:
+        warnings.append("both runs ran hot enough to throttle; the result holds for a throttled machine only")
+    return None, warnings
+
+
 def _budget_env(pf: dict) -> dict:
     """What the job may use, for workloads that size themselves (vLLM --gpu-memory-utilization, KV cache, threads)."""
     b, env = pf["budget"], {}
@@ -220,13 +255,14 @@ def cmd_capture(a, m: Mission):
            "label": a.label, "captured_at": now_iso(), "device": pf["device"], "accelerator": pf["accelerator"],
            "guard": {"peak_rss_gb": max(r["peak_rss_gb"] for r in reports), "memory_cap_gb": reports[0]["memory_cap_gb"],
                      "peak_gpu_used_gb": max((r.get("peak_gpu_used_gb") or 0) for r in reports) or None,
-                     "cpus": reports[0]["cpus"], "cgroup": reports[0]["cgroup"]}}
+                     "cpus": reports[0]["cpus"], "cgroup": reports[0]["cgroup"]},
+           "telemetry": _merge_telemetry([r.get("telemetry") for r in reports])}
     if not values:
         sys.exit(f"perfctl: no JSON lines with key '{okey}' in the command's output")
     write_json(Path(a.out), run)
     n = _after_iteration(a.out)
     contract = read_json(m.contract_path(n)) if n is not None else None
-    append_jsonl(m.captures_path, {"run": str(Path(a.out).resolve()), "digest": run_digest(run), "iteration": n,
+    append_jsonl(m.captures_path, {"run": str(Path(a.out).resolve()), "digest": run_digest(run), "iteration": n, "gpu_hours": run["gpu_hours"],
                                    "judging_hash": C.judging_hash(contract) if contract else None, "at": now_iso()})
     out({"out": a.out, "recipe_hash": rh, "guard": run["guard"], **stats.summarize(values), "guards": run["guards"], "mechanism": run["mechanism"]}, True)
 
@@ -280,7 +316,10 @@ def cmd_verdict(a, m: Mission):
         if e:
             sys.exit(f"perfctl: {name} run invalid: " + "; ".join(e))
     th = m.mission()["thresholds"]
-    void, warnings = _integrity(m, c, {"before": (a.before, before), "after": (a.after, after)})
+    runs = {"before": (a.before, before), "after": (a.after, after)}
+    void, warnings = _integrity(m, c, runs)
+    tvoid, twarn = _telemetry_void(runs)
+    void, warnings = void or tvoid, warnings + twarn
     res = {"verdict": "void", "reason": void} if void else V.judge(c, before, after, th, rerun=a.rerun, baseline=m.baseline())
     if loosened(th):
         warnings.append("mission thresholds are looser than the defaults: " + "; ".join(loosened(th)))
@@ -585,7 +624,7 @@ def main(argv=None):
     s = sub.add_parser("verdict", help="judge before/after runs against a contract and record it")
     s.add_argument("--contract", required=True); s.add_argument("--before", required=True); s.add_argument("--after", required=True)
     s.add_argument("--rerun", action="store_true", help="second judgment after a 'suspicious' verdict"); s.set_defaults(f=cmd_verdict)
-    s = sub.add_parser("stop-check", help="evaluate the six stop rules (exit 3 with --exit-code when the mission should stop)")
+    s = sub.add_parser("stop-check", help="evaluate the seven stop rules (exit 3 with --exit-code when the mission should stop)")
     s.add_argument("--exit-code", action="store_true"); s.set_defaults(f=cmd_stop_check)
     s = sub.add_parser("confirm", help="record a confirming run of the baseline recipe (needed for target_met)")
     s.add_argument("--run", required=True); s.set_defaults(f=cmd_confirm)

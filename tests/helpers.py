@@ -44,7 +44,7 @@ class Project:
         m["budget"] = {"max_iterations": 10, "max_gpu_hours": None, "deadline": None}
         m["thresholds"]["required_delegations"] = []
         self.put_mission(m)
-        write(self.perf / "inventory.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6"})
+        write(self.perf / "workload.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6"})
         perfctl(self.perf, "inventory", check=False)
 
     def put_mission(self, m, confirm=True):

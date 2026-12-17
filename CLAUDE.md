@@ -26,4 +26,4 @@ python3 examples/demo_mission.py
 - Every behavior rule that can be checked by code belongs in perfctl or a hook, with a test, not only in prose.
 - Safety first: nothing heavy runs before `perfctl inventory` and `perfctl preflight`, and only inside the resource guard. Never weaken these to make a run pass.
 - A change to a verdict, contract check, live gate or stop rule needs a labelled case in `evals/cases/`. Never relabel a case to make it pass.
-- Keep the design's rigor: before/after with an identical recipe, one change per contract, per-agent success metrics, and the six stop rules.
+- Keep the design's rigor: before/after with an identical recipe, one change per contract, per-agent success metrics, and the seven stop rules.

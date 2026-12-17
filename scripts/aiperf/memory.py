@@ -39,8 +39,8 @@ def promote(m: Mission, include_untraced: bool = False) -> dict:
     """Copy this mission's judged iterations into the store. Safe to repeat."""
     path, mid = store_path(), mission_id(m)
     known = {e["id"]: e for e in load(path)}
-    inv, ctx_now = m.inventory(), m.context_hash()
-    keys = inv.get("context_keys") or ["hardware", "driver", "cuda", "nccl", "framework", "engine", "model", "workload"]
+    inv, ctx_now = m.context(), m.context_hash()
+    keys = [k for k in inv if k not in ("recipe", "kernel")]
     tried = {int(t["iteration"]): t for t in m.tried()}
     regressed = {int(r["iteration"]): r.get("note") for r in m.regressions()}
     added = updated = 0

@@ -72,7 +72,7 @@ Overlap data movement and compute inside a kernel and across kernels. Target lat
 
 ## Working in this harness
 
-- Read `.perf/mission.json` (confirmed SLO, guards, constraints, budget) and `.perf/inventory.json` before you start. If a fact you need is missing, say so and ask for Context & Inventory.
+- Read `.perf/mission.json` (confirmed SLO, guards, constraints, budget) and `.perf/workload.json` before you start. If a fact you need is missing, say so and ask for Context & Inventory.
 - Read `.perf/tried.jsonl` before proposing anything; never propose a change rejected in the current context. A missing file means nothing has been tried yet.
 - Read `.perf/inventory/hardware.json` (written by `perfctl inventory`) before you plan or run anything. Choose GPU or CPU from its `accelerator.status`, never by assumption. If it says `present_unusable`, stop and escalate: the human fixes the driver or approves a CPU fallback.
 - Heavy jobs (model servers, training, benchmarks) run only through `perfctl capture` or `perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- ...`, never directly or in the background. A profiler or checker that launches the workload (`nsys profile`, `ncu`, `perf record`, `compute-sanitizer`) is a heavy job too. Every recipe declares `device` and `limits.memory_gb`; `perfctl preflight` must pass first. Hooks enforce this.

@@ -84,7 +84,8 @@ def ctl(perf: Path, *args) -> tuple[int, str]:
 
 def run_doc(r: dict) -> dict:
     return {"recipe_hash": r.get("recipe_hash", "r1"), "outcome": {"metric": r.get("metric", "step_time_ms"), "values": r["values"]},
-            "mechanism": r["mechanism"], "guards": r["guards"], "gpu_hours": 0.5}
+            "mechanism": r["mechanism"], "guards": r["guards"], "gpu_hours": 0.5,
+            **{k: r[k] for k in ("device", "telemetry") if k in r}}
 
 
 def must(result: tuple[int, str]) -> str:
@@ -113,7 +114,7 @@ def setup(tmp: Path, case: dict) -> Path:
         must(ctl(perf, "sandbox", "--by", "eval", *sandbox))
     for path, doc in (case.get("agent_writes") or {}).items():  # what an agent could write on its own
         write_json(perf / path, override(read_json(perf / path) or {}, doc))
-    write_json(perf / "inventory.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6"})
+    write_json(perf / "workload.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6"})
     write_json(perf / "inventory/hardware.json", dict(HARDWARE, host={"boot_id": hwprobe.boot_id()}))
     base = case.get("baseline", BEFORE["values"])
     if base:
@@ -183,6 +184,10 @@ def solve_gate(tmp: Path, case: dict) -> str:
 
 def solve_stop(tmp: Path, case: dict) -> str:
     perf = setup(tmp, case)
+    for n in case.get("voids") or []:  # rows as perfctl verdict writes them for a void
+        append_jsonl(perf / "voids.jsonl", {"iteration": n, "reason": "recipe hash differs between runs", "gpu_hours": 0.1})
+    for h in case.get("capture_gpu_hours") or []:
+        append_jsonl(perf / "captures.jsonl", {"run": "x", "digest": "x", "iteration": None, "gpu_hours": h})
     if case.get("confirm"):
         path = perf / "runs/base.json"
         if case["confirm"] != "baseline-run":

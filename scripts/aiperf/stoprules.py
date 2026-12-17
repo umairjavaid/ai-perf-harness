@@ -1,4 +1,4 @@
-"""The six stop rules. Any one firing ends the mission (or parks a bottleneck)."""
+"""The seven stop rules. Any one firing ends the mission (or parks a bottleneck)."""
 from __future__ import annotations
 
 import datetime as _dt
@@ -62,7 +62,9 @@ def evaluate(m: Mission) -> dict:
     if budget.get("max_iterations") and iters >= int(budget["max_iterations"]):
         fired.append({"rule": "budget_spent", "outcome": "stop_and_report_gap",
                       "detail": f"{iters} iterations used of {budget['max_iterations']}"})
-    used = sum(float(r.get("gpu_hours") or 0) for r in ledger)
+    # Every guarded capture counts, also runs that were voided, repeated or never judged.
+    used = max(sum(float(r.get("gpu_hours") or 0) for r in ledger),
+               sum(float(r.get("gpu_hours") or 0) for r in m.captures()))
     if budget.get("max_gpu_hours") and used >= float(budget["max_gpu_hours"]):
         fired.append({"rule": "budget_spent", "outcome": "stop_and_report_gap",
                       "detail": f"{used:.1f} GPU-hours used of {budget['max_gpu_hours']}"})
@@ -89,6 +91,20 @@ def evaluate(m: Mission) -> dict:
     if open_conf:
         fired.append({"rule": "guard_conflict", "outcome": "escalate",
                       "detail": "; ".join(e.get("note", "") for e in open_conf)})
+
+    # 7. Void loop: the same iteration keeps producing runs that cannot be judged
+    counts: dict = {}
+    for v in m.voids():
+        counts[v.get("iteration")] = counts.get(v.get("iteration"), 0) + 1
+    judged = {r.get("iteration") for r in ledger}
+    stuck = {n: c for n, c in counts.items() if n not in judged and c >= int(th["max_voids_per_iteration"])}
+    if stuck:
+        n, c = max(stuck.items(), key=lambda kv: kv[1])
+        last = [v for v in m.voids() if v.get("iteration") == n][-1]
+        fired.append({"rule": "void_loop", "outcome": "escalate_and_stop",
+                      "detail": f"iteration {n} was voided {c} times (last reason: {last.get('reason')}). The measurement setup is "
+                                "broken, not the idea: stop, show the user the reasons, and fix the recipe or the machine state "
+                                "before measuring again"})
 
     ending = {"done", "stop_and_report_gap", "escalate_and_stop"}
     stop = any(f["outcome"] in ending for f in fired) or any(f["rule"] == "guard_conflict" for f in fired)

@@ -244,10 +244,33 @@ class VramTest(unittest.TestCase):
         import subprocess
         b = guard.budget(None, 1.0)
         b["vram"] = guard.vram_budget(GPU6, 0, self.live())
-        with mock.patch.object(hwprobe, "gpu_memory", return_value=self.live(used=5900)):
+        with mock.patch.object(hwprobe, "gpu_telemetry", return_value=self.live(used=5900)), \
+                mock.patch.object(hwprobe, "gpu_compute_pids", return_value=set()):
             g = guard.run([sys.executable, "-c", "import time; time.sleep(30)"], b, timeout=20)
         self.assertTrue(g["guard"]["killed"])
         self.assertIn("GPU 0 memory", g["guard"]["reason"])
+
+    def guarded(self, row, seconds=30):
+        b = guard.budget(None, 1.0)
+        b["vram"] = guard.vram_budget(GPU6, 0, self.live())
+        with mock.patch.object(hwprobe, "gpu_telemetry", return_value=[dict(self.live()[0], **row)]), \
+                mock.patch.object(hwprobe, "gpu_compute_pids", return_value=set()):
+            return guard.run([sys.executable, "-c", f"import time; time.sleep({seconds})"], b, timeout=20)["guard"]
+
+    def test_watchdog_stops_a_job_when_the_gpu_overheats(self):
+        g = self.guarded({"temp_c": 94.0, "util_pct": 99.0})
+        self.assertTrue(g["killed"])
+        self.assertIn("94 C", g["reason"])
+
+    def test_telemetry_reports_a_job_that_never_touched_the_gpu(self):
+        t = self.guarded({"temp_c": 55.0, "util_pct": 0.0}, seconds=3.5)["telemetry"]
+        self.assertFalse(t["job_seen_on_gpu"])
+        self.assertFalse(t["thermal_throttle_likely"])
+        self.assertGreaterEqual(t["samples"], 3)
+
+    def test_telemetry_flags_a_hot_run(self):
+        t = self.guarded({"temp_c": 88.0, "util_pct": 97.0}, seconds=3.5)["telemetry"]
+        self.assertTrue(t["thermal_throttle_likely"])
 
 
 class ContainerTest(unittest.TestCase):

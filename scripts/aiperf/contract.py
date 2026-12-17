@@ -133,7 +133,8 @@ def anti_loop(c: dict, m: Mission) -> list[str]:
     for t in tried:
         if norm_key(t.get("change_key")) == norm_key(key) and t.get("verdict") == "reject" and t.get("context_hash") == ctx:
             errs.append(f"tried-change ledger: '{key}' was rejected in iteration {t.get('iteration')} in this same context; "
-                        "it may return only after the environment changes (update inventory.json)")
+                        "it may return only after the environment really changes (new driver, hardware, model or recipe; "
+                        "machine facts are read by `perfctl inventory`, not typed in)")
 
     accepted = {norm_key(t.get("change_key")): t for t in tried if t.get("verdict") == "accept"}
     for rk in c.get("change", {}).get("reverts") or []:

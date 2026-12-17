@@ -61,7 +61,7 @@ def main():
     m["thresholds"]["required_delegations"] = []  # synthetic demo: no agents run, so skip the delegation check
     put(perf / "mission.json", m)
     sh(perf, "confirm-slo", "--by", "demo-user")  # a human-only step in a real mission
-    put(perf / "inventory.json", {"hardware": "2 nodes x 8 H100 SXM, 4x400G IB per node", "driver": "560.35", "cuda": "12.6",
+    put(perf / "workload.json", {"hardware": "2 nodes x 8 H100 SXM, 4x400G IB per node", "driver": "560.35", "cuda": "12.6",
                                   "nccl": "2.23", "framework": "torch 2.7", "model": "llama-8b bf16", "workload": "gbs 512 seq 4096"})
 
     print("\n## study the machine first (this host's real inventory; the workload numbers below are synthetic)")

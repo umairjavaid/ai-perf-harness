@@ -47,7 +47,7 @@ perfctl inventory (hardware first) -> intake -> confirmed SLO -> preflight -> ba
 | Baseline only improves (ratchet); noisy baselines refused | `perfctl baseline` and `verdict` |
 | Rejected changes never retried in the same context | tried-change ledger, keyed by change key + inventory context hash |
 | Oscillation block, attempt limit per bottleneck | `perfctl contract check` |
-| Six stop rules | `perfctl stop-check` |
+| Seven stop rules | `perfctl stop-check` |
 | No live change without Guardrails + human yes | `pre_bash` hook classifies live commands; only a human-written approval unblocks them; Claude cannot write approvals |
 | The harness cannot be edited while it is judging a mission | `pre_edit` hook |
 | Ledgers and verdicts cannot be edited by hand | `pre_edit` and `pre_bash` hooks |
@@ -113,7 +113,7 @@ Set `AIPERF_HOOK_PROFILE`:
 
 ## Mission state
 
-Everything lives in `.perf/` in the project being optimized: `mission.json`, `inventory.json`, `baseline.json`, `runs/`, `breakdowns/`, `work-orders/`, `proposals/`, `contracts/`, `verdicts/`, `approvals/`, `ledger.jsonl`, `tried.jsonl`, `reports/`. See `rules/aiperf/handoffs.md` and `schemas/`.
+Everything lives in `.perf/` in the project being optimized: `mission.json`, `workload.json`, `baseline.json`, `runs/`, `breakdowns/`, `work-orders/`, `proposals/`, `contracts/`, `verdicts/`, `approvals/`, `ledger.jsonl`, `tried.jsonl`, `reports/`. See `rules/aiperf/handoffs.md` and `schemas/`.
 
 ## Try it without a GPU
 
