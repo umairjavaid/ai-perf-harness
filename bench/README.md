@@ -27,6 +27,19 @@ Coverage by stack layer (diagnose + sim + workload): host/OS and hardware (NUMA,
 
 Levels: 1 = one clear symptom; 2 = combine artifacts or ignore a red herring; 3 = the right move is an experiment, a rejection, a refusal, or "no change".
 
+Simulator tasks, baseline vs the best configuration found when the task was built (dev seeds):
+
+| Task | Metric | Baseline | Best found | What it teaches |
+| --- | --- | --- | --- | --- |
+| s-serve-mixed-chat | goodput req/s | 0.24 | 9.9 | chunked prefill, decode concurrency, CUDA Graphs |
+| s-serve-rag-prefix | goodput req/s | 0.03 | 4.8 | prefix caching under shared system prompts |
+| s-serve-burst-qos | goodput req/s | 0.18 | 14.6 | admission control under a 3x burst, no starvation |
+| t-train-vision-starved | samples/s | 1,733 | 3,521 | the input pipeline is the ceiling, not the math |
+| t-train-multinode-comm | samples/s | 76 | 866 | NCCL instead of gloo, buckets, overlap |
+| t-train-13b-memory | samples/s | 4.7 | 11.1 | ZeRO, micro-batch vs checkpointing trade-off |
+
+The GPU workloads' `reference_speedup` values are estimates until the Colab notebook has been run once on a T4; the CPU ones were measured on a 4-core machine.
+
 ## Files
 
 ```

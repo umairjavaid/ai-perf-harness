@@ -54,5 +54,6 @@
   },
   "guards": {
     "max_reject_rate": 0.0
-  }
+  },
+  "reference_score": 4.8306
 }

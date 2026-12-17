@@ -14,12 +14,44 @@ Standard library only.
 """
 from __future__ import annotations
 
-import heapq
+import bisect
 import json
 import math
 import random
 import sys
 from collections import deque
+
+
+class Queue:
+    """Waiting requests: arrival order (fifo) or kept sorted by (priority, remaining prompt) (sjf)."""
+
+    def __init__(self, sjf: bool):
+        self.sjf, self.items, self.keys = sjf, [], []
+
+    def _key(self, s):
+        return (-s.prio, s.prompt - s.done_prefill, s.i)
+
+    def add(self, s, front=False):
+        if self.sjf:
+            k = self._key(s)
+            j = bisect.bisect(self.keys, k)
+            self.keys.insert(j, k)
+            self.items.insert(j, s)
+        elif front:
+            self.items.insert(0, s)
+        else:
+            self.items.append(s)
+
+    def head(self, n):
+        return self.items[:n]
+
+    def drop_front(self, n):
+        del self.items[:n]
+        if self.sjf:
+            del self.keys[:n]
+
+    def __len__(self):
+        return len(self.items)
 
 KNOBS = {
     "max_num_seqs": (1, 1024),
@@ -121,7 +153,7 @@ def simulate(hw: dict, traffic: dict, cfg: dict, seed: int, slo: dict) -> dict:
     else:
         too_long = 0
 
-    waiting: deque = deque()
+    waiting = Queue(cfg["policy"] == "sjf")
     running: list = []
     seqs = [Seq(i, r) for i, r in enumerate(reqs)]
     arrivals = deque(seqs)
@@ -132,10 +164,8 @@ def simulate(hw: dict, traffic: dict, cfg: dict, seed: int, slo: dict) -> dict:
     t = 0.0
     end = traffic["duration_s"] + traffic.get("drain_s", 60)
     steps = 0
-    dirty = True
-    while t < end and (arrivals or waiting or running):
+    while t < end and (arrivals or len(waiting) or running):
         while arrivals and arrivals[0].arr <= t:
-            dirty = True
             s = arrivals.popleft()
             if not cfg["chunked_prefill"] and s.prompt > cfg["max_num_batched_tokens"]:
                 errors += 1
@@ -146,13 +176,10 @@ def simulate(hw: dict, traffic: dict, cfg: dict, seed: int, slo: dict) -> dict:
                 rejected += 1
                 s.finish = -2
                 continue
-            waiting.append(s)
-        if not waiting and not running:
+            waiting.add(s)
+        if not len(waiting) and not running:
             t = arrivals[0].arr if arrivals else end
             continue
-        if dirty and cfg["policy"] == "sjf" and len(waiting) > 1:
-            waiting = deque(sorted(waiting, key=lambda s: (-s.prio, s.prompt - s.done_prefill)))
-        dirty = False
         # prefix cache size: prefixes resident cost KV
         if cfg["prefix_caching"] and traffic.get("prefix_groups"):
             prefix_slots = max(0, int(0.25 * kv_cap // max(1, traffic["prefix_len"])))
@@ -164,7 +191,6 @@ def simulate(hw: dict, traffic: dict, cfg: dict, seed: int, slo: dict) -> dict:
             victim = max(running, key=lambda s: s.arr)
             running.remove(victim)
             victim.live = False
-            dirty = True
             if victim in decode:
                 decode.remove(victim)
             kv_used -= victim.kv
@@ -174,7 +200,7 @@ def simulate(hw: dict, traffic: dict, cfg: dict, seed: int, slo: dict) -> dict:
             victim.prompt += victim.gen  # recompute generated tokens as prompt
             victim.out -= victim.gen
             victim.gen = 0
-            waiting.appendleft(victim)
+            waiting.add(victim, front=True)
             preempts += 1
         n_dec = min(len(decode), budget)
         decode = decode[:n_dec]
@@ -182,7 +208,7 @@ def simulate(hw: dict, traffic: dict, cfg: dict, seed: int, slo: dict) -> dict:
         prefill_work = []  # (seq, new tokens, context before)
         partial = [s for s in running if s.done_prefill < s.prompt]
         admitted = 0
-        cands = partial + [w for _, w in zip(range(cfg["max_num_seqs"] + 1), waiting)]
+        cands = partial + waiting.head(cfg["max_num_seqs"] + 1)
         for s in cands:
             if budget <= 0:
                 break
@@ -208,8 +234,7 @@ def simulate(hw: dict, traffic: dict, cfg: dict, seed: int, slo: dict) -> dict:
                 break
             prefill_work.append((s, take, s.done_prefill))
             budget -= take
-        for _ in range(admitted):
-            waiting.popleft()
+        waiting.drop_front(admitted)
         # step cost
         flops = hw["flops_per_token"] * (n_dec + sum(w[1] for w in prefill_work))
         attn = 0.0

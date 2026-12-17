@@ -38,7 +38,7 @@
   "title": "3x traffic burst with 20% premium users",
   "level": 3,
   "book_ref": "ch18 Early Rejection (Admission Control); ch18 Quality of Service",
-  "goal": "Maximize goodput (TTFT <= 2 s, TPOT <= 100 ms) through a two-minute 3x burst. Premium requests are never rejected by admission control. Reject at most 25% of requests.",
+  "goal": "Maximize goodput (TTFT <= 2 s, TPOT <= 100 ms) through a two-minute 3x burst. Premium requests are never rejected by admission control. Reject at most 35% of requests, and every accepted request must finish.",
   "traffic": {
     "duration_s": 300,
     "drain_s": 120,
@@ -59,6 +59,7 @@
     "tpot_s": 0.1
   },
   "guards": {
-    "max_reject_rate": 0.25
-  }
+    "max_reject_rate": 0.35
+  },
+  "reference_score": 14.5867
 }
