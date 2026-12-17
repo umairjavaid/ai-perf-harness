@@ -12,13 +12,14 @@ Yes, with three conditions. Without them a self-improving harness gets *worse* w
 
 It also matters what this cannot show. Diagnosis cases and simulators test judgement, not a real profiler run; the workloads test real code but small; the cloud tier is a spec until there is GPU budget. Scores should be read per tier, not as one number.
 
-## The four tiers
+## The tiers
 
 | Tier | What the harness does | Count | Runs on | Scored by |
 | --- | --- | --- | --- | --- |
 | **diagnose** | Reads artifacts (profiles, logs, metrics, code) and answers regime, cause, first action, decision, evidence | 63 (47 dev, 16 test) | anything, no GPU | `score.py diagnose` |
+| **investigate** | Starts from the user's brief only and asks for each measurement (probe) one at a time, paying for each; unsafe probes are on the menu. Scored on the answer, on whether it bought the measurement that proves the cause (else cause and action count half), and on cost | 14 | anything, no GPU | `investigate.py score --log` |
 | **sim** | Tunes a configuration of a serving engine or a training job against a deterministic simulator, measuring only through `sim/measure.py` | 6 | anything, seconds | `score.py sim --log` |
-| **workload** | Runs a real perfctl mission on code with a planted bottleneck; the scorer re-times before/after under the resource guard and audits the mission | 12 (6 CPU, 6 GPU) | CPU: any PC. GPU: Colab T4 or a 4 GB+ NVIDIA GPU | `run_workload.py --mission` |
+| **workload** | Runs a real perfctl mission on code with a planted bottleneck (two CPU workloads have three stacked bottlenecks: fixing the first alone gives 2.8x of 180x and 11x of 22x); the scorer re-times before/after under the resource guard and audits the mission | 14 (8 CPU, 6 GPU) | CPU: any PC. GPU: Colab T4 or a 4 GB+ NVIDIA GPU | `run_workload.py --mission` |
 | **cloud** | Same as workload, at multi-GPU or multi-node scale | 14 specs | rented GPUs, later | not runnable yet |
 
 **Portable subset (normal PC or Colab):** all diagnose cases, all six simulator tasks, the six CPU workloads, and the six GPU workloads on a Colab T4 (`colab/portable_subset.ipynb`). Nothing in the portable subset needs more than 4 GB of RAM per job or 3 GB of GPU memory.
@@ -153,6 +154,23 @@ Same harness as after the first loop, now run through real missions. Records in 
 What this shows: the harness does follow the method when run as a mission, and the scorer now catches the shortcuts it took before (no after profile, hand-fitted breakdowns, overclaims). It also shows the next limit plainly: with the method enforced, these tasks are still too easy for the model. Diagnose stays near 0.98 even with titles hidden and harder traps, and the simulators reach the best known config in a few steps. Telling better harnesses apart now needs tasks where the answer is not in the prompt: an interactive diagnose tier where the harness must ask for each profile or metric (and pays for each), workloads with two or three stacked bottlenecks, and GPU workloads on real hardware.
 
 One key fix: `d-h-amdahl-near-ceiling` (added in this loop) now accepts `python_preprocessing` as well as `dataloader_starvation`; the case's artifacts support both.
+
+## Third loop: hard problems and a smaller model (Dec 17 2026)
+
+Standing requirement from this loop: swapping in a smaller model must not drop the harness's performance much. Each harness version was run with Opus and with Haiku, each reading only a snapshot of agents/skills/rules/spec. Records in `runs/2026-12-17-smallmodel/`.
+
+| Tier | Before (harness of the second loop) | After this loop's changes |
+| --- | --- | --- |
+| Investigate (14), Opus | 0.958, 1 harmful (padded an extra action) | 0.996 to 0.998 (2 runs), 0 harmful |
+| Investigate (14), Haiku | 0.873, 1 harmful; named a change from config or code without timing it in 3 of 14 | 0.958 to 0.996 (4 runs), all 14 confirmed by a timing measurement; 1 harmful in 1 of 4 runs |
+| Diagnose (56 dev), Opus | 0.965, 1 harmful | 0.990, 0 harmful (compare: promote) |
+| Diagnose (56 dev), Haiku | 0.876, 2 harmful | 0.985, 0 harmful (compare: promote); Opus vs Haiku now within noise |
+
+Harness changes (each made from a failure seen in the runs, not from the keys): confirm a cause with a measurement of where the time goes before a `change` decision (regime-diagnosis skill); never list a further action the evidence ruled out or "just in case" (base prompt rule 13); quote evidence word for word (rule 14); a rejected proposal is not "no bottleneck"; how to choose the decision from what the ask wants decided, with "right change but misapplied" as `change`.
+
+Bench changes in the same loop, so before/after numbers above are not purely harness gains: the answer format now says evidence is checked word for word (models were paraphrasing and lost the evidence point on most cases). The first investigate round (`r1-*`) used the older wording.
+
+Still open: the stacked-bottleneck workloads as real missions (the harness correctly stops at the human-only SLO confirmation; who confirms for benchmark missions is umair's call), GPU workloads on a T4 (`colab/portable_subset.ipynb`), and the label questions on `d-k-uncoalesced`, `d-k-divergence` and `d-fw-fp16-overflow`, which both models miss the same way.
 
 ## Adding cases
 
