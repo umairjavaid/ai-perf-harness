@@ -67,7 +67,7 @@ def real_mission(tmp: Path, after_code: str = FAST, profile_after: bool = True) 
     else:
         raise AssertionError("no baseline within the default 3% noise bar after 6 captures")
     perfctl(perf, "profile", "--iteration", "1", "--phase", "before", "--tool", "py-spy", "--memory-gb", "1", "--device", "cpu",
-            "--", sys.executable, str(BENCH / "time_workload.py"), str(work / "workload.py"), "--trials", "1", "--preimport", "", "--inline")
+            "--", sys.executable, str(BENCH / "time_workload.py"), str(work / "workload.py"), "--trials", "1", "--preimport", "", "--inline", "--min-seconds", "1")
     put(perf / "breakdowns" / "001.json", {"iteration": 1, "attributed_share": 0.95, "items": [
         {"name": "python loop", "regime": "host_or_launch_bound", "share": 0.9, "effort": 1,
          "source_tool": "py-spy", "evidence_file": "profiles/001-before-py-spy.top.json"}]})
@@ -89,7 +89,7 @@ def real_mission(tmp: Path, after_code: str = FAST, profile_after: bool = True) 
             "--after", str(perf / "runs" / "001-after.json"), ok=False)
     if profile_after:
         perfctl(perf, "profile", "--iteration", "1", "--phase", "after", "--tool", "py-spy", "--memory-gb", "1", "--device", "cpu",
-                "--", sys.executable, str(BENCH / "time_workload.py"), str(work / "workload.py"), "--trials", "1", "--preimport", "", "--inline")
+                "--", sys.executable, str(BENCH / "time_workload.py"), str(work / "workload.py"), "--trials", "1", "--preimport", "", "--inline", "--min-seconds", "1")
     return perf
 
 

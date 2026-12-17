@@ -26,6 +26,8 @@ def main(argv=None) -> int:
     ap.add_argument("--preimport", default="numpy", help="modules imported before the clock starts")
     ap.add_argument("--inline", action="store_true", help="run in this process (for a profiler such as py-spy, which "
                     "follows this process more reliably than its children)")
+    ap.add_argument("--min-seconds", type=float, default=0.0, help="with --inline: keep calling run() until this "
+                    "much time has passed, so a profiler sampling a fast workload still gets samples")
     a = ap.parse_args(argv)
     path = Path(a.workload).resolve()
     if a.inline:
@@ -37,10 +39,13 @@ def main(argv=None) -> int:
         mod = importlib.util.module_from_spec(spec)
         sys.modules["bench_workload"] = mod
         spec.loader.exec_module(mod)
-        for _ in range(a.trials):
+        start, done = time.perf_counter(), 0
+        while done < a.trials or time.perf_counter() - start < a.min_seconds:
             t0 = time.perf_counter()
             mod.run(a.seed)
-            print(json.dumps({"seconds": round(time.perf_counter() - t0, 6)}), flush=True)
+            done += 1
+            if done <= a.trials:
+                print(json.dumps({"seconds": round(time.perf_counter() - t0, 6)}), flush=True)
         return 0
     for _ in range(a.trials):
         with tempfile.TemporaryDirectory(prefix="bench-time-") as tmp:
