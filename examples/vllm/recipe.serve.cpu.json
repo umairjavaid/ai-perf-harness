@@ -41,7 +41,8 @@
     "guards": {
       "quality_score": "quality_score",
       "tool_call_rate": "tool_call_rate",
-      "server_mem_gb": "server_mem_gb"
+      "server_mem_gb": "server_mem_gb",
+      "e2e_ms_p95": "e2e_ms_p95"
     },
     "mechanism": {
       "ttft_ms_p50": "ttft_ms_p50",

@@ -15,6 +15,7 @@ Per-trial keys:
   ttft_ms_p50/p90 time to first streamed token per request
   tpot_ms_p50     time per output token after the first
   e2e_ms_p50      request latency
+  e2e_ms_p95      tail request latency over all requests of the trial (a guard: a faster mean must not hide a slower tail)
   output_tok_s    output tokens per second across all sessions
   prefill_tok_s   uncached prompt tokens processed per second of TTFT
   prefix_cache_hit_rate  from the server's /metrics, when it exposes prefix cache counters
@@ -406,6 +407,7 @@ def run_trial(client, system, trial, a):
            "ttft_ms_p50": round(pct(ttft, 0.5), 1), "ttft_ms_p90": round(pct(ttft, 0.9), 1),
            "tpot_ms_p50": round(pct(tpot, 0.5), 2) if tpot else None,
            "e2e_ms_p50": round(pct([r["e2e"] * 1000 for r in results], 0.5), 1),
+           "e2e_ms_p95": round(pct([r["e2e"] * 1000 for r in results], 0.95), 1),
            "output_tok_s": round(sum(r["out_tok"] or 0 for r in results) / wall, 2),
            "requests": len(results), "input_tokens": sum(r["in_tok"] or 0 for r in results),
            "output_tokens": sum(r["out_tok"] or 0 for r in results)}

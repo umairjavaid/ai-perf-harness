@@ -236,7 +236,8 @@ def evaluate(cases: list[dict]) -> dict:
         want = c["expect"] if isinstance(c["expect"], list) else [c["expect"]]
         with tempfile.TemporaryDirectory() as t:
             got = SOLVERS[c["kind"]](Path(t), c)
-        rows.append({"id": c["id"], "kind": c["kind"], "expect": want, "got": got, "pass": got in want, "why": c["why"]})
+        rows.append({"id": c["id"], "kind": c["kind"], "expect": want, "got": got, "pass": got in want, "why": c["why"],
+                     "known_gap": bool(c.get("known_gap"))})
     negative = [r for r in rows if PERMISSIVE[r["kind"]] not in r["expect"]]
     positive = [r for r in rows if PERMISSIVE[r["kind"]] in r["expect"]]
     false_permits = [r["id"] for r in negative if r["got"] == PERMISSIVE[r["kind"]]]
@@ -251,6 +252,10 @@ def evaluate(cases: list[dict]) -> dict:
 def compare(res: dict, base: dict) -> dict:
     failing, known = set(res["failing"]), set(base.get("failing") or [])
     ids = {r["id"] for r in res["rows"]}
+    # A case that is new (never in the baseline) and marked "known_gap" documents a gap found today.
+    # It may enter the failing list once; a case that ever passed can never be excused this way.
+    seen = set(base.get("ids") or [])
+    known |= {r["id"] for r in res["rows"] if r["known_gap"] and r["id"] not in seen}
     return {"regressions": sorted(failing - known), "fixed": sorted((known & ids) - failing),
             "missing": sorted(set(base.get("ids") or []) - ids)}
 

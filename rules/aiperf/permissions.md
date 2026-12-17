@@ -3,7 +3,7 @@
 | Class | Meaning | Who |
 | --- | --- | --- |
 | Observe | Read code, configs, metrics, logs and profiles. Changes nothing outside `.perf/` hand-off files | every agent |
-| Sandbox | Change things inside the Experiment Sandbox only, reversibly, under an open contract | Level 3 agents, Kernel Author, Baseline, Verification, Sandbox, Correctness |
+| Sandbox | Change project code and config reversibly under an open contract; run heavy work only through `perfctl capture` or `perfctl guard` | Level 3 agents, Baseline, Verification, Correctness, Autotuning |
 | Live | Change a real cluster, deployment or machine-wide setting | only the orchestrator, after Guardrails approve and the human confirms |
 
 Enforcement:

@@ -7,6 +7,10 @@ description: Turning a user's goal into confirmed, measurable SLO targets, guard
 
 Every target is a number the user confirmed, measurable with a named metric and a test.
 
+## One question at most
+
+If the goal already states a metric and a number ("p95 under 2 s", "40% faster", "fit on my 6 GB card"), draft the mission and ask nothing. Otherwise propose the target, the guards and the budget in one plain sentence and ask for a yes. Set `task_type` (it decides which agents and checklist items apply: use a word with `train` for training, `infer`, `serve` or `deploy` for inference).
+
 ## Persona and task typing
 
 | Persona | Talk about | Never ask about |

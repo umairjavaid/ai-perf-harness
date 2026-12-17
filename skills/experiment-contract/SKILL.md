@@ -28,6 +28,16 @@ Guard kinds: `max` and `min` are absolute limits on the after value; `max_increa
 
 The full schema is in `schemas/contract.schema.json`. Regimes: `io_bound`, `communication_bound`, `host_or_launch_bound`, `load_imbalance`, `underutilized`, `latency_bound`, `memory_bound`, `compute_bound`, `slo_bound`.
 
+## A sweep inside a contract (optional)
+
+When the change is one setting with several plausible values (worker count, batch size, `--max-num-seqs`, a compile mode), do not argue about the value: declare
+
+```json
+"change": {"key": "dataloader.num_workers", "summary": "raise DataLoader workers", "sweep": {"param": "dataloader.num_workers", "env": "NUM_WORKERS", "values": [2, 4, 8, 12]}}
+```
+
+The recipe's command must read the value from the named environment variable. `autotuning-loop` runs `perfctl sweep --contract ... --recipe ...`: two trials per value under the guard, the best value named in `.perf/sweeps/NNN.json`. Then set that value as the contract's one change and run the normal before and after. One parameter, at most six values; the contract check refuses a second parameter. A sweep picks a value, it does not prove a gain.
+
 ## Calibrating the prediction
 
 Run `perfctl metrics` before predicting. If the bias for the proposing agent is clearly negative (gains keep landing below the promise), lower the range by about that much and say so in the hypothesis. With fewer than about ten judged iterations, treat the bias as a hint.
@@ -41,6 +51,9 @@ The key is how the tried-change ledger recognizes a retry, so normalize it: `<la
 Write the recipe (command, inputs, shapes, warm-up, trials, nodes, clocks, env) to `.perf/recipes/<name>.json` and run `perfctl recipe-hash .perf/recipes/<name>.json`. Put the hash in the contract and in every run capture.
 
 ## Checks that run automatically
+
+`owner_agent` must be an agent in the roster that applies to this machine and task (`perfctl roster --applicable`).
+
 
 When the contract is written, the `post_write` hook runs `perfctl contract check`, which refuses:
 

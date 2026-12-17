@@ -10,6 +10,10 @@ workstation an out-of-memory job does not die cleanly: the desktop swaps, freeze
 has to hold the power button. The kernel OOM killer may pick the compositor before the job (Fregly
 ch. 3, "Memory Isolation and Avoiding the OOM Killer"). So every heavy run goes through four gates.
 
+## 0. One command before anything else
+
+`perfctl doctor` prints one line per check with the fix for each failure: GPU and driver, free GPU memory and what a job may take, the RAM budget, whether the cgroup guard works, whether the session has its own memory cap, hooks, profilers, disk, battery and power profile. If it says NOT READY, stop and show the user the FAIL lines. On battery, GPU recipes are refused.
+
 ## 1. Study the machine first
 
 `perfctl inventory` before anything else. It writes `.perf/inventory/hardware.json` and exits 4 on a

@@ -20,7 +20,8 @@ Red flags: `NET/Socket` when InfiniBand exists, `via SHM` or `P2P/IPC` disabled 
 ## Measure the ceiling
 
 ```bash
-# nccl-tests: report busbw, compare to link peak
+# nccl-tests (outside the book): report busbw, compare to link peak. Run under perfctl guard.
+# From the book: the NCCL profiler plugin (NCCL_PROFILER_PLUGIN=<plugin.so>) for per-collective timings; ethtool -S <if>, iftop and nload for link traffic and errors.
 all_reduce_perf -b 8 -e 4G -f 2 -g 1          # per process with mpirun/srun across GPUs and nodes
 all_to_all_perf -b 8 -e 1G -f 2 -g 1
 ```

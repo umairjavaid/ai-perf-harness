@@ -9,7 +9,7 @@ description: Making the host invisible to the GPU - NUMA-local CPU and memory bi
 
 - `nvidia-smi topo -m` shows each GPU's CPU and NUMA affinity.
 - Nsight Systems OS runtime rows: long `cudaMemcpy` from pageable memory, CPU thread migrations, page faults.
-- `mpstat -P ALL 1`, `vmstat 1`, `perf stat -e context-switches,cpu-migrations,page-faults`.
+- `mpstat -P ALL 1` (outside the book), `vmstat 1`, `perf stat -e context-switches,cpu-migrations,page-faults`.
 
 ## Fixes (sandbox first; host-wide settings are live on shared machines)
 

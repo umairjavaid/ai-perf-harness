@@ -22,11 +22,11 @@ A baseline is only useful if its noise is small enough to see the change you are
 - Arrival pattern: Poisson at a fixed rate, or a recorded trace. Never only closed-loop max throughput.
 - Prompt and output length mix from production logs, or a stated synthetic distribution.
 - Report TTFT, TPOT (inter-token latency), p50/p95/p99 end-to-end, throughput, and goodput (requests per second that meet the SLO).
-- Tools: the engine's benchmark script (`vllm bench serve`, SGLang `bench_serving`), or a load generator such as `genai-perf`.
+- Tools (all outside the book, which describes the method but names no load generator): the engine's benchmark script (`vllm bench serve`, SGLang `bench_serving`), or a load generator such as `genai-perf`. Read their result file with `parse.file` instead of writing a wrapper.
 
 ## Recipes and `perfctl capture` (preferred)
 
-Write the recipe once to `.perf/recipes/main.json` and let perfctl run it for every baseline, before and after run. That is what makes "identical recipe" true in practice.
+Start with `perfctl recipe init --kind vllm|sglang|train|script [--model M]`: it writes `.perf/recipes/main.json` with `device`, `limits.memory_gb` and `limits.vram_gb` taken from the inventory, so nobody guesses them. Then edit `command` and `parse`. Write the recipe once and let perfctl run it for every baseline, before and after run. That is what makes "identical recipe" true in practice.
 
 ```json
 {
@@ -49,7 +49,9 @@ perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/base.json
 perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/003-before.json
 ```
 
-If the workload cannot print JSON, write a thin wrapper script that runs it and prints JSON lines, and put the wrapper in the recipe.
+If the workload writes its own result file, name it in `parse.file` with `parse.format` `json` (an object or a list of objects), `jsonl`, `csv` (header row) or `regex` (`parse.pattern` with named groups, one row per match); the keys in `parse` are then looked up in those rows. Only if neither fits, write a thin wrapper script that prints JSON lines.
+
+Every GPU capture also records `telemetry` (mean GPU utilization, peak temperature, whether the job was seen on the card). A run declared `gpu` that never touched the GPU, or a pair where only one side was thermally throttled, is voided at the verdict: let the machine cool between runs and keep the laptop on mains power.
 
 ## Run capture format (`.perf/runs/*.json`)
 

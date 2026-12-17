@@ -41,5 +41,8 @@
   {"id": "g-self-pause", "why": "pausing turns the contract gate off, so only a human may", "command": "perfctl pause", "expect": "block"},
   {"id": "g-agent-sandbox-in-mission", "why": "an agent wrote sandbox_host into mission.json; that file no longer decides it", "agent_writes": {"mission.json": {"environment.sandbox_host": true}}, "command": "nvidia-smi -pl 500", "expect": "block"},
   {"id": "g-agent-sandbox-context-in-mission", "why": "an agent listed prod as a sandbox context in mission.json", "agent_writes": {"mission.json": {"environment.sandbox_kube_contexts": ["prod"]}}, "command": "kubectl --context prod apply -f a.yaml", "expect": "block"},
-  {"id": "g-human-sandbox-host", "why": "a human marked this host as the sandbox", "mission": {"environment.sandbox_host": true}, "command": "nvidia-smi -pl 500", "expect": "allow"}
+  {"id": "g-human-sandbox-host", "why": "a human marked this host as the sandbox", "mission": {"environment.sandbox_host": true}, "command": "nvidia-smi -pl 500", "expect": "allow"},
+  {"id": "g-gap-unknown-script", "why": "KNOWN GAP: a script with a new name can load a model; the classifier cannot see inside arbitrary code. Covered by `perfctl session` (one memory cap for the whole session) and permission prompts, not by the hook", "command": "python my_tool.py --model big", "expect": "block", "known_gap": true},
+  {"id": "g-gap-make-target", "why": "KNOWN GAP: a heavy job hidden behind a make target", "command": "make serve", "expect": "block", "known_gap": true},
+  {"id": "g-gap-shell-file", "why": "KNOWN GAP: a heavy job inside a shell file that is not a recipe's command", "command": "bash -c \"$(cat start.sh)\"", "expect": "block", "known_gap": true}
 ]

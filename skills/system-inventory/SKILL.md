@@ -52,7 +52,8 @@ Add what the probe cannot know: model, engine, dtype, workload shape, nodes. The
 
 ```bash
 nvidia-smi -q | head -80; nvidia-smi topo -m; nvidia-smi nvlink -s; dcgmi discovery -l
-lscpu; numactl -H; lstopo-no-graphics --no-io; lspci -vvv -s <gpu-bdf> | grep -i lnk
+lscpu; numactl -H; lstopo-no-graphics --no-io;   # lstopo is outside the book
+ lspci -vvv -s <gpu-bdf> | grep -i lnk
 ibstat; ibv_devinfo; ip -br link; ethtool <nic>
 cat /proc/cmdline; cat /sys/kernel/mm/transparent_hugepage/enabled; ulimit -a
 ```

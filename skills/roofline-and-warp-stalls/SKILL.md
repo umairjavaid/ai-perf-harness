@@ -12,7 +12,7 @@ description: Placing a kernel on the roofline (arithmetic intensity vs ridge poi
 - Attainable = min(peak FLOPS, AI x peak bandwidth).
 - `ceiling_fraction` = achieved / attainable. Record it in the breakdown with `source_tool: "ncu"` and the report as `evidence_file` (without them the stop rule ignores it); at 0.9 or more the speed-of-light stop rule fires.
 
-Always take peaks from the Knowledge Base or the vendor sheet for the exact SKU, precision and sparsity; dense and sparse Tensor Core peaks differ by 2x.
+Always take peaks from the vendor sheet for the exact SKU, precision and sparsity; dense and sparse Tensor Core peaks differ by 2x.
 
 ## Nsight Compute
 
