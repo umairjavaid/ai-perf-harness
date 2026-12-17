@@ -78,7 +78,7 @@ class RecipeInitTest(unittest.TestCase):
             # Fake live memory and disk too: the recipe is sized for the fake laptop, not for the machine running the tests.
             usage = mock.Mock(free=200 * 2**30, total=500 * 2**30, used=300 * 2**30)
             with mock.patch.object(hwprobe, "gpu_memory", return_value=LIVE6), \
-                    mock.patch.object(hwprobe, "mem_available_bytes", return_value=12 * 2**30), \
+                    mock.patch.object(hwprobe, "meminfo", return_value={"MemTotal": 16 * 2**30, "MemAvailable": 12 * 2**30, "SwapTotal": 0, "SwapFree": 0}), \
                     mock.patch.object(preflight.shutil, "disk_usage", return_value=usage):
                 r = recipes.build(kind, inv, model="m", live=LIVE6)
                 self.assertEqual(r["device"], "gpu")
