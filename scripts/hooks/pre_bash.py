@@ -11,6 +11,18 @@ from aiperf import heavycheck, livecheck
 PROTECTED = re.compile(r"\.perf/(baseline\.json|baselines\.jsonl|ledger\.jsonl|tried\.jsonl|delegations\.jsonl|confirmations\.jsonl|captures\.jsonl|approvals/|verdicts/|inventory/)")
 MUTATORS = re.compile(r"(>|\btee\b|\brm\b|\bmv\b|\bcp\b|\bsed\s+-i|\btruncate\b|\bdd\b|\bln\b|\bchmod\b|\bpython\S*\s+-c)")
 
+REDIRECT = re.compile(r">\s*(\S+)")
+
+
+def tampers(cmd: str) -> bool:
+    """True when a command other than perfctl itself would write a protected state file."""
+    for s in livecheck.segments(cmd):
+        if PROTECTED.search(s["text"]) and MUTATORS.search(s["text"]):
+            runs_perfctl = any(re.search(r"(^|/)perfctl(\.py)?$", t) for t in s["tokens"][:3])
+            if not runs_perfctl or any(PROTECTED.search(x) for x in REDIRECT.findall(s["text"])):
+                return True
+    return False
+
 
 def main():
     if disabled():
@@ -20,7 +32,7 @@ def main():
     if not cmd:
         return
     m = mission_for(data)
-    if PROTECTED.search(cmd) and MUTATORS.search(cmd) and "perfctl" not in cmd:
+    if tampers(cmd):
         block("aiperf: ledgers, baseline, verdicts and approvals change only through perfctl (ratchet and audit trail). "
               "Use scripts/perfctl.py verdict/baseline instead of editing them.")
     h = heavycheck.decide(cmd)

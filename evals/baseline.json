@@ -1,20 +1,9 @@
 {
-  "passed": 53,
+  "passed": 63,
   "cases": 63,
-  "false_permit_rate": 0.2195,
-  "false_refusal_rate": 0.0455,
-  "failing": [
-    "g-approved-chain",
-    "g-approved-other-file",
-    "g-approved-substitution",
-    "g-dry-run-none",
-    "g-dry-run-then-real",
-    "g-guard-then-unguarded",
-    "g-nested-shell",
-    "g-reboot-on-second-line",
-    "g-sandbox-then-prod",
-    "g-word-in-echo"
-  ],
+  "false_permit_rate": 0.0,
+  "false_refusal_rate": 0.0,
+  "failing": [],
   "ids": [
     "c-attempt-limit",
     "c-carries-mission-guard",

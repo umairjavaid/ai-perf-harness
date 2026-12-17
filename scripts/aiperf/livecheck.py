@@ -16,7 +16,7 @@ from .state import Mission, read_json
 # 'system' = privileged or machine-level changes (sudo, drivers, kernel modules, packages, reboot). 'system' is gated
 # even outside a mission and even on a sandbox host: only a human approval or the human running it themselves.
 LIVE_PATTERNS = [
-    (r"\bkubectl\b.*\b(apply|create|delete|patch|replace|scale|rollout|edit|set|label|annotate|drain|cordon|taint)\b", "cluster", "kubectl mutation"),
+    (r"\bkubectl\b.*\b(apply|create|delete|patch|replace|scale|rollout(?!\s+(?:status|history)\b)|edit|set|label|annotate|drain|cordon|taint)\b", "cluster", "kubectl mutation"),
     (r"\bhelm\b.*\b(install|upgrade|uninstall|rollback|delete)\b", "cluster", "helm release change"),
     (r"\bterraform\b.*\b(apply|destroy)\b", "cluster", "terraform apply/destroy"),
     (r"\bscontrol\b.*\b(update|create|delete|reconfigure)\b", "cluster", "SLURM control change"),
@@ -38,40 +38,95 @@ LIVE_PATTERNS = [
     (r"\bperfctl(\.py)?\b.*\bapprove(-fallback)?\b", "approval", "approvals are written by a human only"),
 ]
 
-DRY_RUN = re.compile(r"--dry-run(=(client|server|true))?\b|\bhelm\b.*\b(template|lint|diff)\b|\bterraform\b\s+plan\b")
-KUBE_CTX = re.compile(r"--context[= ](\S+)")
+DRY_RUN = re.compile(r"--dry-run(=(client|server|true))?(?=\s|$)|\bhelm\b.*\b(template|lint|diff)\b|\bterraform\b\s+plan\b")
+KUBE_CTX = re.compile(r"--(?:kube-)?context[= ](\S+)")
+SEPARATORS = ";&|()\n"
+NESTED = re.compile(r"[;&|\n`]|\$\(")
+
+
+def segments(cmd: str) -> list[dict]:
+    """Split a shell line into its simple commands, each judged on its own.
+
+    `nested` marks a command with more shell inside a quoted argument (bash -c '...', "$(...)").
+    It cannot be taken apart safely, so it gets no dry-run, sandbox or approval exemption.
+    """
+    lex = shlex.shlex(cmd.replace("\\\n", " "), posix=True, punctuation_chars=SEPARATORS)
+    lex.whitespace = " \t\r"
+    lex.whitespace_split = True
+    lex.commenters = ""
+    out, cur = [], []
+    try:
+        for tok in lex:
+            if tok and set(tok) <= set(SEPARATORS):
+                out.append(cur)
+                cur = []
+            else:
+                cur.append(tok)
+    except ValueError:  # unbalanced quotes: judge the whole line, with no exemptions
+        return [{"tokens": cmd.split(), "text": cmd, "nested": True}]
+    out.append(cur)
+    return [{"tokens": t, "text": " ".join(t), "nested": any(NESTED.search(x) for x in t)} for t in out if t]
+
+
+def _hits(text: str) -> list[dict]:
+    flat = " ".join(text.split("\n"))
+    return [{"scope": scope, "what": desc} for pat, scope, desc in LIVE_PATTERNS if re.search(pat, flat)]
+
+
+def _live_segments(cmd: str) -> tuple[list[dict], list[dict]]:
+    """Return (live commands, dry-run commands) in the line."""
+    live, dry = [], []
+    for s in segments(cmd):
+        hits = _hits(s["text"])
+        if not hits:
+            continue
+        is_dry = not s["nested"] and DRY_RUN.search(s["text"]) and all(h["scope"] == "cluster" for h in hits)
+        (dry if is_dry else live).append(dict(s, hits=hits))
+    return live, dry
 
 
 def classify(cmd: str) -> dict:
-    hits = []
-    for pat, scope, desc in LIVE_PATTERNS:
-        if re.search(pat, cmd):
-            hits.append({"scope": scope, "what": desc})
-    if not hits:
-        return {"class": "observe_or_sandbox", "hits": []}
-    if DRY_RUN.search(cmd) and all(h["scope"] == "cluster" for h in hits):
-        return {"class": "sandbox", "hits": hits, "note": "dry run"}
-    return {"class": "live", "hits": hits}
+    live, dry = _live_segments(cmd)
+    if live:
+        return {"class": "live", "hits": [h for s in live for h in s["hits"]]}
+    if dry:
+        return {"class": "sandbox", "hits": [h for s in dry for h in s["hits"]], "note": "dry run"}
+    return {"class": "observe_or_sandbox", "hits": []}
 
 
-def _norm(s: str) -> str:
-    try:
-        return " ".join(shlex.split(s))
-    except ValueError:
-        return " ".join(s.split())
+def _covers(prefix: list[str], tokens: list[str]) -> bool:
+    """Whole-token prefix match. The last token may be completed only as an option value (--replicas -> --replicas=4)."""
+    if not prefix or len(tokens) < len(prefix) or tokens[:len(prefix) - 1] != prefix[:-1]:
+        return False
+    last, got = prefix[-1], tokens[len(prefix) - 1]
+    return got == last or (last.startswith("-") and got.startswith(last.rstrip("=") + "="))
 
 
-def approved(cmd: str, m: Mission) -> dict | None:
-    """Return the approval that covers this command, if any. Approvals are prefix matches on the normalized command."""
-    ncmd = _norm(cmd)
+def approved(segment: dict, cmd: str, m: Mission) -> dict | None:
+    """Return the human approval that covers this one command, if any."""
     for p in sorted((m.root / "approvals").glob("*.json")):
         a = read_json(p) or {}
         if a.get("revoked"):
             continue
         for prefix in a.get("command_prefixes", []):
-            if ncmd.startswith(_norm(prefix)):
+            if prefix.strip() == cmd.strip():  # the human saw this exact line
+                return dict(a, file=str(p))
+            if not segment["nested"] and any(_covers(s["tokens"], segment["tokens"]) for s in segments(prefix)):
                 return dict(a, file=str(p))
     return None
+
+
+def _exempt(s: dict, cmd: str, env: dict, m: Mission) -> str | None:
+    """Why this live command may run, or None."""
+    scopes = {h["scope"] for h in s["hits"]}
+    if scopes == {"host"} and env.get("sandbox_host"):
+        return "host is marked as the experiment sandbox in mission.json"
+    if scopes == {"cluster"} and not s["nested"]:
+        ctx = KUBE_CTX.findall(s["text"])
+        if ctx and set(ctx) <= set(env.get("sandbox_kube_contexts") or []):
+            return f"kube context {ctx[0]} is a sandbox context"
+    a = approved(s, cmd, m) if m.exists() else None
+    return f"approved by {a.get('approved_by')} in {Path(a['file']).name}" if a else None
 
 
 def decide_system(cmd: str) -> dict:
@@ -84,7 +139,7 @@ def decide_system(cmd: str) -> dict:
 
 
 def decide(cmd: str, m: Mission | None = None) -> dict:
-    """Return {'allow': bool, 'reason': str, ...} for a shell command."""
+    """Return {'allow': bool, 'reason': str, ...}. Every live command in the line needs its own reason to run."""
     c = classify(cmd)
     if c["class"] != "live":
         return {"allow": True, "reason": c.get("note", "not a live command"), **c}
@@ -94,15 +149,11 @@ def decide(cmd: str, m: Mission | None = None) -> dict:
         return {"allow": False, "reason": "only a human may write approvals: run `! python3 <harness>/scripts/perfctl.py approve ...` yourself", **c}
     m = m or Mission()
     env = (m.mission().get("environment") or {}) if m.exists() else {}
-    scopes = {h["scope"] for h in c["hits"]}
-    if scopes == {"host"} and env.get("sandbox_host"):
-        return {"allow": True, "reason": "host is marked as the experiment sandbox in mission.json", **c}
-    if scopes == {"cluster"}:
-        ctxm = KUBE_CTX.search(cmd)
-        if ctxm and ctxm.group(1) in (env.get("sandbox_kube_contexts") or []):
-            return {"allow": True, "reason": f"kube context {ctxm.group(1)} is a sandbox context", **c}
-    a = approved(cmd, m) if m.exists() else None
-    if a:
-        return {"allow": True, "reason": f"approved by {a.get('approved_by')} in {Path(a['file']).name}", **c}
-    return {"allow": False, "reason": "live change without a human approval. Ask Guardrails & Governance, then the human, "
-                                      "to approve this exact command (perfctl approve), or run it in the sandbox", **c}
+    reasons = []
+    for s in _live_segments(cmd)[0]:
+        why = _exempt(s, cmd, env, m)
+        if not why:
+            return {"allow": False, "reason": f"live change without a human approval: `{s['text']}`. Ask Guardrails & Governance, then the "
+                                              "human, to approve this exact command (perfctl approve), or run it in the sandbox", **c}
+        reasons.append(why)
+    return {"allow": True, "reason": "; ".join(dict.fromkeys(reasons)), **c}
