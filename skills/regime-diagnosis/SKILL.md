@@ -25,6 +25,10 @@ The usual kernel path is underutilized, then latency bound, then memory bound, t
 
 **Input pipeline rule.** Any cost inside loading, decoding or preprocessing input data is owned by 3.4 (Data Loader & Preprocessing or Storage I/O), even when the cause is CPU or Python work. Use `io_bound` when the GPU or compute waits on input; use `host_or_launch_bound` only for host overhead outside the input pipeline. Name a second division in `cross_division` if another layer could fix it more cheaply.
 
+**Exception: a contended host.** When the host itself is oversubscribed (load average above the core count, context switches or migrations in the hundreds of thousands per second, time in OpenMP or BLAS spin-wait, more threads than cores), the regime is `host_or_launch_bound` even if the threads belong to loader workers. The fix is on the host (threads per worker, pinning, governor), so the owner is 3.2 OS & Host, with 3.4 in `cross_division`. Adding workers to a contended host makes it slower.
+
+**The regime names what limits the workload now, also when you reject or stop.** A verdict on a proposed change (reject, no change, stop) does not change where the time goes. Name the regime the evidence shows for the current workload: if GPUs are busy and the input queue is full, it is `compute_bound`; if communication is fully overlapped, it is not `communication_bound`. Use no bottleneck (no regime) only when the target is met and nothing measurable limits it, and a measurement problem only when the numbers themselves are broken (no sync, no warmup, different recipe), never for a gain that is merely inside noise. The next iteration starts from this regime, so a wrong one sends it to the wrong division.
+
 **CPU workloads.** The kernel regimes apply to CPU compute too: memory bound against measured STREAM-style bandwidth, compute bound against measured GEMM throughput.
 
 **Discriminating experiments** run as throwaway scripts under `.perf/profiles/`. They need no contract as long as they change nothing in the project; anything that edits project files waits for a contract.

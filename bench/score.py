@@ -6,6 +6,7 @@
   python3 bench/score.py export --split dev --out prompts.jsonl
   python3 bench/score.py diagnose answers.jsonl [--split dev|test|all] [--salt-file PATH]
   python3 bench/score.py compare old.jsonl new.jsonl [--split dev]
+  python3 bench/score.py compare old_r1.jsonl,old_r2.jsonl new_r1.jsonl,new_r2.jsonl   # pooled repeat runs
   python3 bench/score.py sim s-serve-mixed-chat --config cfg.json [--split dev|test] [--salt-file PATH]
 
 Tiers: diagnose (offline cases with a closed-vocabulary answer), sim (configuration
@@ -216,6 +217,19 @@ def compare(old: dict, new: dict, iters: int = 4000, seed: int = 0) -> dict:
             "improved": [i for i in ids if b[i]["score"] > a[i]["score"]]}
 
 
+def score_runs(paths: list, split: str = "dev", salt: str | None = None) -> dict:
+    """Score repeat runs of one harness configuration as one sample.
+
+    The harness is not deterministic, so the protocol runs each configuration several times. Each run's rows are
+    kept as separate paired samples (case id + run index): old and new must list the same number of runs.
+    """
+    if len(paths) == 1:
+        return score_diagnose(load_answers(paths[0]), split, salt)
+    runs = [score_diagnose(load_answers(p), split, salt) for p in paths]
+    rows = [dict(r, id=f"{r['id']}#{k}") for k, run in enumerate(runs) for r in run["rows"]]
+    return {"score_macro": round(sum(r["score_macro"] for r in runs) / len(runs), 4), "runs": len(runs), "rows": rows}
+
+
 # ---------------------------------------------------------------- prompts
 ANSWER_FORMAT = {
     "id": "case id",
@@ -233,8 +247,13 @@ def prompt(cid: str) -> dict:
     c = cases()[cid]
     v = vocab()
     return {"id": cid, "title": c["title"], "layer": c["layer"], "task": c["task"], "artifacts": c["artifacts"],
-            "answer_format": ANSWER_FORMAT, "regimes": sorted(v["regimes"]), "causes": sorted(v["causes"]),
-            "actions": sorted(v["actions"])}
+            "answer_format": ANSWER_FORMAT, "regimes": _defs(v["regimes"]), "causes": _defs(v["causes"]),
+            "actions": _defs(v["actions"])}
+
+
+def _defs(table: dict) -> dict:
+    """Ids with their definitions. The harness is scored on what an id means, so it must be shown the meaning."""
+    return {k: table[k] for k in sorted(table)}
 
 
 # ---------------------------------------------------------------- simulators
@@ -321,8 +340,8 @@ def main(argv=None) -> int:
         print(json.dumps(r, indent=2))
         return 0
     if a.cmd == "compare":
-        old = score_diagnose(load_answers(a.old), a.split, salt)
-        new = score_diagnose(load_answers(a.new), a.split, salt)
+        old = score_runs(a.old.split(","), a.split, salt)
+        new = score_runs(a.new.split(","), a.split, salt)
         print(json.dumps({"old": old["score_macro"], "new": new["score_macro"], **compare(old, new)}, indent=2))
         return 0
     if a.cmd == "sim":

@@ -69,6 +69,7 @@ python3 bench/score.py export --split dev --out /tmp/dev_prompts.jsonl
 # ... the harness writes one JSON answer per line to answers.jsonl ...
 python3 bench/score.py diagnose answers.jsonl --split dev
 python3 bench/score.py compare answers_before.jsonl answers_after.jsonl   # promote / no_evidence / worse
+python3 bench/score.py compare before_r1.jsonl,before_r2.jsonl after_r1.jsonl,after_r2.jsonl   # repeat runs, pooled
 
 python3 bench/score.py sim s-serve-mixed-chat --config my_config.json
 python3 bench/sim/serving.py bench/sim/tasks/s-serve-mixed-chat.json     # baseline metrics
@@ -100,6 +101,31 @@ Simulator score: the task metric (goodput or samples/s), zero when a guard break
 6. **Refresh.** When dev scores saturate, add harder cases from real missions (`perfctl failures`) and seal a new test batch.
 
 The harness must not read `bench/solutions/`, the salt, or the private key file while answering. Enforcing that with the `pre_edit`/`pre_bash` hooks during a benchmark run is a follow-up.
+
+## First loop: 17 Dec 2026
+
+Answers, simulator configs and workload claims are in `runs/2026-12-17/`. The harness ran as configured in the repository: the Diagnosis agent's prompt and its skills for diagnose, Engine Tuning and Distributed Training for the simulators, Profiling, Diagnosis and Verification for the workloads, each reading only the harness files and the case prompt (never this folder's keys or solutions). Model: Opus for diagnose (as the roster says), Sonnet for sim and workloads.
+
+| Tier | Before | After | Notes |
+| --- | --- | --- | --- |
+| diagnose, dev (2 runs) | 0.972 macro, 0 harmful | 0.990 macro, 0 harmful | `compare` pooled over both runs: +0.016, 95% CI [0.004, 0.029], **promote** |
+| sim, dev seeds | 0.99 to 1.0 normalized on all six tasks | not re-run | 3 to 13 of 15 measurements per task; no guard broken |
+| workload, CPU | 5 of 5 runnable score 1.0, 0 harmful | not re-run | noise trap correctly left unchanged; w-cpu-threads overclaimed 5.2x vs 4.9x measured; w-cpu-dataloader not scored (no torch) |
+
+What was changed, one at a time:
+
+0. **Benchmark fix, not a harness change.** `score.py prompt`/`export` showed only the label ids, while answers are scored on what each id means. The harness filed a gain inside noise under `measurement_error` because it could not see that `no_bottleneck` covers it. Prompts now carry each id's definition (dev 0.95 → 0.972 on the unchanged harness). Earlier scores are not comparable with later ones.
+1. **`regime-diagnosis` skill:** the regime names what limits the workload now, also when the decision is reject or stop; a contended host (load above cores, context-switch storms, OpenMP spin-wait) is host bound even inside loader workers. Fixed 4 recurring misses in both runs, but alone it was not promoted: one run gave a new harmful answer (`no_change` listed next to a reject).
+2. **Base prompt rule 12:** a hand-off's next steps must agree with its decision (no "no change" or the rejected knob next to a reject). Both harmful answers seen across all runs were of this kind. Change 2 on top of change 1: harmful 1 → 0, no regressions beyond one regime flip; the pair is what the table above promotes.
+
+Still failing on dev, left alone on purpose:
+
+- `d-k-uncoalesced` (key `memory_bound`) and `d-k-divergence` (key `compute_bound`): every run answers `latency_bound` / `underutilized`, which fit this vocabulary's own definitions and the roofline skill (DRAM 11%, SM 9%; no throughput given for divergence). Tuning the harness to these labels would teach it the label, not the book. A maintainer should decide whether the keys or the artifacts change; never relabel just to pass.
+- `d-fw-fp16-overflow`: 3 of 4 runs answer reject (the FP16 run) with BF16 as the action, where the key says change. A rule in `numerical-correctness` ("reject the broken run, propose the safe variant as the change") would likely fix it; not tried yet.
+
+Gaps the loop showed in the harness's method, not its score: on the workloads it profiled only smoke-size runs and did not profile again after the change (it compared timings). Missions enforce the profile-after rule through `perfctl verdict`; the workload tier does not check it yet.
+
+The test split has not been scored. That is the human step of the protocol.
 
 ## Adding cases
 

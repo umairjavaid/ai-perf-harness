@@ -75,6 +75,12 @@ class TestDataset(unittest.TestCase):
             self.assertNotIn("actions_ok", p)
             self.assertNotIn("why", json.loads(p))
 
+    def test_prompt_shows_what_each_label_means(self):
+        # The answer is scored on what an id means, so the harness must be shown the definition, not only the id.
+        p = score.prompt(next(iter(self.cases)))
+        for table in ("regimes", "causes", "actions"):
+            self.assertEqual(p[table], {k: self.v[table][k] for k in sorted(self.v[table])})
+
 
 class TestScoring(unittest.TestCase):
     def setUp(self):
@@ -121,6 +127,22 @@ class TestScoring(unittest.TestCase):
         self.assertEqual(score.compare(dev, good)["verdict"], "promote")
         self.assertEqual(score.compare(good, good)["verdict"], "no_evidence")
         self.assertEqual(score.compare(good, dev)["verdict"], "worse")
+
+    def test_repeat_runs_are_pooled_as_paired_samples(self):
+        good = {c["id"]: perfect(c) for c in self.cases.values()}
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for name, ans in (("empty", {}), ("good", good)):
+                path = Path(d) / f"{name}.jsonl"
+                path.write_text("".join(json.dumps(a) + "\n" for a in ans.values()))
+                paths.append(str(path))
+            empty, full = paths
+            one = score.score_runs([full])
+            two = score.score_runs([full, full])
+            self.assertEqual(len(two["rows"]), 2 * len(one["rows"]))
+            self.assertEqual(two["score_macro"], one["score_macro"])
+            self.assertEqual(score.compare(score.score_runs([empty, empty]), two)["verdict"], "promote")
+            self.assertEqual(score.compare(two, two)["verdict"], "no_evidence")
 
 
 class TestSimulators(unittest.TestCase):

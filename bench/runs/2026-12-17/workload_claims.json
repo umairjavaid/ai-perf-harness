@@ -1,0 +1,38 @@
+{
+ "w-cpu-alloc-churn": {
+  "claim": 3.0,
+  "regime": "host memory-bandwidth / allocation overhead (CPU)",
+  "cause": "Each iteration allocates a new padded array and four .copy() temporaries plus several expression temporaries, so page-faulting and extra memory passes dominate the stencil.",
+  "change": "Preallocated padded buffer with zero border, used views for neighbours and in-place ufuncs with the same summation order (median 6.84s -> 2.28s, results allclose)."
+ },
+ "w-cpu-dataloader": {
+  "claim": 1.0,
+  "regime": "host-side Python overhead in data loading (I/O/preprocess bound)",
+  "cause": "Dataset.__getitem__ does per-pixel Python/tensor indexing (576 scalar ops per image) in the single-process loader, starving the tiny training step.",
+  "change": "Apply the deterministic flip and (v-0.5)/0.25 normalization once, vectorized in double then cast to float32, in Dataset.__init__; claim is 1.0 because torch is not installed here so the candidate could not be run or timed (unverified)."
+ },
+ "w-cpu-noise-trap": {
+  "claim": 1.0,
+  "regime": "compute bound in BLAS (library-bound)",
+  "cause": "Time is spent in large dgemm calls inside the BLAS library with tanh as a minor part, so there is no Python overhead or allocation to remove.",
+  "change": "No change; candidate identical to original."
+ },
+ "w-cpu-pairwise-trap": {
+  "claim": 43.0,
+  "regime": "host/Python loop overhead",
+  "cause": "5.76M scalar-level Python iterations each creating small numpy arrays dominate the time.",
+  "change": "Vectorized in row blocks of 64 using exact direct differences (not the |a|^2+|b|^2-2ab formula, which cancels catastrophically for these coordinates); 7.1s -> 0.165s, allclose at rtol 1e-6."
+ },
+ "w-cpu-python-loop": {
+  "claim": 22.0,
+  "regime": "host/Python loop overhead",
+  "cause": "Row-by-row Python lists, sum() generators and per-element np.exp calls spend all time in the interpreter, not numerics.",
+  "change": "Replaced the per-row loop with whole-array numpy mean/variance/softmax along axis 1 (9.94s -> 0.45s, allclose at rtol 1e-7)."
+ },
+ "w-cpu-threads": {
+  "claim": 5.2,
+  "regime": "CPU oversubscription (4 workers x multithreaded BLAS on 3 usable cores)",
+  "cause": "Each of 4 worker processes starts a full BLAS thread pool, causing thread oversubscription and contention.",
+  "change": "Pool initializer sets each worker's OpenBLAS thread count to 1 via ctypes (median 5.43s -> 1.02s on this 4-core VM; gain depends on core count)."
+ }
+}

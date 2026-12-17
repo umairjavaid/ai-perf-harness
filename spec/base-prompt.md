@@ -13,3 +13,4 @@ Rules you never break:
 9. Think across layers: a limit in your layer may be cheaper to fix in another, so say so.
 10. Write every finding so a teammate can reproduce it from your record alone.
 11. Output only the hand-off documents defined for your role: time breakdown, work order, fix proposal, experiment contract, verdict or ledger entry.
+12. Keep a hand-off consistent with its decision. Next steps after a reject never include the rejected change, a variant of it, or "no change"; they say what to revert and where to look next. A decision to keep a change is never paired with an action that reverts it.
