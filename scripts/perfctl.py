@@ -792,8 +792,11 @@ def cmd_guard(a, m):
     if not pf["ok"]:
         sys.exit("perfctl guard: refused:\n  - " + "\n  - ".join(pf["failures"]))
     b = pf["budget"]
-    print(f"perfctl guard: cap {b['memory_cap_gb']} GB RAM, CPUs {b['cpus']}, cgroup={guard.cgroup_available()}"
-          + (f", GPU memory budget {pf['vram']['vram_cap_gb']} GB" if pf.get("vram") else ""), file=sys.stderr)
+    v = pf.get("vram")
+    print(f"perfctl guard: RAM {a.memory_gb} GB declared, hard cap {b['memory_cap_gb']} GB (declared x1.5 at most), "
+          f"CPUs {b['cpus']}, cgroup={guard.cgroup_available()}"
+          + (f"; GPU {v['vram_cap_gb']} GB declared (memory fraction {v['fraction']}), stopped if the card passes "
+             f"{v['kill_used_gb']} GB in use" if v else ""), file=sys.stderr)
     try:
         g = guard.run(cmd, b, env=dict(os.environ, **_budget_env(pf)), timeout=a.timeout, stdout=None, stderr=None)
     except guard.GuardRefused as e:

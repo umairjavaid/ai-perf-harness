@@ -131,6 +131,36 @@ class GuardTest(unittest.TestCase):
         self.assertIn("exceeded its cap", r["guard"]["reason"])
         self.assertLess(time.time() - t0, 30)
 
+    def test_stopping_the_guard_stops_the_job(self):
+        # Found on the laptop run: killing the guard left the vLLM server running and holding the GPU.
+        import os
+        import signal
+        import subprocess
+        import tempfile
+        p = Project()
+        self.addCleanup(p.cleanup)
+        write(p.perf / "inventory" / "hardware.json", hwprobe.probe())
+        pidfile = Path(tempfile.mkdtemp()) / "child.pid"
+        job = f"import os,time; open({str(pidfile)!r},'w').write(str(os.getpid())); time.sleep(120)"
+        g = subprocess.Popen([sys.executable, str(ROOT / "scripts/perfctl.py"), "--perf-dir", str(p.perf), "guard", "--memory-gb", "0.3",
+                              "--device", "cpu", "--", sys.executable, "-c", job], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        for _ in range(100):
+            if pidfile.exists() and pidfile.read_text():
+                break
+            time.sleep(0.1)
+        child = int(pidfile.read_text())
+        g.send_signal(signal.SIGTERM)
+        g.wait(timeout=20)
+        for _ in range(50):
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            os.kill(child, signal.SIGKILL)
+            self.fail("the job outlived the guard")
+
     def test_kills_children_too(self):
         b = guard.budget(None, 0.15)
         child = "import time\nx=[bytearray(32*1024*1024) for _ in range(20)]\ntime.sleep(30)"
@@ -239,6 +269,14 @@ class VramTest(unittest.TestCase):
         r = self.check({"vram_gb": 4.0})
         self.assertTrue(r["ok"], r["failures"])
         self.assertEqual(r["budget"]["vram"]["gpu_index"], 0)
+
+    def test_declared_gpu_memory_becomes_the_limit(self):
+        # Found on the laptop run: --vram-gb 4 was only checked, and vLLM was told it could take 94% of the card.
+        v = self.check({"vram_gb": 3.0})["budget"]["vram"]
+        self.assertEqual(v["vram_cap_gb"], 3.0)
+        self.assertEqual(v["fraction"], 0.5)                      # 3 of 6 GB, what vLLM gets as --gpu-memory-utilization
+        self.assertAlmostEqual(v["kill_used_gb"], 0.8 + 3.75, places=1)  # in use before + need + 25%
+        self.assertGreater(v["physical_cap_gb"], 3.0)
 
     def test_watchdog_stops_a_job_when_the_card_fills(self):
         import subprocess

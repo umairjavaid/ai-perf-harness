@@ -127,7 +127,14 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
         if not (shutil.which(exe) or (base / exe).exists() or Path(os.path.expanduser(exe)).exists()):
             fails.append(f"command '{exe}' not found")
     if need and need <= b["memory_cap_gb"]:
+        b["declared_memory_gb"] = need
         b["memory_cap_gb"] = round(min(b["memory_cap_gb"], need * 1.5), 2)  # the watchdog stops a job that overruns its estimate
+    if vram and vneed and vneed <= vram["vram_cap_gb"]:
+        # The declared need becomes the job's GPU limit: self-sizing engines get it as their memory fraction,
+        # and the watchdog stops the job if the card fills past what was there before plus the need and a margin.
+        vram = dict(vram, physical_cap_gb=vram["vram_cap_gb"], vram_cap_gb=round(float(vneed), 2),
+                    fraction=round(int(float(vneed) / vram["total_gb"] * 100) / 100, 2),
+                    kill_used_gb=round(min(vram["kill_used_gb"], vram["used_gb"] + float(vneed) * 1.25), 2))
     if vram:
         b["vram"] = vram
     return {"ok": not fails, "failures": fails, "warnings": warns, "budget": b, "vram": vram,

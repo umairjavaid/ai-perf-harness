@@ -399,6 +399,22 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
     full = wrap_command(cmd, b)
     t0 = time.time()
     proc = subprocess.Popen(full, cwd=cwd, env=env, stdout=stdout, stderr=stderr, text=True, preexec_fn=pre)
+    # The job runs in its own session, so a signal to the guard does not reach it. Stopping the guard must stop the
+    # job too: an orphaned model server keeps the GPU and the RAM with nothing watching it.
+    old_handlers = {}
+
+    def stop_job(signum, _frame):
+        if stop_container:
+            stop_container()
+        kill_tree(proc)
+        raise SystemExit(128 + signum)
+
+    if threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            try:
+                old_handlers[sig] = signal.signal(sig, stop_job)
+            except (ValueError, OSError):
+                pass
     wd = Watchdog(proc, b, cgroup=full[0] == "systemd-run", on_kill=stop_container)
     wd.start()
     timed_out = False
@@ -413,6 +429,8 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
     finally:
         wd.stop()
         wd.join(timeout=5)
+        for sig, h in old_handlers.items():
+            signal.signal(sig, h)
     in_cgroup = full[0] == "systemd-run"
     if in_cgroup and not (wd.killed or timed_out) and proc.returncode in (-signal.SIGTERM, -signal.SIGKILL):
         # systemd stops the whole scope when the kernel hits the cap, faster than the watchdog can look.
