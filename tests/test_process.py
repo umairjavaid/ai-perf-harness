@@ -1,6 +1,7 @@
 """The benchmark scores the method, not only the result: a mission run by perfctl passes the process audit,
 and a mission with hand-typed profiles and runs (the synthetic demo) does not."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,12 @@ HAS_PYSPY = shutil.which("py-spy") is not None
 
 SLOW = "def run(seed):\n    s = 0\n    for i in range(30000000 + seed):\n        s += i * i\n    return [float(s)]\n"
 FAST = "def run(seed):\n    n = 30000000 + seed\n    return [float((n - 1) * n * (2 * n - 1) // 6)]\n"
+
+
+# Pin the timed runs to one core where the host allows it: shared CI runners migrate processes between cores,
+# which alone can push run-to-run noise past the 3% bar. Pinning changes where it runs, not what is measured.
+PIN = (["taskset", "-c", str(max(os.sched_getaffinity(0)))]
+       if hasattr(os, "sched_getaffinity") and shutil.which("taskset") else [])
 
 
 def perfctl(perf, *args, ok=True):
@@ -51,7 +58,7 @@ def real_mission(tmp: Path, after_code: str = FAST, profile_after: bool = True) 
     put(perf / "workload.json", {"hardware": "this host", "task": "training", "model": "toy", "workload": "sum of squares"})
     perfctl(perf, "inventory", ok=False)
     recipe = {"name": "toy", "device": "cpu", "limits": {"memory_gb": 1}, "timeout_s": 300,
-              "command": [sys.executable, str(BENCH / "time_workload.py"), str(work / "workload.py"), "--trials", "7",
+              "command": PIN + [sys.executable, str(BENCH / "time_workload.py"), str(work / "workload.py"), "--trials", "7",
                           "--preimport", ""],
               "outcome_metric": "seconds", "unit": "s",
               "parse": {"outcome": "seconds", "aggregate": "median", "mechanism": {"run_seconds": "seconds"},
