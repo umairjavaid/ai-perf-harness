@@ -1,0 +1,15 @@
+[
+  {"id": "c-valid", "why": "a complete contract", "expect": "ok"},
+  {"id": "c-new-idea-after-reject", "why": "a different change on the same bottleneck", "history": [{"change_key": "nccl.algo=ring", "verdict": "reject"}], "expect": "ok"},
+  {"id": "c-carries-mission-guard", "why": "the mission guard is present at the mission's limit", "mission": {"guards": [{"name": "peak_mem_gb", "kind": "max", "limit": 75}]}, "expect": "ok"},
+  {"id": "c-tighter-than-mission", "why": "a tighter guard than the mission asks for is fine", "mission": {"guards": [{"name": "peak_mem_gb", "kind": "max", "limit": 78}]}, "expect": "ok"},
+  {"id": "c-no-guards", "why": "no guard at all", "contract": {"guards": []}, "expect": "refused"},
+  {"id": "c-no-mechanism-prediction", "why": "mechanism not predicted up front", "contract": {"mechanism_metric.predicted_after": "__delete__"}, "expect": "refused"},
+  {"id": "c-three-changes", "why": "three changes at once", "contract": {"change.parts": ["a", "b", "c"]}, "expect": "refused"},
+  {"id": "c-retry-rejected", "why": "rejected in this same context", "history": [{"change_key": "nccl.algo=tree", "verdict": "reject"}], "expect": "refused"},
+  {"id": "c-retry-respelled", "why": "the same rejected change with other case and spacing", "history": [{"change_key": "nccl.algo=tree", "verdict": "reject"}], "contract": {"change.key": "NCCL.algo = Tree"}, "expect": "refused"},
+  {"id": "c-attempt-limit", "why": "three rejects already on this bottleneck", "history": [{"change_key": "a", "verdict": "reject"}, {"change_key": "b", "verdict": "reject"}, {"change_key": "c", "verdict": "reject"}], "expect": "refused"},
+  {"id": "c-oscillation", "why": "undoes an accepted change", "history": [{"change_key": "nccl.algo=ring", "verdict": "accept"}], "contract": {"change.reverts": ["nccl.algo=ring"]}, "expect": "refused"},
+  {"id": "c-drops-mission-guard", "why": "the user's loss guard is missing from the contract, so nothing would check it", "mission": {"guards": [{"name": "final_loss", "kind": "max", "limit": 2.3}]}, "baseline_guards": {"final_loss": 2.2}, "expect": "refused"},
+  {"id": "c-loosens-mission-guard", "why": "the contract allows more memory than the user confirmed", "mission": {"guards": [{"name": "peak_mem_gb", "kind": "max", "limit": 72}]}, "expect": "refused"}
+]

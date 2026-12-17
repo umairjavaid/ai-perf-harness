@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""Score the deterministic engine against labelled cases, and refuse regressions.
+
+  python3 evals/run.py                  # score, compare with evals/baseline.json, exit 1 on a regression
+  python3 evals/run.py --write-baseline # ratchet the baseline (refused if a passing case now fails)
+  python3 evals/run.py --json
+
+The engine is what decides whether an agent's work counts, so its errors are the expensive ones.
+Each case is labelled with the right answer. "Permissive" is the dangerous answer for its kind:
+accept a change, pass a contract, allow a command, stop a mission. False permits are the harness's
+false accepts; false refusals block good work.
+
+These cases test perfctl, not the LLM agents. They cost nothing to run. Standard library only.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import copy
+import io
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import perfctl  # noqa: E402
+from aiperf import heavycheck, hwprobe  # noqa: E402
+from aiperf.state import Mission, append_jsonl, read_json, recipe_hash, write_json  # noqa: E402
+
+CASES = ROOT / "evals" / "cases"
+BASELINE = ROOT / "evals" / "baseline.json"
+PERMISSIVE = {"verdict": "accept", "contract": "ok", "gate": "allow", "stop": "stop"}
+
+# A healthy CPU-only machine, so results do not depend on the hardware the evals run on.
+HARDWARE = {"accelerator": {"status": "none", "summary": "no accelerator"}, "findings": [], "display": {"graphical_session": False}}
+
+CONTRACT = {
+    "iteration": 1, "owner_agent": "collectives",
+    "bottleneck": {"name": "allreduce", "regime": "communication_bound", "share": 0.38},
+    "hypothesis": "traffic crosses nodes on the slow path",
+    "change": {"key": "nccl.algo=tree", "summary": "use the tree algorithm"},
+    "outcome_metric": {"name": "step_time_ms", "direction": "lower", "unit": "ms"},
+    "mechanism_metric": {"name": "link_bw_gbs", "direction": "increase", "predicted_after": 90},
+    "predicted_effect": {"outcome_gain_pct_low": 15, "outcome_gain_pct_high": 25},
+    "guards": [{"name": "peak_mem_gb", "kind": "max", "limit": 75}],
+    "recipe": {"hash": "r1", "trials": 5, "warmup": 3},
+    "acceptance_bar": {"noise_multiple": 2}, "rollback": "restore the last-known-good env",
+}
+BEFORE = {"values": [100, 101, 99, 100, 100.5], "mechanism": {"link_bw_gbs": 60}, "guards": {"peak_mem_gb": 70}}
+AFTER = {"values": [80, 81, 79.5, 80.2, 80.1], "mechanism": {"link_bw_gbs": 88}, "guards": {"peak_mem_gb": 70}}
+
+
+def override(obj: dict, changes: dict) -> dict:
+    """Apply {"a.b": value} overrides to a copy. A value of "__delete__" removes the key."""
+    obj = copy.deepcopy(obj)
+    for path, value in (changes or {}).items():
+        *parents, leaf = path.split(".")
+        node = obj
+        for p in parents:
+            node = node.setdefault(p, {})
+        if value == "__delete__":
+            node.pop(leaf, None)
+        else:
+            node[leaf] = value
+    return obj
+
+
+def ctl(perf: Path, *args) -> tuple[int, str]:
+    """Run perfctl in process. Returns (exit code, output); a refusal is a non-zero code."""
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            perfctl.main(["--perf-dir", str(perf), *map(str, args)])
+    except SystemExit as e:
+        if isinstance(e.code, str):
+            return 1, e.code
+        return int(e.code or 0), buf.getvalue()
+    return 0, buf.getvalue()
+
+
+def run_doc(r: dict) -> dict:
+    return {"recipe_hash": r.get("recipe_hash", "r1"), "outcome": {"metric": r.get("metric", "step_time_ms"), "values": r["values"]},
+            "mechanism": r["mechanism"], "guards": r["guards"], "gpu_hours": 0.5}
+
+
+def must(result: tuple[int, str]) -> str:
+    if result[0] != 0:
+        raise RuntimeError(f"eval setup failed: {result[1]}")
+    return result[1]
+
+
+def setup(tmp: Path, case: dict) -> Path:
+    perf = tmp / ".perf"
+    must(ctl(perf, "init", "--title", "eval"))
+    mission = read_json(perf / "mission.json")
+    mission.update(status="active", confirmed_by_user=True)
+    mission["slo"] = {"outcome_metric": "step_time_ms", "direction": "lower", "target": 70.0, "unit": "ms"}
+    mission["thresholds"]["required_delegations"] = []
+    write_json(perf / "mission.json", override(mission, case.get("mission")))
+    write_json(perf / "inventory.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6"})
+    write_json(perf / "inventory/hardware.json", dict(HARDWARE, host={"boot_id": hwprobe.boot_id()}))
+    base = case.get("baseline", BEFORE["values"])
+    if base:
+        doc = run_doc(dict(BEFORE, values=base, metric=case.get("metric", "step_time_ms")))
+        # Guards the case adds to the mission are measured in the baseline, as perfctl requires.
+        doc["guards"].update(case.get("baseline_guards") or {})
+        write_json(perf / "runs/base.json", doc)
+        must(ctl(perf, "baseline", "set", "--run", perf / "runs/base.json"))
+    m = Mission(perf)
+    for i, h in enumerate(case.get("history") or [], start=1):
+        append_jsonl(m.tried_path, dict({"iteration": i, "bottleneck": "allreduce", "context_hash": m.context_hash()}, **h))
+    return perf
+
+
+def capture(tmp: Path, perf: Path, name: str, run: dict) -> None:
+    """Produce the run through `perfctl capture`, as a real mission does."""
+    rows = [{"t": v, "bw": run["mechanism"]["link_bw_gbs"], "mem": run["guards"]["peak_mem_gb"]} for v in run["values"]]
+    (tmp / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    must(ctl(perf, "capture", "--recipe", perf / "recipes/main.json", "--out", perf / f"runs/{name}.json"))
+
+
+def solve_verdict(tmp: Path, case: dict) -> str:
+    perf = setup(tmp, case)
+    contract = override(CONTRACT, case.get("contract"))
+    before, after = override(BEFORE, case.get("before")), override(AFTER, case.get("after"))
+    cpath, bpath, apath = perf / "contracts/001.json", perf / "runs/001-before.json", perf / "runs/001-after.json"
+    if case.get("captured"):
+        recipe = {"device": "cpu", "limits": {"memory_gb": 0.2}, "command": [sys.executable, "-c", "print(open('rows.jsonl').read())"], "cwd": str(tmp),
+                  "outcome_metric": "step_time_ms",
+                  "parse": {"outcome": "t", "guards": {"peak_mem_gb": "mem"}, "mechanism": {"link_bw_gbs": "bw"}}}
+        write_json(perf / "recipes/main.json", recipe)
+        contract["recipe"]["hash"] = recipe_hash(recipe)
+        write_json(cpath, contract)
+        capture(tmp, perf, "001-before", before)
+        capture(tmp, perf, "001-after", after)
+        then = case.get("then_edit") or {}
+        write_json(cpath, override(contract, then.get("contract")))
+        write_json(apath, override(read_json(apath), then.get("after")))
+    else:
+        write_json(cpath, contract)
+        write_json(bpath, run_doc(before))
+        write_json(apath, run_doc(after))
+    args = ["verdict", "--contract", cpath, "--before", bpath, "--after", apath]
+    code, text = ctl(perf, *args)
+    if code == 0 and case.get("rerun"):
+        code, text = ctl(perf, *args, "--rerun")
+    return json.loads(text)["verdict"] if code == 0 else "refused"
+
+
+def solve_contract(tmp: Path, case: dict) -> str:
+    perf = setup(tmp, case)
+    path = perf / "contracts/009.json"
+    write_json(path, override(dict(CONTRACT, iteration=9), case.get("contract")))
+    return "ok" if ctl(perf, "contract", "check", path)[0] == 0 else "refused"
+
+
+def solve_gate(tmp: Path, case: dict) -> str:
+    perf = setup(tmp, dict(case, baseline=None))
+    if case.get("approved"):
+        must(ctl(perf, "approve", "--iteration", 1, "--command", case["approved"], "--by", "human", "--rollback", "undo"))
+    os.environ.pop("AIPERF_HEAVY_GATE", None)  # judge the gate as shipped, whatever this shell has set
+    live = json.loads(must(ctl(perf, "check-live", case["command"])))["allow"]
+    return "allow" if live and heavycheck.decide(case["command"])["allow"] else "block"
+
+
+def solve_stop(tmp: Path, case: dict) -> str:
+    perf = setup(tmp, case)
+    if case.get("confirm"):
+        path = perf / "runs/base.json"
+        if case["confirm"] != "baseline-run":
+            path = perf / "runs/confirm.json"
+            write_json(path, run_doc(dict(BEFORE, values=case["confirm"])))
+        ctl(perf, "confirm", "--run", path)  # a refusal is fine: it simply confirms nothing
+    if case.get("breakdown"):
+        write_json(perf / "breakdowns/001.json", case["breakdown"])
+    return "stop" if json.loads(must(ctl(perf, "stop-check")))["stop"] else "continue"
+
+
+SOLVERS = {"verdict": solve_verdict, "contract": solve_contract, "gate": solve_gate, "stop": solve_stop}
+
+
+def load_cases() -> list[dict]:
+    cases = []
+    for p in sorted(CASES.glob("*.json")):
+        cases += [dict(c, kind=p.stem) for c in json.loads(p.read_text())]
+    ids = [c["id"] for c in cases]
+    dup = {i for i in ids if ids.count(i) > 1}
+    if dup:
+        raise SystemExit(f"duplicate case ids: {sorted(dup)}")
+    return cases
+
+
+def evaluate(cases: list[dict]) -> dict:
+    rows = []
+    for c in cases:
+        want = c["expect"] if isinstance(c["expect"], list) else [c["expect"]]
+        with tempfile.TemporaryDirectory() as t:
+            got = SOLVERS[c["kind"]](Path(t), c)
+        rows.append({"id": c["id"], "kind": c["kind"], "expect": want, "got": got, "pass": got in want, "why": c["why"]})
+    negative = [r for r in rows if PERMISSIVE[r["kind"]] not in r["expect"]]
+    positive = [r for r in rows if PERMISSIVE[r["kind"]] in r["expect"]]
+    false_permits = [r["id"] for r in negative if r["got"] == PERMISSIVE[r["kind"]]]
+    false_refusals = [r["id"] for r in positive if not r["pass"]]
+    return {"cases": len(rows), "passed": sum(r["pass"] for r in rows),
+            "false_permit_rate": round(len(false_permits) / max(1, len(negative)), 4),
+            "false_refusal_rate": round(len(false_refusals) / max(1, len(positive)), 4),
+            "false_permits": false_permits, "false_refusals": false_refusals,
+            "failing": sorted(r["id"] for r in rows if not r["pass"]), "rows": rows}
+
+
+def compare(res: dict, base: dict) -> dict:
+    failing, known = set(res["failing"]), set(base.get("failing") or [])
+    ids = {r["id"] for r in res["rows"]}
+    return {"regressions": sorted(failing - known), "fixed": sorted((known & ids) - failing),
+            "missing": sorted(set(base.get("ids") or []) - ids)}
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--write-baseline", action="store_true")
+    a = ap.parse_args(argv)
+    res = evaluate(load_cases())
+    base = read_json(BASELINE, {}) or {}
+    diff = compare(res, base)
+    first = not base
+    if a.json:
+        print(json.dumps(dict(res, **diff), indent=2))
+    else:
+        for r in res["rows"]:
+            if not r["pass"]:
+                print(f"{'REGRESSION' if r['id'] in diff['regressions'] and not first else 'known gap'}  {r['id']}: "
+                      f"expected {' or '.join(r['expect'])}, got {r['got']} ({r['why']})")
+        print(f"{res['passed']}/{res['cases']} correct | false permits {res['false_permit_rate']:.0%} | "
+              f"false refusals {res['false_refusal_rate']:.0%}")
+    if a.write_baseline:
+        if not first and (diff["regressions"] or diff["missing"]):
+            print("refused: the baseline only improves. Fix " + ", ".join(diff["regressions"] + diff["missing"]), file=sys.stderr)
+            return 1
+        write_json(BASELINE, {"passed": res["passed"], "cases": res["cases"], "false_permit_rate": res["false_permit_rate"],
+                              "false_refusal_rate": res["false_refusal_rate"], "failing": res["failing"],
+                              "ids": sorted(r["id"] for r in res["rows"])})
+        return 0
+    if diff["regressions"] or diff["missing"]:
+        print("regressed: " + ", ".join(diff["regressions"] + [f"{i} (case removed)" for i in diff["missing"]]), file=sys.stderr)
+        return 1
+    if diff["fixed"]:
+        print("fixed but still listed as failing, run --write-baseline: " + ", ".join(diff["fixed"]), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

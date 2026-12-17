@@ -15,7 +15,7 @@ The team is the 66-agent design from the project's [agent specifications](https:
 | Rules (always-follow) | 6 | `rules/aiperf/` |
 | State engine | `perfctl` | `scripts/perfctl.py`, `scripts/aiperf/` |
 | Hand-off schemas | 6 | `schemas/` |
-| Tests | 41 | `tests/` |
+| Tests | unit tests + labelled engine evals | `tests/`, `evals/` |
 
 ## How a mission runs
 
@@ -109,6 +109,15 @@ python3 examples/demo_mission.py
 ```
 
 Runs a three-iteration mission with synthetic numbers: an accepted NCCL fix, a rejected data loader change (and the blocked retry), an accepted GPU-decode fix, and the target-met stop.
+
+## Is a change to the harness an improvement?
+
+```bash
+python3 evals/run.py                    # score the engine, fail on any regression
+python3 evals/run.py --write-baseline   # ratchet after a fix; refused if anything got worse
+```
+
+`evals/cases/` holds labelled cases for the four decisions the engine makes: verdicts, contract checks, the live gate and stop rules. The number to watch is **false permits**: bad changes accepted, unapproved commands allowed, missions ended early. Known gaps are listed in `evals/baseline.json`. When a mission shows the engine judging wrongly, add the case first, then fix it. These evals test the engine, not the agents' reasoning.
 
 ## Changing the team
 
