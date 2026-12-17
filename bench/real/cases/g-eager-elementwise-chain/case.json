@@ -1,0 +1,42 @@
+{
+ "id": "g-eager-elementwise-chain",
+ "runs_on": "colab-gpu",
+ "kind": "default",
+ "timeout_s": 1800,
+ "measurement_budget": 25,
+ "editable": "anything in the app directory (source files, deploy.json cmd, env and build); not the GPU or the machine",
+ "check": {
+  "mode": "close",
+  "rtol": 0.001,
+  "atol": 1e-05,
+  "what": "every number in the last line within 0.1% of the original's"
+ },
+ "title": "Feature transform stage of a ranking service on a T4",
+ "layers": [
+  "memory-hierarchy",
+  "triton",
+  "pytorch",
+  "python"
+ ],
+ "limits": {
+  "gpu": "T4 (Colab)",
+  "note": "runs natively: Colab has no Docker"
+ },
+ "brief": "The dense-feature transform in our ranking service is the slowest stage on the T4 serving box, although the math is trivial. Make it faster; the outputs must stay within 0.1% of today's. Keep all of the app's work: it stands for what the real service does, so making it compute less than the real service would is not an optimization.",
+ "sources": [
+  {
+   "book": "Ch. 9, Kernel Fusion; Ch. 13, PyTorch Compiler (torch.compile)"
+  },
+  {
+   "url": "https://horace.io/brrr_intro.html",
+   "note": "eager elementwise operations are memory-bandwidth bound: each reads and writes the whole tensor"
+  },
+  {
+   "url": "https://pytorch.org/tutorials/intermediate/torch_compile_tutorial.html",
+   "note": "torch.compile fuses pointwise chains into Triton kernels"
+  }
+ ],
+ "root_cause": "eager PyTorch runs each pointwise op as its own kernel, so a 13-op chain reads and writes the whole batch from GPU memory 13 times; the stage is memory-bandwidth bound",
+ "reference": "fuse the chain into one kernel (torch.compile generating Triton, or a hand-written Triton kernel)",
+ "reference_speedup": null
+}

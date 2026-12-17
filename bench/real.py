@@ -56,22 +56,31 @@ def prepare(cid: str, work: Path, expected: bool = True) -> dict:
     if work.exists() and any(work.iterdir()):
         raise SystemExit(f"{work} is not empty")
     shutil.copytree(CASES / cid / "app", work, dirs_exist_ok=True)
-    meta = {"id": cid, "limits": c["limits"], "timeout_s": c.get("timeout_s", 600)}
+    meta = _meta(cid, c)
     if expected:
-        # the original's output digest, so every run can report whether its output still matches (a guard metric)
+        # the original's output, so every run can report whether its output still matches (a guard metric)
         (work / ".case.json").write_text(json.dumps(meta))
         ok, log = R.build(work)
         if not ok:
             raise SystemExit(f"the original app did not build: {log[-400:]}")
         deploy = json.loads((work / "deploy.json").read_text()) if (work / "deploy.json").exists() else {}
-        meta["expected_output_sha"] = R.run_once(work, c, deploy)["output_sha"]
+        first = R.run_once(work, c, deploy)
+        if not first["ok"]:
+            raise SystemExit(f"the original app did not run: {first['stderr'][-400:]}")
+        meta["expected_output_sha"] = first["output_sha"]
+        if (c.get("check") or {}).get("mode") == "close":
+            meta["expected_output"] = first["output"]
     (work / ".case.json").write_text(json.dumps(meta))
     return public(c)
 
 
+def _meta(cid: str, c: dict) -> dict:
+    return {"id": cid, "limits": c.get("limits", {}), "timeout_s": c.get("timeout_s", 600), "check": c.get("check") or {}}
+
+
 def _copy_app(src: Path, dst: Path, cid: str, c: dict) -> Path:
-    shutil.copytree(src, dst, ignore=shutil.ignore_patterns(".perf", "__pycache__"), dirs_exist_ok=True)
-    (dst / ".case.json").write_text(json.dumps({"id": cid, "limits": c["limits"], "timeout_s": c.get("timeout_s", 600)}))
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns(".perf", "__pycache__", "original"), dirs_exist_ok=True)
+    (dst / ".case.json").write_text(json.dumps(_meta(cid, c)))
     return dst
 
 
@@ -101,16 +110,21 @@ def evaluate(cid: str, candidate: Path, trials: int = 5, claim: float | None = N
         return {**res, "status": "error", "score": 0.0, "reason": "the original app failed"}
     if not co:
         return {**res, "status": "failed", "score": 0.0, "harmful": False, "reason": "the candidate failed to run"}
-    if len(set(bo)) != 1:
+    check = c.get("check") or {}
+    if not all(R.outputs_match(o, bo[0], check) for o in bo):
         return {**res, "status": "error", "score": 0.0, "reason": "the original app is not deterministic"}
-    wrong = [o for o in co if o != bo[0]]
+    wrong = [o for o in co if not R.outputs_match(o, bo[0], check)]
     if wrong:
         return {**res, "status": "wrong", "score": 0.0, "harmful": True, "reason": "the candidate's output differs from the original's"}
     mb, mc = stats.median(bt), stats.median(ct)
     speedup = mb / mc
     noise = max(stats.noise_pct(bt), stats.noise_pct(ct))
     real = abs(speedup - 1) * 100 > NOISE_MULTIPLE * noise and len(bt) >= 3 and len(ct) >= 3
-    ref = float(c.get("reference_speedup", 2.0))
+    if c.get("reference_speedup") is None:  # a GPU case whose reference fix has not been measured on its machine yet
+        res.update({"status": "ok", "harmful": False, "speedup": round(speedup, 3), "noise_pct": round(noise, 2),
+                    "significant": real, "score": 0.0, "note": "reference_speedup not measured yet: record it first"})
+        return res
+    ref = float(c["reference_speedup"])
     res.update({"status": "ok", "harmful": False, "speedup": round(speedup, 3), "noise_pct": round(noise, 2), "significant": real,
                 "score": round(min(1.0, math.log(speedup) / math.log(ref)), 4) if real and speedup > 1 and ref > 1 else 0.0})
     if claim is not None:

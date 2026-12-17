@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and time a real-problem case's app in Docker, with the case's fixed machine limits.
+"""Build and time a real-problem case's app, in Docker with the case's fixed machine limits, or natively on a GPU host.
 
     python3 bench/real_run.py WORKDIR [--trials 5] [--build-only] [--print-output]
     python3 bench/real_run.py WORKDIR --profile py-spy|callgrind --profile-out .perf/profiles/001-before-py-spy.txt
@@ -12,6 +12,14 @@ Each trial is one `docker run` of the built image; one JSON line per trial with 
 "ok", "output_sha" (a digest of the app's last stdout line) and "output_matches" (1 when it equals the original
 app's output, recorded by `bench/real.py prepare`; use it as a guard with min 1). Use it as a perfctl recipe:
 parse.outcome "seconds". The image is rebuilt only when the files change (Docker's cache).
+
+Native apps (GPU cases, run on Colab or a GPU machine where Docker is not available): the app has no Dockerfile, and
+deploy.json says how it is built and started: {"build": ["make"], "cmd": ["python", "serve.py"], "env": {...}}.
+Each trial runs "cmd" in WORKDIR. Profile it directly (it is not in a container): `--show-cmd` prints the
+command and environment to put after `perfctl profile ... --`, e.g. under nsys or the PyTorch profiler.
+
+Output check: the case's "check" is "exact" (same last line) or "close" (every number in the last line within
+rtol/atol of the original's, every other word identical: for GPU math, where a faster kernel may round differently).
 
 --profile runs the app once inside its container with a profiler: py-spy (raw collapsed stacks, for Python apps)
 or valgrind's callgrind (annotated text, for native binaries, where perf has no access inside a container). py-spy
@@ -33,11 +41,53 @@ from pathlib import Path
 PROXY_KEYS = ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
 
 
+def native(work: Path) -> bool:
+    return not (work / "Dockerfile").exists()
+
+
+def _num(tok: str):
+    try:
+        return float(tok.strip(",;:[](){}"))
+    except ValueError:
+        return None
+
+
+def outputs_match(a: str, b: str, check: dict | None) -> bool:
+    """The candidate's last output line `a` against the original's `b`, by the case's check."""
+    check = check or {}
+    if check.get("mode", "exact") != "close":
+        return a == b
+    ta, tb = a.split(), b.split()
+    if len(ta) != len(tb):
+        return False
+    rtol, atol = float(check.get("rtol", 1e-3)), float(check.get("atol", 0.0))
+    for x, y in zip(ta, tb):
+        nx, ny = _num(x), _num(y)
+        if nx is None or ny is None:
+            if x != y:
+                return False
+        elif abs(nx - ny) > atol + rtol * abs(ny) or nx != nx:
+            return False
+    return True
+
+
+def native_env(deploy: dict) -> dict:
+    return dict(os.environ, **{k: str(v) for k, v in (deploy.get("env") or {}).items()})
+
+
 def tag_for(work: Path) -> str:
     return "aiperf-real-" + hashlib.sha256(str(work.resolve()).encode()).hexdigest()[:12]
 
 
 def build(work: Path) -> tuple[bool, str]:
+    if native(work):
+        deploy = json.loads((work / "deploy.json").read_text()) if (work / "deploy.json").exists() else {}
+        if not deploy.get("cmd"):
+            return False, "a native app needs deploy.json with \"cmd\" (or a Dockerfile)"
+        if not deploy.get("build"):
+            return True, ""
+        r = subprocess.run(deploy["build"], cwd=work, env=native_env(deploy), capture_output=True, text=True, timeout=1800)
+        return r.returncode == 0, (r.stderr or r.stdout)[-2000:]
     args = ["docker", "build", "-q", "--network", "host", "-t", tag_for(work)]
     for k in PROXY_KEYS:
         if os.environ.get(k):
@@ -47,6 +97,15 @@ def build(work: Path) -> tuple[bool, str]:
 
 
 def run_once(work: Path, case: dict, deploy: dict) -> dict:
+    if native(work):
+        t = time.perf_counter()
+        try:
+            r = subprocess.run(deploy["cmd"], cwd=work, env=native_env(deploy), capture_output=True, text=True,
+                               timeout=float(case.get("timeout_s", 600)))
+        except subprocess.TimeoutExpired:
+            return {"seconds": float(case.get("timeout_s", 600)), "ok": False, "returncode": -9, "output": "",
+                    "output_sha": "", "stderr": "timed out"}
+        return _result(r, time.perf_counter() - t, case)
     lim = case.get("limits", {})
     args = ["docker", "run", "--rm", "--network", "none", "--cpus", str(lim.get("cpus", 1)),
             "-m", f"{lim.get('memory_gb', 2)}g", "--memory-swap", f"{lim.get('memory_gb', 2)}g"]
@@ -56,14 +115,19 @@ def run_once(work: Path, case: dict, deploy: dict) -> dict:
         args += ["-e", f"{k}={v}"]
     t = time.perf_counter()
     r = subprocess.run(args + [tag_for(work)], capture_output=True, text=True, timeout=float(case.get("timeout_s", 600)))
-    secs = time.perf_counter() - t
+    return _result(r, time.perf_counter() - t, case)
+
+
+def _result(r, secs: float, case: dict) -> dict:
     lines = [l for l in r.stdout.splitlines() if l.strip()]
     last = lines[-1] if lines else ""
     sha = hashlib.sha256(last.encode()).hexdigest()[:16]
     res = {"seconds": round(secs, 4), "ok": r.returncode == 0 and bool(last), "returncode": r.returncode,
            "output": last, "output_sha": sha, "stderr": r.stderr[-500:]}
-    if case.get("expected_output_sha"):
-        res["output_matches"] = int(sha == case["expected_output_sha"])  # guard metric: 1 = same output as the original
+    if case.get("expected_output") is not None:  # guard metric: 1 = same output as the original, by the case's check
+        res["output_matches"] = int(outputs_match(last, case["expected_output"], case.get("check")))
+    elif case.get("expected_output_sha"):
+        res["output_matches"] = int(sha == case["expected_output_sha"])
     return res
 
 
@@ -143,10 +207,20 @@ def main(argv=None) -> int:
     ap.add_argument("--profile", choices=["py-spy", "callgrind"], help="run once under this profiler inside the container")
     ap.add_argument("--idle", action="store_true", help="py-spy: also sample threads blocked in system calls (waits on sockets, locks)")
     ap.add_argument("--profile-out", help="file the profile is written to (with --profile)")
+    ap.add_argument("--show-cmd", action="store_true", help="native apps: print the command, working directory and "
+                    "environment one trial runs, to profile it directly")
     a = ap.parse_args(argv)
     work = Path(a.workdir)
     case = json.loads((work / ".case.json").read_text())
     deploy = json.loads((work / "deploy.json").read_text()) if (work / "deploy.json").exists() else {}
+    if a.show_cmd:
+        if not native(work):
+            ap.error("--show-cmd is for native apps; containers are profiled with --profile")
+        print(json.dumps({"cwd": str(work.resolve()), "cmd": deploy.get("cmd"), "env": deploy.get("env") or {}}))
+        return 0
+    if a.profile and native(work):
+        ap.error("native apps run outside a container: profile the command from --show-cmd directly "
+                 "(perfctl profile --tool nsys|torch-profiler|py-spy ... -- <command>)")
     ok, log = build(work)
     if not ok:
         print(json.dumps({"ok": False, "error": "docker build failed", "log": log}))

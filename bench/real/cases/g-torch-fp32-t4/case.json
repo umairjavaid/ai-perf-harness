@@ -1,0 +1,42 @@
+{
+ "id": "g-torch-fp32-t4",
+ "runs_on": "colab-gpu",
+ "kind": "default",
+ "timeout_s": 1800,
+ "measurement_budget": 25,
+ "editable": "anything in the app directory (source files, deploy.json cmd, env and build); not the GPU or the machine",
+ "check": {
+  "mode": "close",
+  "rtol": 0.02,
+  "atol": 0.005,
+  "what": "every number in the last line within 2% (or 0.005) of the original's"
+ },
+ "title": "Document embedding job on a T4",
+ "layers": [
+  "hardware",
+  "gpu-precision",
+  "pytorch",
+  "python"
+ ],
+ "limits": {
+  "gpu": "T4 (Colab)",
+  "note": "runs natively: Colab has no Docker"
+ },
+ "brief": "We encode our document corpus with a small transformer encoder on our T4 inference box. The GPU is busy the whole time but the job takes much longer than the model size suggests. Make it faster. Embedding statistics must stay within 2% of today's. Keep all of the app's work: it stands for what the real service does, so making it compute less than the real service would is not an optimization.",
+ "sources": [
+  {
+   "book": "Ch. 9, Mixed Precision and Utilizing Tensor Cores; TF32 and Automatic Mixed Precision (PyTorch)"
+  },
+  {
+   "url": "https://www.nvidia.com/content/dam/en-zz/Solutions/Data-Center/tesla-t4/t4-tensor-core-datasheet-951643.pdf",
+   "note": "T4: 8.1 TFLOPS FP32 vs 65 TFLOPS FP16 Tensor Cores; Turing has no TF32"
+  },
+  {
+   "url": "https://pytorch.org/docs/stable/amp.html",
+   "note": "PyTorch runs FP32 unless told otherwise"
+  }
+ ],
+ "root_cause": "PyTorch's default FP32 runs on the T4's CUDA cores (Turing has no TF32), so the Tensor Cores sit idle",
+ "reference": "model.half() (or torch.autocast float16) for inference",
+ "reference_speedup": null
+}

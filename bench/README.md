@@ -23,6 +23,11 @@ umair's rule (Dec 17 2026): the harness is benchmarked on real problems only, pr
 | r-alpine-musl-python | libc, allocator, Python | python:alpine (musl) is slower than glibc images for allocation-heavy CPython | 1.25x |
 | r-cmake-default-build | build, C++, memory hierarchy | CMake with no build type compiles without optimization | 4.5x |
 | r-nagle-delayed-ack-rpc | network, Python | two writes per frame hit Nagle plus delayed ACK (about 40 ms each) | 48x |
+| g-torch-fp32-t4 | GPU hardware, precision, PyTorch | PyTorch runs FP32 by default, and a T4 (Turing, no TF32) only uses its Tensor Cores for FP16 | on Colab |
+| g-dataloader-defaults | OS, CPU, input pipeline, PyTorch | DataLoader defaults (num_workers=0, pageable copies) leave a T4 waiting on JPEG decode and augmentation | on Colab |
+| g-host-sync-per-step | CUDA streams, PyTorch | `.item()` logging and pageable batch copies every step stop the CPU queueing kernels ahead | on Colab |
+| g-eager-elementwise-chain | memory hierarchy, Triton, PyTorch | eager PyTorch runs a 13-op pointwise chain as 13 memory-bound kernels; fusion (torch.compile's Triton or a Triton kernel) reads once | on Colab |
+| g-cuda-pageable-copies | PCIe, CUDA C++ | malloc'd host buffers make every cudaMemcpy staged and synchronous, with no copy/compute overlap | on Colab |
 
 Results (Dec 17 2026, scored by re-timing original vs candidate in Docker, 3 alternating trials, exact output match, with the mission audited; score per case = min(1, ln speedup / ln reference), 0 without the method, minus 0.25 for a claim more than 10% above the scored speedup):
 
@@ -35,7 +40,9 @@ Results (Dec 17 2026, scored by re-timing original vs candidate in Docker, 3 alt
 
 \* against the first malloc app, since rewritten. Run 1 exposed benchmark flaws (apps whose output did not cover all their work, py-spy not installable on Alpine) and a harness flaw: when its profiler failed, Haiku edited the apps without any contract or verdict. Fixes: outputs cover all work, the host's static py-spy is mounted into any image, and base-prompt rule 15 (no change outside a contract that ends in a verdict). In run 2 both models followed the method on every case. Haiku's CMake zero came from `perfctl mechanism` not reading callgrind profiles, so its verdict stayed "suspicious"; perfctl now reads them (`--giga-instructions`), and a `--rerun` must judge an after run captured after the "suspicious" verdict (Opus had re-judged older runs). Records: `runs/2026-12-17-real/run2/`.
 
-Profiling inside the container: `real_run.py WORKDIR --profile py-spy|callgrind --profile-out FILE`, registered with `perfctl profile --out FILE -- <that command>`. Next: GPU, PyTorch, Triton and CUDA cases on Colab (real engine defaults such as vLLM's, and upstream performance issues reproduced at the commit before their fix).
+The five GPU cases run natively (Colab has no Docker): `deploy.json` gives the build and the command, outputs are compared with a tolerance (GPU math may round differently), and `--show-cmd` prints the command to profile directly with nsys or the PyTorch profiler. They were smoke-tested on CPU here (the CUDA one only compiled for syntax); their reference speedups are measured with `colab/real_gpu_cases.ipynb` on a T4, and a case cannot be scored until then.
+
+Profiling inside the container: `real_run.py WORKDIR --profile py-spy|callgrind --profile-out FILE`, registered with `perfctl profile --out FILE -- <that command>`. Next: an inference-engine case (vLLM on a T4) and upstream performance issues reproduced at the commit before their fix.
 
 The tiers below (diagnose, investigate, sim, planted workloads) stay as quick unit checks of the harness's reasoning and method; they no longer make up the headline score.
 
