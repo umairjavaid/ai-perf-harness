@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import contract as C  # noqa: E402
-from aiperf import guard, hwprobe, livecheck, preflight, stats, stoprules  # noqa: E402
+from aiperf import guard, hwprobe, livecheck, metrics, preflight, stats, stoprules  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import Mission, append_jsonl, loosened, now_iso, read_json, recipe_hash, run_digest, write_json  # noqa: E402
 
@@ -312,6 +312,23 @@ def cmd_escalate(a, m: Mission):
     out(row, True)
 
 
+def cmd_regressed(a, m: Mission):
+    """Mark an accepted change as later found bad: the only way a false accept becomes visible."""
+    row = next((r for r in m.ledger() if int(r["iteration"]) == a.iteration), None)
+    if not row or row["verdict"] != "accept":
+        sys.exit(f"perfctl: iteration {a.iteration} is not an accepted change")
+    if any(int(r["iteration"]) == a.iteration for r in m.regressions()):
+        sys.exit(f"perfctl: iteration {a.iteration} is already marked as regressed")
+    rec = {"iteration": a.iteration, "change_key": row["change_key"], "note": a.note, "at": now_iso()}
+    append_jsonl(m.regressions_path, rec)
+    out(rec, True)
+
+
+def cmd_metrics(a, m: Mission):
+    d = metrics.compute(m)
+    out(d if a.json else metrics.render(d), a.json)
+
+
 def cmd_approve(a, m: Mission):
     n = a.iteration
     path = m.root / "approvals" / f"{n:03d}.json"
@@ -456,6 +473,10 @@ def main(argv=None):
     s.add_argument("--to", choices=["cpu"], default="cpu"); s.add_argument("--by", required=True); s.add_argument("--reason", required=True)
     s.set_defaults(f=cmd_approve_fallback)
     s = sub.add_parser("check-live", help="classify a shell command and say whether it may run"); s.add_argument("command"); s.set_defaults(f=cmd_check_live)
+    s = sub.add_parser("metrics", help="how well the harness is doing: accept, hit, recovery and false-accept rates, prediction bias, cost")
+    s.set_defaults(f=cmd_metrics)
+    s = sub.add_parser("regressed", help="mark an accepted change that was later found to be a regression (a false accept)")
+    s.add_argument("--iteration", type=int, required=True); s.add_argument("--note", required=True); s.set_defaults(f=cmd_regressed)
     s = sub.add_parser("status", help="mission summary"); s.set_defaults(f=cmd_status)
 
     a = p.parse_args(argv)

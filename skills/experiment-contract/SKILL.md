@@ -28,6 +28,10 @@ Guard kinds: `max` and `min` are absolute limits on the after value; `max_increa
 
 The full schema is in `schemas/contract.schema.json`. Regimes: `io_bound`, `communication_bound`, `host_or_launch_bound`, `load_imbalance`, `underutilized`, `latency_bound`, `memory_bound`, `compute_bound`, `slo_bound`.
 
+## Calibrating the prediction
+
+Run `perfctl metrics` before predicting. If the bias for the proposing agent is clearly negative (gains keep landing below the promise), lower the range by about that much and say so in the hypothesis. With fewer than about ten judged iterations, treat the bias as a hint.
+
 ## Writing the change key
 
 The key is how the tried-change ledger recognizes a retry, so normalize it: `<layer>.<setting>=<value>`, lowercase layer, sorted multi-values. Examples: `pytorch.compile.mode=max-autotune`, `vllm.max_num_seqs=256`, `host.numa_bind=gpu-local`, `kernel.attn.tile=128x64`.
