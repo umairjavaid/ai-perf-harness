@@ -12,6 +12,22 @@ Yes, with three conditions. Without them a self-improving harness gets *worse* w
 
 It also matters what this cannot show. Diagnosis cases and simulators test judgement, not a real profiler run; the workloads test real code but small; the cloud tier is a spec until there is GPU budget. Scores should be read per tier, not as one number.
 
+## The headline benchmark: real problems (`bench/real.py`)
+
+umair's rule (Dec 17 2026): the harness is benchmarked on real problems only, problems that exist today in software people deploy, never planted bugs. Each case in `real/cases/` is real software at a pinned version with its real defaults, run in Docker with a fixed machine (CPU and memory limits, no network at run time), and cites the book section and a public source showing the problem is real. The harness gets only the user's brief and the app as deployed; the root cause, the reference fix (`real/solutions/`) and its measured speedup are never shown. A result counts only with a mission record that followed the method (`--mission`), as in the workload tier.
+
+| Case | Layers | What is real about it | Reference fix, measured here |
+| --- | --- | --- | --- |
+| r-blas-threads-cpu-quota | OS, CPU libraries, Python | OpenBLAS (NumPy) starts one thread per host core inside a 1-CPU container | 3.4x |
+| r-glibc-malloc-threads | memory allocator, OS, Python | glibc malloc trims and refaults freed memory per arena under a thread pool | 2.7x |
+| r-alpine-musl-python | libc, allocator, Python | python:alpine (musl) is slower than glibc images for allocation-heavy CPython | 1.25x |
+| r-cmake-default-build | build, C++, memory hierarchy | CMake with no build type compiles without optimization | 4.5x |
+| r-nagle-delayed-ack-rpc | network, Python | two writes per frame hit Nagle plus delayed ACK (about 40 ms each) | 48x |
+
+Profiling inside the container: `real_run.py WORKDIR --profile py-spy|callgrind --profile-out FILE`, registered with `perfctl profile --out FILE -- <that command>`. Next: GPU, PyTorch, Triton and CUDA cases on Colab (real engine defaults such as vLLM's, and upstream performance issues reproduced at the commit before their fix).
+
+The tiers below (diagnose, investigate, sim, planted workloads) stay as quick unit checks of the harness's reasoning and method; they no longer make up the headline score.
+
 ## The tiers
 
 | Tier | What the harness does | Count | Runs on | Scored by |

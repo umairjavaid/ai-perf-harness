@@ -1,0 +1,37 @@
+{
+ "id": "r-alpine-musl-python",
+ "runs_on": "docker-cpu",
+ "kind": "default",
+ "timeout_s": 600,
+ "measurement_budget": 25,
+ "editable": "anything in the app directory (Dockerfile, deploy.json env and shm_size, source files); not the machine limits",
+ "check": {
+  "mode": "exact",
+  "what": "the app's last output line must be identical"
+ },
+ "title": "Dataset preparation step on a python:alpine image",
+ "layers": [
+  "libc",
+  "memory-allocator",
+  "python"
+ ],
+ "limits": {
+  "cpus": 1,
+  "memory_gb": 2
+ },
+ "brief": "Our dataset preparation step runs from a small Alpine-based Python image. It is slower in the container than on developers' machines. Make it faster; the output must be identical.",
+ "sources": [
+  {
+   "book": "Ch. 3: Tune Host CPU Memory Allocator"
+  },
+  {
+   "url": "https://pythonspeed.com/articles/alpine-docker-python"
+  },
+  {
+   "url": "https://developers.home-assistant.io/blog/2020/07/13/alpine-python"
+  }
+ ],
+ "root_cause": "musl libc's allocator and memcpy are slower than glibc's for allocation-heavy CPython work",
+ "reference": "python:3.12-slim (glibc) base image",
+ "reference_speedup": 1.25
+}

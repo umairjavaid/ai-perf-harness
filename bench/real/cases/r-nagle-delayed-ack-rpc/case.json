@@ -1,0 +1,37 @@
+{
+ "id": "r-nagle-delayed-ack-rpc",
+ "runs_on": "docker-cpu",
+ "kind": "default",
+ "timeout_s": 600,
+ "measurement_budget": 25,
+ "editable": "anything in the app directory (Dockerfile, deploy.json env and shm_size, source files); not the machine limits",
+ "check": {
+  "mode": "exact",
+  "what": "the app's last output line must be identical"
+ },
+ "title": "Length-prefixed TCP RPC between a client and a model worker",
+ "layers": [
+  "network",
+  "python"
+ ],
+ "limits": {
+  "cpus": 1,
+  "memory_gb": 1
+ },
+ "brief": "Our client talks to a model worker over a small length-prefixed TCP protocol. Each request carries a few hundred bytes, yet a request takes tens of milliseconds even on the same host. Make it faster; the output must be identical.",
+ "sources": [
+  {
+   "book": "Ch. 16 (Application-Level Optimizations, p. 753): be mindful of Nagle's algorithm and delayed acknowledgments; use TCP_NODELAY"
+  },
+  {
+   "url": "https://brooker.co.za/blog/2024/05/09/nagle.html"
+  },
+  {
+   "url": "https://github.com/encode/httpcore/pull/651",
+   "note": "a widely used Python HTTP stack turning TCP_NODELAY on"
+  }
+ ],
+ "root_cause": "each frame is sent as two writes; Nagle holds the second write until the first is acknowledged, and the peer delays its ACK (about 40 ms)",
+ "reference": "TCP_NODELAY on both sockets (or one write per frame)",
+ "reference_speedup": 48
+}

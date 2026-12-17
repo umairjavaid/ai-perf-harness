@@ -1,0 +1,37 @@
+{
+ "id": "r-glibc-malloc-threads",
+ "runs_on": "docker-cpu",
+ "kind": "default",
+ "timeout_s": 600,
+ "measurement_budget": 25,
+ "editable": "anything in the app directory (Dockerfile, deploy.json env and shm_size, source files); not the machine limits",
+ "check": {
+  "mode": "exact",
+  "what": "the app's last output line must be identical"
+ },
+ "title": "Threaded Python pre/post-processing worker in a 2-CPU container",
+ "layers": [
+  "memory-allocator",
+  "os",
+  "python"
+ ],
+ "limits": {
+  "cpus": 2,
+  "memory_gb": 2
+ },
+ "brief": "Our pre/post-processing worker uses a 32-thread pool and runs in a 2-CPU container. Throughput is poor and CPU is busy. Make it faster; the output must be identical.",
+ "sources": [
+  {
+   "book": "Ch. 3: Tune Host CPU Memory Allocator (jemalloc, tcmalloc, per-CPU arenas)"
+  },
+  {
+   "url": "https://discuss.python.org/t/memory-leak-when-using-concurrent-futures-threadpoolexecutor-with-glibc-but-possibly-not-with-jemalloc/108311"
+  },
+  {
+   "url": "https://devcenter.heroku.com/articles/tuning-glibc-memory-behavior"
+  }
+ ],
+ "root_cause": "glibc malloc keeps trimming freed heap memory back to the kernel and faulting it in again (default 128 KB trim threshold), once per arena, and glibc creates up to 8 x cores arenas for the threads: the workers spend their time in the allocator and page faults",
+ "reference": "MALLOC_TRIM_THRESHOLD_ raised and MALLOC_ARENA_MAX=2 (jemalloc or tcmalloc also work)",
+ "reference_speedup": 2.7
+}

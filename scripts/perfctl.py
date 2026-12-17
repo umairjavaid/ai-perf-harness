@@ -899,7 +899,7 @@ def cmd_profile(a, m):
         sys.exit("perfctl profile: give the workload command (or, with --out, the full profiler command) after --")
     if a.memory_gb is None or a.device is None:
         sys.exit("perfctl profile: --memory-gb and --device gpu|cpu are required, as for `perfctl guard`")
-    if a.tool in profiler.WRAPPED:
+    if a.tool in profiler.WRAPPED and not a.out:
         out = profiler.output_path(m.root, a.iteration, a.phase, a.tool)
         full = profiler.WRAPPED[a.tool][1](out, a.rate) + cmd
     elif a.out:
@@ -1083,8 +1083,8 @@ def main(argv=None):
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_guard)
     s = sub.add_parser("profile", help="run a profiler under the guard and register its output: perfctl profile --iteration N --phase before|after --tool py-spy --memory-gb M --device cpu -- cmd ...")
     s.add_argument("--iteration", type=int, required=True); s.add_argument("--phase", choices=["before", "after"], required=True)
-    s.add_argument("--tool", required=True, choices=["py-spy", "nsys", "ncu", "torch-profiler", "perf", "rocprof", "rocprofv3"])
-    s.add_argument("--out", help="file the profiler writes (only for tools perfctl does not wrap)")
+    s.add_argument("--tool", required=True, choices=["py-spy", "nsys", "ncu", "torch-profiler", "perf", "callgrind", "rocprof", "rocprofv3"])
+    s.add_argument("--out", help="file the profiler writes; with --out the command after -- runs the profiler itself (a tool perfctl does not wrap, or py-spy inside a container)")
     s.add_argument("--rate", type=int, default=100, help="py-spy samples per second")
     s.add_argument("--memory-gb", type=float); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
     s.add_argument("--device", choices=["gpu", "cpu"]); s.add_argument("--vram-gb", type=float)

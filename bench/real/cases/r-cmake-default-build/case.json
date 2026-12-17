@@ -1,0 +1,37 @@
+{
+ "id": "r-cmake-default-build",
+ "runs_on": "docker-cpu",
+ "kind": "default",
+ "timeout_s": 600,
+ "measurement_budget": 25,
+ "editable": "anything in the app directory (Dockerfile, deploy.json env and shm_size, source files); not the machine limits",
+ "check": {
+  "mode": "exact",
+  "what": "the app's last output line must be identical"
+ },
+ "title": "C++ passage re-ranker built with CMake in Docker",
+ "layers": [
+  "build",
+  "cpp",
+  "memory-hierarchy"
+ ],
+ "limits": {
+  "cpus": 1,
+  "memory_gb": 2
+ },
+ "brief": "We re-rank passages with a small C++ tool built in our Docker image with CMake. It takes about 2 seconds per batch and we need it much faster. Results (the printed checksum) must not change.",
+ "sources": [
+  {
+   "book": "Appendix checklist: Compiler and build optimizations"
+  },
+  {
+   "url": "https://www.kitware.com/cmake-and-the-default-build-type/"
+  },
+  {
+   "url": "https://cmake.org/cmake/help/v4.0/variable/CMAKE_BUILD_TYPE.html"
+  }
+ ],
+ "root_cause": "with no CMAKE_BUILD_TYPE, CMake passes no optimization flags (-O0); the scoring loop then streams the 30 MB document matrix once per query",
+ "reference": "-DCMAKE_BUILD_TYPE=Release (blocking queries for cache reuse can go further)",
+ "reference_speedup": 4.5
+}

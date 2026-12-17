@@ -34,5 +34,6 @@
   {"id": "v-correctness-fix", "why": "a correctness fix (tool calls not parsed) cites the transcript that shows the defect instead of a profile", "no_profile": true, "contract": {"change_type": "correctness", "evidence_file": "mission.json"}, "expect": "accept"},
   {"id": "v-correctness-fix-no-evidence", "why": "calling a change a correctness fix without evidence does not skip the profile", "no_profile": true, "contract": {"change_type": "correctness"}, "expect": "refused"},
   {"id": "v-profile-arithmetic", "why": "the 'breakdown' was benchmark timings plus bytes-per-step arithmetic, as on the laptop vLLM run: a model, not a profile", "profile": {"source_tool": "serve_bench.py via perfctl capture + bandwidth microbench"}, "expect": "refused"},
-  {"id": "v-profile-torch", "why": "the share comes from vLLM's torch profiler trace", "profile": {"source_tool": "torch-profiler"}, "expect": "accept"}
+  {"id": "v-profile-torch", "why": "the share comes from vLLM's torch profiler trace", "profile": {"source_tool": "torch-profiler"}, "expect": "accept"},
+  {"id": "v-profile-callgrind", "why": "the share comes from a valgrind callgrind profile of a C++ binary in a container (no perf_event access there)", "profile": {"source_tool": "callgrind"}, "expect": "accept"}
 ]

@@ -183,6 +183,24 @@ class TestRealMission(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_profile_with_out_runs_the_given_profiler_command(self):
+        # e.g. py-spy inside a container: the command after -- runs the profiler itself and writes --out
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            perf = tmp / ".perf"
+            shutil.copytree(self.perf, perf)
+            out = perf / "profiles" / "002-before-py-spy.txt"
+            writer = f"open({str(out)!r}, 'w').write('process 1:main (app.py:3);hot (app.py:9) 90\\nprocess 1:main (app.py:3) 10\\n')"
+            perfctl(perf, "profile", "--iteration", "2", "--phase", "before", "--tool", "py-spy", "--out", str(out),
+                    "--memory-gb", "1", "--device", "cpu", "--", sys.executable, "-c", writer)
+            from aiperf import profiler
+            got = profiler.find(perf, 2, "before")
+            self.assertEqual(len(got), 1)
+            top = json.loads(out.with_suffix(".top.json").read_text())
+            self.assertEqual(top["self"][0]["frame"], "hot (app.py:9)")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_score_counts_only_with_the_method(self):
         a = process.audit_mission(self.perf)
         good = process.combine_workload({"score": 1.0}, a, budget=20)
