@@ -10,6 +10,8 @@ from __future__ import annotations
 import os
 import re
 
+from .livecheck import segments
+
 HEAVY_PATTERNS = [
     (r"\bvllm\b\s+(serve|bench)\b|\bvllm\.entrypoints\b|-m\s+vllm\b", "vLLM server"),
     (r"\bsglang\.launch_server\b|-m\s+sglang\b", "SGLang server"),
@@ -29,13 +31,24 @@ def classify(cmd: str) -> list[str]:
     return [what for pat, what in HEAVY_PATTERNS if re.search(pat, cmd)]
 
 
+def _guarded(tokens: list[str]) -> bool:
+    """True when perfctl capture/guard is the program being run, so everything after it is its job."""
+    for i, t in enumerate(tokens[:5]):
+        if re.search(r"(^|/)perfctl(\.py)?$", t):
+            return not classify(" ".join(tokens[:i])) and bool(GUARDED.match(" ".join(["perfctl", *tokens[i + 1:]])))
+    return False
+
+
 def decide(cmd: str) -> dict:
     if os.environ.get("AIPERF_HEAVY_GATE", "on").strip().lower() in ("off", "0", "false", "no"):
         return {"allow": True, "what": None, "reason": "heavy gate disabled"}
-    hits = classify(cmd)
+    # Judge each command in the line: a guard on one does not cover its neighbour.
+    heavy = [(s, classify(s["text"])) for s in segments(cmd)]
+    heavy = [(s, h) for s, h in heavy if h]
+    hits = [what for _, h in heavy for what in h]
     if not hits:
         return {"allow": True, "what": None, "reason": "not a heavy job"}
-    if GUARDED.search(cmd) and not re.search(r"&\s*$|\bnohup\b|\bsetsid\b|\bdisown\b", cmd):
+    if all(_guarded(s["tokens"]) for s, _ in heavy) and not re.search(r"&\s*$|\bnohup\b|\bsetsid\b|\bdisown\b", cmd):
         return {"allow": True, "what": ", ".join(hits), "reason": "runs under the resource guard"}
     return {"allow": False, "what": ", ".join(hits),
             "reason": "Heavy jobs run only under the resource guard so they cannot exhaust RAM or starve the desktop: "

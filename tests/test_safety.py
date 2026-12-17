@@ -193,6 +193,14 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.bash("python3 scripts/perfctl.py guard --memory-gb 8 -- vllm serve x").returncode, 0)
         self.assertEqual(self.bash("perfctl capture --recipe .perf/recipes/serve.json --out .perf/runs/b.json").returncode, 0)
 
+    def test_guard_covers_only_its_own_command(self):
+        for c in ("perfctl guard --memory-gb 1 -- true; vllm serve x", "vllm serve x # perfctl guard", "ls\nvllm serve x",
+                  "bash -c 'perfctl guard --memory-gb 1 -- true; vllm serve x'"):
+            self.assertEqual(self.bash(c).returncode, 2, c)
+        for c in ("cd bench && python3 /opt/h/scripts/perfctl.py --perf-dir .perf guard --memory-gb 8 -- bash -c 'cd m && vllm serve x'",
+                  "CUDA_VISIBLE_DEVICES=0 perfctl guard --memory-gb 8 -- vllm serve x 2>&1 | tail -5"):
+            self.assertEqual(self.bash(c).returncode, 0, c)
+
     def test_heavy_gate_can_be_turned_off(self):
         self.assertEqual(self.bash("vllm serve x", env={"AIPERF_HEAVY_GATE": "off"}).returncode, 0)
 

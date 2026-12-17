@@ -46,6 +46,27 @@ class TestHooks(unittest.TestCase):
     def test_ledger_tamper_blocked(self):
         self.assertEqual(self.bash("echo '{}' >> .perf/ledger.jsonl").returncode, 2)
 
+    def test_ledger_tamper_not_excused_by_mentioning_perfctl(self):
+        self.assertEqual(self.bash("echo '{}' >> .perf/ledger.jsonl # perfctl").returncode, 2)
+        self.assertEqual(self.bash("perfctl status > .perf/ledger.jsonl").returncode, 2)
+        self.assertEqual(self.bash("perfctl status && rm .perf/ledger.jsonl").returncode, 2)
+
+    def test_reading_state_and_running_perfctl_allowed(self):
+        self.assertEqual(self.bash("cat .perf/ledger.jsonl | head -3").returncode, 0)
+        self.assertEqual(self.bash("python3 scripts/perfctl.py baseline show > /tmp/b.json").returncode, 0)
+        self.assertEqual(self.bash("python3 bench.py 2>&1 | tail -5").returncode, 0)
+
+    def test_every_command_in_a_line_is_judged(self):
+        for cmd in ("ls\nkubectl delete ns prod", "kubectl \\\n delete ns prod", "for i in a b; do kubectl scale deploy/$i --replicas=0; done",
+                    "cat a.yaml | kubectl apply -f -", "echo 1 | sudo tee /proc/sys/vm/swappiness", "kubectl apply -f 'unbalanced"):
+            self.assertEqual(self.bash(cmd).returncode, 2, cmd)
+
+    def test_approving_the_exact_chained_line_covers_it(self):
+        line = "kubectl apply -f a.yaml && kubectl rollout restart deploy/web"
+        perfctl(self.p.perf, "approve", "--iteration", "1", "--command", line, "--by", "human", "--rollback", "undo")
+        self.assertEqual(self.bash(line).returncode, 0)
+        self.assertEqual(self.bash(line + " && kubectl delete ns prod").returncode, 2)
+
     def test_state_file_write_blocked(self):
         r = hook("pre_edit.py", {"cwd": str(self.p.dir), "tool_input": {"file_path": str(self.p.perf / "baseline.json")}})
         self.assertEqual(r.returncode, 2)
