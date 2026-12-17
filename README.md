@@ -105,6 +105,10 @@ Set `AIPERF_HOOK_PROFILE`:
 
 `perfctl metrics` (or `perfctl --json metrics`) reports accept rate, diagnosis hit rate, prediction bias per agent, recovery after a reject, GPU-hours per accepted change, and false accepts. A false accept is only visible if someone reports it, so when an accepted change turns out bad, run `perfctl regressed --iteration N --note "..."`.
 
+## Memory across missions
+
+`perfctl memory promote` stores a mission's judged results, and `perfctl memory search` finds them in later missions. Only results with a verdict are stored. The store is `~/.aiperf/experience.jsonl`; **set `AIPERF_MEMORY_DIR` per client** so one client's systems never show up in another's mission.
+
 ## Mission state
 
 Everything lives in `.perf/` in the project being optimized: `mission.json`, `inventory.json`, `baseline.json`, `runs/`, `breakdowns/`, `work-orders/`, `proposals/`, `contracts/`, `verdicts/`, `approvals/`, `ledger.jsonl`, `tried.jsonl`, `reports/`. See `rules/aiperf/handoffs.md` and `schemas/`.

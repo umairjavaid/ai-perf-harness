@@ -47,7 +47,7 @@ Make every result reproducible and every setting explainable. Write the ledger e
 | Tool | Class |
 | --- | --- |
 | iteration and tried-change ledgers | observe |
-| Experience Memory write | observe |
+| Experience Memory write (`perfctl memory promote`) | observe |
 | version control for configs, in sandbox branches | sandbox |
 
 ## Harness skills to load

@@ -49,7 +49,7 @@ Collect fix proposals from the owning division and write the experiment contract
 | --- | --- |
 | division lead proposals | observe |
 | tried-change ledger | observe |
-| Experience Memory of prediction errors | observe |
+| Experience Memory of past results (`perfctl memory search <change>`) and prediction errors (`perfctl metrics`) | observe |
 | contract template | observe |
 
 ## Harness skills to load

@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import contract as C  # noqa: E402
-from aiperf import guard, hwprobe, livecheck, metrics, preflight, stats, stoprules  # noqa: E402
+from aiperf import guard, hwprobe, livecheck, memory, metrics, preflight, stats, stoprules  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import Mission, append_jsonl, loosened, now_iso, read_json, recipe_hash, run_digest, write_json  # noqa: E402
 
@@ -271,6 +271,7 @@ def cmd_verdict(a, m: Mission):
     if loosened(th):
         warnings.append("mission thresholds are looser than the defaults: " + "; ".join(loosened(th)))
     res["warnings"] = (res.get("warnings") or []) + warnings
+    res["traced"] = not void and not any("not produced by" in w for w in warnings)
     res = V.record(m, c, before, after, res, a.before, a.after)
     out(res, True)
 
@@ -327,6 +328,25 @@ def cmd_regressed(a, m: Mission):
 def cmd_metrics(a, m: Mission):
     d = metrics.compute(m)
     out(d if a.json else metrics.render(d), a.json)
+
+
+def cmd_memory(a, m: Mission):
+    if a.action == "promote":
+        if not m.exists():
+            sys.exit(f"perfctl: no mission at {m.root}")
+        res = memory.promote(m, a.include_untraced)
+    elif a.action == "forget":
+        if not a.mission:
+            sys.exit("perfctl: memory forget needs --mission ID (promote prints it)")
+        res = memory.forget(a.mission)
+    else:
+        if not a.query and not a.regime:
+            sys.exit("perfctl: memory search needs words or --regime")
+        inv = m.inventory()
+        ctx = {k: inv.get(k) for k in ("hardware", "driver", "cuda", "nccl", "framework", "engine", "model", "workload") if inv.get(k)}
+        res = {"matches": memory.search(" ".join(a.query), a.regime, ctx, a.limit),
+               "note": "priors from past missions, not evidence: each idea still needs its own contract and verdict"}
+    out(res, True)
 
 
 def cmd_approve(a, m: Mission):
@@ -477,11 +497,16 @@ def main(argv=None):
     s.set_defaults(f=cmd_metrics)
     s = sub.add_parser("regressed", help="mark an accepted change that was later found to be a regression (a false accept)")
     s.add_argument("--iteration", type=int, required=True); s.add_argument("--note", required=True); s.set_defaults(f=cmd_regressed)
+    s = sub.add_parser("memory", help="experience shared across missions (judged results only)")
+    s.add_argument("action", choices=["search", "promote", "forget"]); s.add_argument("query", nargs="*")
+    s.add_argument("--regime", choices=sorted(C.REGIMES)); s.add_argument("--limit", type=int, default=5)
+    s.add_argument("--include-untraced", action="store_true", help="also store results whose runs did not come from perfctl capture")
+    s.add_argument("--mission", help="mission id to forget"); s.set_defaults(f=cmd_memory)
     s = sub.add_parser("status", help="mission summary"); s.set_defaults(f=cmd_status)
 
     a = p.parse_args(argv)
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard") and not m.exists():
+    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "memory") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     a.f(a, m)
 
