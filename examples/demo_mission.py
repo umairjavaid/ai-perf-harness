@@ -112,6 +112,9 @@ def main():
     (perf / "contracts/003.json").unlink()
 
     print("\n## iteration 3: GPU-side decode with DALI (accept)")
+    breakdown(perf, 3, 0.92, [  # profiled again before the next change: the loader stall is still the cause to fix
+        {"name": "dataloader wait", "regime": "io_bound", "share": 0.15, "effort": 2},
+        {"name": "attention", "regime": "memory_bound", "share": 0.27, "effort": 4, "ceiling_fraction": 0.62}])
     put(perf / "contracts/003.json", contract(3, "dataloader.decode=dali-gpu", "JPEG decode on CPU is the stall; move decode to GPU with DALI",
                                              "dataloader wait", "io_bound", 0.15, "gpu_idle_ms", 2, 8, 14, "data-pipeline"))
     put(perf / "runs/003-before.json", run([79.4, 79.7, 79.3, 79.6, 79.5], {"gpu_idle_ms": 11.8}))
@@ -123,6 +126,12 @@ def main():
     put(perf / "runs/confirm-1.json", run([71.2, 70.8, 71.0, 71.3, 70.9], {}, mem=71.0))
     c = json.loads(sh(perf, "confirm", "--run", str(perf / "runs/confirm-1.json")))
     print(f"confirming run median {c['median']} ms, meets target: {c['meets_target']}")
+
+    print("\n## after profile of the shipped deployment")
+    breakdown(perf, 4, 0.9, [
+        {"name": "attention", "regime": "memory_bound", "share": 0.31, "effort": 4, "ceiling_fraction": 0.62},
+        {"name": "dataloader wait", "regime": "io_bound", "share": 0.02, "effort": 2}])
+    print("dataloader wait 15% -> 2% of step time; attention is now the top share (31%)")
 
     print("\n## stop check")
     sc = json.loads(sh(perf, "stop-check"))

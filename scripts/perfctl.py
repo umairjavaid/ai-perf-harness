@@ -40,6 +40,39 @@ def load(path: str) -> dict:
 QUICK_DELEGATIONS = ["diagnosis", "optimization-planner", "verification"]
 
 
+def _profile_missing(m: Mission, c: dict) -> str | None:
+    """Why this iteration has no measured profile behind it, or None. Every mode profiles; quick mode only merges roles."""
+    from aiperf import stoprules
+    n = int(c["iteration"])
+    if c.get("change_type") == "correctness":
+        f = c.get("evidence_file")
+        if f and stoprules.evidence_path({"evidence_file": f}, m.root):
+            return None
+        return ("a correctness fix must cite evidence_file: an existing file that shows the defect (a log, a transcript, "
+                "a failing output)")
+    bd = read_json(m.root / "breakdowns" / f"{n:03d}.json") or read_json(m.root / "breakdowns" / f"{n}.json")
+    if not bd or not bd.get("items"):
+        return (f"no profile for iteration {n}: write .perf/breakdowns/{n:03d}.json from a profile of the current deployment "
+                "under the recipe's load before judging a change (the change must target a measured share). "
+                "Every mode profiles; a missing profiler is set up with `perfctl tools --install`.")
+    bad = [i.get("name", "?") for i in bd["items"] if not i.get("source_tool") or not stoprules.evidence_path(i, m.root)]
+    if bad:
+        return f"breakdown {n:03d} has shares with no measuring tool or evidence file: {', '.join(bad)}"
+    if not any(i.get("source_tool") in stoprules.PROFILE_SOURCES for i in bd["items"]):
+        return (f"breakdown {n:03d} was not measured by a profiler (source_tool one of {', '.join(stoprules.PROFILE_SOURCES)}): "
+                "benchmark timings and arithmetic say how fast, not where the time goes. Profile the deployment under the "
+                "recipe's load (for vLLM: its torch profiler, VLLM_TORCH_PROFILER_DIR); `perfctl tools --install` sets up "
+                "missing profilers without sudo")
+    target = (c.get("bottleneck") or {}).get("name") if isinstance(c.get("bottleneck"), dict) else c.get("bottleneck")
+    hit = next((i for i in bd["items"] if i.get("name") == target), None)
+    if hit and hit.get("source_tool") not in stoprules.PROFILE_SOURCES:
+        return f"the targeted share '{target}' in breakdown {n:03d} comes from {hit.get('source_tool')}, not a profiler"
+    target = (c.get("bottleneck") or {}).get("name") if isinstance(c.get("bottleneck"), dict) else c.get("bottleneck")
+    if target and target not in {i.get("name") for i in bd["items"]}:
+        return f"the contract targets '{target}', which is not a measured share in breakdown {n:03d}"
+    return None
+
+
 def cmd_init(a, m: Mission):
     from aiperf import doctor
     fresh = not m.mission_path.exists()
@@ -59,7 +92,7 @@ def cmd_init(a, m: Mission):
         write_json(m.mission_path, raw)
     out(f"initialized {m.root} (mission status: draft, mode: {mode}). "
         + ("Quick mode: one GPU or none on one machine, so `diagnosis` profiles, confirms and proposes in one call; the planner and "
-           "verification stay separate. " if mode == "quick" else "Full mode: the whole team. ")
+           "verification stay separate. Quick mode still profiles: no verdict without a measured profile. " if mode == "quick" else "Full mode: the whole team. ")
         + "Next: fill mission.json with the SLO, guards and budget, then the user confirms it with `perfctl confirm-slo --by <name>`.",
         a.json)
 
@@ -416,6 +449,10 @@ def cmd_verdict(a, m: Mission):
             sys.exit("perfctl: refused: these method-engine roles have not run as separate agents since the last verdict: "
                      + ", ".join(missing) + ". Delegate them with the Agent tool (subagent_type aiperf:<role>); the "
                      "orchestrator may not do diagnosis, planning or verification itself. (thresholds.required_delegations)")
+    # Every mode profiles (book: measure before you change). No threshold turns this off.
+    why = _profile_missing(m, c)
+    if why:
+        sys.exit("perfctl: refused: " + why)
     if a.before == "baseline":
         a.before = _baseline_as_before(m, c, a.check_run)
     before, after = load(a.before), load(a.after)
@@ -586,6 +623,27 @@ def cmd_doctor(a, m: Mission):
     out(res if a.json else doctor.render(res), a.json)
     if not res["ok"]:
         sys.exit(4)
+
+
+def cmd_tools(a, m: Mission):
+    """The profilers the method needs here; --install sets up the missing user-space ones (no sudo)."""
+    from aiperf import tools as T
+    inv = read_json(preflight.inventory_path(m)) or hwprobe.probe()
+    res = T.check(inv, python=a.python)
+    if a.install:
+        try:
+            res["install"] = T.install(a.only or res["missing_user_space"])
+        except (RuntimeError, OSError) as e:
+            sys.exit(f"perfctl tools: install failed: {e}")
+        if m.root.exists():  # the inventory records what the breakdown may cite
+            inv["tools"] = hwprobe.tools_info()
+            write_json(preflight.inventory_path(m), inv)
+        res.update({k: v for k, v in T.check(inv, python=a.python).items() if k != "system_steps"})
+    out(res, True)
+    if res["system_steps"]:
+        print("perfctl tools: these need root, so the harness will not run them. Run them yourself if you want them:", file=sys.stderr)
+        for st in res["system_steps"]:
+            print(f"  [{st['for']}] {st['why']}:\n    " + "\n    ".join(st["commands"]) + f"\n    undo: {st['undo']}", file=sys.stderr)
 
 
 def cmd_recipe(a, m: Mission):
@@ -915,6 +973,9 @@ def main(argv=None):
         s.add_argument("--by", default="user"); s.set_defaults(f=cmd_pause)
     s = sub.add_parser("doctor", help="check this machine before anything heavy runs: one line per check, with the fix (exit 4 on a blocking failure)")
     s.add_argument("--python", help="the workload's Python, to check that its torch sees the GPU"); s.set_defaults(f=cmd_doctor)
+    s = sub.add_parser("tools", help="profilers the method needs here; --install sets up missing ones without sudo (nsys, ncu, py-spy)")
+    s.add_argument("--install", action="store_true"); s.add_argument("--only", nargs="+", choices=["nsys", "ncu", "py-spy"])
+    s.add_argument("--python", help="the workload's Python, to check its torch profiler"); s.set_defaults(f=cmd_tools)
     s = sub.add_parser("recipe", help="recipe init --kind vllm|sglang|train|script: a recipe with device and limits from the inventory")
     s.add_argument("action", choices=["init"]); s.add_argument("--kind", required=True, choices=["vllm", "sglang", "train", "script"])
     s.add_argument("--model"); s.add_argument("--port", type=int); s.add_argument("--out"); s.add_argument("--force", action="store_true")
@@ -963,7 +1024,7 @@ def main(argv=None):
 
     a = p.parse_args(argv)
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor") and not m.exists():
+    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     a.f(a, m)
 

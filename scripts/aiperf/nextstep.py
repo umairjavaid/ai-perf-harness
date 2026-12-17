@@ -104,6 +104,12 @@ def decide(m: Mission) -> dict:
             return step("recapture", f"the last verdict was void: {v.get('reason')}", iteration=n)
 
     stop = stoprules.evaluate(m)
+    ledger = m.ledger()
+    if stop["stop"] and ledger and ledger[-1].get("verdict") == "accept" and not started:
+        # The book's loop ends with a profile of what was shipped: the before/after is shown in profiles, not only timings.
+        return step("profile", "take the after profile of the accepted deployment (same profiler, same load) before closing, "
+                               f"as .perf/breakdowns/{new}.json, so the report shows the bottleneck before and after",
+                    iteration=int(new), final=True)
     if stop["stop"]:
         return step("close", "; ".join(f"{f['rule']}: {f['detail']}" for f in stop["fired"]))
     confirm = [x for x in stop["notes"] if "not yet confirmed" in x]
@@ -122,6 +128,12 @@ def decide(m: Mission) -> dict:
             extra["effort"] = effort(item, len(_rejects(m, last)), th, mode)
         elif mode == "quick":
             extra["effort"] = effort(None, 0, th, mode)
+        if action == "profile":
+            from . import tools as T
+            inv = read_json(inventory_path(m)) or {}
+            missing = [t for t in T.required(inv) if t in T.CONDA and not T.which(t)]
+            if missing:
+                extra["setup"] = f"missing profilers {', '.join(missing)}: run `perfctl tools --install` first (no sudo)"
         if extra.get("effort", {}).get("tier") == "solo":
             extra["hint"] = ("quick mode: one `diagnosis` call writes the breakdown, the work order and its proposal "
                              f"(.perf/proposals/{new}-diagnosis.json); then the planner. Work through `perfctl checklist` first")

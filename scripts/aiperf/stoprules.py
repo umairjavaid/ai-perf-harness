@@ -119,6 +119,9 @@ def evaluate(m: Mission) -> dict:
 
 
 CEILING_SOURCES = ("ncu", "ceiling-benchmark")
+# Tools whose output is a profile (where the time went), as the book uses them. Timings plus arithmetic are a model,
+# not a profile: on the laptop vLLM run a diagnosis built its "breakdown" from benchmark numbers and bytes per step.
+PROFILE_SOURCES = ("nsys", "ncu", "torch-profiler", "py-spy", "perf", "rocprof", "rocprofv3")
 
 
 def evidence_path(item: dict, root) -> "Path | None":

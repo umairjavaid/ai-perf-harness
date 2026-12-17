@@ -37,7 +37,7 @@ perfctl session -- claude
 ```
 /perf "cut Llama-8B training step time by 25% on our 16 H100s"
 
-perfctl doctor (machine check) -> intake (one question at most) -> you run perfctl confirm-slo
+perfctl doctor (machine check; `perfctl tools --install` sets up missing profilers) -> intake (one question at most) -> you run perfctl confirm-slo
    -> perfctl recipe init -> preflight -> baseline (in the resource guard)
    -> hygiene pass: perfctl checklist, one contract per unmet quick win
    +--> profile (every share cites a tool and a file) -> pick top Amdahl ceiling

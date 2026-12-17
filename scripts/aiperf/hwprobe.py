@@ -362,7 +362,8 @@ TOOLS = ("nvidia-smi", "nsys", "ncu", "compute-sanitizer", "dcgmi", "perf", "py-
 
 def tools_info():
     """Which measurement tools are on PATH. Agents plan only with tools that exist; a breakdown cannot cite a missing one."""
-    t = {name: shutil.which(name) is not None for name in TOOLS}
+    from .tools import which  # also finds profilers that `perfctl tools --install` set up without sudo
+    t = {name: which(name) is not None for name in TOOLS}
     try:
         from importlib import util
         t["torch-profiler"] = util.find_spec("torch") is not None

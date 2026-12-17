@@ -73,7 +73,22 @@ class Project:
             "acceptance_bar": {"noise_multiple": 2},
             "rollback": "restore last-known-good env",
         }
+        self.profile(n, bottleneck)
         return write(self.perf / "contracts" / f"{n:03d}.json", c)
+
+    def profile(self, n, bottleneck="allreduce", share=0.38):
+        """A measured breakdown for iteration n, as a profile would leave it (perfctl requires one before a verdict)."""
+        bd = self.perf / "breakdowns" / f"{n:03d}.json"
+        if bd.exists():
+            return bd
+        ev = self.perf / "profiles" / f"{n:03d}.nsys-rep.txt"
+        ev.parent.mkdir(parents=True, exist_ok=True)
+        ev.write_text("fixture profile\n")
+        return write(bd, {"iteration": n, "attributed_share": 0.9, "items": [
+            {"name": bottleneck, "regime": "communication_bound", "share": share, "source_tool": "nsys",
+             "evidence_file": f"profiles/{n:03d}.nsys-rep.txt"},
+            {"name": "compute", "regime": "compute_bound", "share": round(0.9 - share, 2), "source_tool": "nsys",
+             "evidence_file": f"profiles/{n:03d}.nsys-rep.txt"}]})
 
     def cleanup(self):
         self.tmp.cleanup()

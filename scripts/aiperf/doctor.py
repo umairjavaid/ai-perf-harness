@@ -90,12 +90,16 @@ def run(inv: dict | None = None, python: str | None = None, cwd: Path | None = N
     add("hooks", "ok" if hooks else "warn", "aiperf hooks are registered" if hooks else "aiperf hooks were not found",
         "install the plugin (/plugin install aiperf@aiperf) or run scripts/install.py; without hooks the gates are advice only")
 
+    from . import tools as T
+    need = T.required(inv)
     tools = inv.get("tools") or hwprobe.tools_info()
-    missing = [t for t in PROFILERS if not tools.get(t)]
+    missing = [t for t in need if not tools.get(t)]
+    user = [t for t in missing if t in T.CONDA]
     add("profilers", "ok" if not missing else "warn",
-        "found: " + (", ".join(t for t in PROFILERS if tools.get(t)) or "none") + ("; missing: " + ", ".join(missing) if missing else ""),
-        "optional: Nsight Systems (nsys) and Nsight Compute (ncu) come with the CUDA toolkit; without them the breakdown uses the "
-        "framework profiler and timers")
+        "found: " + (", ".join(t for t in need if tools.get(t)) or "none") + ("; missing: " + ", ".join(missing) if missing else ""),
+        ("run `perfctl tools --install` (sets up " + ", ".join(user) + " from conda-forge, no sudo)" if user else "")
+        + ("; " if user and len(user) < len(missing) else "")
+        + ("`perfctl tools` lists the sudo steps for the rest; the harness never runs them" if len(user) < len(missing) else ""))
 
     try:
         free = shutil.disk_usage(cwd).free / 2**30

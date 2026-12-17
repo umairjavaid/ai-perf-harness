@@ -124,6 +124,13 @@ def setup(tmp: Path, case: dict) -> Path:
         doc["guards"].update(case.get("baseline_guards") or {})
         write_json(perf / "runs/base.json", doc)
         must(ctl(perf, "baseline", "set", "--run", perf / "runs/base.json"))
+    if not case.get("no_profile"):  # the measured profile every verdict needs; cases about it set no_profile or profile
+        (perf / "profiles").mkdir(parents=True, exist_ok=True)
+        (perf / "profiles/001.nsys-rep.txt").write_text("eval profile\n")
+        item = {"name": "allreduce", "regime": "communication_bound", "share": 0.38, "source_tool": "nsys",
+                "evidence_file": "profiles/001.nsys-rep.txt"}
+        item.update(case.get("profile") or {})
+        write_json(perf / "breakdowns/001.json", {"iteration": 1, "attributed_share": 0.9, "items": [item]})
     m = Mission(perf)
     for i, h in enumerate(case.get("history") or [], start=1):
         append_jsonl(m.tried_path, dict({"iteration": i, "bottleneck": "allreduce", "context_hash": m.context_hash()}, **h))

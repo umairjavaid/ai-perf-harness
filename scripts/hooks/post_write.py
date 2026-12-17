@@ -50,8 +50,8 @@ def main():
         for i in items:
             name = i.get("name")
             if not i.get("source_tool"):
-                errs.append(f"'{name}': source_tool missing (the tool that measured this share: nsys, ncu, torch-profiler, perf, "
-                            "py-spy, timers, nvidia-smi, ...)")
+                errs.append(f"'{name}': source_tool missing (the profiler that measured this share: "
+                            + ", ".join(stoprules.PROFILE_SOURCES) + "; a verdict needs at least the targeted share from one)")
             elif tools.get(i["source_tool"]) is False:
                 errs.append(f"'{name}': source_tool {i['source_tool']} is not installed on this machine (perfctl inventory); "
                             "a share cannot come from a tool that did not run")

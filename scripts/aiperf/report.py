@@ -11,6 +11,12 @@ def _fmt(x, unit=""):
     return f"{x:.4g}{' ' + unit if unit else ''}"
 
 
+def _profile(bd: dict) -> str:
+    items = sorted(bd.get("items") or [], key=lambda i: -float(i.get("share", 0)))[:4]
+    tools = sorted({i.get("source_tool") for i in items if i.get("source_tool")})
+    return ", ".join(f"{i['name']} {float(i.get('share', 0)) * 100:.0f}%" for i in items) + (f" ({', '.join(tools)})" if tools else "")
+
+
 def build(m: Mission) -> str:
     mi = m.mission()
     slo = mi.get("slo") or {}
@@ -55,6 +61,13 @@ def build(m: Mission) -> str:
         L.append(f"- Bottleneck: {r['bottleneck']} ({r['regime']}, {float(r['share']) * 100:.0f}% of the time)")
         L.append(f"- Measured: {_fmt(r['before'], unit)} to {_fmt(r['after'], unit)}, {r['gain_pct']:+.1f}% "
                  f"(predicted {r.get('predicted_mid_pct', 0):+.1f}%)")
+        before_bd = read_json(m.root / "breakdowns" / f"{int(r['iteration']):03d}.json")
+        after_bd = read_json(m.root / "breakdowns" / f"{int(r['iteration']) + 1:03d}.json")
+        if before_bd:
+            L.append("- Profile before: " + _profile(before_bd))
+            L.append("- Profile after: " + (_profile(after_bd) if after_bd else "**not taken** (the harness asks for it before closing)"))
+        elif c.get("change_type") == "correctness":
+            L.append(f"- Correctness fix, evidence: `{c.get('evidence_file')}` (no profile needed to judge a defect)")
         mech = v.get("mechanism") or {}
         if mech.get("name"):
             L.append(f"- Why it worked: {mech['name']} moved from {_fmt(mech.get('before'))} to {_fmt(mech.get('after'))}")
