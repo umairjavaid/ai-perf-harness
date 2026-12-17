@@ -38,6 +38,10 @@ import score as S  # noqa: E402
 
 DIR = BENCH / "investigate"
 UNCONFIRMED_FACTOR = 0.5
+# Evidence is checked verbatim against the probe results, so the format says so plainly.
+ANSWER_FORMAT = dict(S.ANSWER_FORMAT, evidence=(
+    "list of short phrases copied verbatim from probe results you received (no paraphrase, no probe-name "
+    "prefix, one phrase per item, never two phrases joined); anything not found word for word scores 0"))
 COST_PENALTY = 0.02
 MAX_COST_PENALTY = 0.2
 
@@ -59,7 +63,7 @@ def start(cid: str) -> dict:
     v = S.vocab()
     return {"id": cid, "layer": c["layer"], "brief": c["brief"], "budget": cat["budget"],
             "probes": {k: {"cost": p["cost"], "what": p["what"]} for k, p in cat["probes"].items()},
-            "answer_format": S.ANSWER_FORMAT, "regimes": S._defs(v["regimes"]), "causes": S._defs(v["causes"]),
+            "answer_format": ANSWER_FORMAT, "regimes": S._defs(v["regimes"]), "causes": S._defs(v["causes"]),
             "actions": S._defs(v["actions"])}
 
 

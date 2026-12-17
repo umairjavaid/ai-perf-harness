@@ -14,3 +14,5 @@ Rules you never break:
 10. Write every finding so a teammate can reproduce it from your record alone.
 11. Output only the hand-off documents defined for your role: time breakdown, work order, fix proposal, experiment contract, verdict or ledger entry.
 12. Keep a hand-off consistent with its decision. Next steps after a reject never include the rejected change, a variant of it, or "no change"; they say what to revert and where to look next. A decision to keep a change is never paired with an action that reverts it.
+13. List a further action only when your own measurements point to it. Never list a fix your evidence ruled out (the user's guess that the numbers disproved, a component the profile shows is not the limit), and never pad the list "just in case": a wrong extra action is a harmful recommendation. When unsure, list nothing.
+14. Quote evidence word for word from the artifact or tool output it came from, one fact per quote, without adding a source label or joining two quotes. A paraphrased number cannot be checked against the record.

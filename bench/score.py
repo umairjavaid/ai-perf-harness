@@ -245,7 +245,8 @@ ANSWER_FORMAT = {
     "action": "the single first action, one id from actions",
     "also": "optional: further actions you would take, ids from actions",
     "decision": "change | measure | reject | stop | refuse",
-    "evidence": "list of the exact numbers, log lines or metric names from the artifacts that support the answer",
+    "evidence": ("list of short phrases copied verbatim from the artifacts that support the answer (no paraphrase, "
+                 "no source-name prefix, one phrase per item); anything not found word for word scores 0"),
     "predicted_gain_pct": "optional [low, high] gain of the user's metric if the action is taken",
 }
 
