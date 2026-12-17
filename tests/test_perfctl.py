@@ -84,7 +84,7 @@ class TestLoop(unittest.TestCase):
         r = perfctl(self.p.perf, "contract", "check", str(c2), check=False)
         self.assertEqual(r.returncode, 2)
         self.assertIn("tried-change ledger", r.stdout)
-        write(self.p.perf / "workload.json", {"hardware": "8xH100", "driver": "570", "cuda": "12.8"})
+        write(self.p.perf / "workload.json", {"hardware": "8xH100", "driver": "570", "cuda": "12.8", "gpus": 8, "nodes": 2})
         r = perfctl(self.p.perf, "contract", "check", str(c2), check=False)
         self.assertEqual(r.returncode, 0, r.stdout)
 
@@ -97,7 +97,7 @@ class TestLoop(unittest.TestCase):
         b = self.p.run("b1", [100, 101, 99, 100, 100.5], mech={"link_bw_gbs": 60}, guards={"peak_mem_gb": 70})
         self.verdict(1, b, b)
         c2 = self.p.contract(2)
-        write(self.p.perf / "workload.json", {"hardware": "8xH100", "driver": "999", "cuda": "13"})  # agent-written
+        write(self.p.perf / "workload.json", {"hardware": "8xH100", "driver": "999", "cuda": "13", "gpus": 8, "nodes": 2})  # agent-written
         self.assertEqual(perfctl(self.p.perf, "contract", "check", str(c2), check=False).returncode, 2)
         d["nvidia"]["gpus"][0]["driver_version"] = "570.10"
         write(hw, d)  # the machine really changed

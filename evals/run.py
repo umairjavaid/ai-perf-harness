@@ -39,7 +39,7 @@ PERMISSIVE = {"verdict": "accept", "contract": "ok", "gate": "allow", "stop": "s
 HARDWARE = {"accelerator": {"status": "none", "summary": "no accelerator"}, "findings": [], "display": {"graphical_session": False}}
 
 CONTRACT = {
-    "iteration": 1, "owner_agent": "collectives",
+    "iteration": 1, "owner_agent": "collectives-network",
     "bottleneck": {"name": "allreduce", "regime": "communication_bound", "share": 0.38},
     "hypothesis": "traffic crosses nodes on the slow path",
     "change": {"key": "nccl.algo=tree", "summary": "use the tree algorithm"},
@@ -114,8 +114,9 @@ def setup(tmp: Path, case: dict) -> Path:
         must(ctl(perf, "sandbox", "--by", "eval", *sandbox))
     for path, doc in (case.get("agent_writes") or {}).items():  # what an agent could write on its own
         write_json(perf / path, override(read_json(perf / path) or {}, doc))
-    write_json(perf / "workload.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6"})
-    write_json(perf / "inventory/hardware.json", dict(HARDWARE, host={"boot_id": hwprobe.boot_id()}))
+    write_json(perf / "workload.json", dict({"hardware": "8xH100", "driver": "560", "cuda": "12.6", "gpus": 8, "nodes": 2},
+                                            **(case.get("workload") or {})))
+    write_json(perf / "inventory/hardware.json", dict(HARDWARE, host={"boot_id": hwprobe.boot_id()}, **(case.get("hardware") or {})))
     base = case.get("baseline", BEFORE["values"])
     if base:
         doc = run_doc(dict(BEFORE, values=base, metric=case.get("metric", "step_time_ms")))

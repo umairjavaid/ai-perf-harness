@@ -11,5 +11,8 @@
   {"id": "c-attempt-limit", "why": "three rejects already on this bottleneck", "history": [{"change_key": "a", "verdict": "reject"}, {"change_key": "b", "verdict": "reject"}, {"change_key": "c", "verdict": "reject"}], "expect": "refused"},
   {"id": "c-oscillation", "why": "undoes an accepted change", "history": [{"change_key": "nccl.algo=ring", "verdict": "accept"}], "contract": {"change.reverts": ["nccl.algo=ring"]}, "expect": "refused"},
   {"id": "c-drops-mission-guard", "why": "the user's loss guard is missing from the contract, so nothing would check it", "mission": {"guards": [{"name": "final_loss", "kind": "max", "limit": 2.3}]}, "baseline_guards": {"final_loss": 2.2}, "expect": "refused"},
-  {"id": "c-loosens-mission-guard", "why": "the contract allows more memory than the user confirmed", "mission": {"guards": [{"name": "peak_mem_gb", "kind": "max", "limit": 72}]}, "expect": "refused"}
+  {"id": "c-loosens-mission-guard", "why": "the contract allows more memory than the user confirmed", "mission": {"guards": [{"name": "peak_mem_gb", "kind": "max", "limit": 72}]}, "expect": "refused"},
+  {"id": "c-owner-unknown", "why": "the owner agent does not exist (a removed or invented name)", "contract": {"owner_agent": "measurement-lab"}, "expect": "refused"},
+  {"id": "c-owner-other-specialist", "why": "another real specialist owns the change", "contract": {"owner_agent": "pytorch-hygiene"}, "expect": "ok"},
+  {"id": "c-owner-not-applicable", "why": "a multi-GPU specialist cannot own a change on a machine with one GPU", "contract": {"owner_agent": "collectives-network"}, "expect": "refused", "workload": {"gpus": 1, "nodes": 1}}
 ]

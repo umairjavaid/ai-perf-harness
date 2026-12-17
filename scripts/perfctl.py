@@ -470,6 +470,20 @@ def cmd_pause(a, m: Mission):
     out("mission paused: the contract gate on edits is off until `perfctl resume`." if on else "mission resumed.", a.json)
 
 
+def cmd_roster(a, m: Mission):
+    from aiperf import roster
+    res = roster.applicable(m)
+    if a.json or not a.applicable:
+        out(res if a.applicable else roster.load(), True)
+        return
+    f = res["facts"]
+    print(f"machine and task: {f['gpus']} GPU(s), {f['nodes']} node(s), has {', '.join(f['has']) or 'nothing special'}, "
+          f"task {f['task'] or 'not set'}")
+    print("applicable: " + ", ".join(x["id"] for x in res["applicable"]))
+    for x in res["excluded"]:
+        print(f"not here: {x['id']} ({x['why_not']})")
+
+
 def cmd_approve(a, m: Mission):
     n = a.iteration
     path = m.root / "approvals" / f"{n:03d}.json"
@@ -642,6 +656,8 @@ def main(argv=None):
     for name in ("pause", "resume"):
         s = sub.add_parser(name, help="HUMAN ONLY: turn the contract gate on edits off (pause) or back on (resume)")
         s.add_argument("--by", default="user"); s.set_defaults(f=cmd_pause)
+    s = sub.add_parser("roster", help="the agent roster; --applicable filters it by the hardware inventory and the task")
+    s.add_argument("--applicable", action="store_true"); s.set_defaults(f=cmd_roster)
     s = sub.add_parser("inventory", help="probe hardware/OS/drivers and write .perf/inventory/hardware.json (exit 4 on a blocking finding)")
     s.set_defaults(f=cmd_inventory)
     s = sub.add_parser("preflight", help="list failure points for a recipe before it runs (exit 4 if refused)")
@@ -675,7 +691,7 @@ def main(argv=None):
 
     a = p.parse_args(argv)
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory") and not m.exists():
+    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     a.f(a, m)
 

@@ -5,7 +5,7 @@ level. Effort only changes how many specialists and rival ideas surround them.
 """
 from __future__ import annotations
 
-from . import stats, stoprules
+from . import roster, stats, stoprules
 from .preflight import inventory_path
 from .state import Mission, read_json
 
@@ -121,16 +121,27 @@ def decide(m: Mission) -> dict:
     ranked = stoprules.rank(bd, stoprules.parked_bottlenecks(m.tried(), m.context_hash(), th))
     top = next((r for r in ranked if not r["parked"]), None)
     if not top:
-        return step("escalate", "every bottleneck in the breakdown is parked", **extra)
+        return step("escalate", "every bottleneck in the breakdown is parked", also_call=["research-scout"],
+                    hint="before giving up, ask research-scout for ideas outside the team's playbook (at most three, with sources)", **extra)
     order = read_json(m.root / "work-orders" / f"{new}.json")
     # The work order says what is being worked on, which may differ from the top of the ranking.
     if order and order.get("bottleneck") != top["name"]:
         top = next((r for r in ranked if r["name"] == order.get("bottleneck")), top)
     extra.update(bottleneck=top["name"], effort=effort(top, len(_rejects(m, top["name"])), th))
     if not order:
+        if extra["effort"]["tier"] != "low":
+            extra.update(also_call=["code-intelligence"],
+                         hint="first ask code-intelligence to map the top breakdown items to source lines, config keys or flags")
         return step("diagnose", "the breakdown is ready", **extra)
+    rt = roster.route(m, order.get("owning_division"))
+    if rt:
+        extra["route"] = rt
+    rejected = len(_rejects(m, top["name"]))
+    if rejected >= max(1, int(th["attempt_limit"]) - 1):
+        extra.update(also_call=["research-scout"],
+                     hint=f"{rejected} fixes were already rejected on this bottleneck: add research-scout for ideas outside the playbook")
     if not list((m.root / "proposals").glob(f"{new}-*.json")):
         return step("propose", "the cause is confirmed", **extra)
-    if extra["effort"]["lead_merge"] and not (m.root / "proposals" / f"{new}-lead.json").exists():
+    if extra["effort"]["lead_merge"] and (not rt or rt["lead"]) and not (m.root / "proposals" / f"{new}-lead.json").exists():
         return step("merge", "specialist proposals are waiting for the division lead", **extra)
     return step("plan", "proposals are ready for a contract", **extra)

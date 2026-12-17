@@ -44,7 +44,7 @@ class Project:
         m["budget"] = {"max_iterations": 10, "max_gpu_hours": None, "deadline": None}
         m["thresholds"]["required_delegations"] = []
         self.put_mission(m)
-        write(self.perf / "workload.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6"})
+        write(self.perf / "workload.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6", "gpus": 8, "nodes": 2})
         perfctl(self.perf, "inventory", check=False)
 
     def put_mission(self, m, confirm=True):
@@ -61,7 +61,7 @@ class Project:
 
     def contract(self, n, key="nccl.algo=tree", bottleneck="allreduce", reverts=None, recipe="r1"):
         c = {
-            "iteration": n, "owner_agent": "collectives",
+            "iteration": n, "owner_agent": "collectives-network",
             "bottleneck": {"name": bottleneck, "regime": "communication_bound", "share": 0.38},
             "hypothesis": "traffic crosses nodes on the slow path",
             "change": {"key": key, "summary": f"set {key}", "reverts": reverts or []},

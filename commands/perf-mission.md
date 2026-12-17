@@ -1,5 +1,5 @@
 ---
-description: Run a full AI performance mission - intake, confirmed SLO, inventory, baseline, then the profile-diagnose-plan-verify-record loop until a stop rule fires. The main session acts as the Chief Performance Engineer.
+description: The full mission loop that /perf follows - intake, confirmed SLO, inventory, baseline, then the profile-diagnose-plan-verify-record loop until a stop rule fires. The main session acts as the Chief Performance Engineer.
 argument-hint: "[goal in your own words]"
 ---
 
@@ -17,29 +17,36 @@ You may do mechanical steps yourself: `perfctl` commands, `perfctl capture`, app
 
 | Stage | Agent (`subagent_type`) |
 | --- | --- |
-| Intake | `aiperf:concierge`, `aiperf:requirements-slo` |
+| Intake (one call) | `aiperf:intake` |
 | Inventory (after `perfctl inventory`) | `aiperf:context-inventory` |
 | Baseline | `aiperf:baseline-benchmark` |
 | Profile | `aiperf:profiling-triage` |
+| Hygiene pass (after the baseline) | `aiperf:pytorch-hygiene` or `aiperf:engine-tuning`, from `perfctl checklist` |
+| Map hot spots to code (medium and high effort) | `aiperf:code-intelligence` |
 | Diagnose | `aiperf:diagnosis` |
-| Route and merge | `aiperf:lead-<division>` |
-| Propose | the specialists the lead names |
+| Route and merge | `aiperf:lead-<division>` where the division has a lead; otherwise call its specialists directly (`route` in `perfctl next`) |
+| Propose | the specialists the lead names, only from `perfctl roster --applicable` |
+| Tune a setting with several plausible values | `aiperf:autotuning-loop` (`perfctl sweep`) |
+| Out of ideas (bottleneck parked, ideas exhausted) | `aiperf:research-scout` |
+| Gate a live, accuracy-affecting or irreversible change | `aiperf:guardrails-governance` |
 | Plan | `aiperf:optimization-planner` |
 | Correctness (numeric changes) | `aiperf:correctness-numerics` |
 | Verify | `aiperf:verification` |
 | Record | `aiperf:recorder` |
 | Report | `aiperf:explainer-report` |
 
-If the user's message already gives a confirmed SLO, record it and skip the intake agents.
+If the user's message already states a metric and a number, `intake` drafts the mission without asking. Either way the user confirms it themselves with `! perfctl confirm-slo --by <name>`.
+
+Only call agents that `perfctl roster --applicable` lists. The `pre_agent` hook blocks the others and says why (for example, a multi-GPU specialist on a one-GPU machine).
 
 ## 0. Resume or start
 
 - If `.perf/mission.json` exists, run `perfctl status`, then `perfctl next`, and continue from the step it names.
 - Otherwise run `perfctl init --title "<short goal>"`.
 
-## 1. Intake (agents `concierge`, then `requirements-slo`)
+## 1. Intake (agent `intake`, one call)
 
-Delegate intake to `concierge`, then `requirements-slo`. They write `.perf/intake.json` and a draft `.perf/mission.json`. Show the user the targets, guards, constraints and budget in plain words and **ask them to confirm by running `! perfctl confirm-slo --by <name>`**. You cannot confirm for them: the hook refuses it, and any later change to the SLO, guards, budget or thresholds needs a new confirmation.
+Delegate intake to `intake`. It writes `.perf/intake.json` and a draft `.perf/mission.json`. Show the user the targets, guards, constraints and budget in plain words and **ask them to confirm by running `! perfctl confirm-slo --by <name>`**. You cannot confirm for them: the hook refuses it, and any later change to the SLO, guards, budget or thresholds needs a new confirmation.
 
 ## 2. Inventory and failure points (agent `context-inventory`) - before anything runs
 
@@ -53,6 +60,10 @@ Run `perfctl inventory` yourself right after init (it is fast and observe-only),
 
 It writes the recipe to `.perf/recipes/main.json` (format in the `baseline-benchmarking` skill) with `device`, `limits.memory_gb` (expected peak RAM), and `ports`/`limits.disk_gb` when it serves or downloads. Run `perfctl preflight --recipe .perf/recipes/main.json` and fix every failure. Heavy jobs run only inside `perfctl capture` or `perfctl guard` (hooks block anything else, and block sudo, drivers and reboots for everyone). It captures the run with `perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/base.json`. Then run `perfctl baseline set --run .perf/runs/base.json`. If perfctl refuses for noise, fix the noise first.
 
+## 3b. Hygiene pass (quick wins before deep work)
+
+Run `perfctl checklist`. It lists the quick wins that apply to this machine and task and have not been checked. Give the list to one agent (`pytorch-hygiene` for training, `engine-tuning` for serving): it checks each item against the code and config and records the state with `perfctl checklist --set <id>=met|unmet|na`. Each unmet item becomes one contract at low effort, in the order `perfctl checklist` prints, before any profiling-led iteration. A quick win is still a change: it gets a before, an after and a verdict.
+
 ## 4. The loop (repeat)
 
 For iteration N (`perfctl contract next`). When unsure where you are, run `perfctl next`: it reads the files and names the step.
@@ -61,6 +72,7 @@ For iteration N (`perfctl contract next`). When unsure where you are, run `perfc
 
 | Tier | When | Specialists | Lead merge | Rival causes to test | Contract critic |
 | --- | --- | --- | --- | --- | --- |
+| solo | quick mode (one GPU, one node), no reject yet on this bottleneck | 0: `diagnosis` profiles, confirms the cause and proposes in one call | skip | 1 | no |
 | low | small ceiling, first attempt | 1 | skip; the specialist's file goes to the planner | 1 | no |
 | medium | in between | up to 2 | yes | 2 | no |
 | high | large ceiling, or a fix was already rejected | up to 4, one from another division if the cause may lie there | yes | 3 | yes |
@@ -68,15 +80,15 @@ For iteration N (`perfctl contract next`). When unsure where you are, run `perfc
 Profiling, diagnosis, planning and verification run at every tier. *Contract critic*: before the before run, ask a fresh `verification` agent to argue why the contract's prediction could be wrong, and have the planner answer or revise. After a reject, `untried_proposals` lists ideas already on file; give them to `diagnosis` and the lead.
 
 
-1. **Profile**: `profiling-triage` writes `.perf/breakdowns/NNN.json`. Run `perfctl rank`.
+1. **Profile**: `profiling-triage` writes `.perf/breakdowns/NNN.json`; every share cites its `source_tool` and an `evidence_file`. Run `perfctl rank`.
 2. **Pick**: choose the top-scoring bottleneck that is not parked.
-3. **Diagnose**: `diagnosis` writes `.perf/work-orders/NNN.json` with a confirmed cause and owning division.
-4. **Route**: call the division's lead agent (`lead-*`) with the work order; it names the specialists to wake. Give it the output of `perfctl memory search "<bottleneck>" --regime <regime>`.
-5. **Propose**: run those specialists, in parallel when independent; each writes `.perf/proposals/NNN-<agent>.json`.
-6. **Merge**: call the lead again to write `.perf/proposals/NNN-lead.json` (at most three ranked fixes).
-7. **Plan**: `optimization-planner` writes `.perf/contracts/NNN.json`. The hook validates it. Fix any refusal.
-8. **Gate**: if the change touches a live system, accuracy, or cannot be undone, call `guardrails-governance`, then ask the human. The human runs `! perfctl approve ...` themselves.
-9. **Before**: `baseline-benchmark` runs `perfctl capture --recipe <the contract's recipe file> --out .perf/runs/NNN-before.json` (and `profiling-triage` adds the mechanism metric if the recipe does not print it).
+3. **Diagnose**: when `perfctl next` lists `code-intelligence` under `also_call`, run it first so the hot spots are mapped to source lines, config keys or flags. Then `diagnosis` writes `.perf/work-orders/NNN.json` with a confirmed cause and owning division.
+4. **Route**: `perfctl next` returns `route` for the owning division. If it names a `lead`, call that lead with the work order and the output of `perfctl roster --applicable` and `perfctl memory search "<bottleneck>" --regime <regime>`; it names the specialists to wake. If `lead` is null, call the listed `specialists` directly.
+5. **Propose**: run those specialists, in parallel when independent; each writes `.perf/proposals/NNN-<agent>.json`. When `also_call` lists `research-scout` (fixes were already rejected here), run it too: its ideas from outside the playbook arrive as a normal proposal, marked "outside the book", with sources.
+6. **Merge**: where there is a lead, call it again to write `.perf/proposals/NNN-lead.json` (at most three ranked fixes).
+7. **Plan**: `optimization-planner` writes `.perf/contracts/NNN.json`. The hook validates it. Fix any refusal. If the best change is one setting with several plausible values, the planner writes `change.sweep` and `autotuning-loop` runs `perfctl sweep` to pick the value by measurement.
+8. **Gate**: if the change touches a live system, accuracy, or cannot be undone, call `guardrails-governance`: it writes `.perf/approval-requests/NNN.json` (exact command, reason, blast radius, rollback). Then ask the human, who runs `! perfctl approve --last` themselves.
+9. **Before**: `baseline-benchmark` runs `perfctl capture --recipe <the contract's recipe file> --out .perf/runs/NNN-before.json` (and `profiling-triage` adds the mechanism metric if the recipe does not print it). When the baseline was captured in this boot with the same recipe, `perfctl verdict --before baseline` reuses it after a short drift check instead of a full before run.
 10. **Change**: the contract's `owner_agent` applies exactly that change in the sandbox.
 11. **After**: same agents run the same `perfctl capture` into `.perf/runs/NNN-after.json`. For numeric changes, `correctness-numerics` adds its guard values.
 12. **Verify**: `verification` runs `perfctl verdict ...`. On `suspicious`, rerun once and judge with `--rerun`. On reject, roll back.
@@ -85,6 +97,6 @@ Profiling, diagnosis, planning and verification run at every tier. *Contract cri
 
 ## 5. Close
 
-Set `mission.status` to `done` or `stopped`. Run `perfctl memory promote` so later missions can learn from this one. Call `explainer-report` at the user's level. If the target was missed, list the options that need a human decision.
+Set `mission.status` to `done` or `stopped`. Run `perfctl memory promote` so later missions can learn from this one. Run `perfctl report` (it writes `.perf/reports/report.md` from the ledger: numbers, settings, rollbacks, what stopped the mission), then call `explainer-report` to add a short summary at the user's level. If `perfctl next` named `research-scout` because every bottleneck is parked, run it once before closing. If the target was missed, list the options that need a human decision.
 
 Never skip inventory, preflight, baseline or verification. Never apply a live change without the human's approval file. Never run a heavy job outside the guard.

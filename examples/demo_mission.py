@@ -72,7 +72,8 @@ def main():
     put(perf / "mission.json", m)
     sh(perf, "confirm-slo", "--by", "demo-user")  # a human-only step in a real mission
     put(perf / "workload.json", {"hardware": "2 nodes x 8 H100 SXM, 4x400G IB per node", "driver": "560.35", "cuda": "12.6",
-                                  "nccl": "2.23", "framework": "torch 2.7", "model": "llama-8b bf16", "workload": "gbs 512 seq 4096"})
+                                  "nccl": "2.23", "framework": "torch 2.7", "model": "llama-8b bf16", "workload": "gbs 512 seq 4096",
+                                  "gpus": 16, "nodes": 2, "task": "training"})  # the cluster the job runs on, not this host
 
     print("\n## study the machine first (this host's real inventory; the workload numbers below are synthetic)")
     print("\n".join(l for l in sh(perf, "inventory").splitlines() if l.startswith(("cpu", "memory", "accel"))))
@@ -89,7 +90,7 @@ def main():
         {"name": "attention", "regime": "memory_bound", "share": 0.21, "effort": 4, "ceiling_fraction": 0.62}])
     print(sh(perf, "rank", str(perf / "breakdowns/001.json")))
     put(perf / "contracts/001.json", contract(1, "nccl.ib_hca=mlx5_0-3", "inter-node traffic on TCP sockets; pin NCCL to the IB HCAs",
-                                             "exposed allreduce", "communication_bound", 0.38, "busbw_gbs", 40, 15, 25, "collectives"))
+                                             "exposed allreduce", "communication_bound", 0.38, "busbw_gbs", 40, 15, 25, "collectives-network"))
     print(sh(perf, "contract", "check", str(perf / "contracts/001.json")))
     put(perf / "runs/001-before.json", run([101.0, 100.6, 101.3, 100.9, 101.1], {"busbw_gbs": 11.2}))
     put(perf / "runs/001-after.json", run([79.4, 79.9, 79.1, 79.6, 79.5], {"busbw_gbs": 44.8}))
@@ -101,18 +102,18 @@ def main():
         {"name": "dataloader wait", "regime": "io_bound", "share": 0.15, "effort": 1},
         {"name": "attention", "regime": "memory_bound", "share": 0.27, "effort": 4, "ceiling_fraction": 0.62}])
     put(perf / "contracts/002.json", contract(2, "dataloader.num_workers=12", "loader starved; raise workers 4 -> 12",
-                                             "dataloader wait", "io_bound", 0.15, "gpu_idle_ms", 3, 8, 14, "data-loader-preprocessing"))
+                                             "dataloader wait", "io_bound", 0.15, "gpu_idle_ms", 3, 8, 14, "data-pipeline"))
     put(perf / "runs/002-before.json", run([79.5, 79.8, 79.2, 79.6, 79.4], {"gpu_idle_ms": 11.9}))
     put(perf / "runs/002-after.json", run([79.3, 79.9, 79.4, 79.5, 79.7], {"gpu_idle_ms": 11.6}))
     v = json.loads(sh(perf, "verdict", "--contract", str(perf / "contracts/002.json"), "--before", str(perf / "runs/002-before.json"), "--after", str(perf / "runs/002-after.json")))
     print(f"verdict: {v['verdict']} ({v['reason']})")
-    put(perf / "contracts/003.json", contract(3, "dataloader.num_workers=12", "retry the same idea", "dataloader wait", "io_bound", 0.15, "gpu_idle_ms", 3, 8, 14, "data-loader-preprocessing"))
+    put(perf / "contracts/003.json", contract(3, "dataloader.num_workers=12", "retry the same idea", "dataloader wait", "io_bound", 0.15, "gpu_idle_ms", 3, 8, 14, "data-pipeline"))
     print("retrying the same change ->", json.loads(sh(perf, "contract", "check", str(perf / "contracts/003.json")))["errors"][0][:90], "...")
     (perf / "contracts/003.json").unlink()
 
     print("\n## iteration 3: GPU-side decode with DALI (accept)")
     put(perf / "contracts/003.json", contract(3, "dataloader.decode=dali-gpu", "JPEG decode on CPU is the stall; move decode to GPU with DALI",
-                                             "dataloader wait", "io_bound", 0.15, "gpu_idle_ms", 2, 8, 14, "data-loader-preprocessing"))
+                                             "dataloader wait", "io_bound", 0.15, "gpu_idle_ms", 2, 8, 14, "data-pipeline"))
     put(perf / "runs/003-before.json", run([79.4, 79.7, 79.3, 79.6, 79.5], {"gpu_idle_ms": 11.8}))
     put(perf / "runs/003-after.json", run([70.9, 71.3, 70.8, 71.1, 71.0], {"gpu_idle_ms": 1.9}, mem=71.0))
     v = json.loads(sh(perf, "verdict", "--contract", str(perf / "contracts/003.json"), "--before", str(perf / "runs/003-before.json"), "--after", str(perf / "runs/003-after.json")))

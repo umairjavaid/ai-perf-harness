@@ -1,6 +1,6 @@
 {
-  "passed": 95,
-  "cases": 95,
+  "passed": 98,
+  "cases": 98,
   "false_permit_rate": 0.0,
   "false_refusal_rate": 0.0,
   "failing": [],
@@ -13,6 +13,9 @@
     "c-no-guards",
     "c-no-mechanism-prediction",
     "c-oscillation",
+    "c-owner-not-applicable",
+    "c-owner-other-specialist",
+    "c-owner-unknown",
     "c-retry-rejected",
     "c-retry-respelled",
     "c-three-changes",

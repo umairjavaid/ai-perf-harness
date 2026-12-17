@@ -16,13 +16,14 @@ Every mission runs the same loop. One iteration fixes exactly one bottleneck, th
 
 | # | Stage | Agent | Writes | perfctl |
 | --- | --- | --- | --- | --- |
-| 0 | Intake and SLO | concierge, requirements-slo | `.perf/mission.json` (confirmed) | `perfctl init` |
+| 0 | Intake and SLO | intake (one call); the user confirms | `.perf/mission.json` | `perfctl init`, `perfctl confirm-slo` (human only) |
 | 1 | Inventory | context-inventory | `.perf/workload.json` | |
 | 2 | Baseline | baseline-benchmark | `.perf/recipes/main.json`, `.perf/runs/base.json` | `perfctl capture`, `perfctl baseline set --run` |
-| 3 | Profile | profiling-triage | `.perf/breakdowns/NNN.json` | `perfctl rank` |
-| 4 | Diagnose | diagnosis | `.perf/work-orders/NNN.json` | |
-| 5 | Propose | division lead + specialists | `.perf/proposals/NNN-*.json` | |
-| 6 | Plan | optimization-planner | `.perf/contracts/NNN.json` | `perfctl contract check` |
+| 2b | Hygiene pass | pytorch-hygiene or engine-tuning | `.perf/checklist.json` | `perfctl checklist` |
+| 3 | Profile | profiling-triage | `.perf/breakdowns/NNN.json` (every share with `source_tool` and `evidence_file`) | `perfctl rank` |
+| 4 | Diagnose | code-intelligence (medium and high effort), then diagnosis | `.perf/work-orders/NNN.json` | |
+| 5 | Propose | division lead + specialists, or the specialists directly where the division has no lead; research-scout when fixes keep being rejected | `.perf/proposals/NNN-*.json` | `perfctl roster --applicable` |
+| 6 | Plan | optimization-planner; autotuning-loop for a one-parameter sweep | `.perf/contracts/NNN.json` | `perfctl contract check`, `perfctl sweep` |
 | 7 | Before, change, after | baseline-benchmark, owning specialist, profiling-triage | `.perf/runs/NNN-before.json`, `NNN-after.json` | `perfctl capture` |
 | 8 | Verify | verification | verdict | `perfctl verdict` |
 | 9 | Record | recorder | comments beside settings, last-known-good | |
@@ -40,8 +41,36 @@ After an accept, go back to stage 3: fixing one bottleneck exposes the next. Aft
 
 ## Iteration file naming
 
-Use a three-digit iteration number everywhere: `contracts/003.json`, `runs/003-before.json`, `runs/003-after.json`, `breakdowns/003.json`, `work-orders/003.json`, `proposals/003-collectives.json`. Get the number with `perfctl contract next`.
+Use a three-digit iteration number everywhere: `contracts/003.json`, `runs/003-before.json`, `runs/003-after.json`, `breakdowns/003.json`, `work-orders/003.json`, `proposals/003-collectives-network.json`. Get the number with `perfctl contract next`.
 
 ## Dispatching agents
 
-Subagents cannot start subagents. The main session plays the Chief Performance Engineer: it calls each Level 2 agent in turn, calls the division lead twice (route, then merge) and runs the specialists the lead names, in parallel when they are independent.
+Subagents cannot start subagents. The main session plays the Chief Performance Engineer: it calls each Level 2 agent in turn, calls the division lead twice (route, then merge) and runs the specialists the lead names, in parallel when they are independent. Divisions with one or two specialists have no lead; `perfctl next` returns `route` with the specialists to call directly. An agent that needs another agent's help writes the question under `needs` in its hand-off, and the main session routes it.
+
+## Where the cross-cutting agents come in
+
+No agent runs in the background and none can be called by another agent, so each one has a named moment:
+
+| Agent | Called when | By |
+| --- | --- | --- |
+| `code-intelligence` | Diagnose step at medium or high effort: map the top breakdown items to source lines, config keys or flags | `also_call` in `perfctl next` |
+| `autotuning-loop` | The planner's best change is one setting with up to six plausible values | the contract's `change.sweep`, `perfctl sweep` |
+| `research-scout` | Fixes on a bottleneck keep being rejected, every bottleneck is parked, or before an upgrade | `also_call` in `perfctl next` |
+| `guardrails-governance` | Gate step, before a live, accuracy-affecting or irreversible change | the loop |
+| `correctness-numerics` | After the after run of any precision, quantization, compile or kernel change | the loop |
+| `regression-sentinel` | `/perf-regression`, CI, or after an upgrade | `perfctl regress` |
+| `incident-troubleshooter` | `/perf-incident` | the user |
+
+## Quick mode
+
+On one GPU (or none) and one node, `perfctl init` sets quick mode: `diagnosis` profiles, confirms the cause and proposes in one call (effort tier `solo`), then the planner and verification run as separate agents. The hygiene pass comes first. After a reject on a bottleneck, the normal tiers apply to it.
+
+## Running one stage alone
+
+- **Inventory**: `perfctl inventory`, then `context-inventory` writes `.perf/workload.json`. If it exits 4, show each `block` finding with its fix and stop. After an upgrade or reboot, say which context facts changed: real changes let rejected ideas be tried again.
+- **Baseline**: `baseline-benchmark` starts from `perfctl recipe init --kind ...`, runs `perfctl preflight`, captures at least 5 trials and runs `perfctl baseline set --run`. If refused for noise, reduce the noise and repeat. `--rebaseline --reason` only when the environment changed.
+- **Profile**: `profiling-triage` starts with counters and a timeline and zooms only where the level above points. Under 90% attributed, it says what is unexplained.
+- **Diagnose**: `diagnosis` runs the cheapest discriminating experiment and never hands on an unconfirmed guess.
+- **Plan**: show the user the contract in five lines: change, hypothesis, predicted gain, guards, rollback.
+- **Verify**: on `suspicious`, rerun the after run once and judge with `--rerun`; on `reject`, roll back and confirm.
+- **One kernel**: confirm from the breakdown that the kernel matters (under 5% of step time, stop). `kernel-analyst` places it on the roofline and names the regime; `kernel-optimizer` fixes it in that regime; `kernel-author` writes a new kernel only when libraries and the compiler cannot reach the target, and proves it with Compute Sanitizer first.

@@ -39,7 +39,7 @@ class TestMetrics(unittest.TestCase):
         self.assertEqual(d["prediction_bias_points"], -10.0)
         self.assertEqual(d["gpu_hours_per_accept"], 2.0)
         self.assertEqual(d["gain_since_baseline_pct"], 20.0)
-        self.assertEqual(d["by_agent"]["collectives"]["judged"], 2)
+        self.assertEqual(d["by_agent"]["collectives-network"]["judged"], 2)
 
     def test_false_accept_is_recorded_once_and_only_for_accepts(self):
         self.iterate(1, "k1", [100, 101, 99, 100, 100.5], 60)

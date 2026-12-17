@@ -25,18 +25,56 @@ class TestRepo(unittest.TestCase):
     def setUp(self):
         self.roster = json.loads((ROOT / "spec/roster.json").read_text())
 
-    def test_66_agents_and_levels(self):
+    def test_team_size_and_levels(self):
         agents = self.roster["agents"]
-        self.assertEqual(len(agents), 66)
+        self.assertEqual(len(agents), 36)
         counts = {}
         for a in agents:
             counts[a["level"]] = counts.get(a["level"], 0) + 1
-        self.assertEqual(counts, {"L0": 3, "L1": 1, "L2": 7, "L3": 42, "L4": 7, "L5": 6})
+        self.assertEqual(counts, {"L0": 2, "L1": 1, "L2": 7, "L3": 19, "L4": 3, "L5": 4})
         div = {}
         for a in agents:
             if a["division"]:
                 div[a["division"]] = div.get(a["division"], 0) + 1
-        self.assertEqual(div, {"3.1": 3, "3.2": 4, "3.3": 4, "3.4": 3, "3.5": 8, "3.6": 6, "3.7": 14})
+        self.assertEqual(div, {"3.1": 2, "3.2": 3, "3.3": 1, "3.4": 1, "3.5": 3, "3.6": 4, "3.7": 5})
+        leads = [d["id"] for d in self.roster["divisions"].values() if d.get("lead")]
+        self.assertEqual(len(leads), 4)
+        for k, d in self.roster["divisions"].items():
+            self.assertEqual(sorted(d["members"]), sorted(a["id"] for a in agents if a["division"] == k))
+            self.assertEqual(bool(d.get("lead")), len(d["members"]) >= 3, k)  # a lead only where there is something to route
+
+    def test_every_agent_can_be_reached(self):
+        """No agent may exist that nothing calls: a command, a skill, a hand-written rule or a division must name it."""
+        text = "".join(p.read_text() for pat in ("commands/*.md", "skills/*/SKILL.md", "rules/aiperf/*.md")
+                       for p in ROOT.glob(pat) if p.name != "agents.md")
+        text += (ROOT / "scripts/aiperf/nextstep.py").read_text()
+        members = {m for d in self.roster["divisions"].values() for m in d["members"]}
+        for a in self.roster["agents"]:
+            named = re.search(r"[`:\"/]" + re.escape(a["id"]) + r"[`\".]", text)
+            self.assertTrue(named or a["id"] in members, f"{a['id']} is not named by any command, skill, rule or division")
+
+    def test_every_tool_is_a_real_command_or_file(self):
+        banned = ("simulator", "ROI model", "template library", "renderer", "chart generator", "indexed book", "forecasts",
+                  "control interface", "Knowledge Base", "Measurement Lab", "Experiment Sandbox", " agent")
+        for a in self.roster["agents"]:
+            for t in a["tools"]:
+                self.assertTrue(t.get("cmd") or t.get("file"), (a["id"], t["name"]))
+                self.assertFalse(any(b in t["name"] for b in banned), (a["id"], t["name"]))
+
+    def test_docs_state_the_real_counts(self):
+        n_agents = len(self.roster["agents"])
+        n_leads = sum(1 for d in self.roster["divisions"].values() if d.get("lead"))
+        n_skills = len(list((ROOT / "skills").iterdir()))
+        n_commands = len(list((ROOT / "commands").glob("*.md")))
+        n_rules = len(list((ROOT / "rules/aiperf").glob("*.md")))
+        n_hooks = len([p for p in (ROOT / "scripts/hooks").glob("*.py") if not p.name.startswith("_")])
+        readme = (ROOT / "README.md").read_text()
+        for needle in (f"{n_agents} agents", f"{n_leads} division leads", f"{n_skills} skills", f"{n_commands} commands",
+                       f"{n_rules} rule files", f"{n_hooks} hook scripts"):
+            self.assertIn(needle, readme, f"README.md should say '{needle}'")
+        desc = json.loads((ROOT / ".claude-plugin/plugin.json").read_text())["description"]
+        for needle in (f"{n_agents} agents", f"{n_skills} skills", f"{n_commands} commands"):
+            self.assertIn(needle, desc)
 
     def test_every_tool_is_tagged(self):
         for a in self.roster["agents"]:

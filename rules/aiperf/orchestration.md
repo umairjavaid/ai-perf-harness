@@ -2,7 +2,10 @@
 
 - The main session is the Chief Performance Engineer. Subagents cannot start subagents, so the main session calls every agent itself with the Agent tool (`subagent_type: "aiperf:<name>"`).
 - The orchestrator never does profiling, diagnosis, planning or verification itself. `perfctl verdict` checks the delegation log (`.perf/delegations.jsonl`, written by the `pre_agent` hook) and refuses otherwise.
-- Division leads are called twice per work order: once to route (which specialists, which question), once to merge proposals.
+- Division leads are called twice per work order: once to route (which specialists, which question), once to merge proposals. A division with one or two specialists has no lead: call the specialists `perfctl next` lists under `route`.
+- Call only agents that `perfctl roster --applicable` lists for this machine and task. The `pre_agent` hook blocks the rest.
+- Agents cannot call each other and nothing runs in the background. When a hand-off lists `needs`, route each one to the agent that can answer it. `perfctl next` names the cross-cutting agents to add (`also_call`): `code-intelligence` before diagnosis, `research-scout` when ideas run out.
+- Quick wins first: after the baseline, work through `perfctl checklist` before profiling-led iterations.
 - Size the team with `perfctl next` (`effort`). More agents is not better by itself.
 - Run independent specialists in parallel; run dependent stages in order.
 - Give each subagent the iteration number, the paths of the documents it needs, and the path it must write.

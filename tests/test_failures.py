@@ -38,7 +38,7 @@ class TestFailures(unittest.TestCase):
         self.judge(self.q, 1)
         f = self.mine("--also", str(self.q.perf))["findings"]
         self.assertEqual([(x["category"], x["count"], x["missions"]) for x in f], [("hypothesis_disproved", 3, 2)])
-        self.assertEqual(f[0]["by_agent"], {"collectives": 3})
+        self.assertEqual(f[0]["by_agent"], {"collectives-network": 3})
         same = self.mine("--also", str(self.p.perf))  # the same mission twice is not more evidence
         self.assertEqual(same["missions"], 1)
 

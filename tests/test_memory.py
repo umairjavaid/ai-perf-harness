@@ -71,7 +71,7 @@ class TestMemory(unittest.TestCase):
     def test_changed_environment_is_reported(self):
         self.captured(1, "nccl.algo=tree", GOOD, 88)
         self.mem("promote")
-        write(self.p.perf / "workload.json", {"hardware": "8xH100", "driver": "570", "cuda": "12.6"})
+        write(self.p.perf / "workload.json", {"hardware": "8xH100", "driver": "570", "cuda": "12.6", "gpus": 8, "nodes": 2})
         self.assertEqual(self.mem("search", "tree")["matches"][0]["why"]["context_differs"], ["driver"])
 
     def test_forget(self):

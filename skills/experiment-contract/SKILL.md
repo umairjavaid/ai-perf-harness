@@ -21,7 +21,7 @@ The Optimization Planner writes the contract before anything is touched. Verific
 | `recipe` | identical before and after | `{"hash": "<perfctl recipe-hash>", "trials": 5, "warmup": 3, ...}` |
 | `acceptance_bar` | minimum real gain | `{"noise_multiple": 2}` |
 | `rollback` | how to undo | Restore last-known-good env file |
-| `owner_agent` | who applies the change | `collectives` |
+| `owner_agent` | who applies the change | `collectives-network` |
 | `reverts` (in `change`) | keys of earlier changes this undoes | triggers the oscillation block |
 
 Guard kinds: `max` and `min` are absolute limits on the after value; `max_increase`, `max_decrease` limit the change from the before run in the metric's units; `max_increase_pct`, `max_decrease_pct` limit it as a percentage of the before value. Prefer relative guards for quality metrics (loss, accuracy) so the limit means the same thing at any scale.

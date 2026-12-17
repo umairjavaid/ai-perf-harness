@@ -174,9 +174,21 @@ def recipe_checks(c: dict, m: Mission) -> list[str]:
     return errs
 
 
+def owner_checks(c: dict, m: Mission) -> list[str]:
+    """The change is applied by a real agent that fits this machine and task."""
+    from . import roster
+    agents = {a["id"]: a for a in roster.load()["agents"]}
+    owner = str(c.get("owner_agent", "")).split(":")[-1]
+    if owner not in agents:
+        return [f"owner_agent '{owner}' is not an agent in the roster (see `perfctl roster --applicable`)"]
+    why = roster.why_not(agents[owner], roster.facts(m))
+    return [f"owner_agent '{owner}' does not apply to this mission: it {why}"] if why else []
+
+
 def check(c: dict, m: Mission) -> list[str]:
     errs = validate(c)
     if not errs:
+        errs += owner_checks(c, m)
         errs += recipe_checks(c, m)
         errs += mission_guards(c, m)
         errs += anti_loop(c, m)
