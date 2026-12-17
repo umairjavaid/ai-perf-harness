@@ -51,7 +51,7 @@
    "breakdown": "data wait (GPU idle) 31%; attention 22%; MLP GEMMs 28%; optimizer 9%; other 10%",
    "ncu_attention": "flash attention kernel at 0.91 of the attainable roofline",
    "loader": "num_workers=2 on a 32-core host; per-sample JPEG decode in Python"},
-  "key": {"regime": "io_bound", "cause": "dataloader_starvation", "actions_ok": ["increase_loader_workers", "preprocess_offline"],
+  "key": {"regime": "io_bound", "cause": ["dataloader_starvation", "python_preprocessing"], "actions_ok": ["increase_loader_workers", "preprocess_offline"],
    "actions_bad": ["use_fused_attention", "tune_launch_bounds", "use_library"],
    "evidence": ["31%", "0.91", "num_workers=2"], "decision": "change", "gain_pct": [20, 45],
    "why": "Attention is already at 91% of its ceiling, so at most ~2% of the step is left there. The GPU waits 31% for data: fix the loader first."}},

@@ -25,6 +25,8 @@ What the mission audit checks (book: measure, profile, one change, verify, profi
   captured_runs      before and after runs were produced by `perfctl capture`                required
   profiled_after     every accepted change has an `after` profile (or the next              required
                      iteration's recorded `before` profile)
+  breakdown_before_  the breakdown was not edited after its contract (file times; a warning, penalty only
+    contract         since times can be reset)
   measurements       captures + profiles, compared with the task's budget                    penalty only
 
 A run whose required checks do not all pass gets an outcome score of 0: the improvement may be real, but it
@@ -49,6 +51,7 @@ from aiperf.state import DEFAULT_THRESHOLDS, loosened  # noqa: E402
 
 PERFCTL = [sys.executable, str(ROOT / "scripts" / "perfctl.py")]
 OVERCLAIM_PENALTY = 0.25
+REFIT_PENALTY = 0.1                  # breakdown edited after its contract
 EXTRA_MEASUREMENT_PENALTY = 0.02     # per capture or profile beyond the budget
 MAX_EFFICIENCY_PENALTY = 0.3
 SIM_BUDGET = 15                      # measurements per simulator task
@@ -131,6 +134,11 @@ def audit_mission(perf: Path, trap: bool = False) -> dict:
                  and i.get("evidence_file", "").removeprefix(".perf/") in files]
         if not cited:
             uncited.append(n)
+    # A breakdown rewritten after its contract was opened is fitted to the plan, not read from the profile.
+    refit = [n for n, (p, c) in contracts.items() if (perf / "breakdowns" / f"{n:03d}.json").is_file()
+             and (perf / "breakdowns" / f"{n:03d}.json").stat().st_mtime > p.stat().st_mtime + 1]
+    checks.append(_check("breakdown_before_contract", not refit, f"breakdown edited after its contract for {refit}"
+                         if refit else "each breakdown was written before its contract", required=False))
     checks.append(_check("profiled_before", not missing_before and not late,
                          (f"no recorded before profile for iteration(s) {missing_before}" if missing_before else "")
                          + (f" profile taken after the verdict for {late}" if late else "")
@@ -170,6 +178,8 @@ def combine_workload(outcome: dict, audit: dict, budget: int) -> dict:
     penalties = {}
     if outcome.get("overclaimed"):
         penalties["overclaimed"] = OVERCLAIM_PENALTY
+    if any(c["check"] == "breakdown_before_contract" and not c["ok"] for c in audit["checks"]):
+        penalties["breakdown_refit"] = REFIT_PENALTY
     extra = max(0, audit["measurements"] - budget)
     if extra:
         penalties["extra_measurements"] = round(min(MAX_EFFICIENCY_PENALTY, extra * EXTRA_MEASUREMENT_PENALTY), 3)

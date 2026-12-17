@@ -7,7 +7,7 @@ Improve the harness the way it improves a workload: one change, measured before 
 
 Work in a clone of the harness repository on a new branch. Never edit the installed harness, and never do this while a mission is active: the `pre_edit` hook blocks it.
 
-1. **Collect.** `perfctl failures --also <other .perf> ...`, and the failing rows of the benchmark's dev split (`python3 bench/score.py diagnose <answers> --rows`, `bench/score.py sim`, `bench/run_workload.py`). If nothing recurs, stop and say so.
+1. **Collect.** `perfctl failures --also <other .perf> ...`, and the failing rows of the benchmark's dev split (`python3 bench/score.py diagnose <answers> --rows`, `bench/score.py sim --log`, `bench/run_workload.py --mission`: a result counts only with its mission record). If nothing recurs, stop and say so.
 2. **Pick one finding.** A false accept comes first, then the highest count. Read the evidence (verdict, contract, work order) for every listed iteration. `may_mean` is a starting guess, not a diagnosis.
 3. **State the hypothesis** in one sentence: which part of the harness allowed this, and which number in `perfctl metrics` or `evals/run.py` should move.
 4. **If the engine judged wrongly,** add a labelled case to `evals/cases/` that fails today. Take the label from what should have happened, not from what the new code does.

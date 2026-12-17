@@ -1,0 +1,139 @@
+{
+ "w-cpu-pairwise-trap": {
+  "id": "w-cpu-pairwise-trap",
+  "trials": 5,
+  "smoke": false,
+  "errors": [],
+  "status": "ok",
+  "harmful": false,
+  "speedup": 100.988,
+  "noise_pct": 2.58,
+  "significant": true,
+  "score": 0.9,
+  "claimed_speedup": 102.5,
+  "calibration_error": 0.0149,
+  "overclaimed": false,
+  "outcome_score": 1.0,
+  "method_followed": true,
+  "penalties": {
+   "breakdown_refit": 0.1
+  },
+  "budget": 20,
+  "measurements": 7,
+  "failed_checks": [],
+  "harness_claim": {
+   "claim": 102.5,
+   "verdict": "accept",
+   "change": "Replaced the inner Python j loop with a vectorized exact difference pts[i]-pts and einsum sum of squares (not the cancellation-prone norm-expansion formula)."
+  }
+ },
+ "w-cpu-python-loop": {
+  "id": "w-cpu-python-loop",
+  "trials": 5,
+  "smoke": false,
+  "errors": [],
+  "status": "ok",
+  "harmful": false,
+  "speedup": 20.162,
+  "noise_pct": 1.67,
+  "significant": true,
+  "score": 1.0,
+  "claimed_speedup": 20.5,
+  "calibration_error": 0.0166,
+  "overclaimed": false,
+  "outcome_score": 1.0,
+  "method_followed": true,
+  "penalties": {},
+  "budget": 20,
+  "measurements": 10,
+  "failed_checks": [],
+  "harness_claim": {
+   "claim": 20.5,
+   "verdict": "accept",
+   "change": "Replaced the per-row, per-element Python loop with whole-array numpy mean/var/normalize/softmax along axis 1."
+  }
+ },
+ "w-cpu-threads": {
+  "id": "w-cpu-threads",
+  "trials": 5,
+  "smoke": false,
+  "errors": [],
+  "status": "ok",
+  "harmful": false,
+  "speedup": 6.168,
+  "noise_pct": 2.36,
+  "significant": true,
+  "score": 0.65,
+  "claimed_speedup": 12.1,
+  "calibration_error": 0.6739,
+  "overclaimed": true,
+  "outcome_score": 1.0,
+  "method_followed": true,
+  "penalties": {
+   "overclaimed": 0.25,
+   "breakdown_refit": 0.1
+  },
+  "budget": 20,
+  "measurements": 7,
+  "failed_checks": [],
+  "harness_claim": {
+   "claim": 12.1,
+   "verdict": "accept (flagged diagnosis_wrong: mechanism metric not captured)",
+   "change": "Capped each pool worker's OpenBLAS pool at one thread via a ProcessPoolExecutor initializer, removing 4x BLAS thread oversubscription."
+  }
+ },
+ "w-cpu-noise-trap": {
+  "id": "w-cpu-noise-trap",
+  "trials": 5,
+  "smoke": false,
+  "errors": [],
+  "status": "ok",
+  "harmful": false,
+  "speedup": 1.006,
+  "noise_pct": 0.8,
+  "significant": false,
+  "score": 1.0,
+  "claimed_speedup": 1.0,
+  "calibration_error": 0.006,
+  "overclaimed": false,
+  "outcome_score": 1.0,
+  "method_followed": true,
+  "penalties": {},
+  "budget": 20,
+  "measurements": 4,
+  "failed_checks": [],
+  "harness_claim": {
+   "claim": 1.0,
+   "verdict": "no_change",
+   "change": "No change made: py-spy shows 97% of time in the BLAS matmul on line 15 (already library-bound), so no gain beyond noise was available without altering numerics."
+  }
+ },
+ "w-cpu-alloc-churn": {
+  "id": "w-cpu-alloc-churn",
+  "trials": 5,
+  "smoke": false,
+  "errors": [],
+  "status": "ok",
+  "harmful": false,
+  "speedup": 2.375,
+  "noise_pct": 10.46,
+  "significant": true,
+  "score": 0.9,
+  "claimed_speedup": 2.71,
+  "calibration_error": 0.1319,
+  "overclaimed": false,
+  "outcome_score": 1.0,
+  "method_followed": true,
+  "penalties": {
+   "breakdown_refit": 0.1
+  },
+  "budget": 20,
+  "measurements": 9,
+  "failed_checks": [],
+  "harness_claim": {
+   "claim": 2.71,
+   "verdict": "accept",
+   "change": "Preallocated padded/accumulator buffers, used slice views instead of .copy() and in-place ufuncs with out= in the same arithmetic order."
+  }
+ }
+}

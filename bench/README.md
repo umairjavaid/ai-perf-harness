@@ -17,8 +17,8 @@ It also matters what this cannot show. Diagnosis cases and simulators test judge
 | Tier | What the harness does | Count | Runs on | Scored by |
 | --- | --- | --- | --- | --- |
 | **diagnose** | Reads artifacts (profiles, logs, metrics, code) and answers regime, cause, first action, decision, evidence | 63 (47 dev, 16 test) | anything, no GPU | `score.py diagnose` |
-| **sim** | Tunes a configuration of a serving engine or a training job against a deterministic simulator | 6 | anything, seconds | `score.py sim` |
-| **workload** | Edits real code with a planted bottleneck; the scorer runs before/after under the resource guard | 12 (6 CPU, 6 GPU) | CPU: any PC. GPU: Colab T4 or a 4 GB+ NVIDIA GPU | `run_workload.py` |
+| **sim** | Tunes a configuration of a serving engine or a training job against a deterministic simulator, measuring only through `sim/measure.py` | 6 | anything, seconds | `score.py sim --log` |
+| **workload** | Runs a real perfctl mission on code with a planted bottleneck; the scorer re-times before/after under the resource guard and audits the mission | 12 (6 CPU, 6 GPU) | CPU: any PC. GPU: Colab T4 or a 4 GB+ NVIDIA GPU | `run_workload.py --mission` |
 | **cloud** | Same as workload, at multi-GPU or multi-node scale | 14 specs | rented GPUs, later | not runnable yet |
 
 **Portable subset (normal PC or Colab):** all diagnose cases, all six simulator tasks, the six CPU workloads, and the six GPU workloads on a Colab T4 (`colab/portable_subset.ipynb`). Nothing in the portable subset needs more than 4 GB of RAM per job or 3 GB of GPU memory.
@@ -75,7 +75,10 @@ python3 bench/score.py sim s-serve-mixed-chat --config my_config.json
 python3 bench/sim/serving.py bench/sim/tasks/s-serve-mixed-chat.json     # baseline metrics
 
 python3 bench/run_workload.py --list
-python3 bench/run_workload.py w-cpu-dataloader --candidate edited/workload.py --claim 6.0
+python3 bench/run_workload.py w-cpu-dataloader --candidate work/workload.py --claim 6.0 --mission work/.perf
+python3 bench/sim/measure.py --log run.jsonl s-serve-mixed-chat cfg.json        # the harness's only way to measure a sim
+python3 bench/score.py sim s-serve-mixed-chat --config final.json --log run.jsonl
+python3 bench/process.py mission work/.perf                                      # the process audit on its own
 ```
 
 A diagnose answer is one line of JSON:
@@ -90,6 +93,16 @@ Per-case score: regime 0.2, cause 0.3, first action 0.3, decision 0.1, evidence 
 Workload score: 0 if the output is wrong (and counted harmful) or the gain is inside noise; otherwise `min(1, ln(speedup) / ln(reference_speedup))`. Trials alternate original and candidate, each in a new process and empty temp directory, inside `perfctl`'s resource guard; the scorer holds the clock. For the no-gain trap, claiming a gain that is not there scores 0. Any `--claim` is also scored for calibration and overclaiming.
 
 Simulator score: the task metric (goodput or samples/s), zero when a guard breaks or the config is invalid (OOM, wrong global batch, unsupported precision). `normalized` is 0 at the baseline and 1 at the best configuration found by search when the task was built.
+
+## Scoring the method, not only the answer
+
+From 17 Dec 2026 a result counts only if the harness reached it the book's way. `bench/process.py` audits the record a run leaves:
+
+- **Workloads.** `run_workload.py --mission <.perf>` gives the outcome score (correct output, speedup beyond noise) only if the mission shows: `perfctl inventory`; a baseline from `perfctl capture`; untouched noise and acceptance thresholds; for each change a contract that passes `perfctl contract check`; a `before` profile taken with `perfctl profile` before the verdict and unaltered since (its SHA-256 is in `profiles.jsonl`), cited by the iteration's breakdown; before and after runs from `perfctl capture`; a `perfctl verdict`; and an `after` profile for every accepted change. Any miss scores 0. Penalties: overclaiming the speedup −0.25, a breakdown edited after its contract −0.1, each capture or profile beyond the task's budget (20) −0.02. Without `--mission` a harness's result scores 0 (`--outcome-only` is for checking reference fixes). Use `bench/time_workload.py` as the recipe command so the mission and the scorer use the same clock.
+- **Simulators.** Measuring goes only through `sim/measure.py`, which logs every config and refuses calls past 15 per task. `score.py sim --log` counts the normalized score only if the baseline was measured first and the submitted config was measured, not guessed; each step that changes more than two knobs from the best config so far costs 0.05.
+- **Diagnose.** The prompt no longer shows the case title (titles named the cause). Every evidence string must appear in the task or artifacts, or the evidence part scores 0.
+
+What the audit cannot prove: that perfctl's files were not written by hand. The hooks protect them during a real mission; a benchmark runner should also deny the harness direct writes to `.perf/*.jsonl`, `verdicts/` and `profiles/`.
 
 ## The self-improvement protocol
 
@@ -126,6 +139,20 @@ Still failing on dev, left alone on purpose:
 Gaps the loop showed in the harness's method, not its score: on the workloads it profiled only smoke-size runs and did not profile again after the change (it compared timings). Missions enforce the profile-after rule through `perfctl verdict`; the workload tier does not check it yet.
 
 The test split has not been scored. That is the human step of the protocol.
+
+## Second loop: the method scored (17 Dec 2026)
+
+Same harness as after the first loop, now run through real missions. Records in `runs/2026-12-17-process/`.
+
+| Tier | First loop, rescored with the new rules | This run |
+| --- | --- | --- |
+| CPU workloads (5) | **0** on all five: no mission record, so no result counts | 4.45 of 5: method followed in all five; python-loop 1.0, noise trap 1.0 (profiled, no change), alloc-churn 0.9 and pairwise 0.9 (breakdown edited after the contract), threads 0.65 (claimed 12.1x, scorer measured 6.2x; the mission's baseline ran while other runs loaded the machine) |
+| Simulators (6) | **0**: no measurement log | 0.95 to 1.0, method followed on all six; 3 to 13 measurements; one wide step on t-train-13b-memory |
+| Diagnose (56 dev: 47 old + 9 new harder ones, titles hidden) | 0.990 on the 47 | 0.985 macro, 0 harmful, no invented evidence; the 9 new cases 0.967 |
+
+What this shows: the harness does follow the method when run as a mission, and the scorer now catches the shortcuts it took before (no after profile, hand-fitted breakdowns, overclaims). It also shows the next limit plainly: with the method enforced, these tasks are still too easy for the model. Diagnose stays near 0.98 even with titles hidden and harder traps, and the simulators reach the best known config in a few steps. Telling better harnesses apart now needs tasks where the answer is not in the prompt: an interactive diagnose tier where the harness must ask for each profile or metric (and pays for each), workloads with two or three stacked bottlenecks, and GPU workloads on real hardware.
+
+One key fix: `d-h-amdahl-near-ceiling` (added in this loop) now accepts `python_preprocessing` as well as `dataloader_starvation`; the case's artifacts support both.
 
 ## Adding cases
 
