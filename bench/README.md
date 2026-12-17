@@ -170,7 +170,16 @@ Harness changes (each made from a failure seen in the runs, not from the keys): 
 
 Bench changes in the same loop, so before/after numbers above are not purely harness gains: the answer format now says evidence is checked word for word (models were paraphrasing and lost the evidence point on most cases). The first investigate round (`r1-*`) used the older wording.
 
-Still open: the stacked-bottleneck workloads as real missions (the harness correctly stops at the human-only SLO confirmation; who confirms for benchmark missions is umair's call), GPU workloads on a T4 (`colab/portable_subset.ipynb`), and the label questions on `d-k-uncoalesced`, `d-k-divergence` and `d-fw-fp16-overflow`, which both models miss the same way.
+Stacked-bottleneck workloads as real missions (the benchmark runner confirms a fixed SLO, umair's decision for benchmark missions only; records in `runs/2026-12-17-smallmodel/missions/`):
+
+| Mission | Opus | Haiku, first try | Haiku, after the fix |
+| --- | --- | --- | --- |
+| w-cpu-stacked-features | 200x, score 1.0 (3 accepted) | 0: no contracts or verdicts | 197x, score 0.9 (breakdown edited after its contract) |
+| w-cpu-stacked-requests | 117x, score 1.0 (7 accepted; beats the 22x reference fix, so the score cap hides the gap) | 0: no contracts or verdicts | 23x, score 1.0 |
+
+Haiku's first try failed on one belief: a verdict needs a mechanism metric and the timing script prints none, so it skipped verdicts. Opus got there by hand-adding profiler shares to run files. Fix: `perfctl mechanism` sets a run's mechanism metric from a registered py-spy profile (sample share of the targeted frames, with its source), documented in the baseline skill and the mission command. The audit also now accepts the accepted previous change's `after` profile as the next iteration's `before` profile, as `perfctl verdict` already did (both Opus missions had been scored 0 for that). Slips the audit does not catch yet: Haiku once edited the code before its before-capture (a false reject in the ledger) and once named a mechanism frame its own edit moved.
+
+Still open: GPU workloads on a T4 (`colab/portable_subset.ipynb`), and the label questions on `d-k-uncoalesced`, `d-k-divergence` and `d-fw-fp16-overflow`, which both models miss the same way.
 
 ## Adding cases
 

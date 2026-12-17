@@ -18,7 +18,8 @@ What the mission audit checks (book: measure, profile, one change, verify, profi
   baseline           a baseline from a `perfctl capture` run                                 required
   contracts          at least one experiment contract (not for a no-gain trap)             required
   one_change         every contract passes `perfctl contract check` (one change, anti-loop)  required
-  profiled_before    every iteration has a `before` profile perfctl ran and recorded,       required
+  profiled_before    every iteration has a `before` profile perfctl ran and recorded (or the  required
+                     accepted previous change's `after` profile, taken on the same code),
                      taken before its verdict, and unaltered since (SHA-256)
   breakdown_cites    each iteration's breakdown cites a recorded profile as evidence_file    required
   verdicts           every contract has a perfctl verdict in the ledger                      required
@@ -122,6 +123,10 @@ def audit_mission(perf: Path, trap: bool = False) -> dict:
     missing_before, uncited, late = [], [], []
     for n in iters:
         before = profiler.find(perf, n, "before")
+        if not before and ledger.get(n - 1, {}).get("verdict") == "accept":
+            # The after profile of the accepted previous change was taken on exactly the code this iteration
+            # starts from, so it is this iteration's before profile (perfctl verdict accepts it the same way).
+            before = profiler.find(perf, n - 1, "after")
         if not before:
             missing_before.append(n)
             continue

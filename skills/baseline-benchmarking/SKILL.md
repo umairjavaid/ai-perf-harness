@@ -66,7 +66,7 @@ Every GPU capture also records `telemetry` (mean GPU utilization, peak temperatu
 }
 ```
 
-Capture every mechanism and guard metric named in the contract in both the before and the after run. An unmeasured guard counts as broken. Relative guards (`max_increase`, `max_increase_pct`, ...) compare the after value with the before value of the same guard, so record the raw value (for example `final_loss`), not a hand-computed delta.
+Capture every mechanism and guard metric named in the contract in both the before and the after run. When the recipe prints no mechanism counter (a plain timing script), do not drop the verdict and do not edit run files by hand: take the before and after profiles with `perfctl profile`, then `perfctl mechanism --run <run> --name <metric> --iteration N --phase before|after --frame '<targeted function>'` writes the profiler's sample share of the targeted code into each run, with its source. The contract's mechanism prediction is then that share falling (for example from 0.6 to under 0.1). An unmeasured guard counts as broken. Relative guards (`max_increase`, `max_increase_pct`, ...) compare the after value with the before value of the same guard, so record the raw value (for example `final_loss`), not a hand-computed delta.
 
 `perfctl baseline set` refuses a run with fewer than `min_trials` (5), a metric different from the SLO's, a missing mission guard, noise above `max_noise_pct`, or an unconfirmed mission.
 

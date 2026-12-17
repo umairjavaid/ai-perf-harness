@@ -137,6 +137,52 @@ class TestRealMission(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_after_profile_of_an_accepted_change_is_the_next_before(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            perf = tmp / ".perf"
+            shutil.copytree(self.perf, perf)
+            c = json.loads((perf / "contracts" / "001.json").read_text())
+            c.update(iteration=2, change={"key": "workload.other=1", "summary": "a second change"})
+            put(perf / "contracts" / "002.json", c)
+
+            def audit_with(evidence):
+                bd = json.loads((perf / "breakdowns" / "001.json").read_text())
+                bd["iteration"] = 2
+                for i in bd["items"]:
+                    i["evidence_file"] = evidence
+                put(perf / "breakdowns" / "002.json", bd)
+                return {x["check"]: x["ok"] for x in process.audit_mission(perf)["checks"]}
+
+            ok = audit_with("profiles/001-after-py-spy.top.json")
+            self.assertTrue(ok["profiled_before"] and ok["breakdown_cites"], ok)
+            stale = audit_with("profiles/001-before-py-spy.top.json")  # the code before change 1: not this iteration's
+            self.assertFalse(stale["breakdown_cites"], stale)
+            (perf / "profiles.jsonl").write_text("\n".join(l for l in (perf / "profiles.jsonl").read_text().splitlines()
+                                                           if '"after"' not in l) + "\n")
+            gone = audit_with("profiles/001-after-py-spy.top.json")
+            self.assertFalse(gone["profiled_before"], gone)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_mechanism_from_a_registered_profile(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            perf = tmp / ".perf"
+            shutil.copytree(self.perf, perf)
+            run = perf / "runs" / "001-before.json"
+            r = json.loads(perfctl(perf, "mechanism", "--run", str(run), "--name", "loop_share", "--iteration", "1",
+                                   "--phase", "before", "--frame", "run (").stdout)
+            got = json.loads(run.read_text())
+            self.assertGreater(got["mechanism"]["loop_share"], 0.5, r)
+            self.assertEqual(got["mechanism_source"]["loop_share"]["phase"], "before")
+            from aiperf.state import run_digest
+            self.assertEqual(run_digest(got), run_digest(dict(got, mechanism={})))  # timings untouched
+            self.assertNotEqual(perfctl(perf, "mechanism", "--run", str(run), "--name", "x", "--iteration", "9",
+                                        "--phase", "before", "--frame", "run (", ok=False).returncode, 0)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_score_counts_only_with_the_method(self):
         a = process.audit_mission(self.perf)
         good = process.combine_workload({"score": 1.0}, a, budget=20)

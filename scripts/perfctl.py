@@ -863,6 +863,32 @@ def cmd_guard(a, m):
     sys.exit(g["returncode"] if not g["guard"]["killed"] else 137)
 
 
+def cmd_mechanism(a, m):
+    """Add a mechanism metric to a captured run from a registered profile: the sample share of matching frames.
+
+    For recipes that print no mechanism counter. The share comes from a py-spy profile perfctl ran and registered
+    (unaltered, SHA-256), so the number can be traced; the run's timings and digest are untouched."""
+    from aiperf import profiler
+    run = load(a.run)
+    found = profiler.find(m.root, a.iteration, a.phase)
+    tops = [m.root / str(Path(e["file"]).with_suffix(".top.json")) for e in found if e.get("tool") == "py-spy"]
+    tops = [t for t in tops if t.is_file()]
+    if not tops:
+        sys.exit(f"perfctl: no registered, unaltered py-spy profile for iteration {a.iteration} phase {a.phase}: "
+                 "take one with `perfctl profile` first")
+    top = read_json(tops[-1])
+    rows = top.get(a.kind) or []
+    hit = [r for r in rows if any(f in r["frame"] for f in a.frame)]
+    share = round(sum(r["share"] for r in hit), 4)
+    run.setdefault("mechanism", {})[a.name] = share
+    run.setdefault("mechanism_source", {})[a.name] = {
+        "profile": str(tops[-1].relative_to(m.root)), "iteration": a.iteration, "phase": a.phase, "kind": a.kind,
+        "frames": a.frame, "matched": [r["frame"] for r in hit], "samples": top.get("samples")}
+    write_json(Path(a.run), run)
+    out({"run": a.run, "mechanism": {a.name: share}, "matched": [r["frame"] for r in hit],
+         "note": "" if hit else "no frame matched: the share is 0 (check the frame names in the .top.json)"}, True)
+
+
 def cmd_profile(a, m):
     """Run a profiler under preflight and the guard, and register what it wrote (iteration, phase, SHA-256)."""
     import os
@@ -1063,6 +1089,11 @@ def main(argv=None):
     s.add_argument("--memory-gb", type=float); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
     s.add_argument("--device", choices=["gpu", "cpu"]); s.add_argument("--vram-gb", type=float)
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_profile)
+    s = sub.add_parser("mechanism", help="set a run's mechanism metric from a registered py-spy profile: perfctl mechanism --run runs/001-before.json --name hot_share --iteration 1 --phase before --frame 'fn (file.py'")
+    s.add_argument("--run", required=True); s.add_argument("--name", required=True)
+    s.add_argument("--iteration", type=int, required=True); s.add_argument("--phase", choices=["before", "after"], required=True)
+    s.add_argument("--frame", action="append", required=True, help="substring of the frames to sum (repeatable)")
+    s.add_argument("--kind", choices=["self", "inclusive"], default="inclusive"); s.set_defaults(f=cmd_mechanism)
     s = sub.add_parser("session", help="start Claude Code inside one memory-capped cgroup: perfctl session -- claude ...")
     s.add_argument("--memory-gb", type=float, help="lower the cap below the safe budget")
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_session)
