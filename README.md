@@ -10,7 +10,7 @@ The team is the 66-agent design from the project's [agent specifications](https:
 | --- | --- | --- |
 | Agents (6 levels, 7 stack divisions) | 66 + 7 division leads | `agents/`, generated from `spec/roster.json` |
 | Skills (method loop + domain playbooks) | 32 | `skills/` |
-| Slash commands | 16 | `commands/` |
+| Slash commands | 17 | `commands/` |
 | Hooks | 5 scripts on 4 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules (always-follow) | 6 | `rules/aiperf/` |
 | State engine | `perfctl` | `scripts/perfctl.py`, `scripts/aiperf/` |
@@ -49,6 +49,7 @@ perfctl inventory (hardware first) -> intake -> confirmed SLO -> preflight -> ba
 | Oscillation block, attempt limit per bottleneck | `perfctl contract check` |
 | Six stop rules | `perfctl stop-check` |
 | No live change without Guardrails + human yes | `pre_bash` hook classifies live commands; only a human-written approval unblocks them; Claude cannot write approvals |
+| The harness cannot be edited while it is judging a mission | `pre_edit` hook |
 | Ledgers and verdicts cannot be edited by hand | `pre_edit` and `pre_bash` hooks |
 | Study the hardware before anything runs; GPU vs CPU decided from it | `perfctl inventory` (CPU/ISA, NUMA, memory/swap/THP, PCI accelerators with bound driver and PCIe link, NVIDIA state, desktop session, storage, network, cgroups); `baseline set` and `preflight` refuse without a fresh one |
 | A GPU that is present but unusable (e.g. on `nouveau`) stops the mission | `preflight` refuses until the driver works or a human runs `perfctl approve-fallback` |
@@ -99,6 +100,7 @@ Set `AIPERF_HOOK_PROFILE`:
 | `/perf-kernel` | roofline and regime for one hot kernel, routed to the right specialist |
 | `/perf-incident`, `/perf-regression` | triage a failure; bisect a slowdown |
 | `/perf-estimate` | memory, compute, GPU count and cost estimates |
+| `/perf-improve` | find a recurring failure in past missions and propose one tested change to the harness |
 | `/perf-approve` | shows the human the exact approval command (Claude cannot approve) |
 
 ## Harness scorecard

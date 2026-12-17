@@ -10,6 +10,22 @@ PROTECTED_FILES = {"baseline.json", "baselines.jsonl", "ledger.jsonl", "tried.js
 PROTECTED_DIRS = ("approvals/", "verdicts/", "inventory/")
 
 
+HARNESS = Path(__file__).resolve().parent.parent.parent
+HARNESS_PARTS = {"scripts", "spec", "agents", "hooks", "rules", "skills", "commands", "schemas", "evals"}
+
+
+def judges_the_mission(path: str, m) -> bool:
+    """True for the harness's own files: an agent may not rewrite what judges or limits it mid-mission."""
+    p = Path(path).resolve()
+    try:
+        if p.relative_to(HARNESS).parts[0] in HARNESS_PARTS:
+            return True
+    except (ValueError, IndexError):
+        pass
+    project = m.root.resolve().parent / ".claude"
+    return p.parent == project and p.name.startswith("settings") or (project / "rules" / "aiperf") in p.parents
+
+
 def main():
     if disabled():
         return
@@ -35,6 +51,9 @@ def main():
     mi = m.mission()
     if mi.get("status") != "active":
         return
+    if judges_the_mission(path, m):
+        block(f"aiperf: {path} is part of the harness that judges this mission, so it cannot change while the mission is active, "
+              "even under a contract. Improve the harness separately with /perf-improve.")
     if not m.open_contracts():
         block("aiperf method gate: this mission is active and no experiment contract is open, so no change may be made yet. "
               "Run the loop: baseline -> profile -> diagnose -> plan (write .perf/contracts/NNN.json) -> then change one thing. "
