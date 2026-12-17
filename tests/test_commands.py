@@ -75,7 +75,11 @@ class RecipeInitTest(unittest.TestCase):
     def test_every_kind_passes_preflight_on_a_small_gpu(self):
         inv = laptop(self.p)
         for kind in recipes.KINDS:
-            with mock.patch.object(hwprobe, "gpu_memory", return_value=LIVE6):
+            # Fake live memory and disk too: the recipe is sized for the fake laptop, not for the machine running the tests.
+            usage = mock.Mock(free=200 * 2**30, total=500 * 2**30, used=300 * 2**30)
+            with mock.patch.object(hwprobe, "gpu_memory", return_value=LIVE6), \
+                    mock.patch.object(hwprobe, "mem_available_bytes", return_value=12 * 2**30), \
+                    mock.patch.object(preflight.shutil, "disk_usage", return_value=usage):
                 r = recipes.build(kind, inv, model="m", live=LIVE6)
                 self.assertEqual(r["device"], "gpu")
                 self.assertLessEqual(r["limits"]["vram_gb"], 4.5, kind)  # 6 GB card, 0.8 used, 1 GB kept for the display
