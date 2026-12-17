@@ -18,8 +18,8 @@ import process  # noqa: E402
 PERFCTL = [sys.executable, str(ROOT / "scripts" / "perfctl.py")]
 HAS_PYSPY = shutil.which("py-spy") is not None
 
-SLOW = "def run(seed):\n    s = 0\n    for i in range(8000000 + seed):\n        s += i * i\n    return [float(s)]\n"
-FAST = "def run(seed):\n    n = 8000000 + seed\n    return [float((n - 1) * n * (2 * n - 1) // 6)]\n"
+SLOW = "def run(seed):\n    s = 0\n    for i in range(30000000 + seed):\n        s += i * i\n    return [float(s)]\n"
+FAST = "def run(seed):\n    n = 30000000 + seed\n    return [float((n - 1) * n * (2 * n - 1) // 6)]\n"
 
 
 def perfctl(perf, *args, ok=True):
@@ -51,7 +51,7 @@ def real_mission(tmp: Path, after_code: str = FAST, profile_after: bool = True) 
     put(perf / "workload.json", {"hardware": "this host", "task": "training", "model": "toy", "workload": "sum of squares"})
     perfctl(perf, "inventory", ok=False)
     recipe = {"name": "toy", "device": "cpu", "limits": {"memory_gb": 1}, "timeout_s": 300,
-              "command": [sys.executable, str(BENCH / "time_workload.py"), str(work / "workload.py"), "--trials", "9",
+              "command": [sys.executable, str(BENCH / "time_workload.py"), str(work / "workload.py"), "--trials", "7",
                           "--preimport", ""],
               "outcome_metric": "seconds", "unit": "s",
               "parse": {"outcome": "seconds", "aggregate": "median", "mechanism": {"run_seconds": "seconds"},
@@ -79,7 +79,7 @@ def real_mission(tmp: Path, after_code: str = FAST, profile_after: bool = True) 
         "outcome_metric": {"name": "seconds", "direction": "lower", "unit": "s"},
         "mechanism_metric": {"name": "run_seconds", "direction": "decrease", "predicted_after": 0.001},
         "predicted_effect": {"outcome_gain_pct_low": 50, "outcome_gain_pct_high": 99},
-        "guards": [{"name": "peak_rss_mb", "kind": "max", "limit": 4000}], "recipe": {"hash": rh, "trials": 9, "warmup": 0},
+        "guards": [{"name": "peak_rss_mb", "kind": "max", "limit": 4000}], "recipe": {"hash": rh, "trials": 7, "warmup": 0},
         "acceptance_bar": {"noise_multiple": 2}, "rollback": "git checkout workload.py"})
     perfctl(perf, "contract", "check", str(perf / "contracts" / "001.json"))
     perfctl(perf, "capture", "--recipe", str(perf / "recipes" / "main.json"), "--out", str(perf / "runs" / "001-before.json"))
