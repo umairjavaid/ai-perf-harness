@@ -72,6 +72,26 @@ def cgroup_available() -> bool:
     return _CGROUP_OK
 
 
+def job_cgroup(pid: int, root: str = "/sys/fs/cgroup") -> Path | None:
+    """The job's own cgroup (v2), or None while it still shares ours."""
+    try:
+        theirs, ours = (Path(f"/proc/{p}/cgroup").read_text().strip().rsplit("::", 1) for p in (pid, "self"))
+    except OSError:
+        return None
+    return Path(root) / theirs[1].lstrip("/") if len(theirs) == 2 and theirs != ours else None
+
+
+def oom_kills(cgroup: Path | None) -> int:
+    """Processes the kernel killed in this cgroup for going over its memory limit."""
+    try:
+        for line in (cgroup / "memory.events").read_text().splitlines() if cgroup else []:
+            if line.startswith("oom_kill "):
+                return int(line.split()[1])
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
 def _children_map():
     kids = {}
     for p in Path("/proc").glob("[0-9]*"):
@@ -135,12 +155,12 @@ def kill_tree(proc: subprocess.Popen, grace: float = 5.0) -> None:
 
 
 class Watchdog(threading.Thread):
-    def __init__(self, proc, b, interval=0.2):
+    def __init__(self, proc, b, interval=0.2, cgroup=False):
         super().__init__(daemon=True)
-        self.proc, self.b, self.interval = proc, b, interval
+        self.proc, self.b, self.interval, self.cgroup = proc, b, interval, cgroup
         self.killed, self.reason, self.peak_rss = False, None, 0
         self.swap0 = self._swap_used()
-        self._stop = threading.Event()
+        self._done = threading.Event()  # not _stop: Thread uses that name on Python < 3.13
 
     @staticmethod
     def _swap_used():
@@ -153,6 +173,9 @@ class Watchdog(threading.Thread):
         b = self.b
         if rss > b["memory_cap_gb"] * GIB:
             return f"job memory {rss / GIB:.2f} GB exceeded its cap {b['memory_cap_gb']} GB"
+        # The kernel can kill a worker at the cap between two checks while its parent lives on.
+        if self.cgroup and oom_kills(job_cgroup(self.proc.pid)):
+            return f"the kernel killed part of the job: it exceeded its cap {b['memory_cap_gb']} GB"
         avail = hwprobe.mem_available_bytes()
         if avail < b["min_available_gb"] * GIB:
             return f"system MemAvailable fell to {avail / GIB:.2f} GB (floor {b['min_available_gb']} GB kept for the OS/desktop)"
@@ -165,16 +188,16 @@ class Watchdog(threading.Thread):
         return None
 
     def run(self):
-        while not self._stop.is_set() and self.proc.poll() is None:
+        while not self._done.is_set() and self.proc.poll() is None:
             why = self.check()
             if why:
                 self.killed, self.reason = True, why
                 kill_tree(self.proc)
                 return
-            self._stop.wait(self.interval)
+            self._done.wait(self.interval)
 
     def stop(self):
-        self._stop.set()
+        self._done.set()
 
 
 def wrap_command(cmd: list, b: dict) -> list:
@@ -210,7 +233,7 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
     full = wrap_command(cmd, b)
     t0 = time.time()
     proc = subprocess.Popen(full, cwd=cwd, env=env, stdout=stdout, stderr=stderr, text=True, preexec_fn=pre)
-    wd = Watchdog(proc, b)
+    wd = Watchdog(proc, b, cgroup=full[0] == "systemd-run")
     wd.start()
     timed_out = False
     try:
@@ -222,7 +245,13 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
     finally:
         wd.stop()
         wd.join(timeout=5)
-    report = {"memory_cap_gb": b["memory_cap_gb"], "cpus": b["cpu_count"], "cgroup": full[0] == "systemd-run",
+    in_cgroup = full[0] == "systemd-run"
+    if in_cgroup and not (wd.killed or timed_out) and proc.returncode in (-signal.SIGTERM, -signal.SIGKILL):
+        # systemd stops the whole scope when the kernel hits the cap, faster than the watchdog can look.
+        wd.killed = True
+        wd.reason = (f"the system stopped the job with signal {-proc.returncode} inside its {b['memory_cap_gb']} GB cgroup: "
+                     "most likely it exceeded its memory cap")
+    report = {"memory_cap_gb": b["memory_cap_gb"], "cpus": b["cpu_count"], "cgroup": in_cgroup,
               "peak_rss_gb": round(wd.peak_rss / GIB, 3), "killed": wd.killed or timed_out,
               "reason": wd.reason or ("timeout" if timed_out else None), "wall_seconds": round(time.time() - t0, 1)}
     return {"returncode": proc.returncode, "stdout": out or "", "stderr": err or "", "guard": report}

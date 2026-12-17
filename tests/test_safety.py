@@ -4,6 +4,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import ROOT, Project, hook, perfctl, write
 
@@ -135,7 +136,25 @@ class GuardTest(unittest.TestCase):
         child = "import time\nx=[bytearray(32*1024*1024) for _ in range(20)]\ntime.sleep(30)"
         parent = f"import subprocess,sys,time\nsubprocess.Popen([sys.executable,'-c',{child!r}])\ntime.sleep(30)"
         r = guard.run([sys.executable, "-c", parent], b, timeout=60)
-        self.assertTrue(r["guard"]["killed"])
+        self.assertTrue(r["guard"]["killed"], r)
+
+    def test_job_stopped_by_systemd_is_reported_as_killed(self):
+        job = [sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"]
+        b = guard.budget(None, 0.5)
+        popen = guard.subprocess.Popen
+        with mock.patch.object(guard, "wrap_command", lambda cmd, b: ["systemd-run", *cmd]), \
+                mock.patch.object(guard.subprocess, "Popen", side_effect=lambda full, **kw: popen(full[1:], **kw)):
+            r = guard.run(job, b, timeout=30)["guard"]
+        self.assertTrue(r["killed"])
+        self.assertIn("memory cap", r["reason"])
+
+    def test_reads_kernel_oom_kills(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "memory.events").write_text("low 0\nmax 12\noom 1\noom_kill 2\noom_group_kill 0\n")
+            self.assertEqual(guard.oom_kills(Path(t)), 2)
+        self.assertEqual(guard.oom_kills(Path("/nonexistent")), 0)
+        self.assertEqual(guard.oom_kills(None), 0)
 
     def test_normal_job_passes_and_reports_peak(self):
         b = guard.budget(None, 1.0)

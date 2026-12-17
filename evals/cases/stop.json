@@ -1,0 +1,9 @@
+[
+  {"id": "s-keep-going", "why": "target not met, large ceiling left", "breakdown": {"attributed_share": 0.95, "items": [{"name": "allreduce", "regime": "communication_bound", "share": 0.38}]}, "expect": "continue"},
+  {"id": "s-target-unconfirmed", "why": "met once, never repeated", "mission": {"slo.target": 105}, "expect": "continue"},
+  {"id": "s-target-confirmed", "why": "met, and met again by a fresh run", "mission": {"slo.target": 105}, "confirm": [100.2, 100.9, 99.4, 100.1, 100.3], "expect": "stop"},
+  {"id": "s-nothing-left", "why": "largest remaining ceiling is 2%", "breakdown": {"attributed_share": 0.95, "items": [{"name": "small", "regime": "memory_bound", "share": 0.02}]}, "expect": "stop"},
+  {"id": "s-hardware-ceiling", "why": "dominant cost is at 93% of its ceiling", "breakdown": {"items": [{"name": "gemm", "regime": "compute_bound", "share": 0.7, "ceiling_fraction": 0.93}]}, "expect": "stop"},
+  {"id": "s-confirmed-with-same-run", "why": "the run that set the baseline cannot also confirm it", "mission": {"slo.target": 105}, "confirm": "baseline-run", "expect": "continue"},
+  {"id": "s-confirmed-with-one-trial", "why": "one lucky trial is not a repeated run", "mission": {"slo.target": 105}, "confirm": [100], "expect": "continue"}
+]
