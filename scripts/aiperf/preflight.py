@@ -1,0 +1,108 @@
+"""Preflight: list every known failure point before a recipe runs, and refuse if any is blocking.
+
+Checked, in order: a fresh hardware inventory for this boot; the accelerator decision (a GPU that
+is present but unusable blocks unless a human approved a CPU fallback); the recipe's declared
+device; its declared peak memory against the guard budget; disk for downloads and caches; ports
+it will bind; and that its command exists.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import socket
+import time
+from pathlib import Path
+
+from . import guard, hwprobe
+from .state import Mission, read_json
+
+INVENTORY_MAX_AGE_S = 24 * 3600
+
+
+def inventory_path(m: Mission) -> Path:
+    return m.root / "inventory" / "hardware.json"
+
+
+def fallback_approval(m: Mission) -> dict | None:
+    for p in sorted((m.root / "approvals").glob("fallback-*.json")):
+        a = read_json(p) or {}
+        if not a.get("revoked"):
+            return dict(a, file=str(p))
+    return None
+
+
+def _port_free(port: int) -> bool:
+    s = socket.socket()
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", int(port)))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
+    fails, warns = [], []
+    inv = read_json(inventory_path(m)) if m.exists() else None
+    if not inv:
+        fails.append("no hardware inventory: run `perfctl inventory` first (study the machine before running on it)")
+        inv = {}
+    else:
+        if inv.get("host", {}).get("boot_id") != hwprobe.boot_id():
+            fails.append("the hardware inventory is from a previous boot: re-run `perfctl inventory`")
+        age = time.time() - os.path.getmtime(inventory_path(m))
+        if age > INVENTORY_MAX_AGE_S:
+            fails.append(f"the hardware inventory is {age / 3600:.0f} h old: re-run `perfctl inventory`")
+    acc = inv.get("accelerator") or {}
+    limits = recipe.get("limits") or {}
+    device = recipe.get("device")
+    if device not in ("gpu", "cpu", "any"):
+        fails.append("recipe must declare \"device\": \"gpu\" | \"cpu\" | \"any\" (decided from the inventory, never assumed)")
+    fb = fallback_approval(m) if m.exists() else None
+    if acc.get("status") == "present_unusable" and not fb:
+        fails.append(f"{acc.get('summary')}. {acc.get('fix', '')}".strip())
+    if device == "gpu" and acc.get("status") != "usable":
+        fails.append(f"recipe needs a GPU but the accelerator status is '{acc.get('status')}'")
+    if device in ("cpu", "any") and acc.get("status") == "usable":
+        warns.append(f"a usable accelerator ({acc.get('summary')}) exists but this recipe may run on CPU: confirm that is intended")
+    if acc.get("status") == "present_unusable" and fb:
+        warns.append(f"running on CPU although a GPU is present: approved by {fb.get('approved_by')} ({fb.get('reason')})")
+    for f in inv.get("findings", []):
+        if f["severity"] == "block" and f["code"] != "GPU_PRESENT_UNUSABLE":
+            fails.append(f"{f['code']}: {f['message']}")
+        elif f["severity"] == "warn":
+            warns.append(f"{f['code']}: {f['message']}")
+    b = guard.budget(inv or None, None, limits.get("cpus"))
+    need = limits.get("memory_gb")
+    if need is None:
+        fails.append("recipe must declare limits.memory_gb: the expected peak host RAM of the whole job (server + client), "
+                     "estimated with the workload-memory-estimation skill")
+    elif need > b["memory_cap_gb"]:
+        fails.append(f"job needs ~{need} GB RAM but only {b['memory_cap_gb']} GB can be used safely now "
+                     f"({b['available_gb']} GB available minus {b['reserve_gb']} GB kept for the OS"
+                     f"{' and desktop' if b['desktop'] else ''}). Use a smaller model/cache or free memory first")
+    elif need > 0.8 * b["memory_cap_gb"]:
+        warns.append(f"job needs ~{need} GB of a {b['memory_cap_gb']} GB budget: little margin before the guard stops it")
+    disk = limits.get("disk_gb")
+    if disk:
+        where = Path(os.path.expanduser(limits.get("disk_path") or os.environ.get("HF_HOME") or "~"))
+        while not where.exists() and where != where.parent:
+            where = where.parent
+        free = shutil.disk_usage(where).free / 1024 ** 3
+        if disk > free - 5:
+            fails.append(f"needs ~{disk} GB disk at {where} but {free:.1f} GB is free (5 GB kept)")
+    for port in recipe.get("ports") or []:
+        if not _port_free(port):
+            fails.append(f"port {port} is already in use: another server is running (stop it first or change the port)")
+    cmd = recipe.get("command")
+    if cmd:
+        exe = cmd[0] if isinstance(cmd, list) else str(cmd).split()[0]
+        base = recipe_path.parent / recipe.get("cwd", ".") if recipe_path else Path(".")
+        if not (shutil.which(exe) or (base / exe).exists() or Path(os.path.expanduser(exe)).exists()):
+            fails.append(f"command '{exe}' not found")
+    if need and need <= b["memory_cap_gb"]:
+        b["memory_cap_gb"] = round(min(b["memory_cap_gb"], need * 1.5), 2)  # the watchdog stops a job that overruns its estimate
+    return {"ok": not fails, "failures": fails, "warnings": warns, "budget": b,
+            "accelerator": acc.get("status"), "device": device}

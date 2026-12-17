@@ -30,6 +30,9 @@ Write the recipe once to `.perf/recipes/main.json` and let perfctl run it for ev
 
 ```json
 {
+  "device": "gpu",
+  "limits": {"memory_gb": 12},
+  "timeout_s": 1800,
   "command": ["python3", "train_bench.py", "--trials", "7", "--steps", "40", "--warmup", "10"],
   "cwd": "../..",
   "env": {"OMP_NUM_THREADS": "4"},
@@ -39,7 +42,7 @@ Write the recipe once to `.perf/recipes/main.json` and let perfctl run it for ev
 }
 ```
 
-The command must print one JSON line per trial; `parse` names the keys (dotted paths allowed). `cwd` is relative to the recipe file. `gpus` turns wall time into GPU-hours for the budget rule.
+`device` comes from the inventory's accelerator status and `limits.memory_gb` is the expected peak host RAM of the whole job (see `safe-execution`); add `ports` and `limits.disk_gb` for servers and downloads. `perfctl capture` runs `perfctl preflight` first and refuses on any failure, then runs the command inside the resource guard. The command must print one JSON line per trial; `parse` names the keys (dotted paths allowed). `cwd` is relative to the recipe file. `gpus` turns wall time into GPU-hours for the budget rule.
 
 ```bash
 perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/base.json

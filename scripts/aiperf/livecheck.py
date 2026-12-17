@@ -12,7 +12,9 @@ from pathlib import Path
 
 from .state import Mission, read_json
 
-# (regex, scope, description). scope 'host' = a machine-wide setting; 'cluster' = shared infrastructure.
+# (regex, scope, description). scope 'host' = a machine-wide setting; 'cluster' = shared infrastructure;
+# 'system' = privileged or machine-level changes (sudo, drivers, kernel modules, packages, reboot). 'system' is gated
+# even outside a mission and even on a sandbox host: only a human approval or the human running it themselves.
 LIVE_PATTERNS = [
     (r"\bkubectl\b.*\b(apply|create|delete|patch|replace|scale|rollout|edit|set|label|annotate|drain|cordon|taint)\b", "cluster", "kubectl mutation"),
     (r"\bhelm\b.*\b(install|upgrade|uninstall|rollback|delete)\b", "cluster", "helm release change"),
@@ -22,12 +24,18 @@ LIVE_PATTERNS = [
     (r"\bnvidia-cuda-mps-control\b", "host", "MPS daemon control"),
     (r"\bsysctl\b.*(\s-w\b|\s--write\b|\s-p\b)", "host", "kernel parameter write"),
     (r"(>|\btee\b)\s*/(proc|sys)/", "host", "write to /proc or /sys"),
-    (r"\bsystemctl\b.*\b(start|stop|restart|reload|enable|disable|mask)\b", "host", "service change"),
+    (r"\bsystemctl\b.*\b(start|stop|restart|reload|enable|disable|mask|isolate)\b", "host", "service change"),
     (r"\b(cpupower|tuned-adm)\b.*\b(frequency-set|idle-set|set|profile)\b", "host", "CPU power policy"),
     (r"\bethtool\b\s+-[GKLCAs]\b", "host", "NIC setting"),
     (r"\bip\s+link\s+set\b", "host", "NIC link change"),
     (r"\b(docker|podman)\b\s+push\b", "cluster", "image push"),
-    (r"\bperfctl(\.py)?\b.*\bapprove\b", "approval", "approvals are written by a human only"),
+    (r"(^|[;&|]\s*|\s)(sudo|doas|pkexec)\s", "system", "privileged command (sudo)"),
+    (r"(^|[;&|(]\s*|\bsudo\s+|\bsystemctl\s+)(reboot|shutdown|poweroff|halt|kexec)\b", "system", "reboot or shutdown"),
+    (r"\b(modprobe|rmmod|insmod)\b", "system", "kernel module change"),
+    (r"\b(ubuntu-drivers|nvidia-installer|dkms)\b\s+(install|autoinstall|remove|uninstall|add|build)", "system", "GPU driver install"),
+    (r"\b(apt|apt-get|dnf|yum|zypper|pacman|snap)\b\s+(install|remove|purge|upgrade|dist-upgrade|-S|refresh)", "system", "system package change"),
+    (r"\bupdate-initramfs\b|\bgrub-(install|mkconfig)\b|\bupdate-grub\b", "system", "boot configuration change"),
+    (r"\bperfctl(\.py)?\b.*\bapprove(-fallback)?\b", "approval", "approvals are written by a human only"),
 ]
 
 DRY_RUN = re.compile(r"--dry-run(=(client|server|true))?\b|\bhelm\b.*\b(template|lint|diff)\b|\bterraform\b\s+plan\b")
@@ -66,11 +74,22 @@ def approved(cmd: str, m: Mission) -> dict | None:
     return None
 
 
+def decide_system(cmd: str) -> dict:
+    """The always-on part of the gate: privileged and machine-level changes, with or without a mission."""
+    hits = [h for h in classify(cmd).get("hits", []) if h["scope"] in ("system", "approval")]
+    if not hits:
+        return {"allow": True, "hits": []}
+    return {"allow": False, "hits": hits, "reason": "machine-level change (sudo, drivers, kernel modules, packages, reboot). "
+            "The harness never runs these: tell the human the exact command and why, and let them run it"}
+
+
 def decide(cmd: str, m: Mission | None = None) -> dict:
     """Return {'allow': bool, 'reason': str, ...} for a shell command."""
     c = classify(cmd)
     if c["class"] != "live":
         return {"allow": True, "reason": c.get("note", "not a live command"), **c}
+    if any(h["scope"] == "system" for h in c["hits"]):
+        return {"allow": False, "reason": decide_system(cmd)["reason"], **c}
     if any(h["scope"] == "approval" for h in c["hits"]):
         return {"allow": False, "reason": "only a human may write approvals: run `! python3 <harness>/scripts/perfctl.py approve ...` yourself", **c}
     m = m or Mission()

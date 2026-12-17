@@ -45,6 +45,7 @@ class Project:
         m["thresholds"]["required_delegations"] = []
         write(self.perf / "mission.json", m)
         write(self.perf / "inventory.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6"})
+        perfctl(self.perf, "inventory", check=False)
 
     def run(self, name, values, mech=None, guards=None, recipe="r1", gpu_hours=0.5):
         return write(self.perf / "runs" / f"{name}.json", {

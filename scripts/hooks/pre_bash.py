@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""PreToolUse(Bash): block live changes without human approval, and direct tampering with ledgers."""
+"""PreToolUse(Bash): block unguarded heavy jobs, live changes without human approval, and tampering with ledgers."""
 import os
 import re
 import sys
 
 from _common import block, disabled, mission_for, read_input
 
-from aiperf import livecheck
+from aiperf import heavycheck, livecheck
 
-PROTECTED = re.compile(r"\.perf/(baseline\.json|baselines\.jsonl|ledger\.jsonl|tried\.jsonl|delegations\.jsonl|confirmations\.jsonl|approvals/|verdicts/)")
+PROTECTED = re.compile(r"\.perf/(baseline\.json|baselines\.jsonl|ledger\.jsonl|tried\.jsonl|delegations\.jsonl|confirmations\.jsonl|approvals/|verdicts/|inventory/)")
 MUTATORS = re.compile(r"(>|\btee\b|\brm\b|\bmv\b|\bcp\b|\bsed\s+-i|\btruncate\b|\bdd\b|\bln\b|\bchmod\b|\bpython\S*\s+-c)")
 
 
@@ -23,6 +23,12 @@ def main():
     if PROTECTED.search(cmd) and MUTATORS.search(cmd) and "perfctl" not in cmd:
         block("aiperf: ledgers, baseline, verdicts and approvals change only through perfctl (ratchet and audit trail). "
               "Use scripts/perfctl.py verdict/baseline instead of editing them.")
+    h = heavycheck.decide(cmd)
+    if not h["allow"]:
+        block(f"aiperf resource gate: blocked ({h['what']}). {h['reason']}")
+    sysd = livecheck.decide_system(cmd)
+    if not sysd["allow"]:
+        block(f"aiperf system gate: blocked ({', '.join(h['what'] for h in sysd['hits'])}). {sysd['reason']}.")
     if not m.exists() and os.environ.get("AIPERF_LIVE_GATE", "mission").lower() != "always":
         return
     d = livecheck.decide(cmd, m)

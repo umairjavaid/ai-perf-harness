@@ -272,6 +272,29 @@ def gpu_mem_gb():
         return None
 
 
+def _cpulist(cpus):
+    cpus, out, i = sorted(cpus), [], 0
+    while i < len(cpus):
+        j = i
+        while j + 1 < len(cpus) and cpus[j + 1] == cpus[j] + 1:
+            j += 1
+        out.append(str(cpus[i]) if i == j else f"{cpus[i]}-{cpus[j]}")
+        i = j + 1
+    return ",".join(out)
+
+
+def safety_env(cfg):
+    """Explicit, bounded defaults for vLLM's CPU backend so it never sizes itself from all of RAM or all cores.
+
+    Applied identically to every deployment unless the serve config sets the variable itself. The KV cache
+    size defaults to 4 GiB; threads bind to the CPUs this process may use (the resource guard's set), minus one
+    for the API server.
+    """
+    cpus = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else list(range(os.cpu_count() or 1))
+    work = cpus[:-1] if len(cpus) > 2 else cpus
+    return {"VLLM_CPU_KVCACHE_SPACE": str(cfg.get("cpu_kv_cache_gib", 4)), "VLLM_CPU_OMP_THREADS_BIND": _cpulist(work)}
+
+
 class Server:
     def __init__(self, cfg, log_path):
         self.cfg, self.log_path, self.proc = cfg, log_path, None
@@ -283,6 +306,8 @@ class Server:
         cmd = cmd + ["--served-model-name", cfg.get("served_name", "local-model"), "--port", str(cfg.get("port", 8000)),
                      "--host", "127.0.0.1"] + [str(a) for a in cfg.get("args", [])]
         env = dict(os.environ, **{k: str(v) for k, v in (cfg.get("env") or {}).items()})
+        for k, v in safety_env(cfg).items():
+            env.setdefault(k, v)
         Path(self.log_path).parent.mkdir(parents=True, exist_ok=True)
         self.log = open(self.log_path, "w")
         self.log.write("$ " + " ".join(cmd) + "\n" + json.dumps(cfg.get("env") or {}) + "\n")

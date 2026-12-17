@@ -18,7 +18,7 @@ You may do mechanical steps yourself: `perfctl` commands, `perfctl capture`, app
 | Stage | Agent (`subagent_type`) |
 | --- | --- |
 | Intake | `aiperf:concierge`, `aiperf:requirements-slo` |
-| Inventory | `aiperf:context-inventory` |
+| Inventory (after `perfctl inventory`) | `aiperf:context-inventory` |
 | Baseline | `aiperf:baseline-benchmark` |
 | Profile | `aiperf:profiling-triage` |
 | Diagnose | `aiperf:diagnosis` |
@@ -41,13 +41,17 @@ If the user's message already gives a confirmed SLO, record it and skip the inta
 
 Delegate intake to `concierge`, then `requirements-slo`. They write `.perf/intake.json` and a draft `.perf/mission.json`. Show the user the targets, guards, constraints and budget in plain words and **ask them to confirm**. Only after a yes, set `confirmed_by_user: true` and `status: "active"`.
 
-## 2. Inventory (agent `context-inventory`)
+## 2. Inventory and failure points (agent `context-inventory`) - before anything runs
 
-It writes `.perf/inventory.json`. Stop and report any cross-node mismatch before measuring.
+Run `perfctl inventory` yourself right after init (it is fast and observe-only), then delegate to `context-inventory` for the workload fingerprint. Read `.perf/inventory/hardware.json`:
+
+- `accelerator.status` decides GPU or CPU. **If it is `present_unusable`, stop**: tell the user what was found (e.g. "NVIDIA GPU bound to nouveau") and the fix for them to run, or that they can run `! perfctl approve-fallback --to cpu --by <name> --reason ...` to go on with CPU. Never fall back silently.
+- Every `warn` finding (shared desktop, swap, GPU driving the display, degraded PCIe link, low disk) goes into the plan with its control (see the `safe-execution` skill).
+- Stop and report any cross-node mismatch before measuring.
 
 ## 3. Baseline (agent `baseline-benchmark`)
 
-It writes the recipe to `.perf/recipes/main.json` (format in the `baseline-benchmarking` skill) and captures the run with `perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/base.json`. Then run `perfctl baseline set --run .perf/runs/base.json`. If perfctl refuses for noise, fix the noise first.
+It writes the recipe to `.perf/recipes/main.json` (format in the `baseline-benchmarking` skill) with `device`, `limits.memory_gb` (expected peak RAM), and `ports`/`limits.disk_gb` when it serves or downloads. Run `perfctl preflight --recipe .perf/recipes/main.json` and fix every failure. Heavy jobs run only inside `perfctl capture` or `perfctl guard` (hooks block anything else, and block sudo, drivers and reboots for everyone). It captures the run with `perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/base.json`. Then run `perfctl baseline set --run .perf/runs/base.json`. If perfctl refuses for noise, fix the noise first.
 
 ## 4. The loop (repeat)
 
@@ -72,4 +76,4 @@ For iteration N (`perfctl contract next`):
 
 Set `mission.status` to `done` or `stopped`. Call `explainer-report` at the user's level. If the target was missed, list the options that need a human decision.
 
-Never skip baseline or verification. Never apply a live change without the human's approval file.
+Never skip inventory, preflight, baseline or verification. Never apply a live change without the human's approval file. Never run a heavy job outside the guard.

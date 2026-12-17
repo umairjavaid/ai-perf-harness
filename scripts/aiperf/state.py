@@ -24,7 +24,7 @@ DEFAULT_THRESHOLDS = {
     "required_delegations": ["profiling-triage", "diagnosis", "optimization-planner", "verification"],
 }
 
-SUBDIRS = ["recipes", "runs", "breakdowns", "work-orders", "proposals", "contracts", "verdicts", "approvals", "reports", "profiles"]
+SUBDIRS = ["inventory", "recipes", "runs", "breakdowns", "work-orders", "proposals", "contracts", "verdicts", "approvals", "reports", "profiles"]
 
 
 def now_iso() -> str:

@@ -27,11 +27,12 @@ class TestHooks(unittest.TestCase):
         self.assertEqual(self.bash("nsys profile -o out python train.py").returncode, 0)
 
     def test_power_limit_blocked_then_sandbox_host(self):
-        self.assertEqual(self.bash("sudo nvidia-smi -pl 500").returncode, 2)
+        self.assertEqual(self.bash("nvidia-smi -pl 500").returncode, 2)
         m = json.loads((self.p.perf / "mission.json").read_text())
         m["environment"]["sandbox_host"] = True
         write(self.p.perf / "mission.json", m)
-        self.assertEqual(self.bash("sudo nvidia-smi -pl 500").returncode, 0)
+        self.assertEqual(self.bash("nvidia-smi -pl 500").returncode, 0)
+        self.assertEqual(self.bash("sudo nvidia-smi -pl 500").returncode, 2)  # sudo stays with the human, even on a sandbox
 
     def test_human_approval_unblocks(self):
         perfctl(self.p.perf, "approve", "--iteration", "1", "--command", "kubectl apply -f deploy.yaml", "--by", "human", "--rollback", "kubectl rollout undo")

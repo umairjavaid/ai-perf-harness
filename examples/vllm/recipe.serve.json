@@ -1,17 +1,56 @@
 {
-  "_comment": "Copy to .perf/recipes/serve.json in the mission directory. The workload (serve_bench.py and these flags) is fixed; serve.json is the deployment under change and is deliberately not hashed.",
+  "_comment": "Copy to .perf/recipes/serve.json in the mission directory. The workload (serve_bench.py and these flags) is fixed; serve.json is the deployment under change and is deliberately not hashed. device/limits/ports feed perfctl preflight and the resource guard: memory_gb covers a 1.5B bf16 model (~3 GB), a 4 GiB CPU KV cache, a load-time copy of the weights and the runtime.",
   "name": "claude-code-agent-sessions",
   "outcome_metric": "session_ms",
   "unit": "ms",
-  "command": ["python3", "serve_bench.py", "--serve", "serve.json", "--trials", "5", "--warmup", "1",
-              "--sessions", "2", "--turns", "4", "--system-words", "2500", "--max-tokens", "96", "--log", "logs/server.log"],
+  "device": "any",
+  "limits": {
+    "memory_gb": 12,
+    "disk_gb": 8
+  },
+  "ports": [
+    8000
+  ],
+  "timeout_s": 5400,
+  "command": [
+    "python3",
+    "serve_bench.py",
+    "--serve",
+    "serve.json",
+    "--trials",
+    "5",
+    "--warmup",
+    "1",
+    "--sessions",
+    "2",
+    "--turns",
+    "4",
+    "--system-words",
+    "2500",
+    "--max-tokens",
+    "96",
+    "--log",
+    "logs/server.log"
+  ],
   "cwd": "../..",
-  "hash_files": ["serve_bench.py"],
+  "hash_files": [
+    "serve_bench.py"
+  ],
   "parse": {
     "outcome": "session_ms",
-    "guards": {"quality_score": "quality_score", "tool_call_rate": "tool_call_rate", "server_mem_gb": "server_mem_gb"},
-    "mechanism": {"ttft_ms_p50": "ttft_ms_p50", "tpot_ms_p50": "tpot_ms_p50", "prefix_cache_hit_rate": "prefix_cache_hit_rate",
-                  "prefill_tok_s": "prefill_tok_s", "output_tok_s": "output_tok_s", "preemptions": "preemptions"},
+    "guards": {
+      "quality_score": "quality_score",
+      "tool_call_rate": "tool_call_rate",
+      "server_mem_gb": "server_mem_gb"
+    },
+    "mechanism": {
+      "ttft_ms_p50": "ttft_ms_p50",
+      "tpot_ms_p50": "tpot_ms_p50",
+      "prefix_cache_hit_rate": "prefix_cache_hit_rate",
+      "prefill_tok_s": "prefill_tok_s",
+      "output_tok_s": "output_tok_s",
+      "preemptions": "preemptions"
+    },
     "aggregate": "median"
   }
 }

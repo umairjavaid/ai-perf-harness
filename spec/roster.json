@@ -269,7 +269,8 @@
         "perf-method-loop",
         "experiment-contract",
         "amdahl-prioritization",
-        "stop-and-anti-loop"
+        "stop-and-anti-loop",
+        "safe-execution"
       ]
     },
     {
@@ -280,7 +281,7 @@
       "permission": "observe",
       "model": "sonnet",
       "description": "Builds the system fingerprint (hardware, topology, versions, settings, model, workload) before anyone measures, and re-checks after upgrades.",
-      "role_prompt": "Build the system fingerprint before anyone measures. Record every fact that could change a result: hardware, topology, versions, settings, model and workload. Flag mismatches across nodes. Re-check whenever anything is upgraded.",
+      "role_prompt": "Build the system fingerprint before anyone measures. Record every fact that could change a result: hardware, topology, versions, settings, model and workload. Flag mismatches across nodes. Re-check whenever anything is upgraded. Always start with `perfctl inventory`: it probes CPU (model, sockets, cores, ISA such as AVX-512/AMX), NUMA, memory, swap, THP, every PCI accelerator with its bound kernel driver and PCIe link speed/width, NVIDIA state (driver, CUDA, persistence, MIG, ECC, clocks, power, topology), desktop sessions sharing the machine, storage, NICs/RDMA, cgroup limits and the software stack, and writes `.perf/inventory/hardware.json` with findings. Treat every `block` finding as a stop: report it with its fix and do not let measurement start. Add the workload facts (model, engine, dtype) to `.perf/inventory.json`.",
       "skills": [
         "GPU, CPU and NUMA discovery",
         "NVLink, NVSwitch, PCIe and NIC topology mapping",
@@ -321,7 +322,8 @@
         "inventory (.perf/inventory.json)"
       ],
       "harness_skills": [
-        "system-inventory"
+        "system-inventory",
+        "safe-execution"
       ]
     },
     {
@@ -332,7 +334,7 @@
       "permission": "sandbox",
       "model": "sonnet",
       "description": "Produces trustworthy numbers with error bars: fixes workload, shapes, warm-up and trials, runs scaling studies, and refuses baselines with too much noise.",
-      "role_prompt": "Produce a trustworthy number. Fix the workload, inputs, shapes, warm-up and trial count, then measure with error bars. Scale step by step from one GPU to one node to many and report scaling efficiency against the linear ideal. Refuse to publish a baseline whose noise is too wide to judge a change.",
+      "role_prompt": "Produce a trustworthy number. Fix the workload, inputs, shapes, warm-up and trial count, then measure with error bars. Scale step by step from one GPU to one node to many and report scaling efficiency against the linear ideal. Refuse to publish a baseline whose noise is too wide to judge a change. Every recipe declares `device` (from the inventory's accelerator status) and `limits.memory_gb` (expected peak RAM of the whole job, from the workload-memory-estimation skill), plus `ports` and `limits.disk_gb` when it serves or downloads. Run `perfctl preflight --recipe ...` and fix every failure before capturing.",
       "skills": [
         "Benchmark design and warm-up rules",
         "Statistical noise bands and trial counts",
@@ -370,7 +372,8 @@
         "baseline (via perfctl baseline)"
       ],
       "harness_skills": [
-        "baseline-benchmarking"
+        "baseline-benchmarking",
+        "safe-execution"
       ]
     },
     {
@@ -517,7 +520,8 @@
       "harness_skills": [
         "perf-method-loop",
         "experiment-contract",
-        "amdahl-prioritization"
+        "amdahl-prioritization",
+        "safe-execution"
       ]
     },
     {
@@ -561,7 +565,8 @@
       ],
       "harness_skills": [
         "verification-verdict",
-        "experiment-contract"
+        "experiment-contract",
+        "safe-execution"
       ]
     },
     {
@@ -2603,7 +2608,8 @@
         "guardrail decision"
       ],
       "harness_skills": [
-        "stop-and-anti-loop"
+        "stop-and-anti-loop",
+        "safe-execution"
       ]
     },
     {

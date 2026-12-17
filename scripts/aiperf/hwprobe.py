@@ -1,0 +1,432 @@
+"""Hardware and system inventory: study the machine before anything runs on it.
+
+Covers what an AI systems performance engineer captures first (Fregly, AI Systems Performance
+Engineering, ch. 2-3): accelerators and their driver state, PCIe link generation and width, NUMA
+layout, CPU model, cores and vector/matrix ISA, memory, swap, hugepages, THP, CPU governor, GPU
+persistence/MIG/ECC/clocks/power, interconnect topology, NICs and RDMA, storage, container and
+cgroup limits, whether a desktop session shares the machine, and the software stack.
+
+probe() is observe-only: it reads /proc and /sys and runs read-only tools with timeouts, and
+tolerates any tool being absent. findings() turns the facts into blocking/warning items that the
+preflight and the agents act on. Standard library only.
+"""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import re
+import resource
+import shutil
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+VENDORS = {"10de": "NVIDIA", "1002": "AMD", "8086": "Intel", "1a03": "ASPEED", "15ad": "VMware", "1234": "QEMU", "1d0f": "AWS"}
+# PCI classes: 0x03xx display, 0x0302 3D controller (datacenter GPUs), 0x1200 processing accelerators
+ACCEL_CLASSES = ("0x0300", "0x0302", "0x0380", "0x1200")
+CPU_FLAGS = ("avx2", "avx512f", "avx512_bf16", "avx512_vnni", "amx_bf16", "amx_int8", "amx_tile", "fma", "sse4_2")
+SW_PACKAGES = ("torch", "vllm", "sglang", "tensorrt", "tensorrt_llm", "transformers", "triton", "flash-attn", "deepspeed",
+               "accelerate", "xformers", "nvidia-nccl-cu12", "llama-cpp-python", "onnxruntime-gpu")
+GIB = 1024 ** 3
+
+
+def _run(cmd, timeout=8):
+    """Run a read-only command; return stdout or None when it is missing, fails or hangs."""
+    if not shutil.which(cmd[0]):
+        return None
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.stdout if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _read(path, default=None):
+    try:
+        return Path(path).read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        return default
+
+
+def _int(s, default=None):
+    try:
+        return int(str(s).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def meminfo():
+    out = {}
+    for line in (_read("/proc/meminfo", "") or "").splitlines():
+        k, _, v = line.partition(":")
+        parts = v.split()
+        if parts:
+            n = _int(parts[0], 0)
+            out[k] = n * 1024 if len(parts) > 1 and parts[1] == "kB" else n
+    return out
+
+
+def mem_available_bytes():
+    return meminfo().get("MemAvailable", 0)
+
+
+def memory_pressure():
+    """PSI 'some avg10' for memory (percent of time tasks stalled on memory), or None."""
+    txt = _read("/proc/pressure/memory")
+    m = re.search(r"some avg10=([\d.]+)", txt or "")
+    return float(m.group(1)) if m else None
+
+
+def boot_id():
+    return _read("/proc/sys/kernel/random/boot_id")
+
+
+# ---------------------------------------------------------------- sections
+
+def host_info():
+    osr = {}
+    for line in (_read("/etc/os-release", "") or "").splitlines():
+        k, _, v = line.partition("=")
+        osr[k] = v.strip('"')
+    virt = (_run(["systemd-detect-virt"]) or "").strip() or None
+    in_container = Path("/.dockerenv").exists() or Path("/run/.containerenv").exists() or \
+        any(x in (_read("/proc/1/cgroup", "") or "") for x in ("docker", "kubepods", "containerd", "lxc"))
+    cg = {}
+    mm = _read("/sys/fs/cgroup/memory.max")
+    if mm and mm != "max":
+        cg["memory_max_gb"] = round(_int(mm, 0) / GIB, 2)
+    cm = _read("/sys/fs/cgroup/cpu.max")
+    if cm and not cm.startswith("max"):
+        q, p = cm.split()[:2]
+        cg["cpu_quota_cores"] = round(_int(q, 0) / max(_int(p, 1), 1), 2)
+    return {"hostname": socket.gethostname(), "kernel": platform.release(), "os": osr.get("PRETTY_NAME"),
+            "arch": platform.machine(), "boot_id": boot_id(), "virtualization": virt if virt != "none" else None,
+            "container": in_container, "cgroup_limits": cg, "kernel_cmdline": _read("/proc/cmdline")}
+
+
+def cpu_info():
+    info = {"logical_cpus": os.cpu_count(), "usable_cpus": len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()}
+    lj = _run(["lscpu", "-J"])
+    fields = {}
+    if lj:
+        try:
+            for e in json.loads(lj).get("lscpu", []):
+                fields[e.get("field", "").rstrip(":")] = e.get("data")
+        except ValueError:
+            pass
+    info["model"] = fields.get("Model name")
+    info["sockets"] = _int(fields.get("Socket(s)"))
+    info["cores_per_socket"] = _int(fields.get("Core(s) per socket"))
+    info["threads_per_core"] = _int(fields.get("Thread(s) per core"))
+    info["max_mhz"] = fields.get("CPU max MHz")
+    flags = set((fields.get("Flags") or "").split())
+    if not flags:
+        for line in (_read("/proc/cpuinfo", "") or "").splitlines():
+            if line.startswith("flags"):
+                flags = set(line.split(":", 1)[1].split())
+                break
+        if not info["model"]:
+            m = re.search(r"model name\s*:\s*(.+)", _read("/proc/cpuinfo", "") or "")
+            info["model"] = m.group(1) if m else None
+    info["isa"] = sorted(f for f in CPU_FLAGS if f in flags)
+    if info["sockets"] and info["cores_per_socket"]:
+        info["physical_cores"] = info["sockets"] * info["cores_per_socket"]
+    info["governor"] = _read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
+    info["energy_perf_pref"] = _read("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference")
+    info["smt_active"] = _read("/sys/devices/system/cpu/smt/active")
+    return info
+
+
+def numa_info():
+    nodes = []
+    for d in sorted(Path("/sys/devices/system/node").glob("node[0-9]*")):
+        total = None
+        m = re.search(r"MemTotal:\s+(\d+) kB", _read(d / "meminfo", "") or "")
+        if m:
+            total = round(int(m.group(1)) * 1024 / GIB, 1)
+        nodes.append({"node": int(d.name[4:]), "cpus": _read(d / "cpulist"), "mem_gb": total})
+    return {"nodes": nodes, "count": len(nodes) or 1, "numa_balancing": _read("/proc/sys/kernel/numa_balancing")}
+
+
+def memory_info():
+    mi = meminfo()
+    thp = _read("/sys/kernel/mm/transparent_hugepage/enabled")
+    sel = re.search(r"\[(\w+)\]", thp or "")
+    return {"total_gb": round(mi.get("MemTotal", 0) / GIB, 2), "available_gb": round(mi.get("MemAvailable", 0) / GIB, 2),
+            "swap_total_gb": round(mi.get("SwapTotal", 0) / GIB, 2), "swap_free_gb": round(mi.get("SwapFree", 0) / GIB, 2),
+            "hugepages_total": mi.get("HugePages_Total"), "hugepage_size_kb": (mi.get("Hugepagesize", 0) // 1024) or None,
+            "thp": sel.group(1) if sel else thp, "swappiness": _int(_read("/proc/sys/vm/swappiness")),
+            "overcommit_memory": _int(_read("/proc/sys/vm/overcommit_memory")), "pressure_some_avg10": memory_pressure(),
+            "memlock_limit": _limit(resource.RLIMIT_MEMLOCK), "open_files_limit": _limit(resource.RLIMIT_NOFILE)}
+
+
+def _limit(which):
+    soft = resource.getrlimit(which)[0]
+    return "unlimited" if soft == resource.RLIM_INFINITY else soft
+
+
+def _link(dev, name):
+    return _read(dev / name)
+
+
+def pci_accelerators():
+    """Every display/3D/accelerator PCI function, with the kernel driver bound to it and its PCIe link."""
+    names = {}
+    out = _run(["lspci", "-Dnn"])
+    for line in (out or "").splitlines():
+        addr, _, rest = line.partition(" ")
+        names[addr] = rest
+    devs = []
+    for d in sorted(Path("/sys/bus/pci/devices").glob("*")):
+        cls = (_read(d / "class") or "")[:6]
+        if cls not in ACCEL_CLASSES:
+            continue
+        vendor = (_read(d / "vendor") or "").replace("0x", "")
+        drv = os.path.basename(os.readlink(d / "driver")) if (d / "driver").exists() else None
+        devs.append({"pci": d.name, "vendor": VENDORS.get(vendor, vendor), "vendor_id": vendor,
+                     "device_id": (_read(d / "device") or "").replace("0x", ""), "class": cls,
+                     "name": names.get(d.name), "driver": drv, "numa_node": _int(_read(d / "numa_node")),
+                     "boot_vga": _read(d / "boot_vga") == "1",
+                     "link_speed": _link(d, "current_link_speed"), "link_speed_max": _link(d, "max_link_speed"),
+                     "link_width": _int(_link(d, "current_link_width")), "link_width_max": _int(_link(d, "max_link_width"))})
+    return devs
+
+
+def nvidia_info():
+    q = ("index,name,pci.bus_id,driver_version,memory.total,memory.used,compute_cap,persistence_mode,mig.mode.current,"
+         "ecc.mode.current,clocks.max.sm,clocks.sm,power.limit,power.max_limit,temperature.gpu,pcie.link.gen.current,"
+         "pcie.link.gen.max,pcie.link.width.current,pcie.link.width.max,display_active,compute_mode")
+    out = _run(["nvidia-smi", f"--query-gpu={q}", "--format=csv,noheader,nounits"], timeout=15)
+    if out is None:
+        return {"usable": False, "nvidia_smi": shutil.which("nvidia-smi") is not None,
+                "kernel_module": _read("/proc/driver/nvidia/version"), "gpus": []}
+    keys = q.split(",")
+    gpus = []
+    for line in out.strip().splitlines():
+        vals = [v.strip() for v in line.split(",")]
+        gpus.append(dict(zip(keys, vals)))
+    topo = _run(["nvidia-smi", "topo", "-m"], timeout=15)
+    cuda = None
+    m = re.search(r"CUDA Version:\s*([\d.]+)", _run(["nvidia-smi"], timeout=15) or "")
+    if m:
+        cuda = m.group(1)
+    return {"usable": bool(gpus), "gpus": gpus, "driver_cuda": cuda, "topology": topo,
+            "nvlink": _run(["nvidia-smi", "nvlink", "-s"], timeout=15)}
+
+
+def amd_info():
+    out = _run(["rocm-smi", "--showproductname", "--showmeminfo", "vram", "--json"], timeout=15)
+    if out is None:
+        return {"usable": False, "gpus": []}
+    try:
+        d = json.loads(out)
+        return {"usable": bool(d), "gpus": [dict(v, card=k) for k, v in d.items() if k.startswith("card")]}
+    except ValueError:
+        return {"usable": False, "gpus": []}
+
+
+def display_info():
+    """Is a person using this machine's desktop right now? Then the harness must leave it headroom."""
+    env = {k: os.environ.get(k) for k in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP") if os.environ.get(k)}
+    procs = set()
+    for p in Path("/proc").glob("[0-9]*"):
+        name = _read(p / "comm")
+        if name in ("gnome-shell", "Xorg", "Xwayland", "kwin_wayland", "kwin_x11", "plasmashell", "sway", "weston",
+                    "mutter", "xfwm4", "cinnamon", "gdm-x-session", "gdm-wayland-session", "sddm", "lightdm", "WindowServer"):
+            procs.add(name)
+    graphical = bool(procs) or bool(env)
+    return {"graphical_session": graphical, "compositor_processes": sorted(procs), "env": env}
+
+
+def storage_info(paths):
+    out = {"filesystems": []}
+    seen = set()
+    for p in paths:
+        p = Path(os.path.expanduser(str(p)))
+        while not p.exists() and p != p.parent:
+            p = p.parent
+        try:
+            st = os.statvfs(p)
+        except OSError:
+            continue
+        key = (st.f_fsid if hasattr(st, "f_fsid") else str(p))
+        if key in seen:
+            continue
+        seen.add(key)
+        out["filesystems"].append({"path": str(p), "free_gb": round(st.f_bavail * st.f_frsize / GIB, 1),
+                                   "total_gb": round(st.f_blocks * st.f_frsize / GIB, 1)})
+    lb = _run(["lsblk", "-J", "-d", "-o", "NAME,ROTA,TYPE,SIZE,MODEL,TRAN"])
+    if lb:
+        try:
+            out["block_devices"] = json.loads(lb).get("blockdevices", [])
+        except ValueError:
+            pass
+    return out
+
+
+def network_info():
+    nics = []
+    for d in sorted(Path("/sys/class/net").glob("*")):
+        if d.name == "lo":
+            continue
+        speed = _int(_read(d / "speed"))
+        nics.append({"name": d.name, "state": _read(d / "operstate"), "speed_mbps": speed if speed and speed > 0 else None,
+                     "mtu": _int(_read(d / "mtu")), "virtual": not (d / "device").exists()})
+    ib = [d.name for d in Path("/sys/class/infiniband").glob("*")] if Path("/sys/class/infiniband").exists() else []
+    return {"nics": nics, "rdma_devices": ib}
+
+
+def software_info():
+    pkgs = {}
+    try:
+        from importlib import metadata
+        for name in SW_PACKAGES:
+            try:
+                pkgs[name] = metadata.version(name)
+            except metadata.PackageNotFoundError:
+                pass
+    except ImportError:
+        pass
+    nvcc = _run(["nvcc", "--version"])
+    m = re.search(r"release ([\d.]+)", nvcc or "")
+    return {"python": sys.version.split()[0], "python_executable": sys.executable, "packages": pkgs,
+            "nvcc": m.group(1) if m else None, "docker": shutil.which("docker") is not None,
+            "nvidia_container_toolkit": shutil.which("nvidia-ctk") is not None,
+            "systemd_run": shutil.which("systemd-run") is not None}
+
+
+def probe(extra_paths=()):
+    pci = pci_accelerators()
+    inv = {"schema": "aiperf.hardware/1", "host": host_info(), "cpu": cpu_info(), "numa": numa_info(),
+           "memory": memory_info(), "pci_accelerators": pci, "nvidia": nvidia_info(), "display": display_info(),
+           "storage": storage_info([os.getcwd(), "~", os.environ.get("HF_HOME", "~/.cache/huggingface"), "/tmp", *extra_paths]),
+           "network": network_info(), "software": software_info()}
+    if any(d["vendor"] == "AMD" and d["class"] != "0x0300" for d in pci) or shutil.which("rocm-smi"):
+        inv["amd"] = amd_info()
+    inv["accelerator"] = accelerator_status(inv)
+    inv["findings"] = findings(inv)
+    return inv
+
+
+# ---------------------------------------------------------------- interpretation
+
+def _discrete(d):
+    """A compute-capable discrete accelerator rather than a BMC or integrated display adapter."""
+    if d["vendor"] == "NVIDIA":
+        return True
+    if d["vendor"] == "AMD":
+        return d["class"] in ("0x0302", "0x0380", "0x1200") or d.get("driver") == "amdgpu"
+    return d["vendor"] == "Intel" and d["class"] in ("0x0302", "0x1200")
+
+
+def accelerator_status(inv):
+    """usable | present_unusable | none, with the reason. This decides GPU vs CPU, not a guess."""
+    pci = [d for d in inv.get("pci_accelerators", []) if _discrete(d)]
+    nv = inv.get("nvidia") or {}
+    if nv.get("usable"):
+        return {"status": "usable", "kind": "nvidia", "count": len(nv["gpus"]),
+                "summary": ", ".join(g.get("name", "?") for g in nv["gpus"])}
+    amd = inv.get("amd") or {}
+    if amd.get("usable"):
+        return {"status": "usable", "kind": "amd", "count": len(amd["gpus"]), "summary": "AMD ROCm GPU(s)"}
+    nvpci = [d for d in pci if d["vendor"] == "NVIDIA"]
+    if nvpci:
+        drivers = sorted({d.get("driver") or "none" for d in nvpci})
+        why = (f"NVIDIA GPU on PCI {', '.join(d['pci'] for d in nvpci)} is bound to driver {'/'.join(drivers)}, "
+               f"not the NVIDIA driver, so CUDA cannot use it")
+        if "nvidia" in drivers:
+            why = "NVIDIA driver is bound but nvidia-smi fails (driver/library version mismatch or a reboot is pending)"
+        return {"status": "present_unusable", "kind": "nvidia", "count": len(nvpci), "drivers": drivers, "summary": why,
+                "fix": "A human installs or repairs the NVIDIA driver (Ubuntu: `sudo ubuntu-drivers install`, then reboot) "
+                       "and re-runs `perfctl inventory`. To proceed on CPU instead, a human runs "
+                       "`perfctl approve-fallback --to cpu --by <name> --reason ...`."}
+    others = [d for d in pci if d["vendor"] != "NVIDIA"]
+    if others:
+        return {"status": "present_unusable", "kind": others[0]["vendor"].lower(), "count": len(others),
+                "drivers": sorted({d.get("driver") or "none" for d in others}),
+                "summary": f"{others[0]['vendor']} accelerator found but no working runtime (rocm-smi/oneAPI) was detected",
+                "fix": "Install the vendor runtime, or approve a CPU fallback with `perfctl approve-fallback`."}
+    return {"status": "none", "kind": "cpu", "count": 0, "summary": "no discrete accelerator; CPU only"}
+
+
+def findings(inv):
+    f = []
+
+    def add(code, severity, msg, fix=None):
+        f.append({"code": code, "severity": severity, "message": msg, **({"fix": fix} if fix else {})})
+
+    acc = inv.get("accelerator") or accelerator_status(inv)
+    if acc["status"] == "present_unusable":
+        add("GPU_PRESENT_UNUSABLE", "block", acc["summary"], acc.get("fix"))
+    mem = inv.get("memory", {})
+    disp = inv.get("display", {})
+    if disp.get("graphical_session"):
+        add("SHARED_DESKTOP", "warn", "A graphical desktop session runs on this machine. Heavy jobs get hard memory/CPU "
+            "limits and leave cores and RAM free so the desktop stays responsive.")
+    for d in inv.get("pci_accelerators", []):
+        if d.get("boot_vga") and _discrete(d):
+            add("GPU_DRIVES_DISPLAY", "warn", f"GPU {d['pci']} also drives the display: leave VRAM headroom "
+                "(e.g. vLLM --gpu-memory-utilization <= 0.85) and expect desktop jitter in measurements.")
+        w, wm = d.get("link_width"), d.get("link_width_max")
+        if _discrete(d) and w and wm and w < wm:
+            add("PCIE_LINK_DEGRADED", "warn", f"GPU {d['pci']} PCIe link runs x{w} of x{wm} (slot, riser or BIOS setting); "
+                "host<->device bandwidth is reduced.")
+    if mem.get("total_gb") and mem.get("available_gb", 0) < 0.25 * mem["total_gb"]:
+        add("LOW_MEMORY_HEADROOM", "warn", f"Only {mem['available_gb']} of {mem['total_gb']} GB RAM is available now.")
+    if mem.get("swap_total_gb", 0) > 0 and disp.get("graphical_session"):
+        add("SWAP_THRASH_RISK", "warn", "Swap is enabled on a desktop machine: a job that overruns RAM swaps and can freeze "
+            "the desktop before the kernel OOM killer acts. The resource guard kills jobs on swap growth and memory pressure.")
+    if mem.get("pressure_some_avg10") and mem["pressure_some_avg10"] > 10:
+        add("MEMORY_PRESSURE", "warn", f"Memory pressure is already {mem['pressure_some_avg10']}% (PSI some avg10).")
+    cpu = inv.get("cpu", {})
+    if cpu.get("governor") and cpu["governor"] not in ("performance",):
+        add("CPU_GOVERNOR", "info", f"CPU frequency governor is '{cpu['governor']}': expect clock ramp noise; "
+            "pin threads and warm up, or (live change, needs approval) set 'performance'.")
+    if mem.get("thp") == "always":
+        add("THP_ALWAYS", "info", "Transparent hugepages = always: can cause latency spikes from compaction (book ch. 3).")
+    if inv.get("numa", {}).get("count", 1) > 1:
+        add("MULTI_NUMA", "info", f"{inv['numa']['count']} NUMA nodes: bind each worker's threads and memory to the node "
+            "local to its GPU/NIC (numactl, VLLM_CPU_OMP_THREADS_BIND, torch threads).")
+    for g in (inv.get("nvidia") or {}).get("gpus", []):
+        if g.get("persistence_mode") == "Disabled":
+            add("GPU_PERSISTENCE_OFF", "info", f"GPU {g.get('index')} persistence mode is off: first-launch latency and clock "
+                "ramp add noise (enabling it is a live change).")
+        if g.get("mig.mode.current") == "Enabled":
+            add("MIG_ENABLED", "info", f"GPU {g.get('index')} is MIG-partitioned: the job sees a slice, not the whole GPU.")
+        try:
+            if float(g.get("memory.used", 0)) > 0.2 * float(g.get("memory.total", 1)):
+                add("GPU_MEMORY_IN_USE", "warn", f"GPU {g.get('index')} already has {g['memory.used']} MiB in use by other processes.")
+        except ValueError:
+            pass
+    for fs in inv.get("storage", {}).get("filesystems", []):
+        if fs["free_gb"] < 20:
+            add("LOW_DISK", "warn", f"{fs['path']} has {fs['free_gb']} GB free: model downloads and caches may fill it.")
+    if mem.get("memlock_limit") not in ("unlimited", None) and isinstance(mem.get("memlock_limit"), int) and mem["memlock_limit"] < 64 * 1024 ** 2:
+        add("MEMLOCK_LOW", "info", "Locked-memory ulimit is low: pinned host memory and RDMA registration may fail or fall back.")
+    cg = inv.get("host", {}).get("cgroup_limits", {})
+    if cg:
+        add("CGROUP_LIMITS", "info", f"This process runs under cgroup limits {cg}: budgets use these, not the host totals.")
+    return f
+
+
+def summary_lines(inv):
+    c, m, a = inv["cpu"], inv["memory"], inv["accelerator"]
+    lines = [f"host     {inv['host']['hostname']}  {inv['host'].get('os')}  kernel {inv['host']['kernel']}"
+             + ("  [container]" if inv["host"].get("container") else ""),
+             f"cpu      {c.get('model')}  {c.get('sockets') or '?'} socket(s), {c.get('physical_cores') or '?'} cores, "
+             f"{c['logical_cpus']} threads, ISA {','.join(c.get('isa') or []) or '-'}, governor {c.get('governor') or '-'}",
+             f"numa     {inv['numa']['count']} node(s)",
+             f"memory   {m['total_gb']} GB total, {m['available_gb']} GB available, swap {m['swap_total_gb']} GB, THP {m.get('thp')}",
+             f"accel    {a['status']}: {a['summary']}"]
+    for d in inv["pci_accelerators"]:
+        lines.append(f"  pci    {d['pci']} {d['vendor']} {d['device_id']} driver={d.get('driver')} "
+                     f"link={d.get('link_speed') or '?'} x{d.get('link_width') or '?'}/x{d.get('link_width_max') or '?'}"
+                     + (" [drives display]" if d.get("boot_vga") else ""))
+    lines.append(f"desktop  {'yes: ' + ','.join(inv['display']['compositor_processes'] or ['session env']) if inv['display']['graphical_session'] else 'no'}")
+    for fs in inv["storage"]["filesystems"]:
+        lines.append(f"disk     {fs['path']}: {fs['free_gb']} GB free of {fs['total_gb']}")
+    for f in inv["findings"]:
+        lines.append(f"{f['severity'].upper():5}    {f['code']}: {f['message']}" + (f"\n         fix: {f['fix']}" if f.get("fix") else ""))
+    return lines

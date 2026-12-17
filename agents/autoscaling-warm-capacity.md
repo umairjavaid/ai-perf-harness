@@ -67,8 +67,11 @@ Follow demand without cold starts.
 
 - Read `.perf/mission.json` (confirmed SLO, guards, constraints, budget) and `.perf/inventory.json` before you start. If a fact you need is missing, say so and ask for Context & Inventory.
 - Read `.perf/tried.jsonl` before proposing anything; never propose a change rejected in the current context. A missing file means nothing has been tried yet.
+- Read `.perf/inventory/hardware.json` (written by `perfctl inventory`) before you plan or run anything. Choose GPU or CPU from its `accelerator.status`, never by assumption. If it says `present_unusable`, stop and escalate: the human fixes the driver or approves a CPU fallback.
+- Heavy jobs (model servers, training, benchmarks) run only through `perfctl capture` or `perfctl guard --memory-gb N -- ...`, never directly or in the background. Every recipe declares `device` and `limits.memory_gb`; `perfctl preflight` must pass first. Hooks enforce this.
+- Never run sudo, driver installs, kernel modules, package managers or reboots. Write the exact command and the reason in your hand-off for the human.
 - The prompts speak of GPUs; on a CPU-only workload apply the same method to CPU compute, memory bandwidth and host time.
-- Never edit `.perf/baseline.json`, `ledger.jsonl`, `tried.jsonl`, `verdicts/` or `approvals/`. `perfctl` owns them, and hooks block direct edits.
+- Never edit `.perf/baseline.json`, `ledger.jsonl`, `tried.jsonl`, `verdicts/`, `approvals/` or `inventory/`. `perfctl` owns them, and hooks block direct edits.
 - Use the hand-off formats in `rules/aiperf/handoffs.md` and the schemas in `schemas/`.
 - End your reply with the path of the hand-off file you wrote and a three-line summary: finding, evidence, next step.
 - Write your fix proposal to `.perf/proposals/NNN-<agent>.json`.

@@ -22,7 +22,7 @@ The team is the 66-agent design from the project's [agent specifications](https:
 ```
 /perf-mission "cut Llama-8B training step time by 25% on our 16 H100s"
 
-intake -> confirmed SLO -> inventory -> baseline
+perfctl inventory (hardware first) -> intake -> confirmed SLO -> preflight -> baseline (in the resource guard)
    +--> profile -> pick top Amdahl ceiling -> diagnose (regime + confirmed cause)
    |    -> division lead routes -> specialists propose -> lead merges (max 3)
    |    -> planner writes the experiment contract (one change, predictions, guards, rollback)
@@ -47,6 +47,11 @@ intake -> confirmed SLO -> inventory -> baseline
 | Six stop rules | `perfctl stop-check` |
 | No live change without Guardrails + human yes | `pre_bash` hook classifies live commands; only a human-written approval unblocks them; Claude cannot write approvals |
 | Ledgers and verdicts cannot be edited by hand | `pre_edit` and `pre_bash` hooks |
+| Study the hardware before anything runs; GPU vs CPU decided from it | `perfctl inventory` (CPU/ISA, NUMA, memory/swap/THP, PCI accelerators with bound driver and PCIe link, NVIDIA state, desktop session, storage, network, cgroups); `baseline set` and `preflight` refuse without a fresh one |
+| A GPU that is present but unusable (e.g. on `nouveau`) stops the mission | `preflight` refuses until the driver works or a human runs `perfctl approve-fallback` |
+| Every failure point checked before a run | `perfctl preflight`: declared device, peak memory vs safe budget, disk, ports, command |
+| Heavy jobs cannot crash or freeze the machine | `perfctl capture` / `perfctl guard`: memory cap, RAM and cores reserved for the OS and desktop, watchdog on memory, swap and pressure, OOM priority on the job; `pre_bash` blocks unguarded model servers and training |
+| sudo, drivers, kernel modules, packages, reboots stay with the human | `pre_bash` blocks them in every mode, mission or not |
 
 ## Install
 

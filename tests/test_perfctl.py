@@ -215,7 +215,7 @@ class TestHardening(unittest.TestCase):
         script = self.p.dir / "bench.py"
         script.write_text("import json\nfor i in range(5):\n    print(json.dumps({'trial': i, 't': 10 + i * 0.01, 'loss': 1.5}))\n")
         recipe = write(self.p.perf / "recipes/main.json", {
-            "command": ["python3", str(script)], "cwd": str(self.p.dir), "outcome_metric": "step_time_ms", "unit": "ms",
+            "device": "cpu", "limits": {"memory_gb": 0.5}, "command": ["python3", str(script)], "cwd": str(self.p.dir), "outcome_metric": "step_time_ms", "unit": "ms",
             "parse": {"outcome": "t", "guards": {"final_loss": "loss"}}})
         r = json.loads(perfctl(self.p.perf, "capture", "--recipe", str(recipe), "--out", str(self.p.perf / "runs/c.json")).stdout)
         self.assertEqual(r["n"], 5)
@@ -231,7 +231,7 @@ class TestPlanningChecks(unittest.TestCase):
         self.wrapper = self.p.dir / "wrap.py"
         self.wrapper.write_text("print('v1')\n")
         self.recipe = write(self.p.perf / "recipes/m.json", {
-            "command": ["python3", "wrap.py"], "cwd": str(self.p.dir), "hash_files": [str(self.wrapper)],
+            "device": "cpu", "limits": {"memory_gb": 0.5}, "command": ["python3", "wrap.py"], "cwd": str(self.p.dir), "hash_files": [str(self.wrapper)],
             "parse": {"outcome": "t", "guards": {"peak_mem_gb": "mem"}, "mechanism": {"other": "o"}}})
 
     def tearDown(self):

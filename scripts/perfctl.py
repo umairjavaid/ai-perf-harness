@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import contract as C  # noqa: E402
-from aiperf import livecheck, stats, stoprules  # noqa: E402
+from aiperf import guard, hwprobe, livecheck, preflight, stats, stoprules  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import Mission, append_jsonl, now_iso, read_json, recipe_hash, stable_hash, write_json  # noqa: E402
 
@@ -75,6 +75,8 @@ def cmd_baseline(a, m: Mission):
     if not mission.get("confirmed_by_user"):
         sys.exit("perfctl: refused: the user has not confirmed the SLO yet (mission.confirmed_by_user is false). "
                  "Requirements come before measurement.")
+    if not preflight.inventory_path(m).exists():
+        sys.exit("perfctl: refused: no hardware inventory. Run `perfctl inventory` before measuring (study the machine first).")
     if slo.get("outcome_metric") and run["outcome"]["metric"] != slo["outcome_metric"]:
         sys.exit(f"perfctl: refused: run measures '{run['outcome']['metric']}' but the SLO metric is '{slo['outcome_metric']}'")
     if len(run["outcome"]["values"]) < int(th["min_trials"]):
@@ -132,13 +134,23 @@ def cmd_capture(a, m: Mission):
     cmd = cmd if isinstance(cmd, list) else shlex.split(cmd)
     cwd = (recipe_path.parent / recipe.get("cwd", ".")).resolve() if not os.path.isabs(recipe.get("cwd", ".")) else Path(recipe["cwd"])
     env = dict(os.environ, **{k: str(v) for k, v in (recipe.get("env") or {}).items()})
-    values, guards, mech, lines = [], {}, {}, 0
+    pf = preflight.check(m, recipe, recipe_path)
+    for w in pf["warnings"]:
+        print(f"perfctl: preflight warning: {w}", file=sys.stderr)
+    if not pf["ok"]:
+        sys.exit("perfctl: preflight refused to run this recipe:\n  - " + "\n  - ".join(pf["failures"]))
+    values, guards, mech, lines, reports = [], {}, {}, 0, []
     t0 = time.time()
     for _ in range(int(recipe.get("repeat", 1))):
-        r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
-        if r.returncode != 0:
-            sys.exit(f"perfctl: recipe command failed ({r.returncode}):\n{r.stderr[-2000:]}")
-        for line in r.stdout.splitlines():
+        g = guard.run(cmd, pf["budget"], cwd=cwd, env=env, timeout=recipe.get("timeout_s"))
+        reports.append(g["guard"])
+        if g["guard"]["killed"]:
+            sys.exit(f"perfctl: the resource guard stopped the job to protect the machine: {g['guard']['reason']}. "
+                     f"Peak job memory {g['guard']['peak_rss_gb']} GB, cap {g['guard']['memory_cap_gb']} GB. "
+                     "Shrink the job (model, cache, batch) or raise limits.memory_gb if the machine truly has room.")
+        if g["returncode"] != 0:
+            sys.exit(f"perfctl: recipe command failed ({g['returncode']}):\n{g['stderr'][-2000:]}")
+        for line in g["stdout"].splitlines():
             line = line.strip().split("\r")[-1]
             if not line.startswith("{"):
                 continue
@@ -169,11 +181,13 @@ def cmd_capture(a, m: Mission):
            "outcome": {"metric": recipe.get("outcome_metric", okey), "unit": recipe.get("unit"), "values": values},
            "mechanism": {k: picker(k)(v) for k, v in mech.items()}, "guards": {k: picker(k)(v) for k, v in guards.items()},
            "gpu_hours": round(wall * float(recipe.get("gpus", 0)) / 3600, 4), "wall_seconds": round(wall, 1),
-           "label": a.label, "captured_at": now_iso()}
+           "label": a.label, "captured_at": now_iso(), "device": pf["device"], "accelerator": pf["accelerator"],
+           "guard": {"peak_rss_gb": max(r["peak_rss_gb"] for r in reports), "memory_cap_gb": reports[0]["memory_cap_gb"],
+                     "cpus": reports[0]["cpus"], "cgroup": reports[0]["cgroup"]}}
     if not values:
         sys.exit(f"perfctl: no JSON lines with key '{okey}' in the command's output")
     write_json(Path(a.out), run)
-    out({"out": a.out, "recipe_hash": rh, **stats.summarize(values), "guards": run["guards"], "mechanism": run["mechanism"]}, True)
+    out({"out": a.out, "recipe_hash": rh, "guard": run["guard"], **stats.summarize(values), "guards": run["guards"], "mechanism": run["mechanism"]}, True)
 
 
 def cmd_rank(a, m):
@@ -269,6 +283,62 @@ def cmd_approve(a, m: Mission):
     out(row, True)
 
 
+def cmd_inventory(a, m: Mission):
+    inv = hwprobe.probe()
+    if m.exists():
+        write_json(preflight.inventory_path(m), inv)
+    if a.json:
+        out(inv, True)
+    else:
+        print("\n".join(hwprobe.summary_lines(inv)))
+        print(f"\nwritten: {preflight.inventory_path(m)}" if m.exists() else "\n(no mission: not written)")
+    if any(f["severity"] == "block" for f in inv["findings"]):
+        sys.exit(4)
+
+
+def cmd_preflight(a, m: Mission):
+    r = preflight.check(m, load(a.recipe), Path(a.recipe))
+    if a.json:
+        out(r, True)
+    else:
+        b = r["budget"]
+        print(f"budget: {b['memory_cap_gb']} GB RAM cap ({b['reserve_gb']} GB reserved), {b['cpu_count']} CPUs "
+              f"(reserved {b['reserved_cpus'] or 'none'}), desktop={b['desktop']}, device={r['device']}, accelerator={r['accelerator']}")
+        for f in r["failures"]:
+            print(f"FAIL  {f}")
+        for w in r["warnings"]:
+            print(f"warn  {w}")
+        print("preflight: OK" if r["ok"] else "preflight: REFUSED")
+    if not r["ok"]:
+        sys.exit(4)
+
+
+def cmd_guard(a, m):
+    import os
+    cmd = a.cmd_args[1:] if a.cmd_args[:1] == ["--"] else a.cmd_args
+    if not cmd:
+        sys.exit("perfctl guard: give the command after --")
+    inv = read_json(preflight.inventory_path(m)) if m.exists() else None
+    b = guard.budget(inv, None, a.cpus)
+    if a.memory_gb is None:
+        sys.exit("perfctl guard: --memory-gb (expected peak RAM of the job) is required")
+    if a.memory_gb > b["memory_cap_gb"]:
+        sys.exit(f"perfctl guard: refused: job needs ~{a.memory_gb} GB but only {b['memory_cap_gb']} GB can be used safely "
+                 f"({b['available_gb']} GB available, {b['reserve_gb']} GB kept for the OS{' and desktop' if b['desktop'] else ''})")
+    b["memory_cap_gb"] = round(min(b["memory_cap_gb"], a.memory_gb * 1.5), 2)
+    print(f"perfctl guard: cap {b['memory_cap_gb']} GB RAM, CPUs {b['cpus']}, cgroup={guard.cgroup_available()}", file=sys.stderr)
+    g = guard.run(cmd, b, env=dict(os.environ), timeout=a.timeout, stdout=None, stderr=None)
+    print("perfctl guard: " + json.dumps(g["guard"]), file=sys.stderr)
+    sys.exit(g["returncode"] if not g["guard"]["killed"] else 137)
+
+
+def cmd_approve_fallback(a, m: Mission):
+    path = m.root / "approvals" / f"fallback-{a.to}.json"
+    row = {"fallback_to": a.to, "approved_by": a.by, "reason": a.reason, "approved_at": now_iso(), "revoked": False}
+    write_json(path, row)
+    out(row, True)
+
+
 def cmd_check_live(a, m):
     out(livecheck.decide(a.command, m), True)
 
@@ -335,12 +405,22 @@ def main(argv=None):
     s = sub.add_parser("approve", help="HUMAN ONLY: approve live command prefixes for an iteration")
     s.add_argument("--iteration", type=int, required=True); s.add_argument("--command", action="append", required=True)
     s.add_argument("--by", required=True); s.add_argument("--rollback", required=True); s.set_defaults(f=cmd_approve)
+    s = sub.add_parser("inventory", help="probe hardware/OS/drivers and write .perf/inventory/hardware.json (exit 4 on a blocking finding)")
+    s.set_defaults(f=cmd_inventory)
+    s = sub.add_parser("preflight", help="list failure points for a recipe before it runs (exit 4 if refused)")
+    s.add_argument("--recipe", required=True); s.set_defaults(f=cmd_preflight)
+    s = sub.add_parser("guard", help="run a heavy command under the resource guard: perfctl guard --memory-gb N -- cmd ...")
+    s.add_argument("--memory-gb", type=float); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
+    s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_guard)
+    s = sub.add_parser("approve-fallback", help="HUMAN ONLY: allow running on CPU although a GPU is present but unusable")
+    s.add_argument("--to", choices=["cpu"], default="cpu"); s.add_argument("--by", required=True); s.add_argument("--reason", required=True)
+    s.set_defaults(f=cmd_approve_fallback)
     s = sub.add_parser("check-live", help="classify a shell command and say whether it may run"); s.add_argument("command"); s.set_defaults(f=cmd_check_live)
     s = sub.add_parser("status", help="mission summary"); s.set_defaults(f=cmd_status)
 
     a = p.parse_args(argv)
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status") and not m.exists():
+    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     a.f(a, m)
 

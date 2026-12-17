@@ -1,0 +1,228 @@
+"""Resource guard: run heavy work without taking the machine down.
+
+A model server or training job that overruns RAM does not fail cleanly on a workstation: it pushes
+the desktop into swap, the session freezes, and the kernel OOM killer may pick the compositor
+before the job (book ch. 3, "Memory Isolation and Avoiding the OOM Killer"). The guard prevents
+that with layered limits:
+
+  1. Budget from the inventory: RAM minus a reserve for the OS and desktop, CPUs minus reserved cores.
+  2. Preflight: the job's declared memory need must fit the budget before it starts.
+  3. Containment: the job runs in its own process group, niced, pinned to the allowed CPUs, and
+     (when systemd user scopes work) in a cgroup with MemoryMax and MemorySwapMax=0.
+  4. Watchdog: every 0.2 s it checks the job's resident memory, system MemAvailable, swap growth and
+     memory pressure (PSI), and kills the whole process group before any of them reaches the danger
+     line. The kill is reported as a guard verdict, not a crash.
+Standard library only.
+"""
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from . import hwprobe
+
+GIB = 1024 ** 3
+_CGROUP_OK = None
+
+
+def budget(inv: dict | None = None, memory_gb: float | None = None, cpus: int | None = None) -> dict:
+    """What a guarded job may use on this machine right now."""
+    mi = hwprobe.meminfo()
+    total = mi.get("MemTotal", 0)
+    avail = mi.get("MemAvailable", 0)
+    cg = ((inv or {}).get("host") or {}).get("cgroup_limits") or hwprobe.host_info()["cgroup_limits"]
+    if cg.get("memory_max_gb"):
+        total = min(total, int(cg["memory_max_gb"] * GIB))
+        avail = min(avail, total)
+    desktop = ((inv or {}).get("display") or hwprobe.display_info()).get("graphical_session", False)
+    reserve = max(6 * GIB, int(0.20 * total)) if desktop else max(2 * GIB, int(0.08 * total))
+    cap = max(0, min(avail, total) - reserve)
+    if memory_gb:
+        cap = min(cap, int(memory_gb * GIB))
+    allowed = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else list(range(os.cpu_count() or 1))
+    keep = 2 if desktop else 1
+    if len(allowed) <= 2:
+        keep = 0 if not desktop else 1
+    use = allowed[: max(1, len(allowed) - keep)]
+    if cpus:
+        use = use[: max(1, min(cpus, len(use)))]
+    return {"memory_cap_gb": round(cap / GIB, 2), "reserve_gb": round(reserve / GIB, 2), "total_gb": round(total / GIB, 2),
+            "available_gb": round(avail / GIB, 2), "min_available_gb": round(max(reserve * 0.5, 1 * GIB) / GIB, 2),
+            "cpus": use, "cpu_count": len(use), "reserved_cpus": allowed[len(use):], "desktop": desktop,
+            "max_swap_growth_gb": 0.5, "max_pressure_pct": 60.0}
+
+
+def cgroup_available() -> bool:
+    """True when `systemd-run --user --scope` can place a job in a memory-limited cgroup."""
+    global _CGROUP_OK
+    if _CGROUP_OK is None:
+        if os.environ.get("AIPERF_GUARD_CGROUP", "auto").lower() == "off":
+            _CGROUP_OK = False
+        else:
+            try:
+                r = subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryMax=256M", "true"],
+                                   capture_output=True, timeout=15)
+                _CGROUP_OK = r.returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                _CGROUP_OK = False
+    return _CGROUP_OK
+
+
+def _children_map():
+    kids = {}
+    for p in Path("/proc").glob("[0-9]*"):
+        try:
+            ppid = int((p / "stat").read_text().rsplit(")", 1)[1].split()[1])
+            kids.setdefault(ppid, []).append(int(p.name))
+        except (OSError, IndexError, ValueError):
+            pass
+    return kids
+
+
+def tree_rss(pid: int) -> int:
+    """Resident bytes of pid and all its descendants (catches workers that left the process group)."""
+    kids, total, stack, seen = _children_map(), 0, [pid], set()
+    while stack:
+        q = stack.pop()
+        if q in seen:
+            continue
+        seen.add(q)
+        stack.extend(kids.get(q, []))
+        try:
+            for line in Path(f"/proc/{q}/status").read_text().splitlines():
+                if line.startswith("VmRSS:"):
+                    total += int(line.split()[1]) * 1024
+                    break
+        except OSError:
+            pass
+    return total
+
+
+def _tree_pids(pid):
+    kids, out, stack = _children_map(), [], [pid]
+    while stack:
+        q = stack.pop()
+        out.append(q)
+        stack.extend(kids.get(q, []))
+    return out
+
+
+def kill_tree(proc: subprocess.Popen, grace: float = 5.0) -> None:
+    pids = _tree_pids(proc.pid)
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
+        for p in pids:
+            try:
+                os.kill(p, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+        try:
+            proc.wait(timeout=grace)
+            if sig == signal.SIGTERM:
+                time.sleep(0.2)
+                pids = [p for p in pids if Path(f"/proc/{p}").exists()]
+                if not pids:
+                    return
+        except subprocess.TimeoutExpired:
+            continue
+
+
+class Watchdog(threading.Thread):
+    def __init__(self, proc, b, interval=0.2):
+        super().__init__(daemon=True)
+        self.proc, self.b, self.interval = proc, b, interval
+        self.killed, self.reason, self.peak_rss = False, None, 0
+        self.swap0 = self._swap_used()
+        self._stop = threading.Event()
+
+    @staticmethod
+    def _swap_used():
+        mi = hwprobe.meminfo()
+        return mi.get("SwapTotal", 0) - mi.get("SwapFree", 0)
+
+    def check(self):
+        rss = tree_rss(self.proc.pid)
+        self.peak_rss = max(self.peak_rss, rss)
+        b = self.b
+        if rss > b["memory_cap_gb"] * GIB:
+            return f"job memory {rss / GIB:.2f} GB exceeded its cap {b['memory_cap_gb']} GB"
+        avail = hwprobe.mem_available_bytes()
+        if avail < b["min_available_gb"] * GIB:
+            return f"system MemAvailable fell to {avail / GIB:.2f} GB (floor {b['min_available_gb']} GB kept for the OS/desktop)"
+        grew = self._swap_used() - self.swap0
+        if grew > b["max_swap_growth_gb"] * GIB:
+            return f"swap use grew {grew / GIB:.2f} GB during the job (swap thrash freezes desktops)"
+        psi = hwprobe.memory_pressure()
+        if psi is not None and psi > b["max_pressure_pct"]:
+            return f"memory pressure {psi:.0f}% (PSI some avg10) above {b['max_pressure_pct']}%"
+        return None
+
+    def run(self):
+        while not self._stop.is_set() and self.proc.poll() is None:
+            why = self.check()
+            if why:
+                self.killed, self.reason = True, why
+                kill_tree(self.proc)
+                return
+            self._stop.wait(self.interval)
+
+    def stop(self):
+        self._stop.set()
+
+
+def wrap_command(cmd: list, b: dict) -> list:
+    """Prefix with a memory-limited systemd user scope when available."""
+    if cgroup_available():
+        mem = max(256, int(b["memory_cap_gb"] * 1024))
+        return ["systemd-run", "--user", "--scope", "--quiet", "-p", f"MemoryMax={mem}M", "-p", "MemorySwapMax=0",
+                "-p", f"AllowedCPUs={','.join(map(str, b['cpus']))}", "--"] + list(cmd)
+    return list(cmd)
+
+
+def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, nice: int = 10) -> dict:
+    """Run cmd under the guard. Returns returncode, stdout, stderr and the guard report."""
+    cpus = set(b["cpus"])
+
+    def pre():
+        os.setsid()
+        try:
+            os.nice(nice)
+        except OSError:
+            pass
+        if hasattr(os, "sched_setaffinity") and cpus:
+            try:
+                os.sched_setaffinity(0, cpus)
+            except OSError:
+                pass
+        try:  # make the job, not the desktop, the OOM killer's first choice
+            Path("/proc/self/oom_score_adj").write_text("800")
+        except OSError:
+            pass
+
+    full = wrap_command(cmd, b)
+    t0 = time.time()
+    proc = subprocess.Popen(full, cwd=cwd, env=env, stdout=stdout, stderr=stderr, text=True, preexec_fn=pre)
+    wd = Watchdog(proc, b)
+    wd.start()
+    timed_out = False
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        kill_tree(proc)
+        out, err = proc.communicate()
+    finally:
+        wd.stop()
+        wd.join(timeout=5)
+    report = {"memory_cap_gb": b["memory_cap_gb"], "cpus": b["cpu_count"], "cgroup": full[0] == "systemd-run",
+              "peak_rss_gb": round(wd.peak_rss / GIB, 3), "killed": wd.killed or timed_out,
+              "reason": wd.reason or ("timeout" if timed_out else None), "wall_seconds": round(time.time() - t0, 1)}
+    return {"returncode": proc.returncode, "stdout": out or "", "stderr": err or "", "guard": report}

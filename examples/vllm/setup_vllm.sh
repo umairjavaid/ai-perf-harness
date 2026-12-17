@@ -13,9 +13,23 @@ if [ ! -x "$DIR/bin/uv" ]; then
     | tar -xz -C "$DIR/bin" --strip-components=1
 fi
 UV="$DIR/bin/uv"
-if [ "$MODE" = auto ]; then
-  if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then MODE=gpu; else MODE=cpu; fi
+# Decide GPU vs CPU from the hardware, not from habit: an NVIDIA card without a working driver is a stop.
+NV_PCI=""
+for d in /sys/bus/pci/devices/*; do
+  [ "$(cat "$d/vendor" 2>/dev/null)" = 0x10de ] || continue
+  case "$(cat "$d/class" 2>/dev/null)" in 0x0300*|0x0302*|0x0380*) NV_PCI="$NV_PCI $(basename "$d")=$(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null || echo none)";; esac
+done
+GPU_OK=0; command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1 && GPU_OK=1
+if [ -n "$NV_PCI" ] && [ "$GPU_OK" = 0 ] && [ "${AIPERF_ALLOW_CPU_FALLBACK:-0}" != 1 ]; then
+  echo "STOP: NVIDIA GPU found (${NV_PCI# }) but the NVIDIA driver is not working, so vLLM cannot use it." >&2
+  echo "Fix (a human runs this): sudo ubuntu-drivers install && sudo reboot   then re-run this script." >&2
+  echo "Or, to knowingly use the much slower CPU backend: AIPERF_ALLOW_CPU_FALLBACK=1 $0 $*" >&2
+  exit 3
 fi
+if [ "$MODE" = auto ]; then
+  if [ "$GPU_OK" = 1 ]; then MODE=gpu; else MODE=cpu; fi
+fi
+if [ "$MODE" = gpu ] && [ "$GPU_OK" = 0 ]; then echo "STOP: gpu mode asked but no working NVIDIA GPU" >&2; exit 3; fi
 [ -d "$DIR/.venv" ] || "$UV" venv --python 3.12 --seed --managed-python "$DIR/.venv"
 export VIRTUAL_ENV="$DIR/.venv"
 if [ "$MODE" = gpu ]; then

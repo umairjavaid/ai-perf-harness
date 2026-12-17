@@ -12,15 +12,35 @@ before/after recipe.
 | `recipe.serve.json` | The aiperf recipe for `perfctl capture`. Outcome `session_ms`; guards for answer quality, tool-call accuracy and memory; mechanism metrics TTFT, TPOT, prefix-cache hit rate, prefill and decode throughput. |
 | `cc_task.py` | Times a real `claude -p` task (fix a failing test in `fixture/`) against the local server. |
 
+## 0. Study the machine first
+
+```bash
+PERFCTL="python3 /path/to/ai-perf-harness/scripts/perfctl.py"
+mkdir -p ~/temp/serve-mission && cd ~/temp/serve-mission && $PERFCTL init --title "local vLLM for Claude Code"
+$PERFCTL inventory
+```
+
+If it reports `GPU_PRESENT_UNUSABLE` (for example an NVIDIA card on the `nouveau` driver), fix the
+driver first (`sudo ubuntu-drivers install`, reboot, run `inventory` again). To knowingly go on with
+the CPU backend instead, run `$PERFCTL approve-fallback --to cpu --by <you> --reason "..."` yourself.
+
 ## 1. Install and deploy (before)
 
 ```bash
-./setup_vllm.sh ~/temp/vllm            # auto-detects GPU; pass cpu or gpu to force
+./setup_vllm.sh ~/temp/vllm            # picks GPU or CPU from the hardware; stops if a GPU has no working driver
 source ~/temp/vllm/env.sh
-mkdir -p ~/temp/serve-mission && cp serve_bench.py cc_task.py -r fixture ~/temp/serve-mission/
-cp serve.default.json ~/temp/serve-mission/serve.json
-cd ~/temp/serve-mission && python3 serve_bench.py --serve serve.json --trials 3   # smoke test
+cd ~/temp/serve-mission && cp /path/to/examples/vllm/{serve_bench.py,cc_task.py} . && cp -r /path/to/examples/vllm/fixture .
+cp /path/to/examples/vllm/serve.default.json serve.json
+cp /path/to/examples/vllm/recipe.serve.json .perf/recipes/serve.json
+$PERFCTL preflight --recipe .perf/recipes/serve.json      # memory, disk, port, driver checks before anything starts
+$PERFCTL guard --memory-gb 12 -- python3 serve_bench.py --serve serve.json --trials 2   # guarded smoke test
 ```
+
+Never start `vllm serve` or `serve_bench.py` directly: the aiperf hooks block it, because an
+unbounded server can exhaust RAM and freeze a desktop. `perfctl guard` and `perfctl capture` cap
+memory, reserve cores and RAM for the desktop, and kill the job before the machine starts to swap.
+`serve_bench.py` also gives vLLM's CPU backend explicit bounds (4 GiB KV cache, threads on the
+guard's CPUs) unless `serve.json` sets them.
 
 Use Claude Code with it (from vLLM's Claude Code guide):
 
@@ -58,6 +78,6 @@ python3 cc_task.py --url http://127.0.0.1:8000 --model local-coder --claude "$(c
 
 ## CPU notes
 
-Without a working NVIDIA driver, `setup_vllm.sh` installs vLLM's official x86 CPU wheel and `env.sh`
+With a human-approved CPU fallback (`AIPERF_ALLOW_CPU_FALLBACK=1`) or on a machine without a GPU, `setup_vllm.sh` installs vLLM's official x86 CPU wheel and `env.sh`
 preloads Intel OpenMP as vLLM's CPU guide requires. CPU numbers are real but slow; keep the model
 small (1.5B) and expect first-turn prefill of a long system prompt to dominate.

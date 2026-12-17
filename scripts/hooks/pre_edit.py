@@ -6,7 +6,7 @@ from pathlib import Path
 from _common import at_least, block, disabled, mission_for, read_input, rel_to_perf
 
 PROTECTED_FILES = {"baseline.json", "baselines.jsonl", "ledger.jsonl", "tried.jsonl", "delegations.jsonl", "confirmations.jsonl"}
-PROTECTED_DIRS = ("approvals/", "verdicts/")
+PROTECTED_DIRS = ("approvals/", "verdicts/", "inventory/")
 
 
 def main():

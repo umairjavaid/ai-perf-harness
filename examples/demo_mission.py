@@ -63,6 +63,9 @@ def main():
     put(perf / "inventory.json", {"hardware": "2 nodes x 8 H100 SXM, 4x400G IB per node", "driver": "560.35", "cuda": "12.6",
                                   "nccl": "2.23", "framework": "torch 2.7", "model": "llama-8b bf16", "workload": "gbs 512 seq 4096"})
 
+    print("\n## study the machine first (this host's real inventory; the workload numbers below are synthetic)")
+    print("\n".join(l for l in sh(perf, "inventory").splitlines() if l.startswith(("cpu", "memory", "accel"))))
+
     print("\n## baseline")
     put(perf / "runs/base.json", run([101.2, 100.8, 100.9, 101.5, 100.7], {}))
     b = json.loads(sh(perf, "baseline", "set", "--run", str(perf / "runs/base.json")))
