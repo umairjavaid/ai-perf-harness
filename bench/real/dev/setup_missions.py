@@ -9,6 +9,9 @@ tools/real_run.py) to --harness, so the agent reads no answer key. For each mode
 starts a perfctl mission with the benchmark's fixed SLO (seconds, 1% of the original's time, guard
 output_matches >= 1), confirms it as the benchmark runner (umair's decision, Dec 17 2026: benchmark missions only),
 and writes ROOT/prompt-<model>.txt for the agent.
+
+Use a new --root for every run: Claude Code keeps per-folder memory, and an agent started again in the same
+folders reads notes from the earlier run, so the runs would not be independent.
 """
 import argparse
 import json
