@@ -41,10 +41,10 @@
  "reference_speedup": null,
  "reference_measured": {
   "gpu": "NVIDIA RTX 3050 Laptop 6 GB",
+  "cpus": "12 threads, capped at 6",
   "torch": "2.14.0+cu132",
   "date": "2026-12-18",
-  "trials": 3,
-  "speedup": 1.048,
-  "note": "too small to separate good fixes from bad on this GPU: the case must be reworked before it is scored"
+  "speedup": 1.15,
+  "note": "draft: sweep of 5 model sizes gave 0.96x to 1.15x on this GPU; removing per-step syncs barely matters here. Not inflated with artificial syncs."
  }
 }

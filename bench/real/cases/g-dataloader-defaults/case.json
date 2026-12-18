@@ -45,8 +45,7 @@
   "cpus": "12 threads, capped at 6",
   "torch": "2.14.0+cu132",
   "date": "2026-12-18",
-  "trials": 3,
-  "speedup": 1.119,
-  "note": "deterministic now (3 identical runs), but the gain is too small on a fast 12-thread CPU: rework (heavier decode per sample or fewer CPUs) before it is scored"
+  "speedup": 1.009,
+  "note": "draft: at ImageNet-like sizes training is GPU-bound on this laptop (fix 1.01x, not significant); the problem shows only where decode outweighs the GPU step (fewer CPUs or a faster GPU). Not inflated with artificial work."
  }
 }
