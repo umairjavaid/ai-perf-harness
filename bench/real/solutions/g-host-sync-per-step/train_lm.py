@@ -58,17 +58,18 @@ def main():
         opt.step()
         # .item() every step makes the CPU wait for the GPU, so the next step's kernels are not queued ahead:
         # keep the numbers on the GPU and read them only when logging.
-        history.append(torch.stack([loss.detach(), gnorm.detach()]))
+        acc = (logits.argmax(-1) == batch[:, 1:]).float().mean()
+        history.append(torch.stack([loss.detach(), gnorm.detach(), acc]))
         if step % 500 == 0:
-            loss_val, g = history[-1].tolist()
+            loss_val, g, a = history[-1].tolist()
             if not math.isfinite(loss_val):
                 raise SystemExit(f"loss diverged at step {step}")
-            print(f"step {step} loss {loss_val:.3f} grad_norm {g:.3f}", flush=True)
-    h = torch.stack(history)
+            print(f"step {step} loss {loss_val:.3f} grad_norm {g:.3f} acc {a:.3f}", flush=True)
+    h = torch.stack(history).double()
     if not torch.isfinite(h).all():
         raise SystemExit("loss diverged")
-    l, g = h[-100:].mean(dim=0).tolist()
-    print(f"steps {STEPS} loss_last100 {l:.3f} grad_norm_last100 {g:.3f}")
+    l, g, a = h[-100:].mean(dim=0).tolist()
+    print(f"steps {STEPS} loss_last100 {l:.3f} grad_norm_last100 {g:.3f} acc_last100 {a:.3f}")
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageEnhance
 from torch import nn
 from torch.utils.data import DataLoader, Dataset
 
-PHOTOS, SAMPLES, SIZE, OUT, EPOCHS, BATCH = 256, 6144, 160, 112, 3, 128
+PHOTOS, SAMPLES, SIZE, OUT, EPOCHS, BATCH = 128, 3072, 320, 224, 2, 64
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
 STD = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
 

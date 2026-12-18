@@ -68,6 +68,7 @@ def prepare(cid: str, work: Path, expected: bool = True) -> dict:
         if not first["ok"]:
             raise SystemExit(f"the original app did not run: {first['stderr'][-400:]}")
         meta["expected_output_sha"] = first["output_sha"]
+        meta["first_run_s"] = first["seconds"]
         if (c.get("check") or {}).get("mode") == "close":
             meta["expected_output"] = first["output"]
     (work / ".case.json").write_text(json.dumps(meta))

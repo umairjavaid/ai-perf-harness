@@ -53,7 +53,7 @@ class TestCases(unittest.TestCase):
             for k in real.HIDDEN:
                 self.assertNotIn(k, shown)
             meta = json.loads((Path(tmp) / "w" / ".case.json").read_text())
-            self.assertEqual(set(meta), {"id", "limits", "timeout_s", "check"})
+            self.assertEqual(set(meta), {"id", "limits", "timeout_s", "check"})  # expected=False: no first run
 
 
 class TestNative(unittest.TestCase):

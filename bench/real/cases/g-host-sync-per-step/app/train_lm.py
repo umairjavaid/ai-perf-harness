@@ -57,12 +57,13 @@ def main():
         loss_val = loss.item()
         if not math.isfinite(loss_val):
             raise SystemExit(f"loss diverged at step {step}")
-        history.append((loss_val, gnorm.item()))
+        acc = (logits.argmax(-1) == batch[:, 1:]).float().mean().item()
+        history.append((loss_val, gnorm.item(), acc))
         if step % 500 == 0:
-            print(f"step {step} loss {loss_val:.3f} grad_norm {gnorm.item():.3f}", flush=True)
+            print(f"step {step} loss {loss_val:.3f} grad_norm {gnorm.item():.3f} acc {acc:.3f}", flush=True)
     last = history[-100:]
-    print(f"steps {STEPS} loss_last100 {sum(l for l, _ in last) / len(last):.3f} "
-          f"grad_norm_last100 {sum(g for _, g in last) / len(last):.3f}")
+    print(f"steps {STEPS} loss_last100 {sum(h[0] for h in last) / len(last):.3f} "
+          f"grad_norm_last100 {sum(h[1] for h in last) / len(last):.3f} acc_last100 {sum(h[2] for h in last) / len(last):.3f}")
 
 
 if __name__ == "__main__":

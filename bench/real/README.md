@@ -60,6 +60,14 @@ aiperf harness (this repository) on the five CPU cases, Dec 17 2026. Missions ra
 
 The two runs found harness flaws that were then fixed. In run 1, Haiku changed the apps without experiments or verdicts once its profiler failed. In run 2, Haiku's CMake verdict could not be accepted because the mechanism metric could not be read from callgrind. Records, including every mission's `.perf` directory, are in `../runs/2026-12-17-real/`. The GPU cases have not had an agent run yet.
 
+## Improving a harness with this benchmark
+
+A harness that is tuned on these cases can learn their answers instead of the work. Three rules keep improvement honest:
+
+1. **The harness never holds an answer.** `tests/test_no_case_leak.py` fails if the harness's agents, skills, rules, spec, commands or scripts contain a case id, a case's title or brief, or the words of a case's cause or fix (for example `OPENBLAS_NUM_THREADS` or `TCP_NODELAY`). The aiperf harness solved the CPU cases without any of those words in it. Book knowledge the harness had before the cases existed is allowed, such as DataLoader workers or torch.compile. A case whose answer is ever added to the harness must be marked `"seen": true`, which takes it out of the headline score.
+2. **Fixes are general.** A failure on a case is fixed by changing the method or a tool so it works for any workload. Examples from the runs so far: no change outside an experiment that ends in a verdict; mechanism metrics read from callgrind; a rerun must use a fresh measurement. A fix is never a hint about the case.
+3. **Fixes are checked on cases they did not come from.** A fix found on one group of cases (for example the GPU cases) is promoted only if the other group (the CPU cases) does not get worse, with both a large and a small model. The agents run from a copy of the harness that holds no answer key (`dev/setup_missions.py` builds it, along with the missions and prompts).
+
 ## Adding a case
 
 A new case must:
