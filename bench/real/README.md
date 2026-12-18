@@ -14,7 +14,7 @@
 | r-cmake-default-build | Docker, 1 CPU | build, C++, memory hierarchy | CMake without a build type compiles without optimization | 4.5x |
 | r-nagle-delayed-ack-rpc | Docker, 1 CPU | network, Python | two writes per frame meet Nagle plus delayed ACK | 48x |
 | g-torch-fp32-t4 | NVIDIA GPU | GPU precision, PyTorch | FP32 by default leaves Tensor Cores idle | 3.12x (RTX 3050 Laptop) |
-| g-dataloader-defaults | NVIDIA GPU | OS, input pipeline, PyTorch | DataLoader defaults decode in the training process | being re-measured (training made deterministic) |
+| g-dataloader-defaults | NVIDIA GPU | OS, input pipeline, PyTorch | DataLoader defaults decode in the training process | draft: only 1.12x on a 12-thread laptop, being reworked |
 | g-host-sync-per-step | NVIDIA GPU | CUDA streams, PyTorch | `.item()` every step and pageable copies stall the launch queue | draft: only 1.05x on an RTX 3050, being reworked |
 | g-eager-elementwise-chain | NVIDIA GPU | memory hierarchy, Triton | a 13-op pointwise chain runs as 13 memory-bound kernels | 3.35x (RTX 3050 Laptop) |
 | g-cuda-pageable-copies | NVIDIA GPU, nvcc | PCIe, CUDA C++ | malloc'd host buffers make every copy staged and synchronous | not measured yet (needs nvcc) |

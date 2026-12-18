@@ -39,5 +39,14 @@
  ],
  "root_cause": "DataLoader's defaults decode and augment every batch in the training process (num_workers=0) with pageable copies, so the GPU waits for the CPU",
  "reference": "num_workers = available CPUs, pin_memory=True, non_blocking copies",
- "reference_speedup": null
+ "reference_speedup": null,
+ "reference_measured": {
+  "gpu": "NVIDIA RTX 3050 Laptop 6 GB",
+  "cpus": "12 threads, capped at 6",
+  "torch": "2.14.0+cu132",
+  "date": "2026-12-18",
+  "trials": 3,
+  "speedup": 1.119,
+  "note": "deterministic now (3 identical runs), but the gain is too small on a fast 12-thread CPU: rework (heavier decode per sample or fewer CPUs) before it is scored"
+ }
 }
