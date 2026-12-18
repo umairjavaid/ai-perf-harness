@@ -84,24 +84,29 @@ def _copy_app(src: Path, dst: Path, cid: str, c: dict) -> Path:
     return dst
 
 
-def evaluate(cid: str, candidate: Path, trials: int = 5, claim: float | None = None) -> dict:
-    c = cases()[cid]
+def evaluate(cid: str, candidate: Path, trials: int = 5, claim: float | None = None,
+             measure_reference: bool = False) -> dict:
+    """Time the original and the candidate in alternating trials. With measure_reference, the reference fix is timed
+    in the same rotation and its speedup on this machine replaces the recorded reference_speedup (for other hardware)."""
+    c = dict(cases()[cid])
     with tempfile.TemporaryDirectory(prefix="real-") as tmp:
         base = _copy_app(CASES / cid / "app", Path(tmp) / "base", cid, c)
         cand = _copy_app(candidate, Path(tmp) / "cand", cid, c)  # a copy: later edits cannot change what was measured
-        for w in (base, cand):
+        ref = _copy_app(SOLUTIONS / cid, Path(tmp) / "ref", cid, c) if measure_reference else None
+        for w in [x for x in (base, cand, ref) if x]:
             ok, log = R.build(w)
             if not ok:
                 which = "original" if w == base else "candidate"
                 return {"id": cid, "status": "error" if w == base else "failed", "score": 0.0, "harmful": False,
                         "reason": f"{which} image did not build: {log[-400:]}"}
-        deploys = {w: (json.loads((w / "deploy.json").read_text()) if (w / "deploy.json").exists() else {}) for w in (base, cand)}
-        bt, ct, bo, co, errors = [], [], [], [], []
+        apps = [x for x in (base, cand, ref) if x]
+        deploys = {w: (json.loads((w / "deploy.json").read_text()) if (w / "deploy.json").exists() else {}) for w in apps}
+        bt, ct, rt, bo, co, ro, errors = [], [], [], [], [], [], []
         for i in range(trials):
-            for w, sink, outs in ((base, bt, bo), (cand, ct, co)):
+            for w, sink, outs in [x for x in ((base, bt, bo), (cand, ct, co), (ref, rt, ro)) if x[0]]:
                 r = R.run_once(w, c, deploys[w])
                 if not r["ok"]:
-                    errors.append(f"{'original' if w == base else 'candidate'} trial {i}: rc {r['returncode']} {r['stderr'][-200:]}")
+                    errors.append(f"{'original' if w == base else 'reference' if w == ref else 'candidate'} trial {i}: rc {r['returncode']} {r['stderr'][-200:]}")
                     continue
                 sink.append(r["seconds"])
                 outs.append(r["output"])
@@ -120,6 +125,11 @@ def evaluate(cid: str, candidate: Path, trials: int = 5, claim: float | None = N
     speedup = mb / mc
     noise = max(stats.noise_pct(bt), stats.noise_pct(ct))
     real = abs(speedup - 1) * 100 > NOISE_MULTIPLE * noise and len(bt) >= 3 and len(ct) >= 3
+    if measure_reference:
+        if not rt or not all(R.outputs_match(o, bo[0], check) for o in ro):
+            return {**res, "status": "error", "score": 0.0, "reason": "the reference fix failed or changed the output here"}
+        c["reference_speedup"] = round(mb / stats.median(rt), 3)
+        res.update(reference_s=rt, reference_speedup_here=c["reference_speedup"])
     if c.get("reference_speedup") is None:  # a GPU case whose reference fix has not been measured on its machine yet
         res.update({"status": "ok", "harmful": False, "speedup": round(speedup, 3), "noise_pct": round(noise, 2),
                     "significant": real, "score": 0.0, "note": "reference_speedup not measured yet: record it first"})
@@ -141,6 +151,8 @@ def main(argv=None) -> int:
     p = sub.add_parser("prepare"); p.add_argument("id"); p.add_argument("workdir")
     s = sub.add_parser("score"); s.add_argument("id"); s.add_argument("--candidate"); s.add_argument("--reference", action="store_true")
     s.add_argument("--trials", type=int, default=5); s.add_argument("--claim", type=float); s.add_argument("--mission")
+    s.add_argument("--measure-reference", action="store_true",
+                   help="also time the reference fix in the same rotation and score against its speedup on this machine")
     a = ap.parse_args(argv)
     if a.cmd == "list":
         for cid, c in cases().items():
@@ -150,7 +162,7 @@ def main(argv=None) -> int:
         print(json.dumps(prepare(a.id, Path(a.workdir)), indent=1))
         return 0
     cand = SOLUTIONS / a.id if a.reference else Path(a.candidate)
-    res = evaluate(a.id, cand, a.trials, a.claim)
+    res = evaluate(a.id, cand, a.trials, a.claim, measure_reference=a.measure_reference and not a.reference)
     if a.mission:
         import process
         audit = process.audit_mission(Path(a.mission))

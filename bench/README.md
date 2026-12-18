@@ -14,6 +14,8 @@ It also matters what this cannot show. Diagnosis cases and simulators test judge
 
 ## The headline benchmark: real problems (`bench/real.py`)
 
+The dataset card for researchers (what it is, how to run and score any agent on it, results, how to add a case) is [`real/README.md`](real/README.md).
+
 umair's rule (Dec 17 2026): the harness is benchmarked on real problems only, problems that exist today in software people deploy, never planted bugs. Each case in `real/cases/` is real software at a pinned version with its real defaults, run in Docker with a fixed machine (CPU and memory limits, no network at run time), and cites the book section and a public source showing the problem is real. The harness gets only the user's brief and the app as deployed; the root cause, the reference fix (`real/solutions/`) and its measured speedup are never shown. A result counts only with a mission record that followed the method (`--mission`), as in the workload tier.
 
 | Case | Layers | What is real about it | Reference fix, measured here |
