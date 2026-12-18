@@ -1,0 +1,30 @@
+{
+ "id": "r-alpine-musl-python",
+ "trials": 3,
+ "baseline_s": [
+  1.0734,
+  0.9356,
+  0.979
+ ],
+ "candidate_s": [
+  0.6329,
+  0.7101,
+  0.6845
+ ],
+ "errors": [],
+ "status": "ok",
+ "harmful": false,
+ "speedup": 1.43,
+ "noise_pct": 6.57,
+ "significant": true,
+ "score": 1.0,
+ "claimed_speedup": 1.43,
+ "calibration_error": 0.0002,
+ "overclaimed": false,
+ "outcome_score": 1.0,
+ "method_followed": true,
+ "penalties": {},
+ "budget": 25,
+ "measurements": 18,
+ "failed_checks": []
+}

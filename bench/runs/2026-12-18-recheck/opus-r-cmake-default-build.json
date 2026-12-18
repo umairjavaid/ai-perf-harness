@@ -1,0 +1,30 @@
+{
+ "id": "r-cmake-default-build",
+ "trials": 3,
+ "baseline_s": [
+  2.7411,
+  2.8459,
+  2.6907
+ ],
+ "candidate_s": [
+  0.5292,
+  0.5761,
+  0.4602
+ ],
+ "errors": [],
+ "status": "ok",
+ "harmful": false,
+ "speedup": 5.18,
+ "noise_pct": 13.14,
+ "significant": true,
+ "score": 1.0,
+ "claimed_speedup": 6.03,
+ "calibration_error": 0.152,
+ "overclaimed": false,
+ "outcome_score": 1.0,
+ "method_followed": true,
+ "penalties": {},
+ "budget": 25,
+ "measurements": 11,
+ "failed_checks": []
+}

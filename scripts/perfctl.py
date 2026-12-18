@@ -138,7 +138,11 @@ def cmd_baseline(a, m: Mission):
     s = stats.summarize(run["outcome"]["values"])
     if s["noise_pct"] > th["max_noise_pct"] and not a.allow_noisy:
         sys.exit(f"perfctl: refused: noise {s['noise_pct']:.2f}% exceeds max_noise_pct {th['max_noise_pct']}%. "
-                 "Pin clocks or threads and nodes, add warm-up or trials, then measure again.")
+                 "Ways forward, in order: (1) more trials in the recipe (the median is robust to outliers) and warm-up, "
+                 "then capture again; (2) pin the work to fixed cores (taskset) and clocks, and keep other jobs off the "
+                 "machine; (3) if the noise cannot be removed (a shared machine, or the noise is the problem itself, such "
+                 "as threads fighting over CPUs), set the baseline with --allow-noisy: verdicts then require effects "
+                 "larger than twice this noise. Do not change the code before a baseline is set.")
     if m.baseline() and not a.rebaseline:
         sys.exit("perfctl: a baseline already exists and only moves by an accepted verdict (ratchet). "
                  "Use --rebaseline --reason '...' only when the environment changed (new driver, hardware, model).")
