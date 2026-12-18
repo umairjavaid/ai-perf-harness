@@ -38,5 +38,13 @@
  ],
  "root_cause": "loss.item() and grad_norm.item() every step, plus a pageable host-to-device batch copy, make the CPU wait for the GPU each step, so kernels are never queued ahead in a launch-bound loop",
  "reference": "keep metrics on the GPU and read them only when logging; build batches on the GPU",
- "reference_speedup": null
+ "reference_speedup": null,
+ "reference_measured": {
+  "gpu": "NVIDIA RTX 3050 Laptop 6 GB",
+  "torch": "2.14.0+cu132",
+  "date": "2026-12-18",
+  "trials": 3,
+  "speedup": 1.048,
+  "note": "too small to separate good fixes from bad on this GPU: the case must be reworked before it is scored"
+ }
 }

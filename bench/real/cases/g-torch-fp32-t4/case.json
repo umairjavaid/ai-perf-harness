@@ -38,5 +38,11 @@
  ],
  "root_cause": "PyTorch's default FP32 runs on the T4's CUDA cores (Turing has no TF32), so the Tensor Cores sit idle",
  "reference": "model.half() (or torch.autocast float16) for inference",
- "reference_speedup": null
+ "reference_speedup": 3.12,
+ "reference_measured": {
+  "gpu": "NVIDIA RTX 3050 Laptop 6 GB",
+  "torch": "2.14.0+cu132",
+  "date": "2026-12-18",
+  "trials": 3
+ }
 }

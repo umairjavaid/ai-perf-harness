@@ -4,7 +4,10 @@ Runs on a single T4. Deployed as: python3 train.py
 The photo set is generated here so the job is self-contained; in production it is read from disk.
 """
 import io
+import os
 import random
+
+os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")  # needed by deterministic cuBLAS
 
 import torch
 import torchvision
@@ -54,12 +57,23 @@ class Photos(Dataset):
         return (t.float() / 255 - MEAN) / STD, (i % PHOTOS) % 10
 
 
+class GlobalMean(nn.Module):
+    def forward(self, x):
+        return x.mean(dim=(2, 3), keepdim=True)
+
+
 def main():
     assert torch.cuda.is_available(), "this job runs on the GPU box"
     torch.manual_seed(0)
+    # Training is made reproducible so the result can be checked run to run: GPU kernels that pick a different
+    # reduction order each run (atomics, autotuned convolutions) are excluded.
+    torch.use_deterministic_algorithms(True)
+    torch.backends.cudnn.benchmark = False
     ds = Photos(make_photos())
     loader = DataLoader(ds, batch_size=BATCH, shuffle=True, generator=torch.Generator().manual_seed(0))
-    model = torchvision.models.resnet18(num_classes=10).cuda()
+    model = torchvision.models.resnet18(num_classes=10)
+    model.avgpool = GlobalMean()  # same math as ResNet's adaptive pool to 1x1, with a deterministic backward
+    model = model.cuda()
     opt = torch.optim.SGD(model.parameters(), lr=0.05, momentum=0.9)
     loss_fn = nn.CrossEntropyLoss()
     losses = []

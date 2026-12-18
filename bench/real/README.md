@@ -13,11 +13,11 @@
 | r-alpine-musl-python | Docker, 1 CPU | libc, allocator, Python | musl (Alpine images) is slower for allocation-heavy CPython | 1.25x |
 | r-cmake-default-build | Docker, 1 CPU | build, C++, memory hierarchy | CMake without a build type compiles without optimization | 4.5x |
 | r-nagle-delayed-ack-rpc | Docker, 1 CPU | network, Python | two writes per frame meet Nagle plus delayed ACK | 48x |
-| g-torch-fp32-t4 | NVIDIA GPU | GPU precision, PyTorch | FP32 by default leaves Tensor Cores idle | see below |
-| g-dataloader-defaults | NVIDIA GPU | OS, input pipeline, PyTorch | DataLoader defaults decode in the training process | see below |
-| g-host-sync-per-step | NVIDIA GPU | CUDA streams, PyTorch | `.item()` every step and pageable copies stall the launch queue | see below |
-| g-eager-elementwise-chain | NVIDIA GPU | memory hierarchy, Triton | a 13-op pointwise chain runs as 13 memory-bound kernels | see below |
-| g-cuda-pageable-copies | NVIDIA GPU, nvcc | PCIe, CUDA C++ | malloc'd host buffers make every copy staged and synchronous | see below |
+| g-torch-fp32-t4 | NVIDIA GPU | GPU precision, PyTorch | FP32 by default leaves Tensor Cores idle | 3.12x (RTX 3050 Laptop) |
+| g-dataloader-defaults | NVIDIA GPU | OS, input pipeline, PyTorch | DataLoader defaults decode in the training process | being re-measured (training made deterministic) |
+| g-host-sync-per-step | NVIDIA GPU | CUDA streams, PyTorch | `.item()` every step and pageable copies stall the launch queue | draft: only 1.05x on an RTX 3050, being reworked |
+| g-eager-elementwise-chain | NVIDIA GPU | memory hierarchy, Triton | a 13-op pointwise chain runs as 13 memory-bound kernels | 3.35x (RTX 3050 Laptop) |
+| g-cuda-pageable-copies | NVIDIA GPU, nvcc | PCIe, CUDA C++ | malloc'd host buffers make every copy staged and synchronous | not measured yet (needs nvcc) |
 
 The agent sees only `brief`, `title`, `layers`, `limits`, `check` and `editable` from `cases/<id>/case.json`, plus the app in `cases/<id>/app/`. The fields `root_cause`, `reference`, `reference_speedup` and `sources`, and the reference fixes in `solutions/<id>/`, are the answer key. `bench/real.py prepare` leaves them out. Do not put them in an agent's context.
 

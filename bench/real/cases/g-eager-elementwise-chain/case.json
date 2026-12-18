@@ -38,5 +38,11 @@
  ],
  "root_cause": "eager PyTorch runs each pointwise op as its own kernel, so a 13-op chain reads and writes the whole batch from GPU memory 13 times; the stage is memory-bandwidth bound",
  "reference": "fuse the chain into one kernel (torch.compile generating Triton, or a hand-written Triton kernel)",
- "reference_speedup": null
+ "reference_speedup": 3.35,
+ "reference_measured": {
+  "gpu": "NVIDIA RTX 3050 Laptop 6 GB",
+  "torch": "2.14.0+cu132",
+  "date": "2026-12-18",
+  "trials": 3
+ }
 }
