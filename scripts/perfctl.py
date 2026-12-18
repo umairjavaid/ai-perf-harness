@@ -187,7 +187,12 @@ def _integrity(m: Mission, c: dict, runs: dict[str, tuple[str, dict]]) -> tuple[
     for name, (path, run) in runs.items():
         logged = [x for x in caps if x.get("run") == str(Path(path).resolve())]
         if not logged:
-            warnings.append(f"{name} run was not produced by `perfctl capture`, so its timings cannot be traced to a command")
+            copy_of = [x for x in caps if x.get("digest") == run_digest(run)]
+            how = (f" It is a copy of the captured run {copy_of[-1].get('run')}: pass that file itself, or for the baseline use "
+                   "`--before baseline --check-run <short fresh capture>`, which also rules out drift since then. Never copy run files."
+                   if copy_of else " Capture it with `perfctl capture --recipe ... --out <file>` and pass that file.")
+            warnings.append(f"{name} run was not produced by `perfctl capture`, so its timings cannot be traced to a command "
+                            "and a reviewer cannot trust this verdict." + how)
         elif logged[-1]["digest"] != run_digest(run):
             return f"{name} run's timings or recipe hash differ from what perfctl captured: capture it again", warnings
     now = C.judging_hash(c)
