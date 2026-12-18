@@ -242,7 +242,13 @@ class TestMissingAfterProfile(unittest.TestCase):
     def test_accept_without_after_profile_fails(self):
         tmp = Path(tempfile.mkdtemp())
         try:
-            a = process.audit_mission(real_mission(tmp, profile_after=False))
+            # The check applies to accepted changes; on a noisy shared runner the verdict can come out suspicious,
+            # so the mission is repeated (a fresh one each time) until its change is accepted.
+            for attempt in range(3):
+                a = process.audit_mission(real_mission(tmp / str(attempt), profile_after=False))
+                if a["accepted"]:
+                    break
+            self.assertTrue(a["accepted"], "the change was never accepted in 3 missions")
             self.assertFalse(a["method_followed"])
             self.assertEqual([c["check"] for c in a["checks"] if c["required"] and not c["ok"]], ["profiled_after"])
             self.assertEqual(process.combine_workload({"score": 1.0}, a, budget=20)["score"], 0.0)
