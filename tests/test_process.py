@@ -227,6 +227,40 @@ class TestRealMission(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_mechanism_from_a_registered_gpu_kernel_table(self):
+        # GPU apps: an nsys kernel summary (CSV) or a torch profiler trace gives GPU time per kernel
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            perf = tmp / ".perf"
+            shutil.copytree(self.perf, perf)
+            csv_out = perf / "profiles" / "002-before-nsys.csv"
+            csv_text = ("Processing report\n"
+                        "Time (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name\n"
+                        "75.0,3000000,10,300000,300000,1,1,0,\"void gemm_kernel<float, 128>(float*, int)\"\n"
+                        "25.0,1000000,40,25000,25000,1,1,0,vectorized_elementwise_kernel\n")
+            perfctl(perf, "profile", "--iteration", "2", "--phase", "before", "--tool", "nsys", "--out", str(csv_out),
+                    "--memory-gb", "1", "--device", "cpu", "--", sys.executable, "-c",
+                    f"open({str(csv_out)!r}, 'w').write({csv_text!r})")
+            run = perf / "runs" / "001-before.json"
+            perfctl(perf, "mechanism", "--run", str(run), "--name", "gemm_share", "--iteration", "2", "--phase", "before",
+                    "--frame", "gemm_kernel", "--kind", "self")
+            perfctl(perf, "mechanism", "--run", str(run), "--name", "kernel_ms", "--iteration", "2", "--phase", "before",
+                    "--frame", "ALL KERNELS", "--kernel-ms")
+            trace = perf / "profiles" / "002-after-torch.json"
+            events = {"traceEvents": [{"ph": "X", "cat": "kernel", "name": "triton_fused", "dur": 500},
+                                      {"ph": "X", "cat": "cpu_op", "name": "aten::add", "dur": 9000}]}
+            perfctl(perf, "profile", "--iteration", "2", "--phase", "after", "--tool", "torch-profiler", "--out", str(trace),
+                    "--memory-gb", "1", "--device", "cpu", "--", sys.executable, "-c",
+                    f"import json; json.dump({events!r}, open({str(trace)!r}, 'w'))")
+            after = perf / "runs" / "001-after.json"
+            perfctl(perf, "mechanism", "--run", str(after), "--name", "kernel_ms", "--iteration", "2", "--phase", "after",
+                    "--frame", "ALL KERNELS", "--kernel-ms")
+            self.assertEqual(json.loads(run.read_text())["mechanism"], dict(json.loads(run.read_text())["mechanism"],
+                                                                             gemm_share=0.75, kernel_ms=4.0))
+            self.assertEqual(json.loads(after.read_text())["mechanism"]["kernel_ms"], 0.5)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_score_counts_only_with_the_method(self):
         a = process.audit_mission(self.perf)
         good = process.combine_workload({"score": 1.0}, a, budget=20)

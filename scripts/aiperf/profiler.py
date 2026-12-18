@@ -78,6 +78,65 @@ def callgrind_top(annotate_file: Path, top: int = 15) -> dict:
     return {"samples": total, "unit": "Ir", kind: ranked, other: []}
 
 
+def _kernel_rows(totals: dict, top: int) -> dict:
+    total = sum(totals.values())
+    if not total:
+        return {"samples": 0, "unit": "ns", "self": [], "inclusive": []}
+    ranked = [{"frame": k, "share": round(v / total, 4), "ns": int(v)}
+              for k, v in sorted(totals.items(), key=lambda kv: -kv[1])[:top]]
+    return {"samples": int(total), "unit": "ns", "self": ranked, "inclusive": []}
+
+
+def nsys_kernel_csv(text: str, top: int = 15) -> dict:
+    """GPU kernel time per kernel from `nsys stats --report cuda_gpu_kern_sum --format csv` output."""
+    import csv
+    lines = text.splitlines()
+    start = next((i for i, l in enumerate(lines) if "Total Time (ns)" in l and "Name" in l), None)
+    totals = {}
+    if start is not None:
+        rows = csv.DictReader(lines[start:])
+        for r in rows:
+            try:
+                ns = float((r.get("Total Time (ns)") or "").replace(",", ""))
+            except ValueError:
+                continue
+            name = (r.get("Name") or "").strip()
+            totals[name] = totals.get(name, 0) + ns
+    return _kernel_rows(totals, top)
+
+
+def torch_trace_kernels(path: Path, top: int = 15) -> dict:
+    """GPU kernel time per kernel from a PyTorch profiler Chrome trace (export_chrome_trace / tensorboard trace)."""
+    doc = json.loads(path.read_text(errors="replace"))
+    events = doc.get("traceEvents", doc) if isinstance(doc, dict) else doc
+    totals = {}
+    for e in events if isinstance(events, list) else []:
+        if isinstance(e, dict) and e.get("ph") == "X" and str(e.get("cat", "")).lower() == "kernel":
+            totals[e.get("name", "?")] = totals.get(e.get("name", "?"), 0) + float(e.get("dur", 0)) * 1000.0
+    return _kernel_rows(totals, top)
+
+
+def gpu_kernel_top(path: Path) -> dict | None:
+    """Kernel-time table for a registered GPU profile: an nsys report (read with `nsys stats`), its CSV export,
+    or a PyTorch profiler trace. None when the file holds no kernel table perfctl can read."""
+    import shutil
+    import subprocess
+    if path.suffix == ".nsys-rep" or path.name.endswith(".qdrep"):
+        if not shutil.which("nsys"):
+            return None
+        r = subprocess.run(["nsys", "stats", "--report", "cuda_gpu_kern_sum", "--format", "csv", "--output", "-",
+                            str(path)], capture_output=True, text=True, timeout=600)
+        top = nsys_kernel_csv(r.stdout)
+    elif path.suffix == ".json":
+        try:
+            top = torch_trace_kernels(path)
+        except ValueError:
+            return None
+    else:
+        top = nsys_kernel_csv(path.read_text(errors="replace"))
+    return top if top["samples"] else None
+
+
 def registered(root: Path) -> list[dict]:
     p = root / "profiles.jsonl"
     if not p.exists():
