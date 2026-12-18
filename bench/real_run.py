@@ -138,6 +138,15 @@ def image_cmd(tag: str) -> list:
     return ep + cmd
 
 
+def _samples(raw: Path) -> int:
+    """Samples in a py-spy raw (collapsed stacks) file."""
+    n = 0
+    for line in raw.read_text(errors="replace").splitlines():
+        count = line.rpartition(" ")[2]
+        n += int(count) if count.isdigit() else 0
+    return n
+
+
 def _host_pyspy() -> str | None:
     import shutil
     p = shutil.which("py-spy")
@@ -160,6 +169,7 @@ def profile(work: Path, case: dict, deploy: dict, tool: str, out: Path, idle: bo
     for k, v in (deploy.get("env") or {}).items():
         run += ["-e", f"{k}={v}"]
     timeout = float(case.get("timeout_s", 600))
+    min_samples = 20  # fewer than this and the shares mean nothing
     if tool == "py-spy":
         host = _host_pyspy()
         if not host:
@@ -174,8 +184,8 @@ def profile(work: Path, case: dict, deploy: dict, tool: str, out: Path, idle: bo
                      "-o", f"/prof/{out.name}", "--"] + cmd
             r = subprocess.run(run + ["--entrypoint", "/opt/py-spy", base] + inner, capture_output=True, text=True,
                                timeout=timeout * 3)
-            if r.returncode == 0 and out.is_file() and out.stat().st_size:
-                break
+            if r.returncode == 0 and out.is_file() and _samples(out) >= min_samples:
+                break  # native unwinding can exit 0 after a handful of samples (errors): then retry without it
     else:
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "Dockerfile").write_text(

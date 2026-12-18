@@ -38,5 +38,12 @@
  ],
  "root_cause": "host buffers come from malloc (pageable), so every cudaMemcpy is staged and synchronous, and copies, kernel and host work run one after another",
  "reference": "pin the host buffers (cudaHostRegister or cudaMallocHost) and pipeline copies and kernels on several streams",
- "reference_speedup": null
+ "reference_speedup": 1.82,
+ "reference_measured": {
+  "gpu": "NVIDIA RTX 3050 Laptop 6 GB (PCIe 4.0 x8)",
+  "nvcc": "13.5 (pip, user-level)",
+  "date": "2026-12-18",
+  "trials": 3,
+  "noise_pct": 2.74
+ }
 }

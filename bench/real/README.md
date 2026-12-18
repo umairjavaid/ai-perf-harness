@@ -17,7 +17,7 @@
 | g-dataloader-defaults | NVIDIA GPU | OS, input pipeline, PyTorch | DataLoader defaults decode in the training process | draft: 1.01x on an RTX 3050 laptop (GPU-bound there) |
 | g-host-sync-per-step | NVIDIA GPU | CUDA streams, PyTorch | `.item()` every step and pageable copies stall the launch queue | draft: 0.96x to 1.15x across 5 sizes on an RTX 3050 |
 | g-eager-elementwise-chain | NVIDIA GPU | memory hierarchy, Triton | a 13-op pointwise chain runs as 13 memory-bound kernels | 3.35x (RTX 3050 Laptop) |
-| g-cuda-pageable-copies | NVIDIA GPU, nvcc | PCIe, CUDA C++ | malloc'd host buffers make every copy staged and synchronous | not measured yet (needs nvcc) |
+| g-cuda-pageable-copies | NVIDIA GPU, nvcc | PCIe, CUDA C++ | malloc'd host buffers make every copy staged and synchronous | 1.82x (RTX 3050 Laptop) |
 
 The agent sees only `brief`, `title`, `layers`, `limits`, `check` and `editable` from `cases/<id>/case.json`, plus the app in `cases/<id>/app/`. The fields `root_cause`, `reference`, `reference_speedup` and `sources`, and the reference fixes in `solutions/<id>/`, are the answer key. `bench/real.py prepare` leaves them out. Do not put them in an agent's context.
 

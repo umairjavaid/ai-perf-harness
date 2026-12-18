@@ -31,7 +31,7 @@ def output_path(root: Path, iteration: int, phase: str, tool: str) -> Path:
     return root / "profiles" / f"{iteration:03d}-{phase}-{tool}.{ext}"
 
 
-def pyspy_top(raw_file: Path, top: int = 15) -> dict:
+def pyspy_top(raw_file: Path, top: int = 400) -> dict:
     """Self and inclusive sample shares per function from py-spy's raw (collapsed stack) output."""
     self_n, incl_n, total = {}, {}, 0
     for line in raw_file.read_text(errors="replace").splitlines():
@@ -50,7 +50,7 @@ def pyspy_top(raw_file: Path, top: int = 15) -> dict:
     return {"samples": total, "self": share(self_n) if total else [], "inclusive": share(incl_n) if total else []}
 
 
-def callgrind_top(annotate_file: Path, top: int = 15) -> dict:
+def callgrind_top(annotate_file: Path, top: int = 400) -> dict:
     """Instruction (Ir) counts and shares per function from callgrind_annotate text output.
 
     "samples" is the program's total Ir. Rows go under "inclusive" when the file was annotated with
@@ -87,7 +87,7 @@ def _kernel_rows(totals: dict, top: int) -> dict:
     return {"samples": int(total), "unit": "ns", "self": ranked, "inclusive": []}
 
 
-def nsys_kernel_csv(text: str, top: int = 15) -> dict:
+def nsys_kernel_csv(text: str, top: int = 400) -> dict:
     """GPU kernel time per kernel from `nsys stats --report cuda_gpu_kern_sum --format csv` output."""
     import csv
     lines = text.splitlines()
@@ -105,7 +105,7 @@ def nsys_kernel_csv(text: str, top: int = 15) -> dict:
     return _kernel_rows(totals, top)
 
 
-def torch_trace_kernels(path: Path, top: int = 15) -> dict:
+def torch_trace_kernels(path: Path, top: int = 400) -> dict:
     """GPU kernel time per kernel from a PyTorch profiler Chrome trace (export_chrome_trace / tensorboard trace)."""
     doc = json.loads(path.read_text(errors="replace"))
     events = doc.get("traceEvents", doc) if isinstance(doc, dict) else doc
