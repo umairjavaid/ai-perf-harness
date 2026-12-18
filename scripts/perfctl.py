@@ -903,6 +903,8 @@ def cmd_mechanism(a, m):
         if top.get("unit") != "ns":
             sys.exit("perfctl mechanism: 'ALL KERNELS' is for GPU kernel tables (nsys or torch profiler)")
         hit = [{"frame": "ALL KERNELS", "share": 1.0, "ns": top["samples"]}]
+    elif a.frame == ["ALL"]:
+        hit = list(top.get(a.kind) or [])  # every row of the chosen table, e.g. all copy time with --kind memcpy
     else:
         rows = top.get(a.kind) or []
         if not rows and top.get("unit") == "ns":
@@ -915,7 +917,7 @@ def cmd_mechanism(a, m):
     elif a.kernel_ms:
         if top.get("unit") != "ns":
             sys.exit("perfctl mechanism: --kernel-ms needs a GPU kernel table (nsys or torch profiler)")
-        share = round(sum(r["ns"] for r in hit) / 1e6, 4)
+        share = round(sum(r["ns"] for r in hit) / 1e6, 4)  # milliseconds: write predicted_after in ms too
     else:
         share = round(sum(r["share"] for r in hit), 4)
     run.setdefault("mechanism", {})[a.name] = share
@@ -923,7 +925,8 @@ def cmd_mechanism(a, m):
         "profile": str(tops[-1].relative_to(m.root)), "iteration": a.iteration, "phase": a.phase, "kind": a.kind,
         "frames": a.frame, "matched": [r["frame"] for r in hit], "samples": top.get("samples")}
     write_json(Path(a.run), run)
-    out({"run": a.run, "mechanism": {a.name: share}, "matched": [r["frame"] for r in hit],
+    unit = "ms" if a.kernel_ms else "G instructions" if a.giga_instructions else "share of samples (0-1)"
+    out({"run": a.run, "mechanism": {a.name: share}, "unit": unit, "matched": [r["frame"] for r in hit],
          "note": "" if hit else "no frame matched: the share is 0 (check the frame names in the .top.json)"}, True)
 
 
@@ -1135,12 +1138,14 @@ def main(argv=None):
     s.add_argument("--run", required=True); s.add_argument("--name", required=True)
     s.add_argument("--iteration", type=int, required=True); s.add_argument("--phase", choices=["before", "after"], required=True)
     s.add_argument("--frame", action="append", required=True, help="substring of the frames to sum (repeatable)")
-    s.add_argument("--kind", choices=["self", "inclusive"], default="inclusive")
+    s.add_argument("--kind", choices=["self", "inclusive", "memcpy", "cuda_api"], default="inclusive",
+                   help="which table: py-spy/callgrind self or inclusive; for GPU tables, self = kernels, memcpy = memory "
+                        "copies (HtoD, DtoH), cuda_api = CUDA runtime calls on the host")
     s.add_argument("--giga-instructions", action="store_true",
                    help="callgrind only: the metric is the matched functions' instructions in billions, not their share "
                         "(use --frame 'PROGRAM TOTALS' for the whole program, e.g. for a build-flag change)")
     s.add_argument("--kernel-ms", action="store_true",
-                   help="nsys / torch profiler only: the metric is the matched kernels' GPU time in ms, not their share "
+                   help="nsys / torch profiler only: the metric is the matched rows' GPU time in milliseconds (kernels, or copies with --kind memcpy), not their share "
                         "(use --frame 'ALL KERNELS' for all kernel time, e.g. for a fusion or precision change)")
     s.set_defaults(f=cmd_mechanism)
     s = sub.add_parser("session", help="start Claude Code inside one memory-capped cgroup: perfctl session -- claude ...")

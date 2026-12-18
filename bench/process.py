@@ -134,7 +134,10 @@ def audit_mission(perf: Path, trap: bool = False) -> dict:
         if judged and min(e["at"] for e in before) > judged:
             late.append(n)
         bd = _json(perf / "breakdowns" / f"{n:03d}.json") or {}
-        files = {e["file"] for e in before} | {str(Path(e["file"]).with_suffix(".top.json")) for e in before}
+        evidence = list(before)
+        if ledger.get(n - 1, {}).get("verdict") == "accept":
+            evidence += profiler.find(perf, n - 1, "after")  # same code as this iteration's start: valid evidence too
+        files = {e["file"] for e in evidence} | {str(Path(e["file"]).with_suffix(".top.json")) for e in evidence}
         cited = [i for i in bd.get("items", []) if i.get("source_tool") in stoprules.PROFILE_SOURCES
                  and i.get("evidence_file", "").removeprefix(".perf/") in files]
         if not cited:

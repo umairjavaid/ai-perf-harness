@@ -15,7 +15,10 @@ from pathlib import Path
 PHASES = ("before", "after")
 # Profilers perfctl can wrap itself (it builds the command line and names the output file).
 WRAPPED = {"py-spy": ("txt", lambda out, rate: ["py-spy", "record", "--subprocesses", "-f", "raw", "-r", str(rate),
-                                                "-o", str(out), "--"])}
+                                                "-o", str(out), "--"]),
+           # nsys adds .nsys-rep to the name it is given; CUDA and NVTX traces are what the kernel/copy tables need
+           "nsys": ("nsys-rep", lambda out, rate: ["nsys", "profile", "-t", "cuda,nvtx", "--force-overwrite=true",
+                                                   "-o", str(out.with_suffix(""))])}
 
 
 def sha256(path: Path) -> str:
@@ -78,55 +81,77 @@ def callgrind_top(annotate_file: Path, top: int = 400) -> dict:
     return {"samples": total, "unit": "Ir", kind: ranked, other: []}
 
 
-def _kernel_rows(totals: dict, top: int) -> dict:
+def _ranked(totals: dict, top: int) -> list:
     total = sum(totals.values())
-    if not total:
-        return {"samples": 0, "unit": "ns", "self": [], "inclusive": []}
-    ranked = [{"frame": k, "share": round(v / total, 4), "ns": int(v)}
-              for k, v in sorted(totals.items(), key=lambda kv: -kv[1])[:top]]
-    return {"samples": int(total), "unit": "ns", "self": ranked, "inclusive": []}
+    return [{"frame": k, "share": round(v / total, 4), "ns": int(v)}
+            for k, v in sorted(totals.items(), key=lambda kv: -kv[1])[:top]] if total else []
+
+
+def _table(kernels: dict, memcpy: dict | None = None, api: dict | None = None, top: int = 400) -> dict:
+    """GPU time per kernel ("self"), per copy kind ("memcpy") and per CUDA API call ("cuda_api"), in ns.
+    "samples" is the total kernel time."""
+    return {"samples": int(sum(kernels.values())), "unit": "ns", "self": _ranked(kernels, top), "inclusive": [],
+            "memcpy": _ranked(memcpy or {}, top), "cuda_api": _ranked(api or {}, top),
+            "memcpy_ns": int(sum((memcpy or {}).values())), "cuda_api_ns": int(sum((api or {}).values()))}
+
+
+def _csv_totals(text: str) -> tuple[dict, str]:
+    """(name -> total ns, table kind) from one `nsys stats --format csv` report."""
+    import csv
+    lines = text.splitlines()
+    start = next((i for i, l in enumerate(lines) if "Total Time (ns)" in l and ("Name" in l or "Operation" in l)), None)
+    totals, kind = {}, "kernels"
+    if start is None:
+        return totals, kind
+    if "Operation" in lines[start] and "Name" not in lines[start]:
+        kind = "memcpy"  # cuda_gpu_mem_time_sum
+    elif "Num Calls" in lines[start]:
+        kind = "cuda_api"  # cuda_api_sum (kernel tables count "Instances")
+    for r in csv.DictReader(lines[start:]):
+        try:
+            ns = float((r.get("Total Time (ns)") or "").replace(",", ""))
+        except ValueError:
+            continue
+        name = (r.get("Name") or r.get("Operation") or "").strip()
+        totals[name] = totals.get(name, 0) + ns
+    return totals, kind
 
 
 def nsys_kernel_csv(text: str, top: int = 400) -> dict:
-    """GPU kernel time per kernel from `nsys stats --report cuda_gpu_kern_sum --format csv` output."""
-    import csv
-    lines = text.splitlines()
-    start = next((i for i, l in enumerate(lines) if "Total Time (ns)" in l and "Name" in l), None)
-    totals = {}
-    if start is not None:
-        rows = csv.DictReader(lines[start:])
-        for r in rows:
-            try:
-                ns = float((r.get("Total Time (ns)") or "").replace(",", ""))
-            except ValueError:
-                continue
-            name = (r.get("Name") or "").strip()
-            totals[name] = totals.get(name, 0) + ns
-    return _kernel_rows(totals, top)
+    """GPU time from one `nsys stats --format csv` report (cuda_gpu_kern_sum, cuda_gpu_mem_time_sum or cuda_api_sum)."""
+    totals, kind = _csv_totals(text)
+    return _table(totals if kind == "kernels" else {}, totals if kind == "memcpy" else None,
+                  totals if kind == "cuda_api" else None, top)
 
 
 def torch_trace_kernels(path: Path, top: int = 400) -> dict:
-    """GPU kernel time per kernel from a PyTorch profiler Chrome trace (export_chrome_trace / tensorboard trace)."""
+    """GPU time from a PyTorch profiler Chrome trace: kernels, memory copies and CUDA runtime calls."""
     doc = json.loads(path.read_text(errors="replace"))
     events = doc.get("traceEvents", doc) if isinstance(doc, dict) else doc
-    totals = {}
+    tables = {"kernel": {}, "gpu_memcpy": {}, "gpu_memset": {}, "cuda_runtime": {}, "cuda_driver": {}}
     for e in events if isinstance(events, list) else []:
-        if isinstance(e, dict) and e.get("ph") == "X" and str(e.get("cat", "")).lower() == "kernel":
-            totals[e.get("name", "?")] = totals.get(e.get("name", "?"), 0) + float(e.get("dur", 0)) * 1000.0
-    return _kernel_rows(totals, top)
+        cat = str(e.get("cat", "")).lower() if isinstance(e, dict) else ""
+        if cat in tables and e.get("ph") == "X":
+            name = e.get("name", "?")
+            tables[cat][name] = tables[cat].get(name, 0) + float(e.get("dur", 0)) * 1000.0
+    copies = {**tables["gpu_memcpy"], **tables["gpu_memset"]}
+    return _table(tables["kernel"], copies, {**tables["cuda_runtime"], **tables["cuda_driver"]}, top)
 
 
 def gpu_kernel_top(path: Path) -> dict | None:
-    """Kernel-time table for a registered GPU profile: an nsys report (read with `nsys stats`), its CSV export,
-    or a PyTorch profiler trace. None when the file holds no kernel table perfctl can read."""
+    """GPU time table for a registered GPU profile: an nsys report (read with `nsys stats`: kernels, copies and
+    CUDA API calls), one CSV report exported from it, or a PyTorch profiler trace. None when nothing is readable."""
     import shutil
     import subprocess
     if path.suffix == ".nsys-rep" or path.name.endswith(".qdrep"):
         if not shutil.which("nsys"):
             return None
-        r = subprocess.run(["nsys", "stats", "--report", "cuda_gpu_kern_sum", "--format", "csv", "--output", "-",
-                            str(path)], capture_output=True, text=True, timeout=600)
-        top = nsys_kernel_csv(r.stdout)
+        got = {}
+        for report in ("cuda_gpu_kern_sum", "cuda_gpu_mem_time_sum", "cuda_api_sum"):
+            r = subprocess.run(["nsys", "stats", "--report", report, "--format", "csv", "--output", "-", str(path)],
+                               capture_output=True, text=True, timeout=600)
+            got[report] = _csv_totals(r.stdout)[0]
+        top = _table(got["cuda_gpu_kern_sum"], got["cuda_gpu_mem_time_sum"], got["cuda_api_sum"])
     elif path.suffix == ".json":
         try:
             top = torch_trace_kernels(path)
@@ -134,7 +159,7 @@ def gpu_kernel_top(path: Path) -> dict | None:
             return None
     else:
         top = nsys_kernel_csv(path.read_text(errors="replace"))
-    return top if top["samples"] else None
+    return top if (top["samples"] or top["memcpy_ns"] or top["cuda_api_ns"]) else None
 
 
 def registered(root: Path) -> list[dict]:
