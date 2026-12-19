@@ -1,0 +1,47 @@
+# Validation evidence
+
+What has been shown on real systems, and what has not. Every performance claim the project makes must point to a row here with its before and after evidence. Nothing is "production validated" without a row.
+
+Last reviewed: 2026-12-19.
+
+## Summary
+
+| Area | Status | Evidence |
+| --- | --- | --- |
+| Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 177 unit tests and 136 labelled eval cases on PR 10 (133 pass, 3 documented gate gaps, false permits 3%, false refusals 0%); CI on Python 3.9 and 3.12 |
+| End-to-end mission on CPU workloads in Docker | Shown | 5 real-problem cases, independently re-measured (below) |
+| Laptop GPU | Shown, small | vLLM before and after on an RTX 3050 6 GB; GPU case drafts with reference speedups (for example 1.12x for dataloader defaults on the RTX 3050) |
+| Colab T4 | Cases built | 5 GPU cases (PyTorch, Triton, CUDA C++) with reference speedups; harness missions not yet recorded on them |
+| Simulated benchmark (aiperf-bench v2, 1000 cases) | Built, not run | no model runs yet; draft PR 1 there adds the agent-team experiment |
+| Datacenter GPU (A100 or H100 class) | **Not validated** | no run |
+| Multi-GPU training | **Not validated** | no run on more than one GPU |
+| Multi-node | **Not validated** | no multi-node launcher exists |
+| vLLM or SGLang on datacenter GPU | **Not validated** | |
+| Data-pipeline-bound training on GPU | **Not validated** | shown only with synthetic numbers (`examples/demo_mission.py`) |
+| Kubernetes | **Not validated** | changes are human-approved commands only |
+
+## CPU real-problem tier (aiperf-bench `v1/bench/real`, 2026-12-18 re-check)
+
+Speedup is the benchmark's own re-measurement (3 trials), not the agent's claim. Model: Opus. None harmful; all significant against noise.
+
+| Case | Measured speedup | Agent's claimed speedup |
+| --- | --- | --- |
+| r-alpine-musl-python | 1.43x | 1.43x |
+| r-blas-threads-cpu-quota | 2.92x | 3.63x |
+| r-cmake-default-build | 5.18x | 6.03x |
+| r-glibc-malloc-threads | 1.59x | 1.59x |
+| r-nagle-delayed-ack-rpc | 30.4x | 34.3x |
+
+Records: `aiperf-bench/v1/bench/runs/2026-12-18-recheck/` (also Haiku runs). Claims ran above measurement on 3 of 5 cases, which is why verdicts must come from `perfctl`, not from the agent.
+
+## Required for the first public release (P0)
+
+Three missions on datacenter GPUs, each with its full `.perf/` ledger, verdicts, profiles and hardware inventory published:
+
+1. Multi-GPU training job (at least 2 GPUs, one node).
+2. vLLM or SGLang inference service.
+3. Data-pipeline-bound training job.
+
+## How to add a row
+
+For each mission: hardware inventory (`perfctl --json inventory`), harness commit, model used, recipe and its hash, baseline and final medians with noise, every verdict (accepts and rejects), stop rule that ended it, GPU-hours spent, and a link to the published records. Report rejected and voided changes too.

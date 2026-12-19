@@ -2,6 +2,18 @@
 
 This repository is **aiperf**, a Claude Code plugin and agent harness for AI systems performance engineering. Structure follows ECC (agents, skills, commands, hooks, rules), narrowed to one domain.
 
+## Product charter and decision rules
+
+`docs/CHARTER.md` is the governing project charter (adopted 2026-12-19). This repo is the open-source engine: a complete AI performance engineer for one workload. A commercial platform for many workloads may come later, in a separate repo, only after customer validation. Read `docs/OPEN_SOURCE_BOUNDARIES.md` before adding a feature.
+
+- Classify every feature before building it: OPEN SOURCE CORE, SHARED INTERFACE / INTEGRATION, COMMERCIAL PLATFORM, CONSULTING / CUSTOMER IMPLEMENTATION or NOT NECESSARY. For significant architectural work, state the class and the reason in the PR before implementing.
+- Anything that improves one mission, or its safety, correctness or reliability, belongs here. Never move an agent, skill, profiler, verification or safety feature behind a paid product, and never make a mission depend on a hosted service or an account.
+- Anything that coordinates many independent workloads or teams (registry, shared GPU queue, cross-team knowledge, remote approvals) is not built here. Expose what it would need as a documented CLI or JSON interface instead (`docs/COMPATIBILITY.md`).
+- Do not add agents to grow the count. A new agent needs a caller, tools, inputs, outputs and a success metric.
+- Never claim a capability is validated without a row in `docs/VALIDATION.md` with before and after evidence. Say "implemented", "partial" or "planned" exactly.
+- Licensing changes, public releases, production changes and changes to the open or commercial boundary need the owner's approval. Record decisions in `docs/DECISIONS.md`.
+- Keep `docs/ARCHITECTURE.md` and `docs/ROADMAP.md` current in the PR that changes a subsystem or finishes a roadmap item. No em dashes in project docs (`docs/CHARTER.md` is kept verbatim as the owner wrote it).
+
 ## Layout
 
 - `spec/roster.json` is the single source of truth for the 36 agents and 4 division leads. Every tool entry needs a real `cmd` or `file`; `applies_when` says which machines and tasks an agent fits. Every agent must be named by a command, a skill, a rule or `nextstep.py` (a repo test checks it): agents cannot call each other and nothing runs in the background. Edit it, then run `python3 scripts/build_agents.py`. Never edit `agents/*.md` or `rules/aiperf/agents.md` by hand.

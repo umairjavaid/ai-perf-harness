@@ -32,6 +32,10 @@ perfctl session -- claude
 | Hand-off schemas | 6 | `schemas/` |
 | Tests | unit tests + labelled engine evals | `tests/`, `evals/` |
 
+## Project documents
+
+The product charter and the plan live in `docs/`: [charter](docs/CHARTER.md), [product strategy](docs/PRODUCT_STRATEGY.md), [architecture](docs/ARCHITECTURE.md), [open-source boundaries](docs/OPEN_SOURCE_BOUNDARIES.md), [commercial platform (future)](docs/COMMERCIAL_PLATFORM.md), [roadmap](docs/ROADMAP.md), [decisions](docs/DECISIONS.md), [compatibility](docs/COMPATIBILITY.md) and [validation evidence](docs/VALIDATION.md).
+
 ## How a mission runs
 
 ```

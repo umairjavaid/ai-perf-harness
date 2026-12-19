@@ -1,0 +1,74 @@
+# Architecture
+
+State described: branch `claude/project-thread-wjy1p3` (PR 10, commit b21d2b4), which contains PR 8 and `main`. Checked on 2026-12-19 by reading the code and running the test suite. Labels: **Implemented** (code and tests), **Partial** (some code, gaps named), **Planned** (no code).
+
+## The three parts
+
+1. **Agents (reasoning).** 36 agents plus 4 division leads, each a Markdown subagent generated from `spec/roster.json` by `scripts/build_agents.py`. They profile, diagnose, plan and change code, and write hand-offs into `.perf/`. They are granted Claude Code's built-in tools only; specialised tools are shell commands listed in the roster. Agents cannot call each other and nothing runs in the background, so every agent has a named caller (a repo test enforces it).
+2. **perfctl (deterministic engine).** `scripts/perfctl.py` plus `scripts/aiperf/*.py`, standard library Python 3.9+, about 4,800 lines. It never picks a fix. It keeps mission state, checks contracts, judges runs, ratchets the baseline, applies stop rules and names the next step.
+3. **Hooks (enforcement).** `hooks/hooks.json` registers 6 hook scripts on 4 events (`PreToolUse` Bash, Write/Edit and Agent; `PostToolUse` Write/Edit; `SessionStart`; `Stop`). They refuse what the rules forbid.
+
+The orchestrator is the engineer's own Claude Code session playing the Chief Performance Engineer through `/perf` or `/perf-mission`. There is no running service.
+
+## Agent roster (PR 10)
+
+| Level | Count | Agents | Caller |
+| --- | --- | --- | --- |
+| L0 Intake | 2 | intake, explainer-report | `/perf` |
+| L1 Orchestrator | 1 | chief-performance-engineer | the main session |
+| L2 Method engine | 7 | context-inventory, baseline-benchmark, profiling-triage, diagnosis, optimization-planner, verification, recorder | loop steps; `perfctl verdict` refuses unless profiling, diagnosis, planning and verification ran as separate agents |
+| L3 Specialists | 19 in 7 divisions | capacity, power, OS/host, GPU driver, container/cluster, collectives, data pipeline, 3 kernel, 4 framework, 5 inference | division leads or `perfctl next` |
+| L4 Cross-cutting | 3 | guardrails-governance, correctness-numerics, code-intelligence | named loop steps |
+| L5 On demand | 4 | regression-sentinel, incident-troubleshooter, autotuning-loop, research-scout | commands or loop conditions |
+
+`main` still ships the older 66 + 7 roster, including always-on agents that nothing invokes. PR 8 removed them.
+
+## perfctl subsystems
+
+| Subsystem | File | Status |
+| --- | --- | --- |
+| Mission state, ledgers, context hash | `aiperf/state.py` | Implemented |
+| Hardware inventory (CPU, NUMA, THP, GPU, PCIe, NVLink topology, storage, NICs, cgroups) | `aiperf/hwprobe.py` | Implemented, local host only |
+| Preflight and machine check | `aiperf/preflight.py`, `aiperf/doctor.py` | Implemented |
+| Resource guard (memory cap via systemd scope, watchdog, GPU memory caps) | `aiperf/guard.py` | Implemented, one job on one host |
+| Heavy-job and live-change gates | `aiperf/heavycheck.py`, `aiperf/livecheck.py` | Implemented; 3 known gaps |
+| Capture with identical recipe hash | `perfctl capture` | Implemented |
+| Profiling under the guard (nsys, ncu, torch profiler, py-spy, perf, callgrind, rocprof) with SHA-256 records | `aiperf/profiler.py`, `perfctl profile`, `perfctl mechanism` | Implemented |
+| Amdahl ranking | `aiperf/stoprules.py: rank` | Implemented |
+| Contract check (one change, guards no looser than the mission, no retry of a rejected change, oscillation block) | `aiperf/contract.py` | Implemented |
+| Verdict (accept, suspicious, reject, void from noise, mechanism move, guards, drift) | `aiperf/verdict.py` | Implemented |
+| Stop rules (target met, speed of light, diminishing returns, budget, ideas exhausted, guard conflict, void loop) | `aiperf/stoprules.py: evaluate` | Implemented |
+| Next step and effort tier | `aiperf/nextstep.py` | Implemented |
+| One-parameter sweep | `perfctl sweep` | Implemented, one parameter, up to six values |
+| One-shot regression check (exit 3) | `perfctl regress` | Implemented, must be called by a person or an outside scheduler |
+| Memory-capped Claude session | `perfctl session` | Implemented |
+| Cross-mission memory | `aiperf/memory.py` (`~/.aiperf/experience.jsonl` or `AIPERF_MEMORY_DIR`) | Partial: flat file, one user, no locking |
+| Scorecard and recurring failures | `aiperf/metrics.py`, `aiperf/failures.py` | Implemented |
+| Version-control snapshot and automatic rollback | none | Planned (rollback is a required text field today) |
+| Built-in output comparison for correctness | none | Planned (correctness comes from guards the recipe prints) |
+| Prometheus and DCGM readers | none in perfctl | Planned (agents can run `dcgmi dmon` or `curl` through Bash) |
+| Multi-node inventory and launch | none | Planned |
+
+## Other parts
+
+- **Skills:** 33 playbooks in `skills/` (method loop plus domain playbooks such as NCCL, KV cache, storage and dataloader).
+- **Commands:** 10 in `commands/`, with `/perf` as the front door.
+- **Rules:** 7 files in `rules/aiperf/`. **Schemas:** 6 hand-off schemas in `schemas/`. **Contexts:** 3 in `contexts/`.
+- **MCP servers:** none. `.claude-plugin/plugin.json` declares skills and commands; agents and hooks load by convention.
+- **Tests:** 177 unit tests, 136 labelled engine eval cases (133 pass; the 3 failures are the documented gate gaps), a demo mission, CI on Python 3.9 and 3.12.
+- **Benchmark:** lives in the separate repo `umairjavaid/aiperf-bench` and drives this harness from outside.
+
+## A mission
+
+```
+/perf -> perfctl doctor -> intake -> human: perfctl confirm-slo
+      -> inventory -> baseline -> profile -> rank -> diagnose -> plan (contract)
+      -> before run -> change -> after run -> perfctl verdict -> profile again if accepted
+      -> perfctl stop-check -> next iteration or stop -> report
+```
+
+On reject, the change is recorded in `tried.jsonl` and cannot be retried in the same hardware and software context. If the mechanism metric moves but the outcome does not, the verdict flags `bottleneck_shifted` and the mission returns to profiling. `perfctl next` reads the files to resume a mission.
+
+## Boundaries of what exists
+
+Everything above runs inside one Claude Code session, on one machine, for one project directory. There is no workload registry, scheduler, shared state, remote approval or deployment path. Those are commercial-platform candidates, not gaps in the open engine; see [COMMERCIAL_PLATFORM.md](COMMERCIAL_PLATFORM.md).
