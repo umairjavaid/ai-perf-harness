@@ -123,8 +123,10 @@ Requirements: Python 3.9+ on the machine where Claude Code runs. Profilers (Nsig
 Set `AIPERF_HOOK_PROFILE`:
 
 - `minimal`: live-change gate and state-file guard only.
-- `standard` (default): plus the contract gate, hand-off validation and session status.
-- `strict`: plus a Stop hook that will not end a turn while a contract waits for its verdict.
+- `standard` (default): plus the contract gate, hand-off validation, session status, and a Stop hook that will not end a turn while a contract waits for its verdict.
+- `strict`: the same as `standard` today (the Stop hook used to be strict-only).
+
+Every refusal is logged to `.perf/audit.jsonl`. Ledgers, verdicts, the baseline, approvals and the inventory are tamper-evident: `perfctl verify` compares them with what perfctl last wrote, and verdicts are refused after an outside change until a human runs `perfctl verify --accept --by NAME --reason "..."`. This is evidence, not a lock: run untrusted agents as another user or in a container for a hard boundary.
 
 `AIPERF_HOOKS=off` disables all hooks. The live-change gate is active only in projects with a `.perf/` mission unless `AIPERF_LIVE_GATE=always`.
 

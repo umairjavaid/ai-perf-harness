@@ -2,7 +2,7 @@
 
 Goal: release the standalone open-source optimizer in January 2027. Commercial work is customer discovery only until P0 is done. Order rule (charter Part 5): prove the single-workload engine on real hardware before building anything that runs it at scale.
 
-Last reviewed: 2026-12-19, against PR 10 (b21d2b4).
+Last reviewed: 2026-12-19, against the integrity, audit log and stop gate PR.
 
 ## Milestones
 
@@ -23,7 +23,10 @@ Each item: purpose; dependencies; acceptance; tests; class; blocks release.
 ### P0: stabilize and prove (blocks the January release)
 
 - **P0-1 Merge PR 10, close PR 8 as included.** Purpose: one tested version on `main`. Deps: owner approval. Accept: `main` at PR 10's tree, CI green. Tests: existing suite. Class: open source core. Blocks: yes.
-- **P0-2 Refresh `evals/baseline.json`.** Purpose: the ratchet records 110 cases while 136 exist, so new cases are not protected. Deps: P0-1. Accept: baseline lists all 136 ids, 133 passing, the 3 gaps named. Tests: `evals/run.py`. Class: open source core. Blocks: yes.
+- **P0-2 Refresh `evals/baseline.json`.** Done: the ratchet records all 140 cases, 137 passing, the 3 gate gaps named.
+- **P0-2a Log every hook refusal.** Done: `.perf/audit.jsonl`, integrity-tracked, counted in `perfctl status`. Class: open source core (audit).
+- **P0-2b Stop gate on by default.** Done (owner approved 2026-12-19, D-010): the `standard` profile refuses to end a turn while a contract waits for its verdict; `minimal` skips it. Class: open source core (method loop).
+- **P0-2c Tamper-evident mission state.** Done: `aiperf/integrity.py`, `perfctl verify`; verdicts refused after an outside change until a human runs `perfctl verify --accept`. Limit: evidence, not a lock. Class: open source core (safety).
 - **P0-3 Release hygiene in README.** Purpose: README links to private claude.ai documents and shows a "16 H100s" example that has never been run. Deps: none. Accept: no private links; examples match [VALIDATION.md](VALIDATION.md); counts test passes. Tests: `tests/test_repo.py`. Class: open source core. Blocks: yes.
 - **P0-4 Close or contain the 3 known gate gaps** (new script name, make target, shell file). Purpose: they are false permits by the harness's own metric. Deps: P0-1. Accept: each case passes, or the release notes state the gap and `perfctl session` is the documented default for heavy work. Tests: the 3 labelled cases in `evals/cases/gate.json`; false permit rate 0% or documented. Class: open source core (safety). Blocks: yes.
 - **P0-5 Version-control snapshot and automatic rollback per contract.** Purpose: rollback is a text field the agent must follow. Deps: P0-1. Accept: `perfctl` takes a git snapshot (worktree or stash) when a contract opens; a reject or void restores it; a dirty or non-git project is refused or snapshotted by copy. Tests: unit tests for accept, reject, void, dirty tree, non-git dir; eval cases for restore. Class: open source core (safety). Blocks: yes.

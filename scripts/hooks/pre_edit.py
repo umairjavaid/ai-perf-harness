@@ -6,7 +6,8 @@ from pathlib import Path
 from _common import at_least, block, disabled, mission_for, read_input, rel_to_perf
 
 PROTECTED_FILES = {"baseline.json", "baselines.jsonl", "ledger.jsonl", "tried.jsonl", "delegations.jsonl", "confirmations.jsonl",
-                   "captures.jsonl", "regressions.jsonl", "voids.jsonl", "profiles.jsonl"}
+                   "captures.jsonl", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "audit.jsonl", "integrity.jsonl",
+                   ".integrity.lock"}
 PROTECTED_DIRS = ("approvals/", "verdicts/", "inventory/")
 
 
@@ -37,7 +38,7 @@ def main():
     m = mission_for(data)
     rel = rel_to_perf(path, m)
     if rel is not None:
-        if rel in PROTECTED_FILES or rel.startswith(PROTECTED_DIRS):
+        if rel in PROTECTED_FILES or rel.startswith(PROTECTED_DIRS) or rel.startswith("integrity."):
             block(f"aiperf: .perf/{rel} is written only by perfctl (baseline ratchet, ledgers, verdicts) or, for approvals, by a human. "
                   "Use scripts/perfctl.py.")
         if rel.startswith("contracts/") and Path(path).exists():

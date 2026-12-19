@@ -1,0 +1,195 @@
+"""Tamper evidence for the files only perfctl and the hooks may write.
+
+Every write of a protected file through `state.write_json` or `state.append_jsonl` appends a record
+(file, SHA-256 of its new content) to `.perf/integrity.jsonl`, and each record carries a hash of the
+record before it. `verify` then compares every protected file with its last record: a row edited,
+added or removed by anything else (an editor, a shell redirect, a script the agent wrote) shows up.
+
+This is evidence, not a lock. A process that imports this module, or recomputes the chain itself,
+can still forge a record. It raises the bar from "edit a JSON file" to "rewrite the chain", and makes
+accidental or casual edits visible. The real boundary is the OS: run untrusted agents as another user
+or in a container (docs/ARCHITECTURE.md, Safety).
+"""
+from __future__ import annotations
+
+import contextlib
+import datetime as _dt
+import hashlib
+import json
+from pathlib import Path
+
+LOG = "integrity.jsonl"
+# Kept in step with the hooks' protected lists (scripts/hooks/pre_edit.py, pre_bash.py).
+FILES = {"baseline.json", "baselines.jsonl", "ledger.jsonl", "tried.jsonl", "delegations.jsonl", "confirmations.jsonl",
+         "captures.jsonl", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "audit.jsonl"}
+DIRS = ("approvals", "verdicts", "inventory")
+
+
+def _now() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat()
+
+
+def root_of(path: Path) -> Path | None:
+    """The mission directory that holds `path`, if `path` is a protected file of one."""
+    p = Path(path)
+    root = p.parent.parent if p.parent.name in DIRS else p.parent
+    if not (root / "mission.json").exists():
+        return None
+    return root if rel(root, p) is not None else None
+
+
+def rel(root: Path, path: Path) -> str | None:
+    try:
+        r = Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        return None
+    if r in FILES:
+        return r
+    parts = r.split("/")
+    if len(parts) == 2 and parts[0] in DIRS and parts[1].endswith((".json", ".jsonl")):
+        return r
+    return None
+
+
+def protected_files(root: Path) -> list[str]:
+    out = [f for f in FILES if (root / f).exists()]
+    for d in DIRS:
+        out += [f"{d}/{p.name}" for p in sorted((root / d).glob("*.json*")) if p.suffix in (".json", ".jsonl")]
+    return sorted(out)
+
+
+def digest(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except FileNotFoundError:
+        return None
+
+
+def _link(prev: str, row: dict) -> str:
+    body = json.dumps({k: v for k, v in row.items() if k != "chain"}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256((prev + "\n" + body).encode()).hexdigest()
+
+
+def _rows(root: Path) -> list[dict]:
+    out = []
+    try:
+        for line in (root / LOG).read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                out.append(json.loads(line))
+    except FileNotFoundError:
+        pass
+    return out
+
+
+def _append(root: Path, rows: list[dict], row: dict) -> None:
+    prev = rows[-1].get("chain", "") if rows else ""
+    row = dict(row, chain=_link(prev, row))
+    with open(root / LOG, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row) + "\n")
+    rows.append(row)
+
+
+@contextlib.contextmanager
+def lock(root: Path):
+    """Serialize writers (perfctl and hooks may run at once). No-op where fcntl is missing."""
+    try:
+        import fcntl
+    except ImportError:  # Windows
+        yield
+        return
+    with open(root / ".integrity.lock", "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def start_if_needed(root: Path, rows: list[dict]) -> None:
+    """First protected write of a mission: record what already exists, so older files are covered from now on."""
+    if rows:
+        return
+    files = {f: digest(root / f) for f in protected_files(root)}
+    _append(root, rows, {"event": "start", "version": 1, "at": _now(), "files": files})
+
+
+@contextlib.contextmanager
+def guarded(path: Path):
+    """Wrap a write of `path`. For a protected file: lock, note its digest, write, then record the new digest."""
+    root = root_of(path)
+    if root is None:
+        yield
+        return
+    r = rel(root, path)
+    with lock(root):
+        rows = _rows(root)
+        start_if_needed(root, rows)
+        before, expected = digest(path), _last(rows).get(r)
+        yield
+        if before != expected:
+            # Changed, created or removed outside perfctl since its last record: keep that visible instead of blessing it.
+            _append(root, rows, {"event": "mismatch", "file": r, "at": _now(), "found": before, "expected": expected})
+        _append(root, rows, {"event": "write", "file": r, "at": _now(), "sha256": digest(path)})
+
+
+def _last(rows: list[dict]) -> dict:
+    last: dict = {}
+    for row in rows:
+        if row.get("event") == "accepted":
+            last = dict(row.get("files") or {})
+        elif row.get("event") == "start":
+            last.update(row.get("files") or {})
+        elif row.get("event") == "write":
+            last[row["file"]] = row.get("sha256")
+    return last
+
+
+def verify(root: Path) -> dict:
+    """Compare every protected file with its last record. Returns {"tracked", "problems": [...]}."""
+    root = Path(root)
+    rows = _rows(root)
+    files = protected_files(root)
+    if not rows:
+        if (root / LOG).exists():
+            return {"tracked": True, "problems": ["integrity.jsonl was emptied"]}
+        return {"tracked": False, "problems": [], "note": "no protected write recorded yet (mission predates integrity tracking or has none)"}
+    problems = []
+    prev = ""
+    for i, row in enumerate(rows, start=1):
+        if row.get("chain") != _link(prev, row):
+            problems.append(f"integrity.jsonl line {i} was changed, added or removed outside perfctl")
+            break
+        prev = row["chain"]
+    if rows[0].get("event") != "start":
+        problems.append("integrity.jsonl does not begin with its start record")
+    since = max((i for i, row in enumerate(rows) if row.get("event") == "accepted"), default=-1)
+    for row in rows[since + 1:]:
+        if row.get("event") == "mismatch":
+            problems.append(f"{row['file']} had been changed outside perfctl before a later write ({row['at']})")
+    last = _last(rows)
+    for f in files:
+        if f not in last:
+            problems.append(f"{f} was created outside perfctl")
+        elif last[f] != digest(root / f):
+            problems.append(f"{f} was changed outside perfctl")
+    for f, sha in last.items():
+        if sha is not None and f not in files:
+            problems.append(f"{f} was removed outside perfctl")
+    return {"tracked": True, "problems": problems}
+
+
+def accept(root: Path, by: str, reason: str) -> dict:
+    """HUMAN ONLY (perfctl verify --accept): a person looked at the problems and takes the files as they stand now."""
+    root = Path(root)
+    with lock(root):
+        rows = _rows(root)
+        found = verify(root)["problems"]
+        if not rows or "integrity.jsonl" in " ".join(found):
+            # A broken or emptied log cannot be extended: start a new chain and keep the old log beside it.
+            if (root / LOG).exists():
+                (root / LOG).replace(root / f"integrity.broken-{_now().replace(':', '')}.jsonl")
+            rows = []
+        files = {f: digest(root / f) for f in protected_files(root)}
+        _append(root, rows, {"event": "accepted" if rows else "start", "version": 1, "at": _now(), "by": by, "reason": reason,
+                             "problems": found, "files": files})
+    return {"accepted": found, "by": by}

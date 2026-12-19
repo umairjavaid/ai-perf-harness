@@ -8,7 +8,7 @@ from _common import block, disabled, mission_for, read_input
 
 from aiperf import heavycheck, livecheck
 
-PROTECTED = re.compile(r"\.perf/(baseline\.json|baselines\.jsonl|ledger\.jsonl|tried\.jsonl|delegations\.jsonl|confirmations\.jsonl|captures\.jsonl|regressions\.jsonl|voids\.jsonl|approvals/|verdicts/|inventory/)")
+PROTECTED = re.compile(r"\.perf/(baseline\.json|baselines\.jsonl|ledger\.jsonl|tried\.jsonl|delegations\.jsonl|confirmations\.jsonl|captures\.jsonl|regressions\.jsonl|voids\.jsonl|profiles\.jsonl|audit\.jsonl|integrity[.\w-]*|\.integrity\.lock|approvals/|verdicts/|inventory/)")
 WRITERS = {"tee", "rm", "mv", "cp", "truncate", "dd", "ln", "chmod", "chown", "install", "rsync", "unlink", "shred", "touch"}
 REDIRECT = re.compile(r"(?<![0-9&])>>?\s*(\S+)|[0-9]>>?\s*(?!&)(\S+)")
 PY_WRITE = re.compile(r"""['"][wax]b?\+?['"]|\bwrite(_text|_bytes|lines)?\(|\bunlink\(|\brename\(|\breplace\(|\bremove\(|\brmtree\(|"""

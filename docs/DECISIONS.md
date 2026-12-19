@@ -2,6 +2,10 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-010 Stop gate on by default; tamper evidence for mission state (accepted, 2026-12-19)
+
+The owner approved four fixes from the 2026-12-19 production check: refresh the eval ratchet, log every hook refusal, make protected `.perf/` files tamper-evident, and turn the Stop gate on in the default `standard` profile. Behavior change: a session in an active mission can no longer end a turn while a contract waits for its verdict unless `AIPERF_HOOK_PROFILE=minimal`. `strict` stays as a name and currently equals `standard`.
+
 ## D-009 First release is built from PR 10 (proposed, 2026-12-19)
 
 PR 10 contains PR 8 and `main`, passes CI, 177 unit tests and 133 of 136 evals. Proposed path: merge PR 10 into `main` and close PR 8 as included in it. Waiting for the owner.

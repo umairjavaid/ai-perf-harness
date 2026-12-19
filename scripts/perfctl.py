@@ -18,9 +18,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import contract as C  # noqa: E402
-from aiperf import failures, guard, hwprobe, livecheck, memory, metrics, nextstep, preflight, stats, stoprules  # noqa: E402
+from aiperf import failures, guard, hwprobe, integrity, livecheck, memory, metrics, nextstep, preflight, stats, stoprules  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
-from aiperf.state import confirmed_hash, Mission, append_jsonl, loosened, now_iso, read_json, recipe_hash, run_digest, write_json  # noqa: E402
+from aiperf.state import confirmed_hash, Mission, append_jsonl, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, write_json  # noqa: E402
 
 
 def out(obj, as_json: bool) -> None:
@@ -438,7 +438,36 @@ def _baseline_as_before(m: Mission, c: dict, check_run: str | None) -> str:
     return src
 
 
+def _refuse_if_tampered(m: Mission, what: str) -> None:
+    found = integrity.verify(m.root)["problems"]
+    if found:
+        sys.exit(f"perfctl: {what} refused: protected mission files were changed outside perfctl: " + "; ".join(found)
+                 + ". Ledgers, verdicts, the baseline and approvals are the audit trail, so nothing is judged on top of them until a "
+                 "human looks: `perfctl verify` lists the problems, and a human who accepts the files as they stand runs "
+                 "`! python3 <harness>/scripts/perfctl.py verify --accept --by NAME --reason \"...\"`")
+
+
+def cmd_verify(a, m: Mission):
+    if a.accept:
+        if not a.by or not a.reason:
+            sys.exit("perfctl: verify --accept needs --by NAME and --reason")
+        out(integrity.accept(m.root, a.by, a.reason), True)
+        return
+    res = integrity.verify(m.root)
+    if a.json:
+        out(res, True)
+    elif not res["tracked"]:
+        print("integrity: " + res.get("note", "not tracked"))
+    elif res["problems"]:
+        print("integrity: PROBLEMS\n" + "\n".join(f"  - {p}" for p in res["problems"]))
+    else:
+        print("integrity: ok (every protected file matches what perfctl last wrote)")
+    if res["problems"]:
+        sys.exit(5)
+
+
 def cmd_verdict(a, m: Mission):
+    _refuse_if_tampered(m, "verdict")
     c = load(a.contract)
     errs = C.validate(c) or C.mission_guards(c, m)
     if errs:
@@ -1029,7 +1058,8 @@ def cmd_status(a, m: Mission):
     led = m.ledger()
     sc = stoprules.evaluate(m)
     if a.json:
-        out({"mission": mi, "baseline": base, "ledger_tail": led[-5:], "open_contracts": m.open_contracts(), "stop_check": sc}, True)
+        out({"mission": mi, "baseline": base, "ledger_tail": led[-5:], "open_contracts": m.open_contracts(), "stop_check": sc,
+             "integrity": integrity.verify(m.root), "blocked_actions": len(read_jsonl(m.root / "audit.jsonl"))}, True)
         return
     slo = mi.get("slo") or {}
     lines = [f"AI-perf mission: {mi.get('title')} [{mi.get('status')}]" + ("" if mi.get("confirmed_by_user") else " (SLO CHANGED SINCE CONFIRMATION)" if mi.get("confirmation_stale") else " (SLO NOT CONFIRMED)"),
@@ -1050,6 +1080,12 @@ def cmd_status(a, m: Mission):
         lines.append("note: thresholds looser than the defaults: " + "; ".join(loosened(mi["thresholds"])))
     for n in sc["notes"]:
         lines.append(f"note: {n}")
+    found = integrity.verify(m.root)["problems"]
+    if found:
+        lines.append(f"INTEGRITY: {len(found)} protected file problem(s); verdicts are refused until a human runs `perfctl verify` and accepts")
+    blocked = len(read_jsonl(m.root / "audit.jsonl"))
+    if blocked:
+        lines.append(f"Blocked actions logged: {blocked} (.perf/audit.jsonl)")
     out("\n".join(lines), False)
 
 
@@ -1168,6 +1204,9 @@ def main(argv=None):
     s = sub.add_parser("failures", help="recurring failures across missions, with evidence and where to look")
     s.add_argument("--also", nargs="+", metavar="PERF_DIR", help="more .perf directories to learn from")
     s.add_argument("--min-count", type=int, default=3, help="how often a failure must recur to be reported"); s.set_defaults(f=cmd_failures)
+    s = sub.add_parser("verify", help="check that ledgers, verdicts, the baseline and approvals match what perfctl last wrote (exit 5 if not)")
+    s.add_argument("--accept", action="store_true", help="HUMAN ONLY: accept the protected files as they stand now, with --by and --reason")
+    s.add_argument("--by"); s.add_argument("--reason"); s.set_defaults(f=cmd_verify)
     s = sub.add_parser("status", help="mission summary"); s.set_defaults(f=cmd_status)
 
     a = p.parse_args(argv)

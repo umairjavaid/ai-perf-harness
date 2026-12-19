@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 from typing import Any, Iterable
 
+from . import integrity
+
 DEFAULT_THRESHOLDS = {
     "max_noise_pct": 3.0,          # refuse a baseline noisier than this (design: noise under ~2-3%)
     "noise_multiple": 2.0,         # accept bar: median gain > noise_multiple x noise
@@ -61,12 +63,14 @@ def read_json(path: Path, default: Any = None) -> Any:
 
 
 def write_json(path: Path, data: Any) -> None:
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, sort_keys=False)
-        f.write("\n")
-    os.replace(tmp, path)
+    with integrity.guarded(path):
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, sort_keys=False)
+            f.write("\n")
+        os.replace(tmp, path)
 
 
 def read_jsonl(path: Path) -> list[dict]:
@@ -83,9 +87,11 @@ def read_jsonl(path: Path) -> list[dict]:
 
 
 def append_jsonl(path: Path, row: dict) -> None:
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(row, sort_keys=False) + "\n")
+    with integrity.guarded(path):
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, sort_keys=False) + "\n")
 
 
 def stable_hash(obj: Any) -> str:

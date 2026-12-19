@@ -2,9 +2,12 @@
 
 Profiles (env AIPERF_HOOK_PROFILE):
   minimal  - live-change gate and state-file guard only
-  standard - + contract gate on edits, contract/run/breakdown validation, session status (default)
-  strict   - + refuse to end a turn while a contract awaits its verdict
+  standard - + contract gate on edits, contract/run/breakdown validation, session status, and refuse to end a
+             turn while a contract awaits its verdict (default)
+  strict   - same as standard today; kept so existing settings keep working
 Set AIPERF_HOOKS=off to disable every hook.
+
+Every refusal is also logged to .perf/audit.jsonl when the project has a mission (see block()).
 """
 from __future__ import annotations
 
@@ -15,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from aiperf.state import Mission, perf_dir  # noqa: E402
+from aiperf.state import Mission, append_jsonl, now_iso, perf_dir  # noqa: E402
 
 PROFILES = ("minimal", "standard", "strict")
 
@@ -40,13 +43,38 @@ def read_input() -> dict:
         return {}
 
 
+_SEEN: dict = {}  # the hook input and mission of this run, so block() can log what it refused
+
+
 def mission_for(data: dict) -> Mission:
     cwd = data.get("cwd") or os.getcwd()
-    return Mission(perf_dir(cwd))
+    m = Mission(perf_dir(cwd))
+    _SEEN.update(data=data, mission=m)
+    return m
+
+
+def _what(data: dict) -> str:
+    ti = data.get("tool_input") or {}
+    w = ti.get("command") or ti.get("file_path") or ti.get("path") or ti.get("subagent_type") or ""
+    return str(w)[:500]
+
+
+def log_refusal(msg: str) -> None:
+    """Append the refusal to .perf/audit.jsonl (integrity-tracked). Never let logging stop the refusal itself."""
+    m, data = _SEEN.get("mission"), _SEEN.get("data") or {}
+    try:
+        if m is None or not m.mission_path.exists():
+            return
+        append_jsonl(m.root / "audit.jsonl", {"at": now_iso(), "hook": Path(sys.argv[0]).stem, "event": data.get("hook_event_name"),
+                                              "tool": data.get("tool_name"), "input": _what(data), "reason": msg.strip()[:1000],
+                                              "session_id": data.get("session_id")})
+    except Exception:
+        pass
 
 
 def block(msg: str) -> None:
     """Exit 2: Claude Code blocks the tool call (PreToolUse) or feeds the message back (PostToolUse/Stop)."""
+    log_refusal(msg)
     sys.stderr.write(msg.rstrip() + "\n")
     sys.exit(2)
 

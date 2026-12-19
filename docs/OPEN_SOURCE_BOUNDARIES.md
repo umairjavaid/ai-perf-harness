@@ -53,4 +53,4 @@ A dashboard that only shows local mission history is NOT NECESSARY as a paid fea
 | `aiperf-bench` (separate repo) | Open source core (benchmark) | its sealed holdout key stays private by design |
 | Commercial platform code | none exists | correct for this stage |
 | `main`'s 9 agents with no caller and "always-on" L5 framing | Unnecessary | removed by PR 8, gone once PR 10 merges |
-| `evals/baseline.json` (records 110 cases, 136 exist) | Needs refresh | stale ratchet, not a code defect |
+| `evals/baseline.json` | Current (140 cases, 137 passing, 3 named gaps) | refreshed with the integrity PR |

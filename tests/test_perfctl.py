@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from helpers import Project, perfctl, write
+from helpers import Project, perfctl, write, write_as_perfctl
 
 
 class TestLoop(unittest.TestCase):
@@ -95,7 +95,7 @@ class TestLoop(unittest.TestCase):
         hw = self.p.perf / "inventory/hardware.json"
         d = json.loads(hw.read_text())
         d["nvidia"] = {"usable": True, "driver_cuda": "12.6", "gpus": [{"name": "H100", "driver_version": "560.35"}]}
-        write(hw, d)  # as `perfctl inventory` reads it from the machine
+        write_as_perfctl(hw, d)  # as `perfctl inventory` reads it from the machine
         self.p.contract(1)
         b = self.p.run("b1", [100, 101, 99, 100, 100.5], mech={"link_bw_gbs": 60}, guards={"peak_mem_gb": 70})
         self.verdict(1, b, b)
@@ -103,7 +103,7 @@ class TestLoop(unittest.TestCase):
         write(self.p.perf / "workload.json", {"hardware": "8xH100", "driver": "999", "cuda": "13", "gpus": 8, "nodes": 2})  # agent-written
         self.assertEqual(perfctl(self.p.perf, "contract", "check", str(c2), check=False).returncode, 2)
         d["nvidia"]["gpus"][0]["driver_version"] = "570.10"
-        write(hw, d)  # the machine really changed
+        write_as_perfctl(hw, d)  # the machine really changed (perfctl inventory again)
         self.assertEqual(perfctl(self.p.perf, "contract", "check", str(c2), check=False).returncode, 0)
 
     def test_void_loop_stops_the_mission(self):

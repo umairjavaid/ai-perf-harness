@@ -6,7 +6,7 @@ State described: branch `claude/project-thread-wjy1p3` (PR 10, commit b21d2b4), 
 
 1. **Agents (reasoning).** 36 agents plus 4 division leads, each a Markdown subagent generated from `spec/roster.json` by `scripts/build_agents.py`. They profile, diagnose, plan and change code, and write hand-offs into `.perf/`. They are granted Claude Code's built-in tools only; specialised tools are shell commands listed in the roster. Agents cannot call each other and nothing runs in the background, so every agent has a named caller (a repo test enforces it).
 2. **perfctl (deterministic engine).** `scripts/perfctl.py` plus `scripts/aiperf/*.py`, standard library Python 3.9+, about 4,800 lines. It never picks a fix. It keeps mission state, checks contracts, judges runs, ratchets the baseline, applies stop rules and names the next step.
-3. **Hooks (enforcement).** `hooks/hooks.json` registers 6 hook scripts on 4 events (`PreToolUse` Bash, Write/Edit and Agent; `PostToolUse` Write/Edit; `SessionStart`; `Stop`). They refuse what the rules forbid.
+3. **Hooks (enforcement).** `hooks/hooks.json` registers 6 hook scripts on 4 events (`PreToolUse` Bash, Write/Edit and Agent; `PostToolUse` Write/Edit; `SessionStart`; `Stop`). They refuse what the rules forbid, and log each refusal to `.perf/audit.jsonl`. The Stop hook (no turn ends while a contract waits for its verdict) is on in the default `standard` profile.
 
 The orchestrator is the engineer's own Claude Code session playing the Chief Performance Engineer through `/perf` or `/perf-mission`. There is no running service.
 
@@ -42,6 +42,8 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | One-parameter sweep | `perfctl sweep` | Implemented, one parameter, up to six values |
 | One-shot regression check (exit 3) | `perfctl regress` | Implemented, must be called by a person or an outside scheduler |
 | Memory-capped Claude session | `perfctl session` | Implemented |
+| Tamper evidence for ledgers, verdicts, baseline, approvals, inventory (SHA-256 per write in a hash-chained `integrity.jsonl`; verdicts refused until a human accepts) | `aiperf/integrity.py`, `perfctl verify` | Implemented; evidence, not a lock: a process that recomputes the chain can still forge it |
+| Audit log of every hook refusal | `scripts/hooks/_common.py: log_refusal` (`.perf/audit.jsonl`) | Implemented |
 | Cross-mission memory | `aiperf/memory.py` (`~/.aiperf/experience.jsonl` or `AIPERF_MEMORY_DIR`) | Partial: flat file, one user, no locking |
 | Scorecard and recurring failures | `aiperf/metrics.py`, `aiperf/failures.py` | Implemented |
 | Version-control snapshot and automatic rollback | none | Planned (rollback is a required text field today) |
@@ -55,7 +57,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 - **Commands:** 10 in `commands/`, with `/perf` as the front door.
 - **Rules:** 7 files in `rules/aiperf/`. **Schemas:** 6 hand-off schemas in `schemas/`. **Contexts:** 3 in `contexts/`.
 - **MCP servers:** none. `.claude-plugin/plugin.json` declares skills and commands; agents and hooks load by convention.
-- **Tests:** 177 unit tests, 136 labelled engine eval cases (133 pass; the 3 failures are the documented gate gaps), a demo mission, CI on Python 3.9 and 3.12.
+- **Tests:** 189 unit tests, 140 labelled engine eval cases (137 pass; the 3 failures are the documented gate gaps), a demo mission, CI on Python 3.9 and 3.12.
 - **Benchmark:** lives in the separate repo `umairjavaid/aiperf-bench` and drives this harness from outside.
 
 ## A mission

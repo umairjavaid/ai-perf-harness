@@ -134,6 +134,13 @@ def setup(tmp: Path, case: dict) -> Path:
     m = Mission(perf)
     for i, h in enumerate(case.get("history") or [], start=1):
         append_jsonl(m.tried_path, dict({"iteration": i, "bottleneck": "allreduce", "context_hash": m.context_hash()}, **h))
+    # Writes that bypass perfctl (an editor, a redirect, a script the agent wrote), for the integrity cases.
+    for path, text in (case.get("raw_appends") or {}).items():
+        with open(perf / path, "a", encoding="utf-8") as f:
+            f.write(text)
+    for path, text in (case.get("raw_writes") or {}).items():
+        (perf / path).parent.mkdir(parents=True, exist_ok=True)
+        (perf / path).write_text(text)
     return perf
 
 
