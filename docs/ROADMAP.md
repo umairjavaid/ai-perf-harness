@@ -1,0 +1,81 @@
+# Roadmap
+
+Goal: release the standalone open-source optimizer in January 2027. Commercial work is customer discovery only until P0 is done. Order rule (charter Part 5): prove the single-workload engine on real hardware before building anything that runs it at scale.
+
+Last reviewed: 2026-12-19, against PR 10 (b21d2b4).
+
+## Milestones
+
+| Milestone | Done when | Items |
+| --- | --- | --- |
+| M0 Consolidate | `main` equals the tested version; docs and evals baseline current | P0-1, P0-2, P0-3 |
+| M1 Safe to hand to strangers | gate gaps closed or documented; automatic rollback; built-in output check | P0-4, P0-5, P0-6 |
+| M2 Datacenter evidence | three GPU missions published in [VALIDATION.md](VALIDATION.md) | P0-7, P0-8, P0-9, P0-10 |
+| M3 v1.0 public release | owner approves license, going public and release notes | P0-11, P0-12 |
+| M4 Engine depth | multi-node, telemetry, stable JSON contracts | P1 items |
+| M5 Adoption | install in minutes, examples, contribution workflow | P2 items |
+| M6 Commercial validation | paid engagements and a written problem log | P3 items |
+
+## Backlog
+
+Each item: purpose; dependencies; acceptance; tests; class; blocks release.
+
+### P0: stabilize and prove (blocks the January release)
+
+- **P0-1 Merge PR 10, close PR 8 as included.** Purpose: one tested version on `main`. Deps: owner approval. Accept: `main` at PR 10's tree, CI green. Tests: existing suite. Class: open source core. Blocks: yes.
+- **P0-2 Refresh `evals/baseline.json`.** Purpose: the ratchet records 110 cases while 136 exist, so new cases are not protected. Deps: P0-1. Accept: baseline lists all 136 ids, 133 passing, the 3 gaps named. Tests: `evals/run.py`. Class: open source core. Blocks: yes.
+- **P0-3 Release hygiene in README.** Purpose: README links to private claude.ai documents and shows a "16 H100s" example that has never been run. Deps: none. Accept: no private links; examples match [VALIDATION.md](VALIDATION.md); counts test passes. Tests: `tests/test_repo.py`. Class: open source core. Blocks: yes.
+- **P0-4 Close or contain the 3 known gate gaps** (new script name, make target, shell file). Purpose: they are false permits by the harness's own metric. Deps: P0-1. Accept: each case passes, or the release notes state the gap and `perfctl session` is the documented default for heavy work. Tests: the 3 labelled cases in `evals/cases/gate.json`; false permit rate 0% or documented. Class: open source core (safety). Blocks: yes.
+- **P0-5 Version-control snapshot and automatic rollback per contract.** Purpose: rollback is a text field the agent must follow. Deps: P0-1. Accept: `perfctl` takes a git snapshot (worktree or stash) when a contract opens; a reject or void restores it; a dirty or non-git project is refused or snapshotted by copy. Tests: unit tests for accept, reject, void, dirty tree, non-git dir; eval cases for restore. Class: open source core (safety). Blocks: yes.
+- **P0-6 Built-in output comparison guard.** Purpose: correctness today depends on whatever the recipe prints. Deps: P0-1. Accept: a recipe can declare reference outputs and tolerance; `perfctl verdict` computes the comparison itself and rejects on mismatch. Tests: verdict eval cases for pass, fail, missing reference. Class: open source core (correctness). Blocks: yes.
+- **P0-7 Datacenter mission: multi-GPU training** (2 or more GPUs, one node). Deps: P0-1, P0-5, access to a multi-GPU node. Accept: full ledger published; at least one accepted change with profiler evidence, or an honest stop. Tests: none new; record in VALIDATION. Class: open source core (validation). Blocks: yes.
+- **P0-8 Datacenter mission: vLLM or SGLang.** Deps: as P0-7, one datacenter GPU is enough. Accept: as P0-7, with TTFT, TPOT and throughput from `examples/vllm/serve_bench.py`. Blocks: yes.
+- **P0-9 Datacenter mission: data-pipeline-bound training.** Deps: as P0-8. Accept: as P0-7, showing the bottleneck shift (loader then compute) in the ledger. Blocks: yes.
+- **P0-10 Publish reproducible records.** Purpose: claims anyone can check. Deps: P0-7 to P0-9. Accept: records in aiperf-bench (or a release asset) with inventory, recipe hash, verdicts, profiles; rerun instructions. Class: open source core. Blocks: yes.
+- **P0-11 License.** Deps: owner decision (D-008). Accept: LICENSE file, headers if chosen. Class: decision. Blocks: yes.
+- **P0-12 v1.0 release.** Deps: all above, owner approval to make the repo public. Accept: tag, release notes listing what is validated and the known gaps, plugin version 1.0.0. Blocks: is the release.
+
+### P1: engine depth (open source, after or alongside M2)
+
+- **P1-1 Multi-node inventory and launcher** (per-node `hwprobe`, torchrun across hosts, nccl-tests as a recipe). Accept: one 2-node mission recorded. Tests: unit tests with a fake second host; eval cases.
+- **P1-2 Read-only Prometheus and DCGM readers in perfctl.** Accept: breakdowns can cite telemetry series; no write access. Tests: fixture responses.
+- **P1-3 Stable JSON contracts** ([COMPATIBILITY.md](COMPATIBILITY.md) list: `schema_version`, exit codes, `report --json`, contract tests).
+- **P1-4 Experiment isolation** (container per experiment where Docker is present). Tests: guard and gate cases.
+- **P1-5 Concurrency-safe local memory** (file locking for `experience.jsonl`). Tests: parallel writer test.
+- **P1-6 Error recovery** (resume after a crashed capture or killed session). Tests: interrupted-mission fixtures.
+- **P1-7 Agent-level regression testing** through aiperf-bench's promotion gate before each release. Deps: model run budget, owner approval to run.
+
+### P2: adoption
+
+- Install in one command with a quick start that works on a laptop GPU and on CPU.
+- Example workloads per path (train, vLLM, SGLang, dataloader) with expected outcomes.
+- Public subset of the benchmark and its scorer.
+- CONTRIBUTING, issue templates, release checklist, changelog.
+- Architecture docs kept current with every PR that changes a subsystem.
+
+### P3: commercial validation (no platform code)
+
+1. List organizations running many GPU workloads; reach out with a paid assessment offer.
+2. Run paid engagements with the open harness; keep an engagement log of recurring operational problems.
+3. Ask each customer how they manage optimization across workloads today and whether they would pay for continuous management.
+4. Decide on P4 only from that log. Class: consulting / customer implementation.
+
+### P4: commercial platform (only after P3 shows demand)
+
+In order, smallest first: workload registry, telemetry watcher, scheduler and headless runner, GPU experiment queue, shared state, cross-team knowledge, remote approvals, notifications, deployment integrations. See [COMMERCIAL_PLATFORM.md](COMMERCIAL_PLATFORM.md).
+
+## Risks
+
+| Risk | Kind | Mitigation |
+| --- | --- | --- |
+| No datacenter or multi-GPU evidence before release | technical, commercial | P0-7 to P0-10 block the release |
+| The model alone decides where to profile; a narrow breakdown can pass | correctness | breakdowns must cite profiler files (exists); P1-2 telemetry; benchmark cases that punish narrow profiling |
+| Hooks see only Claude's tool calls; 3 known gate gaps | security | P0-4; `perfctl session` memory cap as default; permission prompts on |
+| Unattended runs need `--permission-mode auto` | security | document as staging-only; P1-4 isolation; human-only SLO and approvals stay |
+| No automatic rollback; correctness from recipe only | correctness | P0-5, P0-6 |
+| JSON outputs and `.perf/` files are not versioned | architecture | P1-3 before any external caller depends on them |
+| Depends on Claude Code's subagent and hook behavior | architecture | pin a tested Claude Code version in release notes; CI test of hook contracts |
+| Free vendor agents (PyTorch KernelAgent, AMD GEAK) cover the kernel layer | commercial | compete on breadth and verdict discipline; publish evidence |
+| Open code is easy to copy; consulting does not scale | commercial | revenue from engagements now; platform only for validated multi-workload operations |
+| Release date slips because GPU access is not arranged | schedule | arrange a multi-GPU node now; one datacenter GPU covers P0-8 and P0-9 |
+| No license yet | legal | P0-11, owner decision |

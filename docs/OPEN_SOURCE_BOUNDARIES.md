@@ -1,0 +1,56 @@
+# Open-source boundaries
+
+Source of truth: [CHARTER.md](CHARTER.md), Parts 2, 3 and 10. Changing a boundary on this page needs the owner's approval.
+
+## The rule in one line
+
+Anything that makes one optimization mission better, safer or more reliable belongs in this repository. Anything that coordinates many independent workloads or teams is a candidate for the separate commercial platform.
+
+## Always open source
+
+- **Optimization intelligence:** every agent, skill, playbook, diagnosis method and optimization strategy, across hardware, OS, containers, Kubernetes workloads, frameworks, kernels, distributed training and inference.
+- **Optimization execution:** profiling, diagnosis, planning, experiments, benchmarking, evaluation, baselines, iteration, local resume and local history.
+- **Deterministic infrastructure:** `perfctl`, contracts, verdicts, baseline ratchet, stop rules, resource guards, safety gates, human approvals, local audit trail, correctness checks.
+- **Single-workload improvements:** multi-GPU and multi-node support for one distributed workload, telemetry readers, hardware detection, version-control snapshots, automatic rollback, built-in correctness checks, reproducible evaluation.
+
+The engine must run locally, on the user's own machines and private repositories, with the user's own model access, with no account or hosted service from us.
+
+## Never do
+
+- Move an agent, skill or profiler into a paid package because it is valuable.
+- Put verification, safety or correctness behind a subscription.
+- Add usage limits to local optimization.
+- Make an individual mission depend on the commercial platform or any hosted service.
+- Fork or privately replace the optimization logic in the commercial repository.
+
+## Classifying a request
+
+Every feature is classified before it is built (charter Part 8):
+
+| Class | Test | Lives in |
+| --- | --- | --- |
+| OPEN SOURCE CORE | improves one mission, or its safety, correctness or reliability | this repo |
+| SHARED INTERFACE / INTEGRATION | a stable CLI or JSON contract another system can call | this repo, documented in [COMPATIBILITY.md](COMPATIBILITY.md) |
+| COMMERCIAL PLATFORM | manages many independent workloads, teams or shared GPUs | separate repo, after validation |
+| CONSULTING / CUSTOMER IMPLEMENTATION | one customer's recipes, setup or integration | engagement repo, never a private engine fork |
+| NOT NECESSARY | duplicates existing work, adds a service without a validated multi-workload problem, or only re-skins local data | not built |
+
+A dashboard that only shows local mission history is NOT NECESSARY as a paid feature (charter Rule 4).
+
+## Current components, classified (2026-12-19, PR 10)
+
+| Component | Class | Note |
+| --- | --- | --- |
+| 36 agents and 4 leads (`spec/roster.json`, `agents/`) | Open source core | all have a caller |
+| 33 skills, 7 rule files, 3 contexts | Open source core | |
+| 10 commands, `/perf` front door | Open source core | |
+| 6 hooks (`scripts/hooks/`, `hooks/hooks.json`) | Open source core | safety gates stay free |
+| `perfctl` and `scripts/aiperf/` | Open source core | including memory, metrics, regress, session |
+| `perfctl --json` output, `.perf/` layout, `schemas/`, exit codes | Shared interface | not yet versioned; see [COMPATIBILITY.md](COMPATIBILITY.md) |
+| Headless run (`perfctl session -- claude -p "/perf ..."`) | Shared interface | what a future scheduler would call |
+| `evals/`, `tests/`, `examples/` | Open source core | |
+| `install.sh`, `scripts/install.py`, `.claude-plugin/plugin.json` | Open source core | |
+| `aiperf-bench` (separate repo) | Open source core (benchmark) | its sealed holdout key stays private by design |
+| Commercial platform code | none exists | correct for this stage |
+| `main`'s 9 agents with no caller and "always-on" L5 framing | Unnecessary | removed by PR 8, gone once PR 10 merges |
+| `evals/baseline.json` (records 110 cases, 136 exist) | Needs refresh | stale ratchet, not a code defect |
