@@ -6,7 +6,6 @@
   "required": [
     "title",
     "status",
-    "confirmed_by_user",
     "slo",
     "guards",
     "budget"
@@ -19,13 +18,9 @@
       "enum": [
         "draft",
         "active",
-        "paused",
         "done",
         "stopped"
       ]
-    },
-    "confirmed_by_user": {
-      "type": "boolean"
     },
     "persona": {
       "type": [
@@ -104,22 +99,9 @@
         }
       }
     },
-    "environment": {
-      "type": "object",
-      "properties": {
-        "sandbox_host": {
-          "type": "boolean"
-        },
-        "sandbox_kube_contexts": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      }
-    },
     "thresholds": {
       "type": "object"
     }
-  }
+  },
+  "description": "Drafted by agents. The SLO confirmation, sandbox marks and pause are human-only switches in approvals/mission.json (perfctl confirm-slo, sandbox, pause)."
 }

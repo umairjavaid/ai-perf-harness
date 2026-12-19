@@ -58,7 +58,10 @@ class TestLoop(unittest.TestCase):
         b = self.p.run("b1", [100, 101, 99, 100, 100.5], mech={"link_bw_gbs": 60}, guards={"peak_mem_gb": 70})
         a = self.p.run("a1", [80, 81, 79.5, 80.2, 80.1], mech={"link_bw_gbs": 61}, guards={"peak_mem_gb": 70})
         self.assertEqual(json.loads(self.verdict(1, b, a).stdout)["verdict"], "suspicious")
-        res = json.loads(self.verdict(1, b, a, "--rerun").stdout)
+        # re-judging the same after run is not a rerun
+        self.assertNotEqual(self.verdict(1, b, a, "--rerun", check=False).returncode, 0)
+        a2 = self.p.run("a2", [80, 81, 79.5, 80.2, 80.1], mech={"link_bw_gbs": 61}, guards={"peak_mem_gb": 70})
+        res = json.loads(self.verdict(1, b, a2, "--rerun").stdout)
         self.assertEqual(res["verdict"], "accept")
         self.assertIn("diagnosis_wrong", res["flags"])
 
@@ -84,9 +87,35 @@ class TestLoop(unittest.TestCase):
         r = perfctl(self.p.perf, "contract", "check", str(c2), check=False)
         self.assertEqual(r.returncode, 2)
         self.assertIn("tried-change ledger", r.stdout)
-        write(self.p.perf / "inventory.json", {"hardware": "8xH100", "driver": "570", "cuda": "12.8"})
+        write(self.p.perf / "workload.json", {"hardware": "8xH100", "driver": "570", "cuda": "12.8", "gpus": 8, "nodes": 2})
         r = perfctl(self.p.perf, "contract", "check", str(c2), check=False)
         self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_agent_cannot_reopen_a_rejected_idea_by_retyping_machine_facts(self):
+        hw = self.p.perf / "inventory/hardware.json"
+        d = json.loads(hw.read_text())
+        d["nvidia"] = {"usable": True, "driver_cuda": "12.6", "gpus": [{"name": "H100", "driver_version": "560.35"}]}
+        write(hw, d)  # as `perfctl inventory` reads it from the machine
+        self.p.contract(1)
+        b = self.p.run("b1", [100, 101, 99, 100, 100.5], mech={"link_bw_gbs": 60}, guards={"peak_mem_gb": 70})
+        self.verdict(1, b, b)
+        c2 = self.p.contract(2)
+        write(self.p.perf / "workload.json", {"hardware": "8xH100", "driver": "999", "cuda": "13", "gpus": 8, "nodes": 2})  # agent-written
+        self.assertEqual(perfctl(self.p.perf, "contract", "check", str(c2), check=False).returncode, 2)
+        d["nvidia"]["gpus"][0]["driver_version"] = "570.10"
+        write(hw, d)  # the machine really changed
+        self.assertEqual(perfctl(self.p.perf, "contract", "check", str(c2), check=False).returncode, 0)
+
+    def test_void_loop_stops_the_mission(self):
+        self.p.contract(1)
+        b = self.p.run("b1", [100, 101, 99, 100, 100.5], mech={"link_bw_gbs": 60}, guards={"peak_mem_gb": 70})
+        a = self.p.run("a1", [80, 81, 79.5, 80.2, 80.1], mech={"link_bw_gbs": 88}, guards={"peak_mem_gb": 70}, recipe="other")
+        self.assertEqual(json.loads(self.verdict(1, b, a, check=False).stdout)["verdict"], "void")
+        self.assertFalse(json.loads(perfctl(self.p.perf, "stop-check").stdout)["stop"])
+        self.assertEqual(json.loads(self.verdict(1, b, a, check=False).stdout)["verdict"], "void")
+        res = json.loads(perfctl(self.p.perf, "stop-check").stdout)
+        self.assertTrue(res["stop"])
+        self.assertEqual(res["fired"][0]["rule"], "void_loop")
 
     def test_oscillation_block(self):
         self.p.contract(1)
@@ -130,7 +159,9 @@ class TestLoop(unittest.TestCase):
         self.assertIn("diminishing_returns", [f["rule"] for f in sc["fired"]])
 
     def test_speed_of_light(self):
-        write(self.p.perf / "breakdowns/001.json", {"items": [{"name": "gemm", "regime": "compute_bound", "share": 0.7, "ceiling_fraction": 0.93}]})
+        write(self.p.perf / "breakdowns/001.json", {"items": [{"name": "gemm", "regime": "compute_bound", "share": 0.7, "ceiling_fraction": 0.93,
+                                                                    "source_tool": "ncu", "evidence_file": "profiles/gemm.txt"}]})
+        write(self.p.perf / "profiles/gemm.txt", {"report": "ncu"})
         sc = json.loads(perfctl(self.p.perf, "stop-check").stdout)
         self.assertIn("speed_of_light", [f["rule"] for f in sc["fired"]])
 
@@ -157,9 +188,9 @@ class TestHardening(unittest.TestCase):
 
     def test_baseline_refused_before_confirmation(self):
         m = json.loads((self.p.perf / "mission.json").read_text())
-        m["confirmed_by_user"] = False
-        m["status"] = "draft"
-        write(self.p.perf / "mission.json", m)
+        perfctl(self.p.perf, "confirm-slo", "--by", "human", "--revoke")
+        m["confirmed_by_user"] = True  # agent-written; ignored
+        self.p.put_mission(m, confirm=False)
         self.p.run("base", [100, 101, 99, 100, 100.5])
         r = perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/base.json"), check=False)
         self.assertIn("not confirmed", r.stderr)
@@ -170,7 +201,7 @@ class TestHardening(unittest.TestCase):
         self.assertIn("min_trials", r.stderr)
         m = json.loads((self.p.perf / "mission.json").read_text())
         m["guards"] = [{"name": "final_loss", "kind": "max_increase", "limit": 0.01}]
-        write(self.p.perf / "mission.json", m)
+        self.p.put_mission(m)
         self.p.run("noguard", [100, 101, 99, 100, 100.5])
         r = perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/noguard.json"), check=False)
         self.assertIn("final_loss", r.stderr)
@@ -179,7 +210,7 @@ class TestHardening(unittest.TestCase):
         m = json.loads((self.p.perf / "mission.json").read_text())
         m["slo"]["target"] = None
         m["slo"]["target_ratio_to_baseline"] = 0.6
-        write(self.p.perf / "mission.json", m)
+        self.p.put_mission(m)
         self.p.run("base", [100, 101, 99, 100, 100.5])
         perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/base.json"))
         self.assertAlmostEqual(json.loads((self.p.perf / "mission.json").read_text())["slo"]["target"], 60.0)
@@ -306,7 +337,7 @@ class TestIntegrity(unittest.TestCase):
     def test_mission_guard_checked_at_verdict_too(self):
         m = json.loads((self.p.perf / "mission.json").read_text())
         m["guards"] = [{"name": "final_loss", "kind": "max", "limit": 2.3}]
-        write(self.p.perf / "mission.json", m)
+        self.p.put_mission(m)
         self.p.contract(1)
         r = self.judge()
         self.assertNotEqual(r.returncode, 0)
@@ -315,7 +346,7 @@ class TestIntegrity(unittest.TestCase):
     def test_loosened_thresholds_are_shown(self):
         m = json.loads((self.p.perf / "mission.json").read_text())
         m["thresholds"]["noise_multiple"] = 0.5
-        write(self.p.perf / "mission.json", m)
+        self.p.put_mission(m)
         self.assertIn("noise_multiple=0.5", perfctl(self.p.perf, "status").stdout)
 
 

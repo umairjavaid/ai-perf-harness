@@ -3,7 +3,7 @@
 These rules apply to every AI performance task in this project.
 
 1. Goodput is the goal: useful work per second, per dollar and per watt. Utilization alone is not success.
-2. No change without a confirmed SLO (`.perf/mission.json`, `confirmed_by_user: true`), a baseline, and an open experiment contract.
+2. No change without a confirmed SLO (the user runs `perfctl confirm-slo`; editing the SLO, guards, budget or thresholds afterwards withdraws it), a baseline, and an open experiment contract.
 3. One bottleneck per iteration: the unparked one with the best Amdahl ceiling for its effort.
 4. Name the regime before proposing a fix.
 5. One change per contract, or two that only work together (with `coupled_reason`).

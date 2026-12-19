@@ -1,3 +1,8 @@
 __pycache__/
 *.pyc
 .perf/
+
+# aiperf-bench private material (held-out keys, salt): never commit
+*.salt
+salt.txt
+test_keys.json

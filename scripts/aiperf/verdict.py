@@ -5,7 +5,7 @@ contract and the mission thresholds, which were fixed before the change ran.
 """
 from __future__ import annotations
 
-from . import stats
+from . import hwprobe, stats
 from .state import Mission, append_jsonl, now_iso, write_json
 
 
@@ -133,19 +133,24 @@ def record(m: Mission, contract: dict, before: dict, after: dict, result: dict, 
     mission = m.mission()
     result = dict(result, iteration=n, judged_at=now_iso(), before_run=before_path, after_run=after_path)
     write_json(m.verdict_path(n), result)
+    if result["verdict"] == "void":
+        # A void run still cost time and GPU-hours. Count it, so a broken measurement setup cannot loop for free.
+        append_jsonl(m.voids_path, {"iteration": n, "reason": result.get("reason"), "at": now_iso(),
+                                    "gpu_hours": float(before.get("gpu_hours") or 0) + float(after.get("gpu_hours") or 0)})
     if result["verdict"] in ("suspicious", "void"):
         return result
 
     ctx = m.context_hash()
     append_jsonl(m.tried_path, {"iteration": n, "change_key": contract["change"]["key"], "bottleneck": contract["bottleneck"]["name"],
-                                "verdict": result["verdict"], "flags": result.get("flags", []), "context_hash": ctx, "at": now_iso()})
+                                "verdict": result["verdict"], "flags": result.get("flags", []), "context_hash": ctx, "context": m.context(), "at": now_iso()})
 
     if result["verdict"] == "accept":
         o = contract["outcome_metric"]
         new_base = {"metric": o["name"], "direction": o["direction"], "unit": o.get("unit"),
                     "values": after["outcome"]["values"], "median": result["outcome"]["after"]["median"],
                     "noise_pct": result["outcome"]["after"]["noise_pct"], "recipe_hash": contract["recipe"]["hash"],
-                    "source_run": after_path, "iteration": n, "set_at": now_iso(), "reason": "accepted change (ratchet)"}
+                    "source_run": after_path, "iteration": n, "set_at": now_iso(), "reason": "accepted change (ratchet)",
+                    "boot_id": hwprobe.boot_id()}
         old = m.baseline()
         if old:
             better = stats.gain_pct(old["median"], new_base["median"], o["direction"]) > 0

@@ -6,7 +6,7 @@ from pathlib import Path
 from _common import at_least, block, disabled, mission_for, read_input, rel_to_perf
 
 PROTECTED_FILES = {"baseline.json", "baselines.jsonl", "ledger.jsonl", "tried.jsonl", "delegations.jsonl", "confirmations.jsonl",
-                   "captures.jsonl", "regressions.jsonl"}
+                   "captures.jsonl", "regressions.jsonl", "voids.jsonl", "profiles.jsonl"}
 PROTECTED_DIRS = ("approvals/", "verdicts/", "inventory/")
 
 
@@ -57,7 +57,7 @@ def main():
     if not m.open_contracts():
         block("aiperf method gate: this mission is active and no experiment contract is open, so no change may be made yet. "
               "Run the loop: baseline -> profile -> diagnose -> plan (write .perf/contracts/NNN.json) -> then change one thing. "
-              "Set mission.status to 'paused' to edit freely.")
+              "To edit outside the loop, ask the user to run `perfctl pause` (a human-only switch).")
 
 
 if __name__ == "__main__":

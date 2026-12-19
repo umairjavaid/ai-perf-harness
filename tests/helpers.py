@@ -37,15 +37,22 @@ class Project:
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
         self.perf = self.dir / ".perf"
-        perfctl(self.perf, "init", "--title", "test")
+        perfctl(self.perf, "init", "--title", "test", "--mode", "full")
         m = json.loads((self.perf / "mission.json").read_text())
-        m.update(status="active", confirmed_by_user=True)
+        m.update(status="active")
         m["slo"] = {"outcome_metric": "step_time_ms", "direction": "lower", "target": 80.0, "unit": "ms"}
         m["budget"] = {"max_iterations": 10, "max_gpu_hours": None, "deadline": None}
         m["thresholds"]["required_delegations"] = []
-        write(self.perf / "mission.json", m)
-        write(self.perf / "inventory.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6"})
+        self.put_mission(m)
+        write(self.perf / "workload.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6", "gpus": 8, "nodes": 2})
         perfctl(self.perf, "inventory", check=False)
+
+    def put_mission(self, m, confirm=True):
+        """Write mission.json and, as the human would, confirm it."""
+        path = write(self.perf / "mission.json", m)
+        if confirm:
+            perfctl(self.perf, "confirm-slo", "--by", "test")
+        return path
 
     def run(self, name, values, mech=None, guards=None, recipe="r1", gpu_hours=0.5):
         return write(self.perf / "runs" / f"{name}.json", {
@@ -54,7 +61,7 @@ class Project:
 
     def contract(self, n, key="nccl.algo=tree", bottleneck="allreduce", reverts=None, recipe="r1"):
         c = {
-            "iteration": n, "owner_agent": "collectives",
+            "iteration": n, "owner_agent": "collectives-network",
             "bottleneck": {"name": bottleneck, "regime": "communication_bound", "share": 0.38},
             "hypothesis": "traffic crosses nodes on the slow path",
             "change": {"key": key, "summary": f"set {key}", "reverts": reverts or []},
@@ -66,7 +73,22 @@ class Project:
             "acceptance_bar": {"noise_multiple": 2},
             "rollback": "restore last-known-good env",
         }
+        self.profile(n, bottleneck)
         return write(self.perf / "contracts" / f"{n:03d}.json", c)
+
+    def profile(self, n, bottleneck="allreduce", share=0.38):
+        """A measured breakdown for iteration n, as a profile would leave it (perfctl requires one before a verdict)."""
+        bd = self.perf / "breakdowns" / f"{n:03d}.json"
+        if bd.exists():
+            return bd
+        ev = self.perf / "profiles" / f"{n:03d}.nsys-rep.txt"
+        ev.parent.mkdir(parents=True, exist_ok=True)
+        ev.write_text("fixture profile\n")
+        return write(bd, {"iteration": n, "attributed_share": 0.9, "items": [
+            {"name": bottleneck, "regime": "communication_bound", "share": share, "source_tool": "nsys",
+             "evidence_file": f"profiles/{n:03d}.nsys-rep.txt"},
+            {"name": "compute", "regime": "compute_bound", "share": round(0.9 - share, 2), "source_tool": "nsys",
+             "evidence_file": f"profiles/{n:03d}.nsys-rep.txt"}]})
 
     def cleanup(self):
         self.tmp.cleanup()

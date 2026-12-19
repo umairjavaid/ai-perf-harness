@@ -35,7 +35,7 @@ LIVE_PATTERNS = [
     (r"\b(ubuntu-drivers|nvidia-installer|dkms)\b\s+(install|autoinstall|remove|uninstall|add|build)", "system", "GPU driver install"),
     (r"\b(apt|apt-get|dnf|yum|zypper|pacman|snap)\b\s+(install|remove|purge|upgrade|dist-upgrade|-S|refresh)", "system", "system package change"),
     (r"\bupdate-initramfs\b|\bgrub-(install|mkconfig)\b|\bupdate-grub\b", "system", "boot configuration change"),
-    (r"\bperfctl(\.py)?\b.*\bapprove(-fallback)?\b", "approval", "approvals are written by a human only"),
+    (r"\bperfctl(\.py)?\b.*\s(approve(-fallback)?|confirm-slo|sandbox|pause|resume)\b", "approval", "approvals, the SLO confirmation, sandbox marks and pause are decided by a human only"),
 ]
 
 DRY_RUN = re.compile(r"--dry-run(=(client|server|true))?(?=\s|$)|\bhelm\b.*\b(template|lint|diff)\b|\bterraform\b\s+plan\b")
@@ -120,7 +120,7 @@ def _exempt(s: dict, cmd: str, env: dict, m: Mission) -> str | None:
     """Why this live command may run, or None."""
     scopes = {h["scope"] for h in s["hits"]}
     if scopes == {"host"} and env.get("sandbox_host"):
-        return "host is marked as the experiment sandbox in mission.json"
+        return "a human marked this host as the experiment sandbox (perfctl sandbox)"
     if scopes == {"cluster"} and not s["nested"]:
         ctx = KUBE_CTX.findall(s["text"])
         if ctx and set(ctx) <= set(env.get("sandbox_kube_contexts") or []):
@@ -146,7 +146,7 @@ def decide(cmd: str, m: Mission | None = None) -> dict:
     if any(h["scope"] == "system" for h in c["hits"]):
         return {"allow": False, "reason": decide_system(cmd)["reason"], **c}
     if any(h["scope"] == "approval" for h in c["hits"]):
-        return {"allow": False, "reason": "only a human may write approvals: run `! python3 <harness>/scripts/perfctl.py approve ...` yourself", **c}
+        return {"allow": False, "reason": "only a human may approve, confirm the SLO, mark a sandbox or pause: ask the user to run it themselves, for example `! python3 <harness>/scripts/perfctl.py confirm-slo --by <name>`", **c}
     m = m or Mission()
     env = (m.mission().get("environment") or {}) if m.exists() else {}
     reasons = []

@@ -19,8 +19,13 @@ from .state import Mission, read_json
 INVENTORY_MAX_AGE_S = 24 * 3600
 
 
+def home() -> Path:
+    return Path(os.path.expanduser(os.environ.get("AIPERF_HOME") or "~/.aiperf"))
+
+
 def inventory_path(m: Mission) -> Path:
-    return m.root / "inventory" / "hardware.json"
+    """The mission's hardware inventory, or the machine-wide one when there is no mission."""
+    return m.root / "inventory" / "hardware.json" if m.exists() else home() / "inventory" / "hardware.json"
 
 
 def fallback_approval(m: Mission) -> dict | None:
@@ -45,7 +50,7 @@ def _port_free(port: int) -> bool:
 
 def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
     fails, warns = [], []
-    inv = read_json(inventory_path(m)) if m.exists() else None
+    inv = read_json(inventory_path(m))
     if not inv:
         fails.append("no hardware inventory: run `perfctl inventory` first (study the machine before running on it)")
         inv = {}
@@ -63,6 +68,9 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
     fb = fallback_approval(m) if m.exists() else None
     if acc.get("status") == "present_unusable" and not fb:
         fails.append(f"{acc.get('summary')}. {acc.get('fix', '')}".strip())
+    if device == "gpu" and (inv.get("power") or {}).get("on_battery"):
+        fails.append("the machine is on battery: a GPU job would be throttled and could drain it mid-run. Plug in the charger and "
+                     "re-run `perfctl inventory`")
     if device == "gpu" and acc.get("status") != "usable":
         fails.append(f"recipe needs a GPU but the accelerator status is '{acc.get('status')}'")
     if device in ("cpu", "any") and acc.get("status") == "usable":
@@ -85,6 +93,22 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
                      f"{' and desktop' if b['desktop'] else ''}). Use a smaller model/cache or free memory first")
     elif need > 0.8 * b["memory_cap_gb"]:
         warns.append(f"job needs ~{need} GB of a {b['memory_cap_gb']} GB budget: little margin before the guard stops it")
+    vram = None
+    if device == "gpu" and acc.get("status") == "usable":
+        vram = guard.vram_budget(inv, int(limits.get("gpu_index", 0)))
+        vneed = limits.get("vram_gb")
+        if vneed is None:
+            fails.append("a GPU recipe must declare limits.vram_gb: the expected peak GPU memory of the job (weights + KV cache "
+                         "or activations + runtime), estimated with the workload-memory-estimation skill")
+        elif vram is None:
+            warns.append("GPU memory could not be read (not an NVIDIA GPU, or nvidia-smi failed): limits.vram_gb was not checked")
+        elif vneed > vram["vram_cap_gb"]:
+            fails.append(f"job needs ~{vneed} GB GPU memory but only {vram['vram_cap_gb']} GB can be used safely now on GPU "
+                         f"{vram['gpu_index']} ({vram['total_gb']} GB total, {vram['used_gb']} GB in use, {vram['reserve_gb']} GB kept"
+                         f"{' for the display' if vram['drives_display'] else ''}). Use a smaller or quantized model, a shorter "
+                         "context, or free GPU memory first")
+        elif vneed > 0.9 * vram["vram_cap_gb"]:
+            warns.append(f"job needs ~{vneed} GB of a {vram['vram_cap_gb']} GB GPU memory budget: little margin")
     disk = limits.get("disk_gb")
     if disk:
         where = Path(os.path.expanduser(limits.get("disk_path") or os.environ.get("HF_HOME") or "~"))
@@ -103,6 +127,15 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
         if not (shutil.which(exe) or (base / exe).exists() or Path(os.path.expanduser(exe)).exists()):
             fails.append(f"command '{exe}' not found")
     if need and need <= b["memory_cap_gb"]:
+        b["declared_memory_gb"] = need
         b["memory_cap_gb"] = round(min(b["memory_cap_gb"], need * 1.5), 2)  # the watchdog stops a job that overruns its estimate
-    return {"ok": not fails, "failures": fails, "warnings": warns, "budget": b,
+    if vram and vneed and vneed <= vram["vram_cap_gb"]:
+        # The declared need becomes the job's GPU limit: self-sizing engines get it as their memory fraction,
+        # and the watchdog stops the job if the card fills past what was there before plus the need and a margin.
+        vram = dict(vram, physical_cap_gb=vram["vram_cap_gb"], vram_cap_gb=round(float(vneed), 2),
+                    fraction=round(int(float(vneed) / vram["total_gb"] * 100) / 100, 2),
+                    kill_used_gb=round(min(vram["kill_used_gb"], vram["used_gb"] + float(vneed) * 1.25), 2))
+    if vram:
+        b["vram"] = vram
+    return {"ok": not fails, "failures": fails, "warnings": warns, "budget": b, "vram": vram,
             "accelerator": acc.get("status"), "device": device}

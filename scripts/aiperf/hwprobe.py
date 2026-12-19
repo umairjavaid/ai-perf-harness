@@ -216,6 +216,19 @@ def nvidia_info():
             "nvlink": _run(["nvidia-smi", "nvlink", "-s"], timeout=15)}
 
 
+def gpu_memory():
+    """Live per-GPU memory in MiB from nvidia-smi: [{index, total_mib, used_mib}], or [] when it cannot be read."""
+    out = _run(["nvidia-smi", "--query-gpu=index,memory.total,memory.used", "--format=csv,noheader,nounits"], timeout=10)
+    rows = []
+    for line in (out or "").strip().splitlines():
+        try:
+            i, total, used = [float(x) for x in line.split(",")]
+            rows.append({"index": int(i), "total_mib": total, "used_mib": used})
+        except ValueError:
+            pass
+    return rows
+
+
 def amd_info():
     out = _run(["rocm-smi", "--showproductname", "--showmeminfo", "vram", "--json"], timeout=15)
     if out is None:
@@ -225,6 +238,27 @@ def amd_info():
         return {"usable": bool(d), "gpus": [dict(v, card=k) for k, v in d.items() if k.startswith("card")]}
     except ValueError:
         return {"usable": False, "gpus": []}
+
+
+def power_info():
+    """Mains or battery, and the platform power profile. A laptop on battery or in power-saver throttles CPU and GPU."""
+    base = Path("/sys/class/power_supply")
+    mains, battery = None, False
+    try:
+        for d in sorted(base.iterdir()):
+            kind = (_read(d / "type", "") or "").strip()
+            if kind == "Battery" and (_read(d / "scope", "") or "").strip() != "Device":
+                battery = True
+            elif kind in ("Mains", "USB", "USB_C", "USB_PD"):
+                online = (_read(d / "online", "") or "").strip()
+                if online in ("0", "1"):
+                    mains = bool(mains) or online == "1"
+    except OSError:
+        pass
+    profile = (_read("/sys/firmware/acpi/platform_profile", "") or "").strip() or None
+    if profile is None:
+        profile = ((_run(["powerprofilesctl", "get"]) or "").strip() or None)
+    return {"battery_present": battery, "on_mains": mains, "on_battery": bool(battery and mains is False), "profile": profile}
 
 
 def display_info():
@@ -297,12 +331,54 @@ def software_info():
             "systemd_run": shutil.which("systemd-run") is not None}
 
 
+def gpu_telemetry():
+    """Live per-GPU sample: [{index, total_mib, used_mib, util_pct, temp_c, power_w}] plus the pids computing on GPUs."""
+    out = _run(["nvidia-smi", "--query-gpu=index,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw",
+                "--format=csv,noheader,nounits"], timeout=10)
+    rows = []
+    for line in (out or "").strip().splitlines():
+        parts = [x.strip() for x in line.split(",")]
+
+        def num(i):
+            try:
+                return float(parts[i])
+            except (ValueError, IndexError):
+                return None  # "[N/A]" on some cards
+        if num(0) is None or num(1) is None or num(2) is None:
+            continue
+        rows.append({"index": int(num(0)), "total_mib": num(1), "used_mib": num(2), "util_pct": num(3), "temp_c": num(4),
+                     "power_w": num(5)})
+    return rows
+
+
+def gpu_compute_pids():
+    out = _run(["nvidia-smi", "--query-compute-apps=pid", "--format=csv,noheader,nounits"], timeout=10)
+    return {int(x) for x in (out or "").split() if x.strip().isdigit()}
+
+
+TOOLS = ("nvidia-smi", "nsys", "ncu", "compute-sanitizer", "dcgmi", "perf", "py-spy", "numactl", "lscpu", "iostat", "fio",
+         "docker", "podman", "kubectl", "systemd-run", "mpirun", "genai-perf", "vllm", "nvcc", "ibstat", "ethtool")
+
+
+def tools_info():
+    """Which measurement tools are on PATH. Agents plan only with tools that exist; a breakdown cannot cite a missing one."""
+    from .tools import which  # also finds profilers that `perfctl tools --install` set up without sudo
+    t = {name: which(name) is not None for name in TOOLS}
+    try:
+        from importlib import util
+        t["torch-profiler"] = util.find_spec("torch") is not None
+    except (ImportError, ValueError):
+        t["torch-profiler"] = False
+    t["timers"] = True
+    return t
+
+
 def probe(extra_paths=()):
     pci = pci_accelerators()
     inv = {"schema": "aiperf.hardware/1", "host": host_info(), "cpu": cpu_info(), "numa": numa_info(),
            "memory": memory_info(), "pci_accelerators": pci, "nvidia": nvidia_info(), "display": display_info(),
            "storage": storage_info([os.getcwd(), "~", os.environ.get("HF_HOME", "~/.cache/huggingface"), "/tmp", *extra_paths]),
-           "network": network_info(), "software": software_info()}
+           "network": network_info(), "software": software_info(), "tools": tools_info(), "power": power_info()}
     if any(d["vendor"] == "AMD" and d["class"] != "0x0300" for d in pci) or shutil.which("rocm-smi"):
         inv["amd"] = amd_info()
     inv["accelerator"] = accelerator_status(inv)
@@ -384,6 +460,13 @@ def findings(inv):
     if cpu.get("governor") and cpu["governor"] not in ("performance",):
         add("CPU_GOVERNOR", "info", f"CPU frequency governor is '{cpu['governor']}': expect clock ramp noise; "
             "pin threads and warm up, or (live change, needs approval) set 'performance'.")
+    pw = inv.get("power") or {}
+    if pw.get("on_battery"):
+        add("ON_BATTERY", "warn", "This machine is running on battery: the CPU and GPU are throttled, numbers will not repeat, and a "
+            "heavy job can drain it mid-run. GPU recipes are refused until it is on mains power.", "Plug in the charger and re-run `perfctl inventory`.")
+    if pw.get("profile") in ("low-power", "power-saver", "quiet", "cool"):
+        add("POWER_SAVER", "warn", f"The platform power profile is '{pw['profile']}': clocks are capped, so measurements understate "
+            "what the machine can do.", "Switch to the balanced or performance profile (a system setting the human changes).")
     if mem.get("thp") == "always":
         add("THP_ALWAYS", "info", "Transparent hugepages = always: can cause latency spikes from compaction (book ch. 3).")
     if inv.get("numa", {}).get("count", 1) > 1:

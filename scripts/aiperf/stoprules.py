@@ -1,4 +1,4 @@
-"""The six stop rules. Any one firing ends the mission (or parks a bottleneck)."""
+"""The seven stop rules. Any one firing ends the mission (or parks a bottleneck)."""
 from __future__ import annotations
 
 import datetime as _dt
@@ -38,7 +38,10 @@ def evaluate(m: Mission) -> dict:
     if bd and bd.get("items"):
         top = max(bd["items"], key=lambda i: i.get("share", 0))
         cf = top.get("ceiling_fraction")
-        if isinstance(cf, (int, float)) and cf >= 1 - th["speed_of_light_pct"] / 100.0:
+        why_not = ceiling_unproven(top, m.root) if isinstance(cf, (int, float)) else None
+        if why_not:
+            notes.append(f"ceiling_fraction on '{top.get('name')}' is ignored: {why_not}")
+        elif isinstance(cf, (int, float)) and cf >= 1 - th["speed_of_light_pct"] / 100.0:
             fired.append({"rule": "speed_of_light", "outcome": "done",
                           "detail": f"dominant cost '{top.get('name')}' runs at {cf:.0%} of its hardware ceiling; "
                                     "further gains need different hardware or a different algorithm"})
@@ -62,7 +65,9 @@ def evaluate(m: Mission) -> dict:
     if budget.get("max_iterations") and iters >= int(budget["max_iterations"]):
         fired.append({"rule": "budget_spent", "outcome": "stop_and_report_gap",
                       "detail": f"{iters} iterations used of {budget['max_iterations']}"})
-    used = sum(float(r.get("gpu_hours") or 0) for r in ledger)
+    # Every guarded capture counts, also runs that were voided, repeated or never judged.
+    used = max(sum(float(r.get("gpu_hours") or 0) for r in ledger),
+               sum(float(r.get("gpu_hours") or 0) for r in m.captures()))
     if budget.get("max_gpu_hours") and used >= float(budget["max_gpu_hours"]):
         fired.append({"rule": "budget_spent", "outcome": "stop_and_report_gap",
                       "detail": f"{used:.1f} GPU-hours used of {budget['max_gpu_hours']}"})
@@ -90,6 +95,20 @@ def evaluate(m: Mission) -> dict:
         fired.append({"rule": "guard_conflict", "outcome": "escalate",
                       "detail": "; ".join(e.get("note", "") for e in open_conf)})
 
+    # 7. Void loop: the same iteration keeps producing runs that cannot be judged
+    counts: dict = {}
+    for v in m.voids():
+        counts[v.get("iteration")] = counts.get(v.get("iteration"), 0) + 1
+    judged = {r.get("iteration") for r in ledger}
+    stuck = {n: c for n, c in counts.items() if n not in judged and c >= int(th["max_voids_per_iteration"])}
+    if stuck:
+        n, c = max(stuck.items(), key=lambda kv: kv[1])
+        last = [v for v in m.voids() if v.get("iteration") == n][-1]
+        fired.append({"rule": "void_loop", "outcome": "escalate_and_stop",
+                      "detail": f"iteration {n} was voided {c} times (last reason: {last.get('reason')}). The measurement setup is "
+                                "broken, not the idea: stop, show the user the reasons, and fix the recipe or the machine state "
+                                "before measuring again"})
+
     ending = {"done", "stop_and_report_gap", "escalate_and_stop"}
     stop = any(f["outcome"] in ending for f in fired) or any(f["rule"] == "guard_conflict" for f in fired)
     if bd and bd.get("attributed_share") is not None and bd["attributed_share"] < th["min_attributed_share"]:
@@ -97,6 +116,35 @@ def evaluate(m: Mission) -> dict:
                      f"(aim for {th['min_attributed_share']:.0%}); profile deeper before trusting the ranking")
     return {"stop": stop, "fired": fired, "notes": notes, "iterations": iters, "gpu_hours_used": used,
             "baseline": base.get("median") if base else None, "target": slo.get("target")}
+
+
+CEILING_SOURCES = ("ncu", "ceiling-benchmark")
+# Tools whose output is a profile (where the time went), as the book uses them. Timings plus arithmetic are a model,
+# not a profile: on the laptop vLLM run a diagnosis built its "breakdown" from benchmark numbers and bytes per step.
+PROFILE_SOURCES = ("nsys", "ncu", "torch-profiler", "py-spy", "perf", "callgrind", "rocprof", "rocprofv3")
+
+
+def evidence_path(item: dict, root) -> "Path | None":
+    """The item's evidence file if it exists (relative to .perf/ or the project, or absolute)."""
+    from pathlib import Path
+    f = item.get("evidence_file")
+    if not f:
+        return None
+    for base in (Path(root), Path(root).parent):
+        p = Path(f) if Path(f).is_absolute() else base / f
+        if p.is_file() and p.stat().st_size > 0:
+            return p
+    return None
+
+
+def ceiling_unproven(item: dict, root) -> "str | None":
+    """Why a claimed hardware ceiling does not count. Ending a mission on 'speed of light' needs a measured ceiling."""
+    if item.get("source_tool") not in CEILING_SOURCES:
+        return (f"a hardware ceiling must be measured: source_tool must be one of {', '.join(CEILING_SOURCES)} "
+                "(Nsight Compute, or a ceiling benchmark such as a GEMM, STREAM, nccl-tests or fio run)")
+    if not evidence_path(item, root):
+        return "evidence_file must name an existing profiler report or benchmark output"
+    return None
 
 
 def parked_bottlenecks(tried: list[dict], ctx: str, th: dict) -> list[str]:

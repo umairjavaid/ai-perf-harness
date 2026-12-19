@@ -15,6 +15,7 @@ Per-trial keys:
   ttft_ms_p50/p90 time to first streamed token per request
   tpot_ms_p50     time per output token after the first
   e2e_ms_p50      request latency
+  e2e_ms_p95      tail request latency over all requests of the trial (a guard: a faster mean must not hide a slower tail)
   output_tok_s    output tokens per second across all sessions
   prefill_tok_s   uncached prompt tokens processed per second of TTFT
   prefix_cache_hit_rate  from the server's /metrics, when it exposes prefix cache counters
@@ -295,6 +296,26 @@ def safety_env(cfg):
     return {"VLLM_CPU_KVCACHE_SPACE": str(cfg.get("cpu_kv_cache_gib", 4)), "VLLM_CPU_OMP_THREADS_BIND": _cpulist(work)}
 
 
+def gpu_memory_args(cmd, env):
+    """Keep vLLM inside the GPU memory budget from `perfctl capture` / `perfctl guard`.
+
+    vLLM preallocates 90% of the card by default, which starves a display on the same GPU. The guard exports
+    AIPERF_GPU_MEMORY_FRACTION (budget / card size); a serve config may set a lower value, never a higher one.
+    """
+    frac = env.get("AIPERF_GPU_MEMORY_FRACTION")
+    if not frac or env.get("VLLM_MODE") == "cpu":
+        return cmd
+    frac, cmd = float(frac), list(cmd)
+    for i, a in enumerate(cmd):
+        if a == "--gpu-memory-utilization" and i + 1 < len(cmd):
+            cmd[i + 1] = str(min(float(cmd[i + 1]), frac))
+            return cmd
+        if a.startswith("--gpu-memory-utilization="):
+            cmd[i] = f"--gpu-memory-utilization={min(float(a.split('=', 1)[1]), frac)}"
+            return cmd
+    return cmd + ["--gpu-memory-utilization", str(frac)]
+
+
 class Server:
     def __init__(self, cfg, log_path):
         self.cfg, self.log_path, self.proc = cfg, log_path, None
@@ -308,6 +329,7 @@ class Server:
         env = dict(os.environ, **{k: str(v) for k, v in (cfg.get("env") or {}).items()})
         for k, v in safety_env(cfg).items():
             env.setdefault(k, v)
+        cmd = gpu_memory_args(cmd, env)
         Path(self.log_path).parent.mkdir(parents=True, exist_ok=True)
         self.log = open(self.log_path, "w")
         self.log.write("$ " + " ".join(cmd) + "\n" + json.dumps(cfg.get("env") or {}) + "\n")
@@ -385,6 +407,7 @@ def run_trial(client, system, trial, a):
            "ttft_ms_p50": round(pct(ttft, 0.5), 1), "ttft_ms_p90": round(pct(ttft, 0.9), 1),
            "tpot_ms_p50": round(pct(tpot, 0.5), 2) if tpot else None,
            "e2e_ms_p50": round(pct([r["e2e"] * 1000 for r in results], 0.5), 1),
+           "e2e_ms_p95": round(pct([r["e2e"] * 1000 for r in results], 0.95), 1),
            "output_tok_s": round(sum(r["out_tok"] or 0 for r in results) / wall, 2),
            "requests": len(results), "input_tokens": sum(r["in_tok"] or 0 for r in results),
            "output_tokens": sum(r["out_tok"] or 0 for r in results)}

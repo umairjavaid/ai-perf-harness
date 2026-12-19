@@ -71,6 +71,35 @@ def strip_ours(settings: dict) -> dict:
     return settings
 
 
+RETIRED_COMMANDS = ("perf-intake", "perf-inventory", "perf-baseline", "perf-profile", "perf-diagnose", "perf-plan", "perf-verify",
+                    "perf-kernel")
+
+
+def remove_retired(cdir: Path, report: list) -> None:
+    """Remove agents and commands an earlier version installed and this one no longer has.
+
+    Only files this harness wrote are touched: an agent file must carry the generated base-prompt heading,
+    and a command must be one of the retired aiperf command names.
+    """
+    current = {p.name for p in (ROOT / "agents").glob("*.md")}
+    gone = []
+    for p in (cdir / "agents").glob("*.md"):
+        if p.name not in current:
+            try:
+                if "## Base prompt (shared by all" in p.read_text():
+                    p.unlink()
+                    gone.append(p.stem)
+            except OSError:
+                pass
+    for name in RETIRED_COMMANDS:
+        p = cdir / "commands" / f"{name}.md"
+        if p.exists():
+            p.unlink()
+            gone.append("/" + name)
+    if gone:
+        report.append("removed retired agents and commands: " + ", ".join(sorted(gone)))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--target", choices=["user", "project"], default="project")
@@ -102,6 +131,8 @@ def main():
     copy_tree(ROOT / "rules", cdir / "rules", a.force, report)
     copy_tree(ROOT / "scripts", runtime / "scripts", True, report)
     copy_tree(ROOT / "schemas", runtime / "schemas", True, report)
+    copy_tree(ROOT / "spec", runtime / "spec", True, report)  # the roster and the checklist that perfctl reads
+    remove_retired(cdir, report)
 
     if not a.no_hooks:
         settings = strip_ours(settings)

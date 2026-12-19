@@ -37,6 +37,14 @@ The verdict is `void` (nothing learned, nothing rejected) when:
 - a run's timings differ from what `perfctl capture` logged in `.perf/captures.jsonl`;
 - the contract's change, predictions, guards or bar changed after an after run was captured. Open a new iteration.
 
+## When the verdict is void
+
+A void run cannot be judged. Besides a recipe mismatch, too few trials, drift and edited captures, a GPU pair is void when a run declared `gpu` was never seen on the GPU (a silent CPU fallback) or when only one of the two runs was thermally throttled. Fix the cause and capture again. Two voids on the same iteration fire the void-loop stop rule: stop and show the user the reasons instead of trying a third time.
+
+## Reusing the baseline as the before run
+
+When the baseline was captured in this boot with the contract's recipe, skip the full before run: capture a short check (two trials) and run `perfctl verdict --before baseline --check-run .perf/runs/NNN-check.json --after ...`. perfctl refuses if the check drifted from the baseline or the machine rebooted; then capture a full before run.
+
 ## After the verdict
 
 - Reject: roll back with the contract's rollback step, confirm the rollback with a quick rerun.

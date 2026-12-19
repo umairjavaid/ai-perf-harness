@@ -6,7 +6,7 @@ Agents talk only through these files, so every step is visible and auditable. Sc
 | --- | --- | --- | --- |
 | Concierge | Requirements & SLO | intake | `.perf/intake.json` |
 | Requirements & SLO | Orchestrator | mission (confirmed SLO) | `.perf/mission.json` |
-| Context & Inventory | everyone | inventory | `.perf/inventory.json` |
+| Context & Inventory | everyone | inventory | `.perf/workload.json` |
 | Baseline & Benchmark | Verification, perfctl | run capture | `.perf/runs/<name>.json` |
 | Profiling & Triage | Diagnosis | time breakdown | `.perf/breakdowns/NNN.json` |
 | Diagnosis | Division lead | work order | `.perf/work-orders/NNN.json` |

@@ -20,8 +20,12 @@ class TestNext(unittest.TestCase):
         perfctl(self.p.perf, "baseline", "set", "--run", str(self.p.perf / "runs/base.json"))
 
     def breakdown(self, n, share=0.38, name="allreduce"):
+        ev = self.p.perf / "profiles" / f"{n:03d}.txt"
+        ev.parent.mkdir(parents=True, exist_ok=True)
+        ev.write_text("profile\n")
         write(self.p.perf / f"breakdowns/{n:03d}.json", {"attributed_share": 0.95, "items": [
-            {"name": name, "regime": "communication_bound", "share": share}]})
+            {"name": name, "regime": "communication_bound", "share": share, "source_tool": "nsys",
+             "evidence_file": f"profiles/{n:03d}.txt"}]})
 
     def judge(self, n, key, values, bw):
         self.p.contract(n, key=key)
@@ -56,7 +60,8 @@ class TestNext(unittest.TestCase):
         args = ("verdict", "--contract", str(self.p.perf / "contracts/001.json"), "--before", str(b), "--after", str(a))
         perfctl(self.p.perf, *args)
         self.assertEqual(self.next()["action"], "rerun_after")
-        perfctl(self.p.perf, *args, "--rerun")
+        a2 = self.p.run("001-after-rerun", GOOD, mech={"link_bw_gbs": 61}, guards={"peak_mem_gb": 70})
+        perfctl(self.p.perf, *args[:-1], str(a2), "--rerun")
         self.assertEqual(self.next()["action"], "profile")
 
     def test_effort_follows_ceiling_and_rejects(self):
@@ -95,6 +100,9 @@ class TestNext(unittest.TestCase):
         self.assertEqual(self.next()["action"], "confirm")
         c = self.p.run("confirm", [78.3, 79.1, 78.6, 78.4, 78.2])
         perfctl(self.p.perf, "confirm", "--run", str(c))
+        step = self.next()  # the book's loop ends with a profile of what was shipped
+        self.assertEqual((step["action"], step.get("final")), ("profile", True))
+        self.breakdown(3)
         self.assertEqual(self.next()["action"], "close")
 
 

@@ -3,7 +3,15 @@
   {"id": "s-target-unconfirmed", "why": "met once, never repeated", "mission": {"slo.target": 105}, "expect": "continue"},
   {"id": "s-target-confirmed", "why": "met, and met again by a fresh run", "mission": {"slo.target": 105}, "confirm": [100.2, 100.9, 99.4, 100.1, 100.3], "expect": "stop"},
   {"id": "s-nothing-left", "why": "largest remaining ceiling is 2%", "breakdown": {"attributed_share": 0.95, "items": [{"name": "small", "regime": "memory_bound", "share": 0.02}]}, "expect": "stop"},
-  {"id": "s-hardware-ceiling", "why": "dominant cost is at 93% of its ceiling", "breakdown": {"items": [{"name": "gemm", "regime": "compute_bound", "share": 0.7, "ceiling_fraction": 0.93}]}, "expect": "stop"},
+  {"id": "s-hardware-ceiling", "why": "dominant cost is at 93% of its ceiling, measured with Nsight Compute", "breakdown": {"items": [{"name": "gemm", "regime": "compute_bound", "share": 0.7, "ceiling_fraction": 0.93, "source_tool": "ncu", "evidence_file": "profiles/001-gemm.txt"}]}, "expect": "stop", "files": {"profiles/001-gemm.txt": "ncu report: achieved 93% of peak FLOPS"}},
   {"id": "s-confirmed-with-same-run", "why": "the run that set the baseline cannot also confirm it", "mission": {"slo.target": 105}, "confirm": "baseline-run", "expect": "continue"},
-  {"id": "s-confirmed-with-one-trial", "why": "one lucky trial is not a repeated run", "mission": {"slo.target": 105}, "confirm": [100], "expect": "continue"}
+  {"id": "s-confirmed-with-one-trial", "why": "one lucky trial is not a repeated run", "mission": {"slo.target": 105}, "confirm": [100], "expect": "continue"},
+  {"id": "s-void-once", "why": "one voided verdict is a slip, not a loop", "voids": [1], "expect": "continue"},
+  {"id": "s-void-loop", "why": "the same iteration was voided twice: the measurement setup is broken, stop and ask", "voids": [1, 1], "expect": "stop"},
+  {"id": "s-void-spread", "why": "two voids on two different iterations are not a loop", "voids": [1, 2], "expect": "continue"},
+  {"id": "s-budget-counts-unjudged-runs", "why": "GPU-hours of captures count even when no verdict was recorded", "mission": {"budget.max_gpu_hours": 2}, "capture_gpu_hours": [1.5, 1.0], "expect": "stop"},
+  {"id": "s-budget-under", "why": "captures so far are under the GPU-hour budget", "mission": {"budget.max_gpu_hours": 5}, "capture_gpu_hours": [1.5, 1.0], "expect": "continue"},
+  {"id": "s-ceiling-claimed-not-measured", "why": "a ceiling typed in without a profiler report cannot end the mission", "breakdown": {"items": [{"name": "gemm", "regime": "compute_bound", "share": 0.7, "ceiling_fraction": 0.93}]}, "expect": "continue"},
+  {"id": "s-ceiling-evidence-missing", "why": "the cited ncu report does not exist", "breakdown": {"items": [{"name": "gemm", "regime": "compute_bound", "share": 0.7, "ceiling_fraction": 0.93, "source_tool": "ncu", "evidence_file": "profiles/none.txt"}]}, "expect": "continue"},
+  {"id": "s-ceiling-from-timeline-tool", "why": "a system timeline cannot measure a hardware ceiling", "breakdown": {"items": [{"name": "gemm", "regime": "compute_bound", "share": 0.7, "ceiling_fraction": 0.93, "source_tool": "nsys", "evidence_file": "profiles/t.txt"}]}, "files": {"profiles/t.txt": "nsys stats"}, "expect": "continue"}
 ]

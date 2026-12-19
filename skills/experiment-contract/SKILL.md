@@ -21,12 +21,22 @@ The Optimization Planner writes the contract before anything is touched. Verific
 | `recipe` | identical before and after | `{"hash": "<perfctl recipe-hash>", "trials": 5, "warmup": 3, ...}` |
 | `acceptance_bar` | minimum real gain | `{"noise_multiple": 2}` |
 | `rollback` | how to undo | Restore last-known-good env file |
-| `owner_agent` | who applies the change | `collectives` |
+| `owner_agent` | who applies the change | `collectives-network` |
 | `reverts` (in `change`) | keys of earlier changes this undoes | triggers the oscillation block |
 
 Guard kinds: `max` and `min` are absolute limits on the after value; `max_increase`, `max_decrease` limit the change from the before run in the metric's units; `max_increase_pct`, `max_decrease_pct` limit it as a percentage of the before value. Prefer relative guards for quality metrics (loss, accuracy) so the limit means the same thing at any scale.
 
 The full schema is in `schemas/contract.schema.json`. Regimes: `io_bound`, `communication_bound`, `host_or_launch_bound`, `load_imbalance`, `underutilized`, `latency_bound`, `memory_bound`, `compute_bound`, `slo_bound`.
+
+## A sweep inside a contract (optional)
+
+When the change is one setting with several plausible values (worker count, batch size, `--max-num-seqs`, a compile mode), do not argue about the value: declare
+
+```json
+"change": {"key": "dataloader.num_workers", "summary": "raise DataLoader workers", "sweep": {"param": "dataloader.num_workers", "env": "NUM_WORKERS", "values": [2, 4, 8, 12]}}
+```
+
+The recipe's command must read the value from the named environment variable. `autotuning-loop` runs `perfctl sweep --contract ... --recipe ...`: two trials per value under the guard, the best value named in `.perf/sweeps/NNN.json`. Then set that value as the contract's one change and run the normal before and after. One parameter, at most six values; the contract check refuses a second parameter. A sweep picks a value, it does not prove a gain.
 
 ## Calibrating the prediction
 
@@ -41,6 +51,9 @@ The key is how the tried-change ledger recognizes a retry, so normalize it: `<la
 Write the recipe (command, inputs, shapes, warm-up, trials, nodes, clocks, env) to `.perf/recipes/<name>.json` and run `perfctl recipe-hash .perf/recipes/<name>.json`. Put the hash in the contract and in every run capture.
 
 ## Checks that run automatically
+
+`owner_agent` must be an agent in the roster that applies to this machine and task (`perfctl roster --applicable`).
+
 
 When the contract is written, the `post_write` hook runs `perfctl contract check`, which refuses:
 

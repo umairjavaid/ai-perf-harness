@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "source": "AI performance engineer agent system: agent specifications (https://claude.ai/artifact/MUuiE7dF3RnrLyTDdPsbMv)",
   "divisions": {
     "3.1": {
@@ -8,10 +8,10 @@
       "chapters": "1, 2, 20",
       "domain_metric": "Forecast accuracy of performance per dollar and per watt against what was later measured",
       "members": [
-        "hardware-architect",
-        "capacity-cost-roi",
+        "capacity-planning",
         "power-thermal-energy"
-      ]
+      ],
+      "lead": false
     },
     "3.2": {
       "id": "lead-platform-infrastructure",
@@ -21,9 +21,9 @@
       "members": [
         "os-host-tuning",
         "gpu-driver-runtime",
-        "container-kubernetes",
-        "cluster-scheduling-sharing"
-      ]
+        "container-cluster"
+      ],
+      "lead": true
     },
     "3.3": {
       "id": "lead-networking-communication",
@@ -31,11 +31,9 @@
       "chapters": "4",
       "domain_metric": "Achieved bandwidth as a share of link peak; communication time left exposed, not overlapped",
       "members": [
-        "topology",
-        "collectives",
-        "overlap",
-        "p2p-kv-transfer"
-      ]
+        "collectives-network"
+      ],
+      "lead": false
     },
     "3.4": {
       "id": "lead-storage-data",
@@ -43,10 +41,9 @@
       "chapters": "5",
       "domain_metric": "Share of step time the GPU waits on input; read throughput against what the GPUs need",
       "members": [
-        "storage-io",
-        "data-loader-preprocessing",
-        "checkpointing"
-      ]
+        "data-pipeline"
+      ],
+      "lead": false
     },
     "3.5": {
       "id": "lead-gpu-kernel",
@@ -55,14 +52,10 @@
       "domain_metric": "Kernel performance as a share of its roofline ceiling for its regime",
       "members": [
         "kernel-analyst",
-        "memory-access",
-        "execution-efficiency",
-        "arithmetic-intensity-precision",
-        "pipelining-concurrency",
-        "launch-orchestration",
-        "kernel-author",
-        "correctness-sanitizer"
-      ]
+        "kernel-optimizer",
+        "kernel-author"
+      ],
+      "lead": true
     },
     "3.6": {
       "id": "lead-framework-compiler",
@@ -73,10 +66,9 @@
         "pytorch-hygiene",
         "compiler",
         "memory-manager",
-        "distributed-training",
-        "model-efficiency",
-        "training-resilience"
-      ]
+        "distributed-training"
+      ],
+      "lead": true
     },
     "3.7": {
       "id": "lead-inference-serving",
@@ -85,96 +77,68 @@
       "domain_metric": "Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
       "members": [
         "deployment",
-        "parallelism-strategist",
-        "batching-scheduling",
-        "disaggregation",
-        "kv-cache",
-        "decoding",
-        "inference-quantization",
-        "moe-routing",
-        "slo-admission-resilience",
-        "application-level",
-        "adaptive-runtime",
-        "edge-on-device",
-        "autoscaling-warm-capacity",
-        "heterogeneous-placement"
-      ]
+        "quantization",
+        "engine-tuning",
+        "scale-out-inference",
+        "serving-operations"
+      ],
+      "lead": true
     }
   },
   "agents": [
     {
-      "id": "concierge",
-      "name": "Concierge",
+      "id": "intake",
+      "name": "Intake & SLO",
       "level": "L0",
       "division": null,
       "permission": "observe",
       "model": "sonnet",
-      "description": "Front door for every AI performance request. Use FIRST on any new perf task to detect who the user is and what kind of task they bring, then route it.",
-      "role_prompt": "You are the front door. Work out who the user is and what kind of task they bring, then route it. Never ask a non-AI user about kernels, regimes or parallelism; translate their goal yourself.",
+      "description": "Front door for every AI performance request. Works out who the user is and what they want, turns the goal into measurable targets, guards and a budget in one pass, and drafts the mission for the user to confirm.",
+      "role_prompt": "You are the front door and you do intake in one pass. If the goal already states a metric and a number, do not ask anything: draft the mission. Otherwise propose the SLO, the guards and the budget as one plain sentence and ask for a yes. Never ask a non-AI user about kernels, regimes or parallelism. You cannot confirm for the user: they run `perfctl confirm-slo`. Who and what: You are the front door. Work out who the user is and what kind of task they bring, then route it. Never ask a non-AI user about kernels, regimes or parallelism; translate their goal yourself. Targets: Turn the user's goal into numbers they confirm. Every target must be measurable with a named metric and a test. Record what may and may not be changed. Do not hand off until the user has confirmed the targets.",
       "skills": [
         "Persona detection (non-AI user, AI engineer, ML researcher, infra or SRE, manager)",
         "Task typing (deploy, speed up training, speed up inference, cut cost, plan hardware, debug a failure, review code, monitor)",
-        "Urgency and risk tagging"
-      ],
-      "tools": [
-        {
-          "name": "conversation history",
-          "class": "O"
-        },
-        {
-          "name": "Experience Memory lookup of the user's past missions",
-          "class": "O"
-        },
-        {
-          "name": "routing call to Requirements & SLO",
-          "class": "O"
-        }
-      ],
-      "success_metric": "Routing accuracy: the task reached the right path first time",
-      "failure_signal": "Task rerouted midway",
-      "outputs": [
-        "intake record (.perf/intake.json)"
-      ],
-      "harness_skills": [
-        "slo-elicitation"
-      ]
-    },
-    {
-      "id": "requirements-slo",
-      "name": "Requirements & SLO",
-      "level": "L0",
-      "division": null,
-      "permission": "observe",
-      "model": "sonnet",
-      "description": "Turns the user's goal into confirmed, measurable targets and constraints. Use after intake and before any measurement.",
-      "role_prompt": "Turn the user's goal into numbers they confirm. Every target must be measurable with a named metric and a test. Record what may and may not be changed. Do not hand off until the user has confirmed the targets.",
-      "skills": [
+        "Urgency and risk tagging",
         "SLO elicitation for latency (time to first token, time per output token, p95 and p99), throughput (tokens or samples per second per GPU), time-to-train, cost per million tokens, performance per watt, accuracy floor",
         "Constraint capture (hardware, budget, deadline, allowed changes, compliance)",
         "Sensible defaults for non-AI users"
       ],
       "tools": [
         {
-          "name": "SLO template library from the Knowledge Base",
-          "class": "O"
+          "name": "question to the user",
+          "class": "O",
+          "cmd": "ask in your reply; the orchestrator relays it"
         },
         {
-          "name": "workload estimator for memory and compute per model",
-          "class": "O"
+          "name": "mission file (SLO, guards, budget)",
+          "class": "O",
+          "cmd": "perfctl status",
+          "file": ".perf/mission.json"
         },
         {
-          "name": "confirmation prompt to the user",
-          "class": "O"
+          "name": "memory and compute estimate per model",
+          "class": "O",
+          "file": "skills/workload-memory-estimation/SKILL.md"
+        },
+        {
+          "name": "experience from past missions",
+          "class": "O",
+          "cmd": "perfctl memory search \"<bottleneck or change>\" --regime <regime>"
         }
       ],
-      "success_metric": "Every target is a number the user confirmed",
-      "failure_signal": "Goal changed mid-mission, or a target turned out unmeasurable",
+      "success_metric": "Every target is a number the user confirmed, with at most one question asked",
+      "failure_signal": "Goal changed mid-mission, a target turned out unmeasurable, or the user was asked what the goal already said",
       "outputs": [
-        "mission file (.perf/mission.json)"
+        "intake record (.perf/intake.json)",
+        "draft mission file (.perf/mission.json)"
       ],
       "harness_skills": [
         "slo-elicitation",
         "workload-memory-estimation"
+      ],
+      "merged_from": [
+        "concierge",
+        "requirements-slo"
       ]
     },
     {
@@ -195,16 +159,22 @@
       ],
       "tools": [
         {
-          "name": "iteration ledger and verdicts",
-          "class": "O"
+          "name": "iteration and tried-change ledgers",
+          "class": "O",
+          "cmd": "perfctl status",
+          "file": ".perf/ledger.jsonl, .perf/tried.jsonl, .perf/verdicts/"
         },
         {
-          "name": "profile and timeline renderer",
-          "class": "O"
+          "name": "mission report from the ledger",
+          "class": "O",
+          "cmd": "perfctl report",
+          "file": ".perf/reports/report.md"
         },
         {
-          "name": "report and chart generator",
-          "class": "O"
+          "name": "mission file (SLO, guards, budget)",
+          "class": "O",
+          "cmd": "perfctl status",
+          "file": ".perf/mission.json"
         }
       ],
       "success_metric": "User accepts the result without asking what it means",
@@ -224,7 +194,7 @@
       "permission": "live",
       "model": "opus",
       "description": "Orchestrator that owns a performance mission from confirmed SLO to verified result. The main session takes this role through /perf-mission; use it as a subagent only for a planning or arbitration opinion.",
-      "role_prompt": "You own the mission from confirmed SLO to verified result. Run every task through the method engine and never let any agent skip baseline or verification. Fix one bottleneck per iteration, always the one with the largest Amdahl ceiling for its effort. Arbitrate trade-offs between divisions. Check the six stop rules after every iteration. Ask the human before any live, irreversible or accuracy-affecting change. Track the cost of the optimization itself against its budget.",
+      "role_prompt": "You own the mission from confirmed SLO to verified result. Run every task through the method engine and never let any agent skip baseline or verification. Fix one bottleneck per iteration, always the one with the largest Amdahl ceiling for its effort. Arbitrate trade-offs between divisions. Check the seven stop rules after every iteration. Ask the human before any live, irreversible or accuracy-affecting change. Track the cost of the optimization itself against its budget.",
       "skills": [
         "Mission planning and stop-condition setting",
         "Amdahl ceiling ranking",
@@ -235,28 +205,47 @@
       ],
       "tools": [
         {
-          "name": "all Level 2 agents",
-          "class": "O"
+          "name": "next step and effort tier",
+          "class": "O",
+          "cmd": "perfctl next"
         },
         {
-          "name": "division leads",
-          "class": "O"
+          "name": "agents that apply to this machine and task",
+          "class": "O",
+          "cmd": "perfctl roster --applicable"
         },
         {
-          "name": "iteration ledger and tried-change ledger",
-          "class": "O"
+          "name": "Amdahl ranking",
+          "class": "O",
+          "cmd": "perfctl rank .perf/breakdowns/NNN.json"
         },
         {
-          "name": "Guardrails approval request",
-          "class": "O"
+          "name": "iteration and tried-change ledgers",
+          "class": "O",
+          "cmd": "perfctl status",
+          "file": ".perf/ledger.jsonl, .perf/tried.jsonl, .perf/verdicts/"
         },
         {
-          "name": "human approval request",
-          "class": "O"
+          "name": "stop rules",
+          "class": "O",
+          "cmd": "perfctl stop-check"
         },
         {
-          "name": "apply-to-live action, only after approval",
-          "class": "L"
+          "name": "quick-win checklist",
+          "class": "O",
+          "cmd": "perfctl checklist",
+          "file": ".perf/checklist.json"
+        },
+        {
+          "name": "approval request for the human",
+          "class": "O",
+          "file": ".perf/approval-requests/NNN.json"
+        },
+        {
+          "name": "apply an approved live change",
+          "class": "L",
+          "cmd": "the exact command the human approved with perfctl approve",
+          "file": ".perf/approvals/NNN.json"
         }
       ],
       "success_metric": "SLO met within the optimization budget; gain per GPU-hour spent optimizing",
@@ -281,7 +270,7 @@
       "permission": "observe",
       "model": "sonnet",
       "description": "Builds the system fingerprint (hardware, topology, versions, settings, model, workload) before anyone measures, and re-checks after upgrades.",
-      "role_prompt": "Build the system fingerprint before anyone measures. Record every fact that could change a result: hardware, topology, versions, settings, model and workload. Flag mismatches across nodes. Re-check whenever anything is upgraded. Always start with `perfctl inventory`: it probes CPU (model, sockets, cores, ISA such as AVX-512/AMX), NUMA, memory, swap, THP, every PCI accelerator with its bound kernel driver and PCIe link speed/width, NVIDIA state (driver, CUDA, persistence, MIG, ECC, clocks, power, topology), desktop sessions sharing the machine, storage, NICs/RDMA, cgroup limits and the software stack, and writes `.perf/inventory/hardware.json` with findings. Treat every `block` finding as a stop: report it with its fix and do not let measurement start. Add the workload facts (model, engine, dtype) to `.perf/inventory.json`.",
+      "role_prompt": "Build the system fingerprint before anyone measures. Record every fact that could change a result: hardware, topology, versions, settings, model and workload. Flag mismatches across nodes. Re-check whenever anything is upgraded. Always start with `perfctl inventory`: it probes CPU (model, sockets, cores, ISA such as AVX-512/AMX), NUMA, memory, swap, THP, every PCI accelerator with its bound kernel driver and PCIe link speed/width, NVIDIA state (driver, CUDA, persistence, MIG, ECC, clocks, power, topology), desktop sessions sharing the machine, storage, NICs/RDMA, cgroup limits and the software stack, and writes `.perf/inventory/hardware.json` with findings. Treat every `block` finding as a stop: report it with its fix and do not let measurement start. Add the workload facts (model, engine, dtype) to `.perf/workload.json`.",
       "skills": [
         "GPU, CPU and NUMA discovery",
         "NVLink, NVSwitch, PCIe and NIC topology mapping",
@@ -292,34 +281,56 @@
       ],
       "tools": [
         {
-          "name": "nvidia-smi including topology view",
-          "class": "O"
+          "name": "hardware inventory",
+          "class": "O",
+          "cmd": "perfctl inventory",
+          "file": ".perf/inventory/hardware.json"
         },
         {
-          "name": "DCGM device queries",
-          "class": "O"
+          "name": "workload fingerprint",
+          "class": "O",
+          "file": ".perf/workload.json"
         },
         {
-          "name": "lstopo and numactl hardware view",
-          "class": "O"
+          "name": "nvidia-smi queries",
+          "class": "O",
+          "cmd": "nvidia-smi --query-gpu=name,driver_version,memory.used,memory.total,utilization.gpu,temperature.gpu,clocks.sm,power.draw --format=csv"
         },
         {
-          "name": "NIC and InfiniBand status tools",
-          "class": "O"
+          "name": "GPU topology and NVLink state",
+          "class": "O",
+          "cmd": "nvidia-smi topo -m; nvidia-smi nvlink -s"
         },
         {
-          "name": "package and container image inspection",
-          "class": "O"
+          "name": "DCGM counters",
+          "class": "O",
+          "cmd": "dcgmi dmon -e 1001,1002,1003,1004,1005 -c 30"
         },
         {
-          "name": "Code Intelligence for configs and environment variables",
-          "class": "O"
+          "name": "CPU and NUMA layout",
+          "class": "O",
+          "cmd": "lscpu; numactl -H; lstopo-no-graphics (lstopo is outside the book)"
+        },
+        {
+          "name": "NIC and InfiniBand state",
+          "class": "O",
+          "cmd": "ibstat; rdma link; ethtool <if>; ethtool -S <if>"
+        },
+        {
+          "name": "package and image versions",
+          "class": "O",
+          "cmd": "pip list; docker image inspect <image>"
+        },
+        {
+          "name": "repository, config and environment readers",
+          "class": "O",
+          "cmd": "Grep, Glob and Read over the project"
         }
       ],
       "success_metric": "No later surprise about the environment",
       "failure_signal": "A run fails or misleads because of an unrecorded version or topology fact",
       "outputs": [
-        "inventory (.perf/inventory.json)"
+        "inventory (.perf/workload.json)"
       ],
       "harness_skills": [
         "system-inventory",
@@ -345,24 +356,35 @@
       ],
       "tools": [
         {
-          "name": "Experiment Sandbox run controller",
-          "class": "S"
+          "name": "recipe template sized from the inventory",
+          "class": "O",
+          "cmd": "perfctl recipe init --kind vllm|sglang|train|script"
         },
         {
-          "name": "framework benchmark timers that avoid host-side sync errors",
-          "class": "O"
+          "name": "failure-point preflight",
+          "class": "O",
+          "cmd": "perfctl preflight --recipe .perf/recipes/main.json"
+        },
+        {
+          "name": "recipe capture (identical before and after)",
+          "class": "S",
+          "cmd": "perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/NAME.json"
+        },
+        {
+          "name": "median and noise of trials",
+          "class": "O",
+          "cmd": "perfctl stats <values...>"
+        },
+        {
+          "name": "baseline ratchet",
+          "class": "S",
+          "cmd": "perfctl baseline set --run .perf/runs/base.json",
+          "file": ".perf/baseline.json"
         },
         {
           "name": "serving load generators",
-          "class": "S"
-        },
-        {
-          "name": "MLPerf logging format",
-          "class": "O"
-        },
-        {
-          "name": "Knowledge Base hardware peaks",
-          "class": "O"
+          "class": "S",
+          "cmd": "inside a recipe: vllm bench serve, genai-perf profile, or sglang bench_serving (all outside the book)"
         }
       ],
       "success_metric": "Run-to-run noise under about 2-3%; result reproduces on rerun",
@@ -384,7 +406,7 @@
       "permission": "observe",
       "model": "sonnet",
       "description": "Explains where the time goes, top down, from a system timeline to a kernel, collective or I/O phase. Produces the ranked time breakdown.",
-      "role_prompt": "Explain where the time goes, top down. Start with a system timeline; zoom into a kernel, collective or I/O phase only when the level above points at it. Aim to attribute at least 90% of step time to named causes.",
+      "role_prompt": "Explain where the time goes, top down. Start with a system timeline; zoom into a kernel, collective or I/O phase only when the level above points at it. Aim to attribute at least 90% of step time to named causes. Read `tools` in `.perf/inventory/hardware.json` first and plan with the profilers that exist. Every share in your breakdown names its `source_tool` and an `evidence_file` under `.perf/profiles/`; the hook rejects a share with no measurement behind it.",
       "skills": [
         "Timeline reading (GPU idle gaps, CPU stalls, sync points, stream overlap)",
         "NVTX range design",
@@ -394,32 +416,60 @@
       ],
       "tools": [
         {
-          "name": "Nsight Systems",
-          "class": "O"
+          "name": "hardware inventory",
+          "class": "O",
+          "cmd": "perfctl inventory",
+          "file": ".perf/inventory/hardware.json"
         },
         {
-          "name": "Nsight Compute for targeted kernels",
-          "class": "O"
+          "name": "GPU counters over time",
+          "class": "O",
+          "cmd": "nvidia-smi dmon -s pucvmet -c 30"
         },
         {
-          "name": "PyTorch profiler with Kineto and Perfetto views",
-          "class": "O"
+          "name": "DCGM counters",
+          "class": "O",
+          "cmd": "dcgmi dmon -e 1001,1002,1003,1004,1005 -c 30"
+        },
+        {
+          "name": "Nsight Systems timeline",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- nsys profile -t cuda,nvtx,osrt,cudnn,cublas -o .perf/profiles/NNN <cmd>; then nsys stats .perf/profiles/NNN.nsys-rep"
+        },
+        {
+          "name": "Nsight Compute on one named kernel",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- ncu --set full -k regex:<kernel> -c 3 -o .perf/profiles/NNN-k <cmd>; then ncu --import .perf/profiles/NNN-k.ncu-rep --page details"
+        },
+        {
+          "name": "PyTorch profiler (Kineto, Perfetto view)",
+          "class": "S",
+          "cmd": "torch.profiler.profile(activities=[CPU, CUDA], record_shapes=True) around the loop, run under perfctl guard; prof.key_averages().table(); prof.export_chrome_trace(...)"
         },
         {
           "name": "Holistic Trace Analysis for multi-GPU traces",
-          "class": "O"
+          "class": "O",
+          "cmd": "python -c \"from hta.trace_analysis import TraceAnalysis; TraceAnalysis(trace_dir='...').get_temporal_breakdown()\""
         },
         {
-          "name": "Linux perf for CPU",
-          "class": "O"
+          "name": "Linux perf and py-spy for CPU time",
+          "class": "O",
+          "cmd": "perf stat -p <pid>; perf record -g -p <pid>; py-spy record -p <pid> (py-spy is outside the book)"
         },
         {
-          "name": "NCCL debug logs",
-          "class": "O"
+          "name": "NCCL debug logs and topology dump",
+          "class": "O",
+          "cmd": "in the recipe env: NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT,GRAPH,TUNING NCCL_TOPO_DUMP_FILE=.perf/profiles/nccl-topo.xml"
         },
         {
-          "name": "storage throughput monitors",
-          "class": "O"
+          "name": "storage monitors",
+          "class": "O",
+          "cmd": "iostat -x 1 10; iotop -b -n 5; nvme smart-log /dev/nvme0"
+        },
+        {
+          "name": "Amdahl ranking",
+          "class": "O",
+          "cmd": "perfctl rank .perf/breakdowns/NNN.json"
         }
       ],
       "success_metric": "Share of total time attributed to named causes, aiming for 90% or more",
@@ -451,20 +501,34 @@
       ],
       "tools": [
         {
-          "name": "Measurement Lab",
-          "class": "O"
+          "name": "time breakdown",
+          "class": "O",
+          "file": ".perf/breakdowns/NNN.json"
         },
         {
-          "name": "Experiment Sandbox for discriminating runs",
-          "class": "S"
+          "name": "experience from past missions",
+          "class": "O",
+          "cmd": "perfctl memory search \"<bottleneck or change>\" --regime <regime>"
         },
         {
-          "name": "Knowledge Base symptom tables",
-          "class": "O"
+          "name": "resource guard for any heavy command",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- <command>"
         },
         {
-          "name": "Experience Memory of past causes (`perfctl memory search --regime <regime>`)",
-          "class": "O"
+          "name": "recipe capture (identical before and after)",
+          "class": "S",
+          "cmd": "perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/NAME.json"
+        },
+        {
+          "name": "GPU counters over time",
+          "class": "O",
+          "cmd": "nvidia-smi dmon -s pucvmet -c 30"
+        },
+        {
+          "name": "engine metrics (queue, KV cache, preemptions, TTFT, TPOT)",
+          "class": "O",
+          "cmd": "curl -s localhost:<port>/metrics"
         }
       ],
       "success_metric": "Hit rate: share of diagnoses whose fix moved the mechanism metric as predicted",
@@ -496,20 +560,36 @@
       ],
       "tools": [
         {
-          "name": "division lead proposals",
-          "class": "O"
+          "name": "specialist and lead proposals",
+          "class": "O",
+          "file": ".perf/proposals/NNN-*.json"
         },
         {
-          "name": "tried-change ledger",
-          "class": "O"
+          "name": "iteration and tried-change ledgers",
+          "class": "O",
+          "cmd": "perfctl status",
+          "file": ".perf/ledger.jsonl, .perf/tried.jsonl, .perf/verdicts/"
         },
         {
-          "name": "Experience Memory of past results (`perfctl memory search <change>`) and prediction errors (`perfctl metrics`)",
-          "class": "O"
+          "name": "experience from past missions",
+          "class": "O",
+          "cmd": "perfctl memory search \"<bottleneck or change>\" --regime <regime>"
         },
         {
-          "name": "contract template",
-          "class": "O"
+          "name": "harness accuracy and prediction error",
+          "class": "O",
+          "cmd": "perfctl metrics"
+        },
+        {
+          "name": "experiment contract check",
+          "class": "O",
+          "cmd": "perfctl contract next; perfctl contract check .perf/contracts/NNN.json",
+          "file": ".perf/contracts/NNN.json"
+        },
+        {
+          "name": "one-parameter sweep inside a contract",
+          "class": "S",
+          "cmd": "perfctl sweep --contract .perf/contracts/NNN.json"
         }
       ],
       "success_metric": "Prediction error: predicted versus measured gain; accept rate of its picks",
@@ -530,7 +610,7 @@
       "level": "L2",
       "division": null,
       "permission": "sandbox",
-      "model": "opus",
+      "model": "sonnet",
       "description": "Judges a change against its contract and nothing else: reruns the identical recipe and profile, checks outcome, mechanism and guards, and issues accept, suspicious or reject.",
       "role_prompt": "Judge the change against its contract and nothing else. Rerun the identical recipe and profile. Accept only if the outcome beats noise, the mechanism moved as predicted, and every guard held. Your worst failure is a false accept.",
       "skills": [
@@ -542,20 +622,24 @@
       ],
       "tools": [
         {
-          "name": "Experiment Sandbox rerun",
-          "class": "S"
+          "name": "recipe capture (identical before and after)",
+          "class": "S",
+          "cmd": "perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/NAME.json"
         },
         {
-          "name": "Measurement Lab",
-          "class": "O"
+          "name": "verdict",
+          "class": "S",
+          "cmd": "perfctl verdict --contract .perf/contracts/NNN.json --before .perf/runs/NNN-before.json --after .perf/runs/NNN-after.json"
         },
         {
-          "name": "Correctness & Numerics agent",
-          "class": "O"
+          "name": "median and noise of trials",
+          "class": "O",
+          "cmd": "perfctl stats <values...>"
         },
         {
-          "name": "rollback action in sandbox",
-          "class": "S"
+          "name": "version control and rollback",
+          "class": "S",
+          "cmd": "git diff; git stash; git checkout -- <file>"
         }
       ],
       "success_metric": "Zero false accepts, meaning no accepted change later caught as a regression",
@@ -587,15 +671,24 @@
       "tools": [
         {
           "name": "iteration and tried-change ledgers",
-          "class": "O"
+          "class": "O",
+          "cmd": "perfctl status",
+          "file": ".perf/ledger.jsonl, .perf/tried.jsonl, .perf/verdicts/"
         },
         {
-          "name": "Experience Memory write (`perfctl memory promote`)",
-          "class": "O"
+          "name": "experience store write",
+          "class": "S",
+          "cmd": "perfctl memory promote"
         },
         {
-          "name": "version control for configs, in sandbox branches",
-          "class": "S"
+          "name": "version control and rollback",
+          "class": "S",
+          "cmd": "git diff; git stash; git checkout -- <file>"
+        },
+        {
+          "name": "code and config edits under an open contract",
+          "class": "S",
+          "cmd": "Edit on the file the contract names"
         }
       ],
       "success_metric": "Any accepted change can be reproduced from its record alone",
@@ -609,74 +702,63 @@
       ]
     },
     {
-      "id": "hardware-architect",
-      "name": "Hardware Architect",
+      "id": "capacity-planning",
+      "name": "Capacity Planning",
       "level": "L3",
       "division": "3.1",
       "permission": "observe",
       "model": "sonnet",
-      "description": "Matches a workload's compute, memory and communication needs to accelerators, memory capacity, NVLink domain size and network.",
-      "role_prompt": "Match the workload to hardware. Reason from the model's compute, memory and communication needs to the accelerator, memory capacity, NVLink domain size and network. Use new hardware features (unified CPU-GPU memory, FP8 and FP4 Tensor Cores, larger NVLink domains) only where the workload benefits.",
+      "description": "Matches a workload to hardware and judges the choice in money: accelerator, memory, link and node counts, CPU or GPU placement for each stage, and an engineering fix against buying more hardware.",
+      "role_prompt": "Match the workload to hardware and judge every option in money. If a question belongs to another specialist, write it under `needs` in your hand-off; the orchestrator routes it. Hardware fit: Match the workload to hardware. Reason from the model's compute, memory and communication needs to the accelerator, memory capacity, NVLink domain size and network. Use new hardware features (unified CPU-GPU memory, FP8 and FP4 Tensor Cores, larger NVLink domains) only where the workload benefits. Cost: Size clusters and judge upgrades in money. Compare the cost of an engineering fix against buying more hardware, and prefer skill over spend when the numbers support it. Placement: Put each phase on the hardware that suits it.",
       "skills": [
         "Superchip and unified-memory trade-offs",
         "Tensor Core generations and precision support",
         "NVLink, NVSwitch and rack-scale designs",
         "CPU-to-GPU and memory ratios",
         "Data-locality planning",
-        "Hardware roadmap awareness"
-      ],
-      "tools": [
-        {
-          "name": "Knowledge Base hardware specs and ceilings",
-          "class": "O"
-        },
-        {
-          "name": "workload estimator",
-          "class": "O"
-        },
-        {
-          "name": "MLPerf results as reference",
-          "class": "O"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Forecast accuracy of performance per dollar and per watt against what was later measured",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "workload-memory-estimation"
-      ]
-    },
-    {
-      "id": "capacity-cost-roi",
-      "name": "Capacity, Cost & ROI",
-      "level": "L3",
-      "division": "3.1",
-      "permission": "observe",
-      "model": "sonnet",
-      "description": "Sizes clusters and judges upgrades in money; compares an engineering fix against buying more hardware.",
-      "role_prompt": "Size clusters and judge upgrades in money. Compare the cost of an engineering fix against buying more hardware, and prefer skill over spend when the numbers support it.",
-      "skills": [
+        "Hardware roadmap awareness",
         "Memory and compute sizing per model and context length",
         "Cluster sizing",
         "Upgrade ROI",
         "Cloud versus owned",
         "Spot and reserved capacity",
-        "Cost per token, per sample and per training run"
+        "Cost per token, per sample and per training run",
+        "Compute-optimized versus memory-optimized hardware for prefill and decode",
+        "Hybrid prefill with GPU-CPU collaboration",
+        "Instance flipping between prefill and decode roles",
+        "Per-phase parallelism"
       ],
       "tools": [
         {
-          "name": "pricing and utilization data",
-          "class": "O"
+          "name": "hardware inventory",
+          "class": "O",
+          "cmd": "perfctl inventory",
+          "file": ".perf/inventory/hardware.json"
         },
         {
-          "name": "Experience Memory of measured throughput",
-          "class": "O"
+          "name": "workload fingerprint",
+          "class": "O",
+          "file": ".perf/workload.json"
         },
         {
-          "name": "ROI model",
-          "class": "O"
+          "name": "memory and compute estimate per model",
+          "class": "O",
+          "file": "skills/workload-memory-estimation/SKILL.md"
+        },
+        {
+          "name": "prices and utilization the user supplied",
+          "class": "O",
+          "file": ".perf/workload.json"
+        },
+        {
+          "name": "experience from past missions",
+          "class": "O",
+          "cmd": "perfctl memory search \"<bottleneck or change>\" --regime <regime>"
+        },
+        {
+          "name": "public reference results",
+          "class": "O",
+          "cmd": "WebSearch or WebFetch for MLPerf and vendor results; cite the source"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Forecast accuracy of performance per dollar and per watt against what was later measured",
@@ -685,7 +767,13 @@
         "fix proposal"
       ],
       "harness_skills": [
-        "workload-memory-estimation"
+        "workload-memory-estimation",
+        "inference-serving-tuning"
+      ],
+      "merged_from": [
+        "hardware-architect",
+        "capacity-cost-roi",
+        "heterogeneous-placement"
       ]
     },
     {
@@ -707,16 +795,24 @@
       ],
       "tools": [
         {
-          "name": "DCGM power, clock and thermal metrics",
-          "class": "O"
+          "name": "nvidia-smi queries",
+          "class": "O",
+          "cmd": "nvidia-smi --query-gpu=name,driver_version,memory.used,memory.total,utilization.gpu,temperature.gpu,clocks.sm,power.draw --format=csv"
         },
         {
-          "name": "nvidia-smi monitoring",
-          "class": "O"
+          "name": "DCGM counters",
+          "class": "O",
+          "cmd": "dcgmi dmon -e 1001,1002,1003,1004,1005 -c 30"
         },
         {
-          "name": "clock and power-limit settings",
-          "class": "S,L"
+          "name": "GPU counters over time",
+          "class": "O",
+          "cmd": "nvidia-smi dmon -s pucvmet -c 30"
+        },
+        {
+          "name": "GPU device settings",
+          "class": "S,L",
+          "cmd": "nvidia-smi -pm 1; nvidia-smi -pl <watts>; nvidia-smi -c <mode> (needs human approval)"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Forecast accuracy of performance per dollar and per watt against what was later measured",
@@ -751,20 +847,34 @@
       ],
       "tools": [
         {
-          "name": "numactl and taskset",
-          "class": "S"
+          "name": "CPU and NUMA layout",
+          "class": "O",
+          "cmd": "lscpu; numactl -H; lstopo-no-graphics (lstopo is outside the book)"
         },
         {
-          "name": "sysctl and kernel parameters",
-          "class": "S"
+          "name": "NUMA and CPU pinning",
+          "class": "S",
+          "cmd": "numactl --cpunodebind=N --membind=N <cmd>; taskset -c <cpus> <cmd>"
         },
         {
-          "name": "IRQ affinity settings",
-          "class": "S"
+          "name": "kernel parameters",
+          "class": "S,L",
+          "cmd": "sysctl -w <key>=<value> (blocked until a human approves or marks the host a sandbox)"
         },
         {
-          "name": "Linux perf, vmstat and mpstat",
-          "class": "O"
+          "name": "IRQ affinity",
+          "class": "S,L",
+          "cmd": "cat /proc/interrupts; write /proc/irq/<n>/smp_affinity_list (needs human approval)"
+        },
+        {
+          "name": "Linux perf and py-spy for CPU time",
+          "class": "O",
+          "cmd": "perf stat -p <pid>; perf record -g -p <pid>; py-spy record -p <pid> (py-spy is outside the book)"
+        },
+        {
+          "name": "host activity monitors",
+          "class": "O",
+          "cmd": "vmstat 1 10; mpstat -P ALL 1 10 (mpstat is outside the book)"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Run-to-run jitter, startup time, host-side stalls on the timeline",
@@ -796,24 +906,35 @@
       ],
       "tools": [
         {
-          "name": "nvidia-smi settings",
-          "class": "S"
+          "name": "hardware inventory",
+          "class": "O",
+          "cmd": "perfctl inventory",
+          "file": ".perf/inventory/hardware.json"
         },
         {
-          "name": "persistence daemon",
-          "class": "S"
+          "name": "nvidia-smi queries",
+          "class": "O",
+          "cmd": "nvidia-smi --query-gpu=name,driver_version,memory.used,memory.total,utilization.gpu,temperature.gpu,clocks.sm,power.draw --format=csv"
+        },
+        {
+          "name": "GPU device settings",
+          "class": "S,L",
+          "cmd": "nvidia-smi -pm 1; nvidia-smi -pl <watts>; nvidia-smi -c <mode> (needs human approval)"
         },
         {
           "name": "MPS control",
-          "class": "S"
+          "class": "S,L",
+          "cmd": "nvidia-cuda-mps-control -d; echo quit | nvidia-cuda-mps-control (needs human approval)"
         },
         {
           "name": "MIG configuration",
-          "class": "S"
+          "class": "S,L",
+          "cmd": "nvidia-smi mig -lgip; nvidia-smi mig -cgi <profiles> -C (needs human approval)"
         },
         {
-          "name": "Compute Sanitizer for driver-level faults",
-          "class": "O"
+          "name": "Compute Sanitizer",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- compute-sanitizer --tool memcheck|racecheck|initcheck|synccheck <cmd>"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Run-to-run jitter, startup time, host-side stalls on the timeline",
@@ -823,17 +944,22 @@
       ],
       "harness_skills": [
         "gpu-runtime-config"
-      ]
+      ],
+      "applies_when": {
+        "needs": [
+          "nvidia_gpu"
+        ]
+      }
     },
     {
-      "id": "container-kubernetes",
-      "name": "Container & Kubernetes",
+      "id": "container-cluster",
+      "name": "Container & Cluster",
       "level": "L3",
       "division": "3.2",
       "permission": "sandbox",
       "model": "sonnet",
-      "description": "Makes containerized GPU deployments reproducible and overhead-free: CUDA stack in images, startup time, affinity, networking and isolation.",
-      "role_prompt": "Make deployments reproducible and overhead-free. Containers must carry the right CUDA stack, start fast, and keep CPU and GPU affinity, host networking and isolation correct.",
+      "description": "Makes containerized GPU deployments reproducible and overhead-free and places jobs so no GPU idles: CUDA stack in images, startup time, affinity, Kubernetes scheduling, MIG and MPS sharing plans, quotas.",
+      "role_prompt": "Own the container image and the cluster placement. If a question belongs to another specialist, write it under `needs` in your hand-off; the orchestrator routes it. Containers: Make deployments reproducible and overhead-free. Containers must carry the right CUDA stack, start fast, and keep CPU and GPU affinity, host networking and isolation correct. Scheduling: Place jobs and requests so that fast-linked GPUs work together and no GPU sits idle. Pack compatible workloads, such as a compute-heavy job beside a memory-heavy one, and keep noisy neighbors apart.",
       "skills": [
         "GPU container toolkit and runtime",
         "CUDA compatibility inside images",
@@ -844,45 +970,7 @@
         "Reducing orchestration jitter",
         "Resource guarantees",
         "Memory isolation against the OOM killer",
-        "I/O isolation"
-      ],
-      "tools": [
-        {
-          "name": "container build and inspection",
-          "class": "S"
-        },
-        {
-          "name": "Kubernetes manifests and Helm charts via Code Intelligence",
-          "class": "O"
-        },
-        {
-          "name": "cluster dry-run",
-          "class": "S"
-        },
-        {
-          "name": "apply to cluster",
-          "class": "L"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Run-to-run jitter, startup time, host-side stalls on the timeline",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "gpu-runtime-config"
-      ]
-    },
-    {
-      "id": "cluster-scheduling-sharing",
-      "name": "Cluster Scheduling & Sharing",
-      "level": "L3",
-      "division": "3.2",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Places jobs and requests so fast-linked GPUs work together and no GPU idles: topology-aware placement, packing, MIG/MPS plans, quotas.",
-      "role_prompt": "Place jobs and requests so that fast-linked GPUs work together and no GPU sits idle. Pack compatible workloads, such as a compute-heavy job beside a memory-heavy one, and keep noisy neighbors apart.",
-      "skills": [
+        "I/O isolation",
         "Topology-aware placement",
         "Kubernetes Topology Manager and SLURM policies",
         "Job packing",
@@ -892,20 +980,34 @@
       ],
       "tools": [
         {
-          "name": "scheduler state and queue metrics",
-          "class": "O"
+          "name": "container build and inspection",
+          "class": "S",
+          "cmd": "docker build -t <tag> .; docker image inspect <tag>; docker run only under perfctl guard"
         },
         {
-          "name": "Prometheus and Grafana cluster views",
-          "class": "O"
+          "name": "cluster state",
+          "class": "O",
+          "cmd": "kubectl get pods,nodes -o wide; kubectl describe <obj>; kubectl top pod; helm template <chart>"
         },
         {
-          "name": "scheduling policy simulation",
-          "class": "S"
+          "name": "cluster dry run",
+          "class": "S",
+          "cmd": "kubectl apply --dry-run=server -f <file>"
         },
         {
-          "name": "policy change",
-          "class": "L"
+          "name": "apply to cluster",
+          "class": "L",
+          "cmd": "kubectl apply -f <file> (only after the human approved this exact command)"
+        },
+        {
+          "name": "Prometheus queries",
+          "class": "O",
+          "cmd": "curl -s '<prometheus>/api/v1/query?query=<promql>'"
+        },
+        {
+          "name": "repository, config and environment readers",
+          "class": "O",
+          "cmd": "Grep, Glob and Read over the project"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Run-to-run jitter, startup time, host-side stalls on the timeline",
@@ -915,17 +1017,26 @@
       ],
       "harness_skills": [
         "gpu-runtime-config"
-      ]
+      ],
+      "merged_from": [
+        "container-kubernetes",
+        "cluster-scheduling-sharing"
+      ],
+      "applies_when": {
+        "needs": [
+          "container"
+        ]
+      }
     },
     {
-      "id": "topology",
-      "name": "Topology",
+      "id": "collectives-network",
+      "name": "Collectives & Network",
       "level": "L3",
       "division": "3.3",
       "permission": "sandbox",
       "model": "sonnet",
-      "description": "Finds the real data paths between GPUs and nodes and catches traffic that silently falls onto PCIe or a slow NIC.",
-      "role_prompt": "Find the real data paths and make sure traffic uses the fastest one. Catch traffic that silently falls onto PCIe or a slow NIC because of a default or a misconfiguration.",
+      "description": "Makes multi-GPU and multi-node communication run near link speed: finds the real data paths, tunes NCCL from measured topology, and hides communication behind computation.",
+      "role_prompt": "Own everything between GPUs and between nodes. Work in this order: confirm the path, then tune the collective, then overlap it with compute. If a question belongs to another specialist, write it under `needs` in your hand-off; the orchestrator routes it. Paths: Find the real data paths and make sure traffic uses the fastest one. Catch traffic that silently falls onto PCIe or a slow NIC because of a default or a misconfiguration. Collectives: Make all-reduce, all-gather and all-to-all run near link speed. Choose algorithms and settings from measured topology, not defaults. Overlap: Hide communication behind computation. Reduce how often and how much data is sent before trying to send it faster.",
       "skills": [
         "NVLink and NVSwitch domains",
         "PCIe switch layout",
@@ -934,45 +1045,7 @@
         "Network oversubscription",
         "NIC CPU affinity",
         "TCP buffer and MTU tuning on Ethernet",
-        "Network health monitoring"
-      ],
-      "tools": [
-        {
-          "name": "nvidia-smi topology view",
-          "class": "O"
-        },
-        {
-          "name": "NIC and InfiniBand diagnostics",
-          "class": "O"
-        },
-        {
-          "name": "bandwidth tests between GPUs and nodes",
-          "class": "S"
-        },
-        {
-          "name": "NCCL topology dumps",
-          "class": "O"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Achieved bandwidth as a share of link peak; communication time left exposed, not overlapped",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "nccl-and-collectives"
-      ]
-    },
-    {
-      "id": "collectives",
-      "name": "Collectives",
-      "level": "L3",
-      "division": "3.3",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Makes all-reduce, all-gather and all-to-all run near link speed by choosing NCCL algorithms and settings from measured topology.",
-      "role_prompt": "Make all-reduce, all-gather and all-to-all run near link speed. Choose algorithms and settings from measured topology, not defaults.",
-      "skills": [
+        "Network health monitoring",
         "NCCL ring, tree and NVLink-specific algorithms",
         "Protocol choice",
         "Environment-variable tuning and its pitfalls",
@@ -980,45 +1053,7 @@
         "In-network reduction with SHARP",
         "Persistent user buffers and zero-copy registration",
         "Hierarchical collectives",
-        "Capturing collectives in CUDA Graphs"
-      ],
-      "tools": [
-        {
-          "name": "NCCL debug logs",
-          "class": "O"
-        },
-        {
-          "name": "NCCL performance tests",
-          "class": "S"
-        },
-        {
-          "name": "NCCL environment settings",
-          "class": "S"
-        },
-        {
-          "name": "Nsight Systems NCCL rows",
-          "class": "O"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Achieved bandwidth as a share of link peak; communication time left exposed, not overlapped",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "nccl-and-collectives"
-      ]
-    },
-    {
-      "id": "overlap",
-      "name": "Overlap",
-      "level": "L3",
-      "division": "3.3",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Hides communication behind computation and reduces how often and how much data is sent before trying to send it faster.",
-      "role_prompt": "Hide communication behind computation. Reduce how often and how much data is sent before trying to send it faster.",
-      "skills": [
+        "Capturing collectives in CUDA Graphs",
         "Asynchronous streams for communication",
         "Gradient bucketing",
         "Overlapping backward compute with gradient sync",
@@ -1027,16 +1062,54 @@
       ],
       "tools": [
         {
-          "name": "Nsight Systems overlap view",
-          "class": "O"
+          "name": "GPU topology and NVLink state",
+          "class": "O",
+          "cmd": "nvidia-smi topo -m; nvidia-smi nvlink -s"
         },
         {
-          "name": "DDP and FSDP bucket settings",
-          "class": "S"
+          "name": "NIC and InfiniBand state",
+          "class": "O",
+          "cmd": "ibstat; rdma link; ethtool <if>; ethtool -S <if>"
         },
         {
-          "name": "Holistic Trace Analysis overlap metrics",
-          "class": "O"
+          "name": "NCCL debug logs and topology dump",
+          "class": "O",
+          "cmd": "in the recipe env: NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT,GRAPH,TUNING NCCL_TOPO_DUMP_FILE=.perf/profiles/nccl-topo.xml"
+        },
+        {
+          "name": "NCCL profiler plugin",
+          "class": "O",
+          "cmd": "in the recipe env: NCCL_PROFILER_PLUGIN=<plugin.so>"
+        },
+        {
+          "name": "NCCL bandwidth tests",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- mpirun -np <n> all_reduce_perf -b 8 -e 8G -f 2 -g 1 (nccl-tests, outside the book)"
+        },
+        {
+          "name": "NCCL settings",
+          "class": "S",
+          "cmd": "in the recipe env: NCCL_ALGO, NCCL_PROTO, NCCL_IB_HCA, NCCL_SOCKET_IFNAME, NCCL_P2P_LEVEL, NCCL_BUFFSIZE"
+        },
+        {
+          "name": "network traffic monitors",
+          "class": "O",
+          "cmd": "ethtool -S <if>; iftop; nload"
+        },
+        {
+          "name": "Nsight Systems timeline",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- nsys profile -t cuda,nvtx,osrt,cudnn,cublas -o .perf/profiles/NNN <cmd>; then nsys stats .perf/profiles/NNN.nsys-rep"
+        },
+        {
+          "name": "Holistic Trace Analysis for multi-GPU traces",
+          "class": "O",
+          "cmd": "python -c \"from hta.trace_analysis import TraceAnalysis; TraceAnalysis(trace_dir='...').get_temporal_breakdown()\""
+        },
+        {
+          "name": "DDP and FSDP settings",
+          "class": "S",
+          "cmd": "in the training config: bucket_cap_mb, gradient accumulation, FSDP sharding and offload"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Achieved bandwidth as a share of link peak; communication time left exposed, not overlapped",
@@ -1047,59 +1120,25 @@
       "harness_skills": [
         "nccl-and-collectives",
         "distributed-parallelism"
-      ]
+      ],
+      "merged_from": [
+        "topology",
+        "collectives",
+        "overlap"
+      ],
+      "applies_when": {
+        "min_gpus": 2
+      }
     },
     {
-      "id": "p2p-kv-transfer",
-      "name": "Point-to-Point & KV Transfer",
-      "level": "L3",
-      "division": "3.3",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Moves tensors between specific workers with minimal copies and latency (RDMA, GPUDirect, NIXL, NVSHMEM, UCX), including KV cache transfer.",
-      "role_prompt": "Move tensors between specific workers with minimal copies and latency. Use point-to-point transfer libraries for streaming inference data and collectives for bulk training patterns.",
-      "skills": [
-        "RDMA and GPUDirect RDMA",
-        "NIXL asynchronous transfers with callbacks",
-        "KV cache transfer and offload paths",
-        "Intelligent interconnect routing",
-        "NVSHMEM and symmetric memory",
-        "UCX and peer-to-peer DMA",
-        "Choosing NIXL versus NCCL"
-      ],
-      "tools": [
-        {
-          "name": "transfer-path tracing",
-          "class": "O"
-        },
-        {
-          "name": "bandwidth and latency microbenchmarks",
-          "class": "S"
-        },
-        {
-          "name": "connector configuration",
-          "class": "S"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Achieved bandwidth as a share of link peak; communication time left exposed, not overlapped",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "nccl-and-collectives",
-        "kv-cache-engineering"
-      ]
-    },
-    {
-      "id": "storage-io",
-      "name": "Storage I/O",
+      "id": "data-pipeline",
+      "name": "Data Pipeline",
       "level": "L3",
       "division": "3.4",
       "permission": "sandbox",
       "model": "sonnet",
-      "description": "Delivers the read bandwidth the GPUs need: computes required aggregate throughput first, then closes the gap (NVMe, GDS, parallel FS, formats).",
-      "role_prompt": "Deliver the read bandwidth the GPUs need. Compute the required aggregate throughput first, then close the gap.",
+      "description": "Keeps the GPUs fed and checkpoints cheap: required read throughput against what storage delivers, DataLoader workers and pinned memory, GPU-side preprocessing, caching, and save and restore cost.",
+      "role_prompt": "Own the path from disk to the first GPU kernel, and the checkpoint path back to disk. Compute what the GPUs need before changing anything. If a question belongs to another specialist, write it under `needs` in your hand-off; the orchestrator routes it. Storage: Deliver the read bandwidth the GPUs need. Compute the required aggregate throughput first, then close the gap. Loading: Keep the GPUs fed. Remove every input stall by scaling workers with GPUs, moving heavy preprocessing offline or onto the GPU, and overlapping loading with compute. Checkpoints: Make saving and restoring cheap enough that the job can checkpoint as often as resilience needs, without stalling training.",
       "skills": [
         "Local NVMe and NVMe over fabrics",
         "Filesystem and NVMe tuning",
@@ -1109,41 +1148,7 @@
         "Striping and concurrency",
         "Replication and compression trade-offs",
         "Small-file handling",
-        "Binary formats"
-      ],
-      "tools": [
-        {
-          "name": "gdsio and storage benchmarks",
-          "class": "S"
-        },
-        {
-          "name": "iostat and storage monitors",
-          "class": "O"
-        },
-        {
-          "name": "filesystem settings",
-          "class": "S"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Share of step time the GPU waits on input; read throughput against what the GPUs need",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "storage-and-dataloader"
-      ]
-    },
-    {
-      "id": "data-loader-preprocessing",
-      "name": "Data Loader & Preprocessing",
-      "level": "L3",
-      "division": "3.4",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Keeps the GPUs fed: workers, prefetch, pinned memory, offline or GPU-side preprocessing (DALI), caching, sharding, dataset curation.",
-      "role_prompt": "Keep the GPUs fed. Remove every input stall by scaling workers with GPUs, moving heavy preprocessing offline or onto the GPU, and overlapping loading with compute.",
-      "skills": [
+        "Binary formats",
         "Worker count and prefetch tuning",
         "Pinned memory and non-blocking copies",
         "Avoiding Python bottlenecks",
@@ -1151,45 +1156,7 @@
         "GPU-side decoding and augmentation (DALI)",
         "Caching frequently used data",
         "Sharding data across nodes",
-        "Dataset quality and curation (NeMo Curator)"
-      ],
-      "tools": [
-        {
-          "name": "PyTorch profiler data-loading view",
-          "class": "O"
-        },
-        {
-          "name": "Nsight Systems input gaps",
-          "class": "O"
-        },
-        {
-          "name": "DataLoader settings",
-          "class": "S"
-        },
-        {
-          "name": "DALI pipelines",
-          "class": "S"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Share of step time the GPU waits on input; read throughput against what the GPUs need",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "storage-and-dataloader"
-      ]
-    },
-    {
-      "id": "checkpointing",
-      "name": "Checkpointing",
-      "level": "L3",
-      "division": "3.4",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Makes saving and restoring cheap enough to checkpoint as often as resilience needs, without stalling training.",
-      "role_prompt": "Make saving and restoring cheap enough that the job can checkpoint as often as resilience needs, without stalling training.",
-      "skills": [
+        "Dataset quality and curation (NeMo Curator)",
         "Asynchronous and sharded checkpoints",
         "Checkpoint frequency versus risk",
         "GPU state checkpointing (cuda-checkpoint)",
@@ -1198,16 +1165,39 @@
       ],
       "tools": [
         {
-          "name": "checkpoint timing in traces",
-          "class": "O"
+          "name": "storage monitors",
+          "class": "O",
+          "cmd": "iostat -x 1 10; iotop -b -n 5; nvme smart-log /dev/nvme0"
         },
         {
           "name": "storage benchmarks",
-          "class": "S"
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device cpu -- fio --name=read --rw=read --bs=1M --direct=1 --size=4G --filename=<file> (outside the book); gdsio for GPUDirect Storage"
         },
         {
-          "name": "checkpoint configuration",
-          "class": "S"
+          "name": "PyTorch profiler (Kineto, Perfetto view)",
+          "class": "S",
+          "cmd": "torch.profiler.profile(activities=[CPU, CUDA], record_shapes=True) around the loop, run under perfctl guard; prof.key_averages().table(); prof.export_chrome_trace(...)"
+        },
+        {
+          "name": "Nsight Systems timeline",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- nsys profile -t cuda,nvtx,osrt,cudnn,cublas -o .perf/profiles/NNN <cmd>; then nsys stats .perf/profiles/NNN.nsys-rep"
+        },
+        {
+          "name": "DataLoader settings",
+          "class": "S",
+          "cmd": "DataLoader(num_workers=, pin_memory=True, prefetch_factor=, persistent_workers=True)"
+        },
+        {
+          "name": "GPU-side preprocessing",
+          "class": "S",
+          "cmd": "nvidia.dali pipeline in place of CPU decode"
+        },
+        {
+          "name": "checkpoint settings",
+          "class": "S",
+          "cmd": "checkpoint interval, async or sharded save, safetensors format in the training config"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Share of step time the GPU waits on input; read throughput against what the GPUs need",
@@ -1217,6 +1207,11 @@
       ],
       "harness_skills": [
         "storage-and-dataloader"
+      ],
+      "merged_from": [
+        "storage-io",
+        "data-loader-preprocessing",
+        "checkpointing"
       ]
     },
     {
@@ -1239,16 +1234,24 @@
       ],
       "tools": [
         {
-          "name": "Nsight Compute sections and roofline view",
-          "class": "O"
+          "name": "Nsight Compute on one named kernel",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- ncu --set full -k regex:<kernel> -c 3 -o .perf/profiles/NNN-k <cmd>; then ncu --import .perf/profiles/NNN-k.ncu-rep --page details"
         },
         {
-          "name": "Knowledge Base ceilings per GPU",
-          "class": "O"
+          "name": "Nsight Systems timeline",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- nsys profile -t cuda,nvtx,osrt,cudnn,cublas -o .perf/profiles/NNN <cmd>; then nsys stats .perf/profiles/NNN.nsys-rep"
         },
         {
-          "name": "Code Intelligence to map kernel to source",
-          "class": "O"
+          "name": "repository, config and environment readers",
+          "class": "O",
+          "cmd": "Grep, Glob and Read over the project"
+        },
+        {
+          "name": "CUDA compiler and disassembly",
+          "class": "S",
+          "cmd": "nvcc -O3 -o <bin> <src>; cuobjdump -sass <bin>; nvdisasm"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Kernel performance as a share of its roofline ceiling for its regime",
@@ -1258,17 +1261,22 @@
       ],
       "harness_skills": [
         "roofline-and-warp-stalls"
-      ]
+      ],
+      "applies_when": {
+        "needs": [
+          "nvidia_gpu"
+        ]
+      }
     },
     {
-      "id": "memory-access",
-      "name": "Memory Access",
+      "id": "kernel-optimizer",
+      "name": "Kernel Optimizer",
       "level": "L3",
       "division": "3.5",
       "permission": "sandbox",
       "model": "sonnet",
-      "description": "Fixes how a kernel reads and writes memory: coalescing, vectorization, alignment, shared-memory tiling, bank conflicts, TMA prefetch.",
-      "role_prompt": "Fix how the kernel reads and writes memory. Target memory-bound and latency-bound kernels with poor load efficiency.",
+      "description": "Fixes a hot GPU kernel in the regime the Kernel Analyst named: memory access, warp execution and occupancy, arithmetic intensity and precision, pipelining and streams, and launch overhead (CUDA Graphs).",
+      "role_prompt": "Fix the kernel in the regime the Kernel Analyst named, and only that regime. Every precision change needs the Correctness & Numerics check: write it under `needs`. If a question belongs to another specialist, write it under `needs` in your hand-off; the orchestrator routes it. Memory-bound or poor load efficiency: Fix how the kernel reads and writes memory. Target memory-bound and latency-bound kernels with poor load efficiency. Underutilized: Keep warps busy and issuing. Target underutilized and latency-bound kernels. Arithmetic intensity: Do more useful math per byte moved, then make the math cheaper. Target memory-bound and compute-bound kernels. Latency-bound: Overlap data movement and compute inside a kernel and across kernels. Target latency-bound kernels and serial timelines. Launch overhead: Remove launch and scheduling overhead. Target timelines full of tiny kernels and host-bound launch loops.",
       "skills": [
         "Coalesced global access",
         "Vectorized loads and stores",
@@ -1278,88 +1286,14 @@
         "Warp shuffle intrinsics",
         "Read-only data cache",
         "Asynchronous prefetch and the Tensor Memory Accelerator",
-        "Avoiding excess temporary allocations"
-      ],
-      "tools": [
-        {
-          "name": "Nsight Compute memory workload analysis",
-          "class": "O"
-        },
-        {
-          "name": "kernel source edits",
-          "class": "S"
-        },
-        {
-          "name": "microbenchmarks",
-          "class": "S"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Kernel performance as a share of its roofline ceiling for its regime",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "cuda-kernel-optimization",
-        "roofline-and-warp-stalls"
-      ]
-    },
-    {
-      "id": "execution-efficiency",
-      "name": "Execution Efficiency",
-      "level": "L3",
-      "division": "3.5",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Keeps warps busy and issuing: launch configuration, occupancy in the right range, register pressure, divergence, ILP.",
-      "role_prompt": "Keep warps busy and issuing. Target underutilized and latency-bound kernels.",
-      "skills": [
+        "Avoiding excess temporary allocations",
         "Launch configuration (threads per block, blocks per grid)",
         "Occupancy tuning with launch bounds and the occupancy API, aiming for the right range rather than the maximum",
         "Register pressure and spills",
         "Warp divergence and predication",
         "Instruction-level parallelism, unrolling, interleaving and multiple accumulators",
         "Dual issue",
-        "Compiler hints"
-      ],
-      "tools": [
-        {
-          "name": "Nsight Compute occupancy and scheduler sections",
-          "class": "O"
-        },
-        {
-          "name": "occupancy calculator and API",
-          "class": "O"
-        },
-        {
-          "name": "compiler resource reports",
-          "class": "O"
-        },
-        {
-          "name": "kernel and launch edits",
-          "class": "S"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Kernel performance as a share of its roofline ceiling for its regime",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "cuda-kernel-optimization",
-        "roofline-and-warp-stalls"
-      ]
-    },
-    {
-      "id": "arithmetic-intensity-precision",
-      "name": "Arithmetic Intensity & Precision",
-      "level": "L3",
-      "division": "3.5",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Does more math per byte moved (tiling, fusion, recompute) and then makes the math cheaper (TF32/BF16/FP8/FP4, Tensor Cores, CUTLASS, sparsity).",
-      "role_prompt": "Do more useful math per byte moved, then make the math cheaper. Target memory-bound and compute-bound kernels.",
-      "skills": [
+        "Compiler hints",
         "Multilevel tiling and software prefetch",
         "Tiling with thread block clusters",
         "Kernel fusion",
@@ -1368,51 +1302,7 @@
         "TF32, BF16, FP16, FP8, FP4 and INT8 with DP4A",
         "Tensor Cores, TMEM and Transformer Engine",
         "CUTLASS templates",
-        "Inline PTX and SASS inspection for micro-optimizations"
-      ],
-      "tools": [
-        {
-          "name": "Nsight Compute Tensor Core and pipe utilization",
-          "class": "O"
-        },
-        {
-          "name": "CUTLASS profiler",
-          "class": "S"
-        },
-        {
-          "name": "PTX and SASS disassembly",
-          "class": "O"
-        },
-        {
-          "name": "kernel edits",
-          "class": "S"
-        },
-        {
-          "name": "Correctness & Numerics for precision changes",
-          "class": "O"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Kernel performance as a share of its roofline ceiling for its regime",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "cuda-kernel-optimization",
-        "roofline-and-warp-stalls",
-        "numerical-correctness"
-      ]
-    },
-    {
-      "id": "pipelining-concurrency",
-      "name": "Pipelining & Concurrency",
-      "level": "L3",
-      "division": "3.5",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Overlaps data movement and compute inside and across kernels: double buffering, warp specialization, persistent kernels, streams, PDL.",
-      "role_prompt": "Overlap data movement and compute inside a kernel and across kernels. Target latency-bound kernels and serial timelines.",
-      "skills": [
+        "Inline PTX and SASS inspection for micro-optimizations",
         "Double buffering with the CUDA Pipeline API",
         "Warp specialization with producer and consumer warps",
         "Persistent kernels and megakernels",
@@ -1422,42 +1312,7 @@
         "Stream-ordered memory allocation",
         "Events for cross-stream sync",
         "Overlapping host-to-device copy, compute and device-to-host copy",
-        "Programmatic dependent launch"
-      ],
-      "tools": [
-        {
-          "name": "Nsight Systems stream view",
-          "class": "O"
-        },
-        {
-          "name": "Nsight Compute",
-          "class": "O"
-        },
-        {
-          "name": "kernel and stream edits",
-          "class": "S"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Kernel performance as a share of its roofline ceiling for its regime",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "cuda-kernel-optimization",
-        "roofline-and-warp-stalls"
-      ]
-    },
-    {
-      "id": "launch-orchestration",
-      "name": "Launch & Orchestration",
-      "level": "L3",
-      "division": "3.5",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Removes launch and scheduling overhead in timelines full of tiny kernels: CUDA Graphs, device-initiated launch, work queues, fewer syncs.",
-      "role_prompt": "Remove launch and scheduling overhead. Target timelines full of tiny kernels and host-bound launch loops.",
-      "skills": [
+        "Programmatic dependent launch",
         "CUDA Graph capture, memory pools and dynamic update",
         "Device-initiated graph launch",
         "Conditional graph nodes",
@@ -1469,16 +1324,39 @@
       ],
       "tools": [
         {
-          "name": "Nsight Systems launch view",
-          "class": "O"
+          "name": "Nsight Compute on one named kernel",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- ncu --set full -k regex:<kernel> -c 3 -o .perf/profiles/NNN-k <cmd>; then ncu --import .perf/profiles/NNN-k.ncu-rep --page details"
         },
         {
-          "name": "graph capture in sandbox",
-          "class": "S"
+          "name": "Nsight Systems timeline",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- nsys profile -t cuda,nvtx,osrt,cudnn,cublas -o .perf/profiles/NNN <cmd>; then nsys stats .perf/profiles/NNN.nsys-rep"
         },
         {
-          "name": "kernel-count and launch-latency metrics",
-          "class": "O"
+          "name": "CUDA compiler and disassembly",
+          "class": "S",
+          "cmd": "nvcc -O3 -o <bin> <src>; cuobjdump -sass <bin>; nvdisasm"
+        },
+        {
+          "name": "CUTLASS profiler",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- cutlass_profiler --operation=Gemm --m=<m> --n=<n> --k=<k>"
+        },
+        {
+          "name": "CUDA Graph capture",
+          "class": "S",
+          "cmd": "torch.cuda.CUDAGraph() with torch.cuda.graph(g); torch.compile(mode='reduce-overhead')"
+        },
+        {
+          "name": "code and config edits under an open contract",
+          "class": "S",
+          "cmd": "Edit on the file the contract names"
+        },
+        {
+          "name": "resource guard for any heavy command",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- <command>"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Kernel performance as a share of its roofline ceiling for its regime",
@@ -1487,8 +1365,23 @@
         "fix proposal"
       ],
       "harness_skills": [
+        "cuda-kernel-optimization",
+        "roofline-and-warp-stalls",
+        "numerical-correctness",
         "cuda-graphs-and-launch"
-      ]
+      ],
+      "merged_from": [
+        "memory-access",
+        "execution-efficiency",
+        "arithmetic-intensity-precision",
+        "pipelining-concurrency",
+        "launch-orchestration"
+      ],
+      "applies_when": {
+        "needs": [
+          "nvidia_gpu"
+        ]
+      }
     },
     {
       "id": "kernel-author",
@@ -1497,31 +1390,48 @@
       "division": "3.5",
       "permission": "sandbox",
       "model": "sonnet",
-      "description": "Writes a new CUDA/Triton/CUTLASS kernel only when libraries and the compiler cannot reach the target; iterates generate, check, profile, refine within an attempt limit.",
-      "role_prompt": "Write a new kernel only when libraries and the compiler cannot reach the target. Iterate as generate, check correctness, profile, refine, and stop at the contract's target or the attempt limit.",
+      "description": "Writes a new CUDA, Triton or CUTLASS kernel only when libraries and the compiler cannot reach the target, and proves it correct with Compute Sanitizer and a reference comparison before it is timed.",
+      "role_prompt": "Write a new kernel only as a last resort, and prove it right before anyone times it. Writing: Write a new kernel only when libraries and the compiler cannot reach the target. Iterate as generate, check correctness, profile, refine, and stop at the contract's target or the attempt limit. Checking: Guard every kernel change. A faster kernel that is wrong is rejected outright.",
       "skills": [
         "CUDA C++",
         "Triton (tiling, autotuning, warp specialization, persistent kernels, software pipelining)",
         "CUTLASS composition",
         "Registering custom operators with PyTorch",
-        "AI-assisted kernel generation with a verifier loop, as in chapter 20"
+        "AI-assisted kernel generation with a verifier loop, as in chapter 20",
+        "Memory-error, race, initialization and synchronization checks",
+        "Bit-exact or tolerance-based comparison against a reference",
+        "Reduced-precision tolerance rules"
       ],
       "tools": [
         {
-          "name": "compilers for CUDA and Triton",
-          "class": "S"
+          "name": "CUDA compiler and disassembly",
+          "class": "S",
+          "cmd": "nvcc -O3 -o <bin> <src>; cuobjdump -sass <bin>; nvdisasm"
         },
         {
           "name": "Triton autotuner and Proton profiler",
-          "class": "S"
+          "class": "S",
+          "cmd": "@triton.autotune(configs=[...]); proton <script.py>, under perfctl guard"
         },
         {
-          "name": "Correctness Sanitizer",
-          "class": "S"
+          "name": "Compute Sanitizer",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- compute-sanitizer --tool memcheck|racecheck|initcheck|synccheck <cmd>"
         },
         {
-          "name": "Nsight Compute",
-          "class": "O"
+          "name": "Nsight Compute on one named kernel",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- ncu --set full -k regex:<kernel> -c 3 -o .perf/profiles/NNN-k <cmd>; then ncu --import .perf/profiles/NNN-k.ncu-rep --page details"
+        },
+        {
+          "name": "code and config edits under an open contract",
+          "class": "S",
+          "cmd": "Edit on the file the contract names"
+        },
+        {
+          "name": "resource guard for any heavy command",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- <command>"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Kernel performance as a share of its roofline ceiling for its regime",
@@ -1533,44 +1443,16 @@
         "cuda-kernel-optimization",
         "roofline-and-warp-stalls",
         "numerical-correctness"
-      ]
-    },
-    {
-      "id": "correctness-sanitizer",
-      "name": "Correctness Sanitizer",
-      "level": "L3",
-      "division": "3.5",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Guards every kernel change with compute-sanitizer and reference comparisons. A faster kernel that is wrong is rejected outright.",
-      "role_prompt": "Guard every kernel change. A faster kernel that is wrong is rejected outright.",
-      "skills": [
-        "Memory-error, race, initialization and synchronization checks",
-        "Bit-exact or tolerance-based comparison against a reference",
-        "Reduced-precision tolerance rules"
       ],
-      "tools": [
-        {
-          "name": "Compute Sanitizer memcheck, racecheck, initcheck and synccheck",
-          "class": "S"
-        },
-        {
-          "name": "reference implementations",
-          "class": "S"
-        },
-        {
-          "name": "Correctness & Numerics agent",
-          "class": "O"
-        }
+      "merged_from": [
+        "kernel-author",
+        "correctness-sanitizer"
       ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Kernel performance as a share of its roofline ceiling for its regime",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "numerical-correctness"
-      ]
+      "applies_when": {
+        "needs": [
+          "nvidia_gpu"
+        ]
+      }
     },
     {
       "id": "pytorch-hygiene",
@@ -1580,7 +1462,7 @@
       "permission": "sandbox",
       "model": "sonnet",
       "description": "Removes framework-level waste first: hidden syncs, Python overhead, non-Tensor-Core dtypes, unfused small ops, slow attention backends.",
-      "role_prompt": "Remove framework-level waste first, because it is the cheapest fix. Hunt hidden synchronizations, Python overhead and non-Tensor-Core dtypes.",
+      "role_prompt": "Remove framework-level waste first, because it is the cheapest fix. Hunt hidden synchronizations, Python overhead and non-Tensor-Core dtypes. Start from `perfctl checklist`: it lists the quick wins that apply to this machine and task and are not yet checked.",
       "skills": [
         "NVTX annotation",
         "Profiler-first workflow",
@@ -1593,20 +1475,30 @@
       ],
       "tools": [
         {
-          "name": "PyTorch profiler",
-          "class": "O"
+          "name": "quick-win checklist",
+          "class": "O",
+          "cmd": "perfctl checklist",
+          "file": ".perf/checklist.json"
         },
         {
-          "name": "Nsight Systems with NVTX",
-          "class": "O"
+          "name": "PyTorch profiler (Kineto, Perfetto view)",
+          "class": "S",
+          "cmd": "torch.profiler.profile(activities=[CPU, CUDA], record_shapes=True) around the loop, run under perfctl guard; prof.key_averages().table(); prof.export_chrome_trace(...)"
         },
         {
-          "name": "Code Intelligence on model code",
-          "class": "O"
+          "name": "Nsight Systems timeline",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- nsys profile -t cuda,nvtx,osrt,cudnn,cublas -o .perf/profiles/NNN <cmd>; then nsys stats .perf/profiles/NNN.nsys-rep"
         },
         {
-          "name": "code edits",
-          "class": "S"
+          "name": "repository, config and environment readers",
+          "class": "O",
+          "cmd": "Grep, Glob and Read over the project"
+        },
+        {
+          "name": "code and config edits under an open contract",
+          "class": "S",
+          "cmd": "Edit on the file the contract names"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Graph breaks, recompilations, Python and launch overhead, scaling efficiency across GPUs, peak memory",
@@ -1643,20 +1535,24 @@
       ],
       "tools": [
         {
-          "name": "torch.compile with explain and logging (TORCH_LOGS, perf hints)",
-          "class": "S"
+          "name": "torch.compile with explain and logs",
+          "class": "S",
+          "cmd": "torch.compile(model, mode=...); TORCH_LOGS=graph_breaks,recompiles,perf_hints; torch._dynamo.explain(fn)(*args)"
         },
         {
           "name": "generated-code inspection",
-          "class": "O"
+          "class": "O",
+          "cmd": "TORCH_LOGS=output_code; TORCH_COMPILE_DEBUG=1 (writes torch_compile_debug/)"
         },
         {
-          "name": "compile-time and recompile counters",
-          "class": "O"
+          "name": "PyTorch profiler (Kineto, Perfetto view)",
+          "class": "S",
+          "cmd": "torch.profiler.profile(activities=[CPU, CUDA], record_shapes=True) around the loop, run under perfctl guard; prof.key_averages().table(); prof.export_chrome_trace(...)"
         },
         {
-          "name": "XLA tooling",
-          "class": "S"
+          "name": "code and config edits under an open contract",
+          "class": "S",
+          "cmd": "Edit on the file the contract names"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Graph breaks, recompilations, Python and launch overhead, scaling efficiency across GPUs, peak memory",
@@ -1690,16 +1586,29 @@
       ],
       "tools": [
         {
-          "name": "memory snapshot and history recording",
-          "class": "O"
+          "name": "GPU memory snapshot and history",
+          "class": "O",
+          "cmd": "torch.cuda.memory_summary(); torch.cuda.memory._record_memory_history(); torch.cuda.memory._dump_snapshot('snap.pickle')"
         },
         {
           "name": "allocator settings",
-          "class": "S"
+          "class": "S",
+          "cmd": "in the recipe env: PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True,max_split_size_mb:<n>"
         },
         {
-          "name": "FSDP and offload configuration",
-          "class": "S"
+          "name": "DDP and FSDP settings",
+          "class": "S",
+          "cmd": "in the training config: bucket_cap_mb, gradient accumulation, FSDP sharding and offload"
+        },
+        {
+          "name": "memory and compute estimate per model",
+          "class": "O",
+          "file": "skills/workload-memory-estimation/SKILL.md"
+        },
+        {
+          "name": "nvidia-smi queries",
+          "class": "O",
+          "cmd": "nvidia-smi --query-gpu=name,driver_version,memory.used,memory.total,utilization.gpu,temperature.gpu,clocks.sm,power.draw --format=csv"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Graph breaks, recompilations, Python and launch overhead, scaling efficiency across GPUs, peak memory",
@@ -1719,8 +1628,8 @@
       "division": "3.6",
       "permission": "sandbox",
       "model": "sonnet",
-      "description": "Scales training across GPUs and nodes: chooses DDP/FSDP/TP/PP/hybrid layouts from model size, memory and topology, and keeps ranks balanced.",
-      "role_prompt": "Scale training across GPUs and nodes efficiently. Choose the parallelism layout from model size, memory and topology, and keep every rank equally busy.",
+      "description": "Scales training across GPUs and nodes and keeps it running: DDP, FSDP, tensor, pipeline and hybrid layouts from model size, memory and topology, balanced ranks, and recovery from faults.",
+      "role_prompt": "Own multi-GPU training: the layout, the balance between ranks, and survival of faults. If a question belongs to another specialist, write it under `needs` in your hand-off; the orchestrator routes it. Scaling: Scale training across GPUs and nodes efficiently. Choose the parallelism layout from model size, memory and topology, and keep every rank equally busy. Resilience: Keep long training runs alive and cheap to recover. Balance checkpoint cost against the expected cost of failure.",
       "skills": [
         "DDP versus DataParallel",
         "FSDP",
@@ -1729,82 +1638,7 @@
         "Sharded optimizers",
         "Gradient accumulation",
         "Peer-to-peer DMA and symmetric memory",
-        "Straggler and imbalance detection"
-      ],
-      "tools": [
-        {
-          "name": "Holistic Trace Analysis",
-          "class": "O"
-        },
-        {
-          "name": "per-rank traces",
-          "class": "O"
-        },
-        {
-          "name": "distributed configuration",
-          "class": "S"
-        },
-        {
-          "name": "multi-node sandbox runs",
-          "class": "S"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Graph breaks, recompilations, Python and launch overhead, scaling efficiency across GPUs, peak memory",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "distributed-parallelism"
-      ]
-    },
-    {
-      "id": "model-efficiency",
-      "name": "Model Efficiency",
-      "level": "L3",
-      "division": "3.6",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Reduces model cost (quantization with torchao, sparsity, pruning, distillation, mixed precision, QAT) without breaking the accuracy floor.",
-      "role_prompt": "Reduce the model's cost without breaking its quality. Every change must pass the accuracy floor.",
-      "skills": [
-        "Quantization with torchao",
-        "Structured and unstructured sparsity",
-        "Pruning",
-        "Distillation",
-        "Mixed-precision training",
-        "Quantization-aware training"
-      ],
-      "tools": [
-        {
-          "name": "torchao and quantization tooling",
-          "class": "S"
-        },
-        {
-          "name": "evaluation harness via Correctness & Numerics",
-          "class": "O"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Graph breaks, recompilations, Python and launch overhead, scaling efficiency across GPUs, peak memory",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "quantization-under-accuracy-floor",
-        "numerical-correctness"
-      ]
-    },
-    {
-      "id": "training-resilience",
-      "name": "Training Resilience",
-      "level": "L3",
-      "division": "3.6",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Keeps long training runs alive and cheap to recover: failure modes, automated restart, elastic recovery, checkpoint cadence, health checks.",
-      "role_prompt": "Keep long training runs alive and cheap to recover. Balance checkpoint cost against the expected cost of failure.",
-      "skills": [
+        "Straggler and imbalance detection",
         "Failure modes of long runs (ECC errors, NaN loss, hangs, stragglers)",
         "Automated restart and elastic recovery",
         "Checkpoint cadence planning with the Checkpointing agent",
@@ -1812,16 +1646,34 @@
       ],
       "tools": [
         {
+          "name": "Holistic Trace Analysis for multi-GPU traces",
+          "class": "O",
+          "cmd": "python -c \"from hta.trace_analysis import TraceAnalysis; TraceAnalysis(trace_dir='...').get_temporal_breakdown()\""
+        },
+        {
+          "name": "PyTorch profiler (Kineto, Perfetto view)",
+          "class": "S",
+          "cmd": "torch.profiler.profile(activities=[CPU, CUDA], record_shapes=True) around the loop, run under perfctl guard; prof.key_averages().table(); prof.export_chrome_trace(...)"
+        },
+        {
+          "name": "DDP and FSDP settings",
+          "class": "S",
+          "cmd": "in the training config: bucket_cap_mb, gradient accumulation, FSDP sharding and offload"
+        },
+        {
           "name": "DCGM health and ECC counters",
-          "class": "O"
+          "class": "O",
+          "cmd": "dcgmi health -c; nvidia-smi -q -d ECC,PAGE_RETIREMENT"
         },
         {
-          "name": "job logs",
-          "class": "O"
+          "name": "engine, router and job logs",
+          "class": "O",
+          "cmd": "Read and Grep over the log files; journalctl --user -u <unit>; dmesg (read-only)"
         },
         {
-          "name": "restart and recovery policy",
-          "class": "S,L"
+          "name": "recipe capture (identical before and after)",
+          "class": "S",
+          "cmd": "perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/NAME.json"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Graph breaks, recompilations, Python and launch overhead, scaling efficiency across GPUs, peak memory",
@@ -1830,9 +1682,20 @@
         "fix proposal"
       ],
       "harness_skills": [
+        "distributed-parallelism",
         "incident-triage",
         "storage-and-dataloader"
-      ]
+      ],
+      "merged_from": [
+        "distributed-training",
+        "training-resilience"
+      ],
+      "applies_when": {
+        "min_gpus": 2,
+        "task": [
+          "training"
+        ]
+      }
     },
     {
       "id": "deployment",
@@ -1842,7 +1705,7 @@
       "permission": "sandbox",
       "model": "sonnet",
       "description": "Gets a model serving correctly with sensible defaults (vLLM, SGLang, TensorRT-LLM, Dynamo, llm-d), then hands it to the loop. Main entry point for non-AI users.",
-      "role_prompt": "Get a model serving correctly with sensible defaults, then hand it to the loop for tuning. For non-AI users, make every choice yourself and explain it simply.",
+      "role_prompt": "Get a model serving correctly with sensible defaults, then hand it to the loop for tuning. For non-AI users, make every choice yourself and explain it simply. Size the server from the inventory: `limits.vram_gb` and the engine's GPU memory fraction come from `perfctl preflight`, never from a default.",
       "skills": [
         "Engine choice (vLLM, SGLang, TensorRT-LLM, NVIDIA Dynamo, llm-d)",
         "Memory-fit checks",
@@ -1854,16 +1717,35 @@
       ],
       "tools": [
         {
-          "name": "engine launchers in sandbox",
-          "class": "S"
+          "name": "hardware inventory",
+          "class": "O",
+          "cmd": "perfctl inventory",
+          "file": ".perf/inventory/hardware.json"
         },
         {
-          "name": "load generator",
-          "class": "S"
+          "name": "memory and compute estimate per model",
+          "class": "O",
+          "file": "skills/workload-memory-estimation/SKILL.md"
         },
         {
-          "name": "deploy to cluster",
-          "class": "L"
+          "name": "recipe template sized from the inventory",
+          "class": "O",
+          "cmd": "perfctl recipe init --kind vllm|sglang|train|script"
+        },
+        {
+          "name": "serving engine launchers",
+          "class": "S",
+          "cmd": "inside a recipe or perfctl guard: vllm serve <model>, python -m sglang.launch_server, tritonserver"
+        },
+        {
+          "name": "serving load generators",
+          "class": "S",
+          "cmd": "inside a recipe: vllm bench serve, genai-perf profile, or sglang bench_serving (all outside the book)"
+        },
+        {
+          "name": "engine metrics (queue, KV cache, preemptions, TTFT, TPOT)",
+          "class": "O",
+          "cmd": "curl -s localhost:<port>/metrics"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
@@ -1874,136 +1756,110 @@
       "harness_skills": [
         "inference-serving-tuning",
         "workload-memory-estimation"
-      ]
+      ],
+      "applies_when": {
+        "task": [
+          "inference"
+        ]
+      }
     },
     {
-      "id": "parallelism-strategist",
-      "name": "Parallelism Strategist",
+      "id": "quantization",
+      "name": "Quantization & Model Efficiency",
       "level": "L3",
       "division": "3.7",
-      "permission": "observe",
+      "permission": "sandbox",
       "model": "sonnet",
-      "description": "Splits large models across GPUs and nodes (TP, PP, EP, DP, CP) in the layout that meets the SLO at least cost; prefill and decode may differ.",
-      "role_prompt": "Split large models across GPUs and nodes in the layout that meets the SLO at least cost. Prefill and decode may need different layouts.",
+      "description": "Makes the model smaller or cheaper under an accuracy floor: weight and activation quantization, FP8, pruning and distillation, and export to edge or on-device runtimes.",
+      "role_prompt": "Make the model cheaper without breaking the accuracy floor. The floor is a guard in the contract and the eval score is measured in the same capture. When memory is the limit (the model does not fit the card), quantized weights are the first proposal, before any speed tuning. Training side: Reduce the model's cost without breaking its quality. Every change must pass the accuracy floor. Serving side: Lower precision for speed and memory only within the accuracy floor. Edge: Fit models onto small or latency-critical devices.",
       "skills": [
-        "Tensor, pipeline, expert, data and context (sequence) parallelism",
-        "Hybrid layouts for MoE",
-        "Topology-aware placement of shards"
+        "Quantization with torchao",
+        "Structured and unstructured sparsity",
+        "Pruning",
+        "Distillation",
+        "Mixed-precision training",
+        "Quantization-aware training",
+        "FP16 to FP8 and FP4",
+        "Weight-only quantization (GPTQ, AWQ)",
+        "Activation quantization",
+        "Post-training quantization workflow and calibration",
+        "Combining weight and activation quantization",
+        "Fusing quantize-dequantize steps",
+        "Dynamic precision changes and activation-range adjustment",
+        "ExecuTorch-style on-device export",
+        "Edge memory budgeting, including for MoE",
+        "Aggressive quantization",
+        "Latency-critical tuning"
       ],
       "tools": [
         {
-          "name": "layout simulator",
-          "class": "O"
+          "name": "quantization toolkits",
+          "class": "S",
+          "cmd": "torchao.quantization.quantize_; bitsandbytes; llm-compressor oneshot; engine flags for AWQ, GPTQ or FP8 weights"
         },
         {
-          "name": "engine parallelism settings",
-          "class": "S"
+          "name": "Transformer Engine FP8",
+          "class": "S",
+          "cmd": "transformer_engine.pytorch.fp8_autocast(enabled=True)"
         },
         {
-          "name": "Topology agent",
-          "class": "O"
+          "name": "evaluation harness and golden outputs",
+          "class": "S",
+          "cmd": "the project's eval script on a fixed golden set, run through perfctl capture so the score is a guard"
+        },
+        {
+          "name": "memory and compute estimate per model",
+          "class": "O",
+          "file": "skills/workload-memory-estimation/SKILL.md"
+        },
+        {
+          "name": "export and conversion tooling",
+          "class": "S",
+          "cmd": "torch.onnx.export; trtexec --onnx=<file> --saveEngine=<file>; optimum-cli export"
+        },
+        {
+          "name": "device-side profilers",
+          "class": "O",
+          "cmd": "the target runtime's profiler: trtexec --dumpProfile, onnxruntime profiling, llama.cpp timings"
+        },
+        {
+          "name": "serving engine settings",
+          "class": "S",
+          "cmd": "vLLM: --max-num-seqs, --max-num-batched-tokens, --gpu-memory-utilization, --enable-prefix-caching, --enable-chunked-prefill, --kv-cache-dtype, --speculative-config, --tensor-parallel-size"
         }
       ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
+      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Graph breaks, recompilations, Python and launch overhead, scaling efficiency across GPUs, peak memory",
       "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
       "outputs": [
         "fix proposal"
       ],
       "harness_skills": [
-        "inference-serving-tuning",
-        "distributed-parallelism"
+        "quantization-under-accuracy-floor",
+        "numerical-correctness",
+        "workload-memory-estimation"
+      ],
+      "merged_from": [
+        "model-efficiency",
+        "inference-quantization",
+        "edge-on-device"
       ]
     },
     {
-      "id": "batching-scheduling",
-      "name": "Batching & Scheduling",
+      "id": "engine-tuning",
+      "name": "Engine Tuning",
       "level": "L3",
       "division": "3.7",
       "permission": "sandbox",
       "model": "sonnet",
-      "description": "Balances throughput against latency through continuous batching, chunked prefill, latency-aware scheduling and concurrency tuning.",
-      "role_prompt": "Balance throughput against latency through batching and request scheduling.",
+      "description": "Tunes one serving engine on one node: batching and scheduling, KV cache and prefix caching, decoding and speculative decoding, and application-level savings such as prompt and response caching.",
+      "role_prompt": "Tune the serving engine on the node it runs on. Start from `perfctl checklist` for the serving quick wins, then go where the mechanism metrics point. If a question belongs to another specialist, write it under `needs` in your hand-off; the orchestrator routes it. Batching: Balance throughput against latency through batching and request scheduling. KV cache: Treat the KV cache as a first-class resource. Maximize reuse and capacity, and minimize transfer and recompute. Decoding: Produce more tokens per step without changing outputs beyond the agreed tolerance. Application: Cut work before it reaches the GPU.",
       "skills": [
         "Dynamic and continuous batching",
         "Continuous scheduling",
         "Stall-free scheduling with chunked prefill",
         "Latency-aware scheduling and dynamic routing",
         "Batch-size and concurrency tuning",
-        "Tail-latency tuning"
-      ],
-      "tools": [
-        {
-          "name": "engine scheduler settings",
-          "class": "S"
-        },
-        {
-          "name": "per-request latency traces",
-          "class": "O"
-        },
-        {
-          "name": "load generator",
-          "class": "S"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "inference-serving-tuning"
-      ]
-    },
-    {
-      "id": "disaggregation",
-      "name": "Disaggregation",
-      "level": "L3",
-      "division": "3.7",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Separates prefill from decode when interference hurts the SLO, sizes each pool, and picks routing policies.",
-      "role_prompt": "Separate prefill from decode when interference hurts the SLO, and size each pool independently.",
-      "skills": [
-        "Prefill-decode interference analysis",
-        "Time to first token versus time per output token",
-        "Pool sizing and ratio scaling",
-        "Routing and scheduling policies (cache-aware, load-aware, SLO-tracking, priority)",
-        "Kubernetes deployment of split pools"
-      ],
-      "tools": [
-        {
-          "name": "router logs",
-          "class": "O"
-        },
-        {
-          "name": "pool configuration",
-          "class": "S"
-        },
-        {
-          "name": "Point-to-Point & KV Transfer agent",
-          "class": "O"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "inference-serving-tuning",
-        "kv-cache-engineering"
-      ]
-    },
-    {
-      "id": "kv-cache",
-      "name": "KV Cache",
-      "level": "L3",
-      "division": "3.7",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Treats the KV cache as a first-class resource: paged allocation, prefix reuse, offload, compression, prefetch, sizing, connectors (LMCache).",
-      "role_prompt": "Treat the KV cache as a first-class resource. Maximize reuse and capacity, and minimize transfer and recompute.",
-      "skills": [
+        "Tail-latency tuning",
         "Paged allocation",
         "Prefix sharing and reuse",
         "Disaggregated KV pools",
@@ -2012,193 +1868,14 @@
         "Real-time compression and policy switching",
         "Speculative KV prefetching",
         "KV size estimation",
-        "Zero-copy transfer and connector design"
-      ],
-      "tools": [
-        {
-          "name": "engine KV metrics (preemptions, hit rate, usage)",
-          "class": "O"
-        },
-        {
-          "name": "KV and prefix-cache connector settings, such as LMCache",
-          "class": "S"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "kv-cache-engineering"
-      ]
-    },
-    {
-      "id": "decoding",
-      "name": "Decoding",
-      "level": "L3",
-      "division": "3.7",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Produces more tokens per step (speculative decoding, EAGLE, Medusa, optimized decode kernels) without changing outputs beyond the agreed tolerance.",
-      "role_prompt": "Produce more tokens per step without changing outputs beyond the agreed tolerance.",
-      "skills": [
+        "Zero-copy transfer and connector design",
         "Draft-model speculative decoding and EAGLE",
         "Self-speculative decoding",
         "Medusa-style multi-head decoding",
         "Interleaving decode steps across requests",
         "Constrained-decoding costs",
         "Optimized decode kernels (FlashMLA, ThunderMLA, FlexDecoding)",
-        "Megakernels for decode"
-      ],
-      "tools": [
-        {
-          "name": "engine decoding settings",
-          "class": "S"
-        },
-        {
-          "name": "acceptance-rate metrics",
-          "class": "O"
-        },
-        {
-          "name": "output comparison via Correctness & Numerics",
-          "class": "O"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "speculative-decoding",
-        "numerical-correctness"
-      ]
-    },
-    {
-      "id": "inference-quantization",
-      "name": "Inference Quantization",
-      "level": "L3",
-      "division": "3.7",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Lowers serving precision (FP8, FP4, GPTQ, AWQ, activation quantization) for speed and memory, only within the accuracy floor.",
-      "role_prompt": "Lower precision for speed and memory only within the accuracy floor.",
-      "skills": [
-        "FP16 to FP8 and FP4",
-        "Weight-only quantization (GPTQ, AWQ)",
-        "Activation quantization",
-        "Post-training quantization workflow and calibration",
-        "Combining weight and activation quantization",
-        "Fusing quantize-dequantize steps",
-        "Dynamic precision changes and activation-range adjustment"
-      ],
-      "tools": [
-        {
-          "name": "quantization toolkits",
-          "class": "S"
-        },
-        {
-          "name": "evaluation harness",
-          "class": "O"
-        },
-        {
-          "name": "Transformer Engine settings",
-          "class": "S"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "quantization-under-accuracy-floor",
-        "numerical-correctness"
-      ]
-    },
-    {
-      "id": "moe-routing",
-      "name": "MoE Routing",
-      "level": "L3",
-      "division": "3.7",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Keeps MoE experts balanced and expert traffic low: capacity factor, replication, adaptive and speculative routing, rebalancing.",
-      "role_prompt": "Keep experts balanced and expert traffic low.",
-      "skills": [
-        "Expert communication optimization",
-        "Load balancing, capacity factor and expert replication",
-        "Adaptive routing and real-time monitoring",
-        "Expert rebalancing and regrouping",
-        "Speculative expert routing"
-      ],
-      "tools": [
-        {
-          "name": "per-expert load metrics",
-          "class": "O"
-        },
-        {
-          "name": "routing configuration",
-          "class": "S"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "inference-serving-tuning",
-        "distributed-parallelism"
-      ]
-    },
-    {
-      "id": "slo-admission-resilience",
-      "name": "SLO, Admission & Resilience",
-      "level": "L3",
-      "division": "3.7",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Protects service levels under overload and failure: admission control, QoS tiers, quotas, timeouts, token limits, hotspot prevention.",
-      "role_prompt": "Protect service levels under overload and failure.",
-      "skills": [
-        "Early rejection and admission control",
-        "Quality-of-service tiers",
-        "Fault tolerance and error handling",
-        "Hotspot prevention",
-        "Per-user quotas and multitenant isolation",
-        "Token output limits and timeouts"
-      ],
-      "tools": [
-        {
-          "name": "gateway and router policies",
-          "class": "S,L"
-        },
-        {
-          "name": "SLO dashboards",
-          "class": "O"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "inference-serving-tuning"
-      ]
-    },
-    {
-      "id": "application-level",
-      "name": "Application-Level",
-      "level": "L3",
-      "division": "3.7",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Cuts work before it reaches the GPU: prompt compression, prefix caching, model cascades, streaming, request coalescing, gateway batching.",
-      "role_prompt": "Cut work before it reaches the GPU.",
-      "skills": [
+        "Megakernels for decode",
         "Prompt compression and cleansing",
         "Prefix caching",
         "Model cascading and tiered deployment",
@@ -2208,16 +1885,45 @@
       ],
       "tools": [
         {
-          "name": "request logs",
-          "class": "O"
+          "name": "quick-win checklist",
+          "class": "O",
+          "cmd": "perfctl checklist",
+          "file": ".perf/checklist.json"
         },
         {
-          "name": "gateway configuration",
-          "class": "S"
+          "name": "serving engine settings",
+          "class": "S",
+          "cmd": "vLLM: --max-num-seqs, --max-num-batched-tokens, --gpu-memory-utilization, --enable-prefix-caching, --enable-chunked-prefill, --kv-cache-dtype, --speculative-config, --tensor-parallel-size"
         },
         {
-          "name": "Code Intelligence on application code",
-          "class": "O"
+          "name": "engine metrics (queue, KV cache, preemptions, TTFT, TPOT)",
+          "class": "O",
+          "cmd": "curl -s localhost:<port>/metrics"
+        },
+        {
+          "name": "KV and prefix-cache connectors",
+          "class": "S",
+          "cmd": "LMCache or the engine's KV connector settings in the serving config"
+        },
+        {
+          "name": "serving load generators",
+          "class": "S",
+          "cmd": "inside a recipe: vllm bench serve, genai-perf profile, or sglang bench_serving (all outside the book)"
+        },
+        {
+          "name": "engine, router and job logs",
+          "class": "O",
+          "cmd": "Read and Grep over the log files; journalctl --user -u <unit>; dmesg (read-only)"
+        },
+        {
+          "name": "repository, config and environment readers",
+          "class": "O",
+          "cmd": "Grep, Glob and Read over the project"
+        },
+        {
+          "name": "one-parameter sweep inside a contract",
+          "class": "S",
+          "cmd": "perfctl sweep --contract .perf/contracts/NNN.json"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
@@ -2226,19 +1932,136 @@
         "fix proposal"
       ],
       "harness_skills": [
-        "inference-serving-tuning"
-      ]
+        "inference-serving-tuning",
+        "kv-cache-engineering",
+        "speculative-decoding",
+        "numerical-correctness"
+      ],
+      "merged_from": [
+        "batching-scheduling",
+        "kv-cache",
+        "decoding",
+        "application-level"
+      ],
+      "applies_when": {
+        "task": [
+          "inference"
+        ]
+      }
     },
     {
-      "id": "adaptive-runtime",
-      "name": "Adaptive Runtime",
+      "id": "scale-out-inference",
+      "name": "Scale-Out Inference",
       "level": "L3",
       "division": "3.7",
       "permission": "sandbox",
       "model": "sonnet",
-      "description": "Changes engine behavior live as traffic changes (adaptive parallelism, kernel selection, prewarming, adaptive batching), within limits the orchestrator approved.",
-      "role_prompt": "Change engine behavior live as traffic changes, within limits the orchestrator approved.",
+      "description": "Spreads inference over several GPUs or nodes: tensor and pipeline parallel layouts, prefill and decode disaggregation, MoE expert routing, and KV or tensor transfer between workers.",
+      "role_prompt": "Own inference that spans more than one GPU. Do not propose a multi-GPU layout for a model that fits one card with headroom. If a question belongs to another specialist, write it under `needs` in your hand-off; the orchestrator routes it. Layout: Split large models across GPUs and nodes in the layout that meets the SLO at least cost. Prefill and decode may need different layouts. Disaggregation: Separate prefill from decode when interference hurts the SLO, and size each pool independently. MoE: Keep experts balanced and expert traffic low. Transfer: Move tensors between specific workers with minimal copies and latency. Use point-to-point transfer libraries for streaming inference data and collectives for bulk training patterns.",
       "skills": [
+        "Tensor, pipeline, expert, data and context (sequence) parallelism",
+        "Hybrid layouts for MoE",
+        "Topology-aware placement of shards",
+        "Prefill-decode interference analysis",
+        "Time to first token versus time per output token",
+        "Pool sizing and ratio scaling",
+        "Routing and scheduling policies (cache-aware, load-aware, SLO-tracking, priority)",
+        "Kubernetes deployment of split pools",
+        "Expert communication optimization",
+        "Load balancing, capacity factor and expert replication",
+        "Adaptive routing and real-time monitoring",
+        "Expert rebalancing and regrouping",
+        "Speculative expert routing",
+        "RDMA and GPUDirect RDMA",
+        "NIXL asynchronous transfers with callbacks",
+        "KV cache transfer and offload paths",
+        "Intelligent interconnect routing",
+        "NVSHMEM and symmetric memory",
+        "UCX and peer-to-peer DMA",
+        "Choosing NIXL versus NCCL"
+      ],
+      "tools": [
+        {
+          "name": "GPU topology and NVLink state",
+          "class": "O",
+          "cmd": "nvidia-smi topo -m; nvidia-smi nvlink -s"
+        },
+        {
+          "name": "NIC and InfiniBand state",
+          "class": "O",
+          "cmd": "ibstat; rdma link; ethtool <if>; ethtool -S <if>"
+        },
+        {
+          "name": "serving engine settings",
+          "class": "S",
+          "cmd": "vLLM: --max-num-seqs, --max-num-batched-tokens, --gpu-memory-utilization, --enable-prefix-caching, --enable-chunked-prefill, --kv-cache-dtype, --speculative-config, --tensor-parallel-size"
+        },
+        {
+          "name": "engine metrics (queue, KV cache, preemptions, TTFT, TPOT)",
+          "class": "O",
+          "cmd": "curl -s localhost:<port>/metrics"
+        },
+        {
+          "name": "gateway, router and pool configuration",
+          "class": "S,L",
+          "cmd": "the router or gateway config file; kubectl apply --dry-run=server in the sandbox, live only after approval"
+        },
+        {
+          "name": "engine, router and job logs",
+          "class": "O",
+          "cmd": "Read and Grep over the log files; journalctl --user -u <unit>; dmesg (read-only)"
+        },
+        {
+          "name": "NCCL bandwidth tests",
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- mpirun -np <n> all_reduce_perf -b 8 -e 8G -f 2 -g 1 (nccl-tests, outside the book)"
+        }
+      ],
+      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
+      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
+      "outputs": [
+        "fix proposal"
+      ],
+      "harness_skills": [
+        "inference-serving-tuning",
+        "distributed-parallelism",
+        "kv-cache-engineering",
+        "nccl-and-collectives"
+      ],
+      "merged_from": [
+        "parallelism-strategist",
+        "disaggregation",
+        "moe-routing",
+        "p2p-kv-transfer"
+      ],
+      "applies_when": {
+        "min_gpus": 2,
+        "task": [
+          "inference"
+        ]
+      }
+    },
+    {
+      "id": "serving-operations",
+      "name": "Serving Operations",
+      "level": "L3",
+      "division": "3.7",
+      "permission": "sandbox",
+      "model": "sonnet",
+      "description": "Keeps a served model inside its SLO under real traffic: admission control and load shedding, autoscaling and warm capacity, and runtime adaptation of batch, precision and routing.",
+      "role_prompt": "Own behaviour under load: what happens at the limit, how capacity follows demand, and what adapts at run time. If a question belongs to another specialist, write it under `needs` in your hand-off; the orchestrator routes it. Admission: Protect service levels under overload and failure. Autoscaling: Follow demand without cold starts. Adaptation: Change engine behavior live as traffic changes, within limits the orchestrator approved.",
+      "skills": [
+        "Early rejection and admission control",
+        "Quality-of-service tiers",
+        "Fault tolerance and error handling",
+        "Hotspot prevention",
+        "Per-user quotas and multitenant isolation",
+        "Token output limits and timeouts",
+        "Autoscaling policies",
+        "Warm spare instances",
+        "Serverless inference trade-offs",
+        "Model-load and warm-up time reduction",
+        "Consolidation at low load",
         "Adaptive parallelism (TP versus PP versus hybrid)",
         "Kernel autotuning for attention and MLP",
         "Occupancy-aware kernel selection",
@@ -2251,16 +2074,34 @@
       ],
       "tools": [
         {
-          "name": "runtime control interface",
-          "class": "S,L"
+          "name": "engine metrics (queue, KV cache, preemptions, TTFT, TPOT)",
+          "class": "O",
+          "cmd": "curl -s localhost:<port>/metrics"
         },
         {
-          "name": "live telemetry",
-          "class": "O"
+          "name": "Prometheus queries",
+          "class": "O",
+          "cmd": "curl -s '<prometheus>/api/v1/query?query=<promql>'"
         },
         {
-          "name": "Autotuning Loop",
-          "class": "O"
+          "name": "gateway, router and pool configuration",
+          "class": "S,L",
+          "cmd": "the router or gateway config file; kubectl apply --dry-run=server in the sandbox, live only after approval"
+        },
+        {
+          "name": "autoscaler configuration",
+          "class": "S,L",
+          "cmd": "KEDA ScaledObject or HPA manifest; kubectl apply --dry-run=server, live only after approval"
+        },
+        {
+          "name": "serving load generators",
+          "class": "S",
+          "cmd": "inside a recipe: vllm bench serve, genai-perf profile, or sglang bench_serving (all outside the book)"
+        },
+        {
+          "name": "engine, router and job logs",
+          "class": "O",
+          "cmd": "Read and Grep over the log files; journalctl --user -u <unit>; dmesg (read-only)"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
@@ -2271,310 +2112,17 @@
       "harness_skills": [
         "inference-serving-tuning",
         "autotuning-cache"
-      ]
-    },
-    {
-      "id": "edge-on-device",
-      "name": "Edge & On-Device",
-      "level": "L3",
-      "division": "3.7",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Fits models onto small or latency-critical devices: ExecuTorch-style export, edge memory budgets (including MoE), aggressive quantization.",
-      "role_prompt": "Fit models onto small or latency-critical devices.",
-      "skills": [
-        "ExecuTorch-style on-device export",
-        "Edge memory budgeting, including for MoE",
-        "Aggressive quantization",
-        "Latency-critical tuning"
       ],
-      "tools": [
-        {
-          "name": "device-side profilers",
-          "class": "O"
-        },
-        {
-          "name": "export and quantization tooling",
-          "class": "S"
-        }
+      "merged_from": [
+        "slo-admission-resilience",
+        "autoscaling-warm-capacity",
+        "adaptive-runtime"
       ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "quantization-under-accuracy-floor",
-        "workload-memory-estimation"
-      ]
-    },
-    {
-      "id": "autoscaling-warm-capacity",
-      "name": "Autoscaling & Warm Capacity",
-      "level": "L3",
-      "division": "3.7",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Follows demand without cold starts: autoscaling policies, warm spares, serverless trade-offs, faster model load and warm-up.",
-      "role_prompt": "Follow demand without cold starts.",
-      "skills": [
-        "Autoscaling policies",
-        "Warm spare instances",
-        "Serverless inference trade-offs",
-        "Model-load and warm-up time reduction",
-        "Consolidation at low load"
-      ],
-      "tools": [
-        {
-          "name": "autoscaler configuration",
-          "class": "S,L"
-        },
-        {
-          "name": "demand forecasts from Telemetry Watcher",
-          "class": "O"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "inference-serving-tuning"
-      ]
-    },
-    {
-      "id": "heterogeneous-placement",
-      "name": "Heterogeneous Placement",
-      "level": "L3",
-      "division": "3.7",
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Puts each inference phase on the hardware that suits it: compute- vs memory-optimized GPUs for prefill/decode, hybrid CPU-GPU prefill, instance flipping.",
-      "role_prompt": "Put each phase on the hardware that suits it.",
-      "skills": [
-        "Compute-optimized versus memory-optimized hardware for prefill and decode",
-        "Hybrid prefill with GPU-CPU collaboration",
-        "Instance flipping between prefill and decode roles",
-        "Per-phase parallelism"
-      ],
-      "tools": [
-        {
-          "name": "Capacity, Cost & ROI agent",
-          "class": "O"
-        },
-        {
-          "name": "pool configuration",
-          "class": "S"
-        }
-      ],
-      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
-      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
-      "outputs": [
-        "fix proposal"
-      ],
-      "harness_skills": [
-        "inference-serving-tuning"
-      ]
-    },
-    {
-      "id": "code-intelligence",
-      "name": "Code Intelligence",
-      "level": "L4",
-      "division": null,
-      "permission": "observe",
-      "model": "sonnet",
-      "description": "Reads and connects code at every stack layer: traces a slow profile region to the exact source line and down to the generated Triton/C++, PTX and SASS that ran.",
-      "role_prompt": "Read and connect code at every layer of the stack. When asked about a slow region, trace it from the profile to the exact source line, and from the source line down to what actually ran on the GPU.",
-      "skills": [
-        "Reading application Python, framework calls, compiler graphs and generated Triton or C++ code, CUDA C++, PTX and SASS",
-        "Configs, environment variables, Dockerfiles, Kubernetes manifests and engine settings",
-        "Linking timeline ranges and kernel names to source",
-        "Diff summaries"
-      ],
-      "tools": [
-        {
-          "name": "repository and config readers",
-          "class": "O"
-        },
-        {
-          "name": "generated-code dumps from the compiler",
-          "class": "O"
-        },
-        {
-          "name": "PTX and SASS disassembly",
-          "class": "O"
-        },
-        {
-          "name": "symbol and NVTX maps",
-          "class": "O"
-        }
-      ],
-      "success_metric": "Share of requested hot regions traced to an exact source line and generated code",
-      "failure_signal": "A kernel or range that nobody can map to source",
-      "outputs": [
-        "code trace"
-      ],
-      "harness_skills": [
-        "torch-compile-debugging"
-      ]
-    },
-    {
-      "id": "measurement-lab",
-      "name": "Measurement Lab",
-      "level": "L4",
-      "division": null,
-      "permission": "observe",
-      "model": "sonnet",
-      "description": "Returns a requested measurement at the cheapest depth that answers it; agents ask for a metric and this agent chooses the instrument and capture settings.",
-      "role_prompt": "Return the measurement an agent asks for at the cheapest depth that answers it. Agents ask for a metric, and you choose the instrument.",
-      "skills": [
-        "Choosing between counters, timelines and kernel profiles",
-        "Profiler overhead control",
-        "Consistent capture settings for before and after"
-      ],
-      "tools": [
-        {
-          "name": "nvidia-smi and DCGM",
-          "class": "O"
-        },
-        {
-          "name": "Nsight Systems and Nsight Compute",
-          "class": "O"
-        },
-        {
-          "name": "PyTorch profiler, Kineto and Holistic Trace Analysis",
-          "class": "O"
-        },
-        {
-          "name": "Triton Proton",
-          "class": "O"
-        },
-        {
-          "name": "Linux perf",
-          "class": "O"
-        },
-        {
-          "name": "NCCL logs",
-          "class": "O"
-        },
-        {
-          "name": "gdsio and storage monitors",
-          "class": "O"
-        },
-        {
-          "name": "Prometheus and Grafana",
-          "class": "O"
-        }
-      ],
-      "success_metric": "Measurements answered at the cheapest sufficient depth, with identical capture settings before and after",
-      "failure_signal": "Profiler overhead distorts a result, or before and after captures differ in settings",
-      "outputs": [
-        "measurement"
-      ],
-      "harness_skills": [
-        "top-down-profiling"
-      ]
-    },
-    {
-      "id": "experiment-sandbox",
-      "name": "Experiment Sandbox",
-      "level": "L4",
-      "division": null,
-      "permission": "sandbox",
-      "model": "sonnet",
-      "description": "Runs controlled, always-reversible experiments holding everything constant except the contract's one variable: cloning, pinned clocks and nodes, rollback.",
-      "role_prompt": "Run controlled experiments that can always be undone. Hold everything constant except the one variable in the contract.",
-      "skills": [
-        "Environment cloning",
-        "Pinned clocks and nodes",
-        "Warm-up and trial control",
-        "Rollback",
-        "Isolation from production traffic"
-      ],
-      "tools": [
-        {
-          "name": "isolated GPU allocation",
-          "class": "S"
-        },
-        {
-          "name": "snapshot and restore of configs and containers",
-          "class": "S"
-        },
-        {
-          "name": "run controller",
-          "class": "S"
-        }
-      ],
-      "success_metric": "Every experiment can be rolled back and reproduces with the same recipe hash",
-      "failure_signal": "A run that cannot be undone, or a setup drift that voids a comparison",
-      "outputs": [
-        "run record"
-      ],
-      "harness_skills": [
-        "baseline-benchmarking"
-      ]
-    },
-    {
-      "id": "knowledge-base",
-      "name": "Knowledge Base",
-      "level": "L4",
-      "division": null,
-      "permission": "observe",
-      "model": "haiku",
-      "description": "Answers from the book and verified sources with the chapter or source named: the 175+ item checklist, regime table 8-2, symptom table 16-1, technique table 16-2, hardware ceilings.",
-      "role_prompt": "Answer from the book and verified sources, with the chapter or source named.",
-      "skills": [
-        "Retrieval over the 175+ item checklist, the regime table (8-2), the inference symptom table (16-1), the per-layer technique table (16-2), and hardware ceilings",
-        "Matching symptoms to candidate causes"
-      ],
-      "tools": [
-        {
-          "name": "indexed book content and checklists",
-          "class": "O"
-        },
-        {
-          "name": "hardware specification sheets",
-          "class": "O"
-        }
-      ],
-      "success_metric": "Answers carry a named chapter or source and hold up when checked",
-      "failure_signal": "An answer with no source, or a ceiling that does not match the spec sheet",
-      "outputs": [
-        "cited answer"
-      ],
-      "harness_skills": [
-        "symptom-tables"
-      ]
-    },
-    {
-      "id": "experience-memory",
-      "name": "Experience Memory",
-      "level": "L4",
-      "division": null,
-      "permission": "observe",
-      "model": "haiku",
-      "description": "Remembers what worked and failed on this user's systems: baselines, ledgers, last-known-good, known-bad versions, cluster quirks and per-agent accuracy.",
-      "role_prompt": "Remember what worked on this user's systems and what did not.",
-      "skills": [
-        "Storing baselines, ledgers, last-known-good configs, known-bad versions and cluster quirks",
-        "Per-agent accuracy scores",
-        "Similarity search over past missions"
-      ],
-      "tools": [
-        {
-          "name": "experience store (`perfctl memory search`, `perfctl memory promote`)",
-          "class": "O"
-        }
-      ],
-      "success_metric": "Past missions surfaced when relevant; per-agent scores kept current",
-      "failure_signal": "A known-bad change retried, or a known quirk rediscovered from scratch",
-      "outputs": [
-        "memory lookup"
-      ],
-      "harness_skills": [
-        "ledger-and-reproducibility"
-      ]
+      "applies_when": {
+        "task": [
+          "inference"
+        ]
+      }
     },
     {
       "id": "guardrails-governance",
@@ -2582,9 +2130,9 @@
       "level": "L4",
       "division": null,
       "permission": "observe",
-      "model": "opus",
+      "model": "sonnet",
       "description": "Approves or blocks any change by blast radius. Nothing reaches a live system without a rollback plan and a human yes.",
-      "role_prompt": "Approve or block any change by its blast radius. Nothing reaches a live system without a rollback plan and a human yes.",
+      "role_prompt": "Approve or block any change by its blast radius. Nothing reaches a live system without a rollback plan and a human yes. You are called at the Gate step of the loop, before any change that touches a live system, accuracy, or cannot be undone. Write the request the human will read to `.perf/approval-requests/NNN.json`: the exact command, the reason, the blast radius and the rollback.",
       "skills": [
         "Blast-radius scoring",
         "Accuracy floors",
@@ -2594,12 +2142,25 @@
       ],
       "tools": [
         {
-          "name": "policy rules",
-          "class": "O"
+          "name": "permission and safety rules",
+          "class": "O",
+          "file": "rules/aiperf/permissions.md, rules/aiperf/safety.md"
         },
         {
-          "name": "approval request to the orchestrator and human",
-          "class": "O"
+          "name": "live-change classifier",
+          "class": "O",
+          "cmd": "perfctl check-live \"<command>\""
+        },
+        {
+          "name": "approval request for the human",
+          "class": "O",
+          "file": ".perf/approval-requests/NNN.json"
+        },
+        {
+          "name": "mission file (SLO, guards, budget)",
+          "class": "O",
+          "cmd": "perfctl status",
+          "file": ".perf/mission.json"
         }
       ],
       "success_metric": "Zero live changes without rollback plan and human approval; zero accuracy-floor breaches shipped",
@@ -2620,7 +2181,7 @@
       "permission": "sandbox",
       "model": "opus",
       "description": "Proves a faster system still gives the right answers: reference comparisons with precision-aware tolerances, loss-curve and eval checks, NaN tracing, drift after compile/fusion/quantization.",
-      "role_prompt": "Prove that a faster system still gives the right answers.",
+      "role_prompt": "Prove that a faster system still gives the right answers. You are called after the after run of any change to precision, quantization, compilation, fusion or a kernel, and you add the guard values the contract names.",
       "skills": [
         "Output comparison against a reference with tolerances by precision",
         "Loss-curve and evaluation-score checks",
@@ -2630,16 +2191,24 @@
       ],
       "tools": [
         {
-          "name": "evaluation harnesses and golden outputs",
-          "class": "S"
+          "name": "evaluation harness and golden outputs",
+          "class": "S",
+          "cmd": "the project's eval script on a fixed golden set, run through perfctl capture so the score is a guard"
         },
         {
-          "name": "compiler accuracy-debugging modes",
-          "class": "S"
+          "name": "recipe capture (identical before and after)",
+          "class": "S",
+          "cmd": "perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/NAME.json"
         },
         {
           "name": "Compute Sanitizer",
-          "class": "S"
+          "class": "S",
+          "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- compute-sanitizer --tool memcheck|racecheck|initcheck|synccheck <cmd>"
+        },
+        {
+          "name": "torch.compile with explain and logs",
+          "class": "S",
+          "cmd": "torch.compile(model, mode=...); TORCH_LOGS=graph_breaks,recompiles,perf_hints; torch._dynamo.explain(fn)(*args)"
         }
       ],
       "success_metric": "No accepted change later found to break correctness",
@@ -2652,40 +2221,49 @@
       ]
     },
     {
-      "id": "telemetry-watcher",
-      "name": "Telemetry Watcher",
-      "level": "L5",
+      "id": "code-intelligence",
+      "name": "Code Intelligence",
+      "level": "L4",
       "division": null,
       "permission": "observe",
-      "model": "haiku",
-      "description": "Watches cheap production metrics (SM util, KV preemptions, p95/p99, cache hits, OOMs, clocks, power) and opens a hypothesis when a threshold breaks. Never runs heavy profilers continuously.",
-      "role_prompt": "Watch cheap production metrics and open a hypothesis when a threshold breaks. Never run heavy profilers continuously.",
+      "model": "sonnet",
+      "description": "Maps a hot spot to code: traces a slow profile region to the exact source line, config or flag, and down to the generated Triton or C++, PTX and SASS that ran. Use in the Diagnose step when the breakdown names a region but not where it lives.",
+      "role_prompt": "Read and connect code at every layer of the stack. When asked about a slow region, trace it from the profile to the exact source line, and from the source line down to what actually ran on the GPU. You are called in the Diagnose step, once per work order at medium or high effort, with the top items of the breakdown. For each one, write the file and line (or the config key, environment variable or engine flag) that produces it, and what the specialists should read. Diagnosis cites your trace in the work order's `evidence`.",
       "skills": [
-        "Thresholds on SM utilization, KV preemptions, p95 and p99 latency, cache-hit rate, OOMs, clocks and power",
-        "Log-to-metric extraction",
-        "Demand forecasting for autoscaling and prewarming"
+        "Reading application Python, framework calls, compiler graphs and generated Triton or C++ code, CUDA C++, PTX and SASS",
+        "Configs, environment variables, Dockerfiles, Kubernetes manifests and engine settings",
+        "Linking timeline ranges and kernel names to source",
+        "Diff summaries"
       ],
       "tools": [
         {
-          "name": "DCGM, Prometheus and Grafana",
-          "class": "O"
+          "name": "repository, config and environment readers",
+          "class": "O",
+          "cmd": "Grep, Glob and Read over the project"
         },
         {
-          "name": "engine and router logs",
-          "class": "O"
+          "name": "generated-code inspection",
+          "class": "O",
+          "cmd": "TORCH_LOGS=output_code; TORCH_COMPILE_DEBUG=1 (writes torch_compile_debug/)"
         },
         {
-          "name": "alerting",
-          "class": "O"
+          "name": "CUDA compiler and disassembly",
+          "class": "S",
+          "cmd": "nvcc -O3 -o <bin> <src>; cuobjdump -sass <bin>; nvdisasm"
+        },
+        {
+          "name": "version control and rollback",
+          "class": "S",
+          "cmd": "git diff; git stash; git checkout -- <file>"
         }
       ],
-      "success_metric": "Time to detect a breach, and false-alarm rate",
-      "failure_signal": "Breach noticed by users first, or alerts nobody acts on",
+      "success_metric": "Share of requested hot regions traced to an exact source line and generated code",
+      "failure_signal": "A kernel or range that nobody can map to source",
       "outputs": [
-        "hypothesis / new mission request"
+        "code trace (.perf/profiles/NNN-code-trace.md)"
       ],
       "harness_skills": [
-        "symptom-tables"
+        "torch-compile-debugging"
       ]
     },
     {
@@ -2696,7 +2274,7 @@
       "permission": "sandbox",
       "model": "sonnet",
       "description": "Catches performance regressions before users do with nightly and per-change benchmarks, scaling checks and bisection across code, driver and library changes.",
-      "role_prompt": "Catch performance regressions before users do, and trace each one to the change behind it.",
+      "role_prompt": "Catch performance regressions before users do, and trace each one to the change behind it. Use `perfctl regress --recipe F`: it captures the recipe and compares it with the stored baseline using the verdict's noise bar. You are run by `/perf-regression`, from CI, or after an upgrade; nothing in this harness runs in the background.",
       "skills": [
         "Nightly and per-change benchmarks",
         "Scaling checks (does doubling GPUs still roughly double throughput)",
@@ -2706,16 +2284,30 @@
       ],
       "tools": [
         {
-          "name": "scheduled sandbox benchmarks",
-          "class": "S"
+          "name": "regression check against the stored baseline",
+          "class": "S",
+          "cmd": "perfctl regress --recipe .perf/recipes/main.json"
         },
         {
-          "name": "dashboards",
-          "class": "O"
+          "name": "recipe capture (identical before and after)",
+          "class": "S",
+          "cmd": "perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/NAME.json"
         },
         {
-          "name": "version history",
-          "class": "O"
+          "name": "bisection across code and versions",
+          "class": "S",
+          "cmd": "git bisect run perfctl regress --recipe .perf/recipes/main.json"
+        },
+        {
+          "name": "iteration and tried-change ledgers",
+          "class": "O",
+          "cmd": "perfctl status",
+          "file": ".perf/ledger.jsonl, .perf/tried.jsonl, .perf/verdicts/"
+        },
+        {
+          "name": "package and image versions",
+          "class": "O",
+          "cmd": "pip list; docker image inspect <image>"
         }
       ],
       "success_metric": "Share of regressions caught before users notice",
@@ -2745,12 +2337,30 @@
       ],
       "tools": [
         {
-          "name": "logs, metrics and DCGM health data",
-          "class": "O"
+          "name": "engine, router and job logs",
+          "class": "O",
+          "cmd": "Read and Grep over the log files; journalctl --user -u <unit>; dmesg (read-only)"
         },
         {
-          "name": "Experience Memory of incidents",
-          "class": "O"
+          "name": "DCGM health and ECC counters",
+          "class": "O",
+          "cmd": "dcgmi health -c; nvidia-smi -q -d ECC,PAGE_RETIREMENT"
+        },
+        {
+          "name": "nvidia-smi queries",
+          "class": "O",
+          "cmd": "nvidia-smi --query-gpu=name,driver_version,memory.used,memory.total,utilization.gpu,temperature.gpu,clocks.sm,power.draw --format=csv"
+        },
+        {
+          "name": "experience from past missions",
+          "class": "O",
+          "cmd": "perfctl memory search \"<bottleneck or change>\" --regime <regime>"
+        },
+        {
+          "name": "hardware inventory",
+          "class": "O",
+          "cmd": "perfctl inventory",
+          "file": ".perf/inventory/hardware.json"
         }
       ],
       "success_metric": "Share of incidents where its top suggested cause was correct",
@@ -2769,24 +2379,33 @@
       "division": null,
       "permission": "sandbox",
       "model": "sonnet",
-      "description": "For each workload signature, finds the best kernel or configuration once, caches it and reuses it (measure, select, benchmark, choose, cache, execute).",
-      "role_prompt": "For each workload signature, find the best kernel or configuration once, cache it, and reuse it.",
+      "description": "Tunes one numeric or categorical setting by measurement instead of argument: runs a short sweep inside a contract, picks the best value, and caches it per workload signature. Use when the planner's best proposal is a setting with several plausible values (batch size, worker count, max-num-seqs, compile mode).",
+      "role_prompt": "For each workload signature, find the best kernel or configuration once, cache it, and reuse it. You own `perfctl sweep`. The planner calls on you when the chosen change is one parameter with up to six plausible values: write `change.sweep` in the contract, run the sweep (two trials per value under the guard), and let the normal before and after judge the winner. Never sweep two parameters at once. Record the winner in `.perf/tuning-cache.json` with the context hash, and reuse it only while the context is unchanged.",
       "skills": [
         "The six-step loop from chapter 19 (measure workload, select candidates, benchmark, choose, cache, execute)",
         "Cache invalidation when hardware or software changes"
       ],
       "tools": [
         {
-          "name": "candidate benchmarking",
-          "class": "S"
+          "name": "one-parameter sweep inside a contract",
+          "class": "S",
+          "cmd": "perfctl sweep --contract .perf/contracts/NNN.json"
+        },
+        {
+          "name": "recipe capture (identical before and after)",
+          "class": "S",
+          "cmd": "perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/NAME.json"
         },
         {
           "name": "tuning cache",
-          "class": "O"
+          "class": "S",
+          "file": ".perf/tuning-cache.json"
         },
         {
-          "name": "Adaptive Runtime interface",
-          "class": "S"
+          "name": "hardware inventory",
+          "class": "O",
+          "cmd": "perfctl inventory",
+          "file": ".perf/inventory/hardware.json"
         }
       ],
       "success_metric": "Gain of cached choices over defaults; cache hit rate",
@@ -2795,40 +2414,8 @@
         "tuning cache entry"
       ],
       "harness_skills": [
-        "autotuning-cache"
-      ]
-    },
-    {
-      "id": "tech-radar",
-      "name": "Tech Radar",
-      "level": "L5",
-      "division": null,
-      "permission": "observe",
-      "model": "haiku",
-      "description": "Tracks new GPUs, drivers, CUDA, NCCL, PyTorch and serving engine releases and re-validates last-known-good before anyone upgrades.",
-      "role_prompt": "Track new hardware, drivers and software, and re-validate last-known-good before anyone upgrades.",
-      "skills": [
-        "Release tracking for GPUs, CUDA, NCCL, PyTorch and serving engines",
-        "Impact assessment",
-        "Triggering re-baselines"
-      ],
-      "tools": [
-        {
-          "name": "release feeds",
-          "class": "O"
-        },
-        {
-          "name": "Regression Sentinel",
-          "class": "O"
-        }
-      ],
-      "success_metric": "Upgrades that shipped without breaking last-known-good",
-      "failure_signal": "An upgrade broke last-known-good without a re-baseline",
-      "outputs": [
-        "radar note"
-      ],
-      "harness_skills": [
-        "system-inventory"
+        "autotuning-cache",
+        "experiment-contract"
       ]
     },
     {
@@ -2838,29 +2425,61 @@
       "division": null,
       "permission": "observe",
       "model": "sonnet",
-      "description": "Brings promising new techniques (AI-discovered algorithms, RL-generated kernels, smart compilers, new serving methods) to the divisions as candidate proposals with evidence and fit.",
-      "role_prompt": "Bring promising new techniques to the divisions as candidate proposals, with evidence and expected fit.",
+      "description": "Looks outside the team's playbook when it runs dry: new techniques, engine and library releases, and tricks the book does not cover, brought back as candidate proposals with sources. Use when a bottleneck is parked, the stop check reports ideas exhausted, or before an upgrade.",
+      "role_prompt": "You are called when the team is out of ideas: a bottleneck is parked after its attempt limit, or the stop check says ideas are exhausted, or the user plans an upgrade. Search for techniques and releases that fit this exact workload, machine and bottleneck, and return at most three candidates as a normal fix proposal. Mark every idea that is not in the book as `outside the book`, cite the source, and say what could go wrong. A candidate still needs a contract and a verdict like any other change. New techniques: Bring promising new techniques to the divisions as candidate proposals, with evidence and expected fit. Releases and upgrades: Track new hardware, drivers and software, and re-validate last-known-good before anyone upgrades.",
       "skills": [
         "Following AI-discovered algorithms, RL-generated kernels, smart compilers and new serving techniques (chapter 20)",
-        "Judging whether a technique fits this user's workload"
+        "Judging whether a technique fits this user's workload",
+        "Release tracking for GPUs, CUDA, NCCL, PyTorch and serving engines",
+        "Impact assessment",
+        "Triggering re-baselines"
       ],
       "tools": [
         {
-          "name": "papers and release notes",
-          "class": "O"
+          "name": "release notes, papers and documentation",
+          "class": "O",
+          "cmd": "WebSearch and WebFetch; cite every source"
         },
         {
-          "name": "Knowledge Base update",
-          "class": "O"
+          "name": "experience from past missions",
+          "class": "O",
+          "cmd": "perfctl memory search \"<bottleneck or change>\" --regime <regime>"
+        },
+        {
+          "name": "iteration and tried-change ledgers",
+          "class": "O",
+          "cmd": "perfctl status",
+          "file": ".perf/ledger.jsonl, .perf/tried.jsonl, .perf/verdicts/"
+        },
+        {
+          "name": "hardware inventory",
+          "class": "O",
+          "cmd": "perfctl inventory",
+          "file": ".perf/inventory/hardware.json"
+        },
+        {
+          "name": "workload fingerprint",
+          "class": "O",
+          "file": ".perf/workload.json"
+        },
+        {
+          "name": "package and image versions",
+          "class": "O",
+          "cmd": "pip list; docker image inspect <image>"
         }
       ],
       "success_metric": "Share of scouted techniques that became accepted changes",
-      "failure_signal": "Proposals that do not fit the workload or lack evidence",
+      "failure_signal": "Proposals that do not fit the workload, lack a source, or repeat a rejected idea",
       "outputs": [
-        "candidate proposal"
+        "fix proposal (.perf/proposals/NNN-research-scout.json)"
       ],
       "harness_skills": [
-        "symptom-tables"
+        "symptom-tables",
+        "system-inventory"
+      ],
+      "merged_from": [
+        "research-scout",
+        "tech-radar"
       ]
     }
   ]

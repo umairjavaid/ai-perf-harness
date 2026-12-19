@@ -17,6 +17,7 @@ DEFAULT_THRESHOLDS = {
     "attempt_limit": 3,            # rejected fixes per bottleneck before it is parked
     "speed_of_light_pct": 10.0,    # stop when the dominant cost is within this % of its ceiling
     "min_attributed_share": 0.90,  # profiling must explain this share of step time
+    "max_voids_per_iteration": 2,  # voided verdicts allowed on one iteration before the mission stops and asks the user
     "min_trials": 5,               # trials required for a baseline or a before/after run
     "target_confirmations": 1,     # extra confirming runs that must also meet the target before target_met fires
     "effort_low_ceiling_pct": 10.0,  # below this Amdahl ceiling, perfctl next suggests one specialist
@@ -30,7 +31,10 @@ DEFAULT_THRESHOLDS = {
 LOOSER = {"max_noise_pct": 1, "attempt_limit": 1, "noise_multiple": -1, "min_effect_pct": -1, "mechanism_min_fraction": -1,
           "min_trials": -1, "target_confirmations": -1}
 
-SUBDIRS = ["inventory", "recipes", "runs", "breakdowns", "work-orders", "proposals", "contracts", "verdicts", "approvals", "reports", "profiles"]
+CONTEXT_KEYS = ["hardware", "driver", "cuda", "nccl", "framework", "engine", "model", "workload"]
+
+SUBDIRS = ["inventory", "recipes", "runs", "breakdowns", "work-orders", "proposals", "contracts", "verdicts", "approvals", "reports", "profiles", "sweeps",
+           "approval-requests"]
 
 
 def now_iso() -> str:
@@ -106,9 +110,30 @@ def recipe_hash(recipe: dict, recipe_path: Path | None = None) -> str:
     return stable_hash({"recipe": recipe, "files": files} if files else recipe)
 
 
+def confirmed_hash(mission: dict) -> str:
+    """Hash of what the user confirms: the SLO, guards, budget, constraints and thresholds.
+
+    perfctl fills slo.target from target_ratio_to_baseline when the baseline is set, so a ratio
+    target is hashed without the derived number.
+    """
+    slo = dict(mission.get("slo") or {})
+    if slo.get("target_ratio_to_baseline") is not None:
+        slo.pop("target", None)
+    th = dict(DEFAULT_THRESHOLDS)
+    th.update(mission.get("thresholds") or {})
+    d = {"slo": slo, "guards": mission.get("guards") or [], "budget": mission.get("budget") or {},
+         "constraints": mission.get("constraints") or {}, "thresholds": th}
+    if mission.get("mode") not in (None, "full"):
+        d["mode"] = mission["mode"]  # quick mode asks for fewer separate agents, so the user confirms it too
+    return stable_hash(d)
+
+
 def run_digest(run: dict) -> str:
     """Digest of the measured timings. Mechanism and guard values may be added later by other agents."""
-    return stable_hash({"recipe_hash": run.get("recipe_hash"), "values": (run.get("outcome") or {}).get("values")})
+    d = {"recipe_hash": run.get("recipe_hash"), "values": (run.get("outcome") or {}).get("values")}
+    if run.get("telemetry"):  # what the guard saw the GPU do is part of the measurement, not something to edit later
+        d.update(telemetry=run["telemetry"], device=run.get("device"))
+    return stable_hash(d)
 
 
 def loosened(th: dict) -> list[str]:
@@ -133,7 +158,12 @@ class Mission:
     @property
     def baseline_path(self) -> Path: return self.root / "baseline.json"
     @property
-    def inventory_path(self) -> Path: return self.root / "inventory.json"
+    def inventory_path(self) -> Path:
+        """The workload fingerprint the context-inventory agent writes (workload.json; inventory.json is the old name)."""
+        new = self.root / "workload.json"
+        return new if new.exists() or not (self.root / "inventory.json").exists() else self.root / "inventory.json"
+    @property
+    def voids_path(self) -> Path: return self.root / "voids.jsonl"
     @property
     def ledger_path(self) -> Path: return self.root / "ledger.jsonl"
     @property
@@ -154,11 +184,36 @@ class Mission:
     def exists(self) -> bool:
         return self.mission_path.exists()
 
+    @property
+    def switches_path(self) -> Path: return self.root / "approvals" / "mission.json"
+
+    def switches(self) -> dict:
+        """What a human decided for this mission. Lives under approvals/, which agents cannot write."""
+        return read_json(self.switches_path, {}) or {}
+
     def mission(self) -> dict:
+        """mission.json with the human-only switches laid over it.
+
+        Agents draft mission.json, so nothing in it can confirm the SLO, mark a sandbox or pause the
+        method gate. Those come from approvals/mission.json (perfctl confirm-slo, sandbox, pause), and
+        the confirmation holds only while the SLO, guards, budget, constraints and thresholds are the
+        ones the human saw.
+        """
         m = read_json(self.mission_path, {}) or {}
         th = dict(DEFAULT_THRESHOLDS)
         th.update(m.get("thresholds") or {})
         m["thresholds"] = th
+        sw = self.switches()
+        conf = sw.get("slo_confirmed") or {}
+        m["confirmed_by_user"] = bool(conf) and conf.get("hash") == confirmed_hash(m)
+        m["confirmation_stale"] = bool(conf) and not m["confirmed_by_user"]
+        sb = sw.get("sandbox") or {}
+        m["environment"] = dict(m.get("environment") or {}, sandbox_host=bool(sb.get("host")),
+                                sandbox_kube_contexts=list(sb.get("kube_contexts") or []))
+        if m.get("status") == "paused" or sw.get("paused"):
+            m["status"] = "paused" if sw.get("paused") else "active"
+        if m.get("status") == "active" and not m["confirmed_by_user"]:
+            m["status"] = "draft"
         return m
 
     def baseline(self) -> dict | None:
@@ -167,11 +222,34 @@ class Mission:
     def inventory(self) -> dict:
         return read_json(self.inventory_path, {}) or {}
 
-    def context_hash(self) -> str:
-        """Hash of the facts that, if changed, let a rejected idea be retried (anti-loop rule)."""
+    def context(self) -> dict:
+        """The facts that, if changed, let a rejected idea be retried (anti-loop rule).
+
+        Machine facts come from `perfctl inventory` (inventory/hardware.json, which agents cannot write)
+        whenever the probe could read them, and the baseline recipe is hashed in. Only what the probe
+        cannot see (the model, the engine, a remote cluster) is taken from the agent-written workload file,
+        so an agent cannot reopen a rejected idea by retyping the driver version.
+        """
         inv = self.inventory()
-        keys = inv.get("context_keys") or ["hardware", "driver", "cuda", "nccl", "framework", "engine", "model", "workload"]
-        return stable_hash({k: inv.get(k) for k in keys})
+        keys = inv.get("context_keys") or CONTEXT_KEYS
+        ctx = {k: inv.get(k) for k in keys}
+        hw = read_json(self.root / "inventory" / "hardware.json") or {}
+        nv = hw.get("nvidia") or {}
+        gpus = nv.get("gpus") or []
+        if gpus:
+            ctx["hardware"] = ", ".join(g.get("name", "?") for g in gpus)
+            ctx["driver"] = gpus[0].get("driver_version")
+            ctx["cuda"] = nv.get("driver_cuda") or ctx.get("cuda")
+        if hw:
+            ctx["kernel"] = (hw.get("host") or {}).get("kernel")
+        ctx["recipe"] = (self.baseline() or {}).get("recipe_hash")
+        return ctx
+
+    def context_hash(self) -> str:
+        return stable_hash(self.context())
+
+    def voids(self) -> list[dict]:
+        return read_jsonl(self.voids_path)
 
     def ledger(self) -> list[dict]:
         return read_jsonl(self.ledger_path)
@@ -236,7 +314,6 @@ class Mission:
                 "title": title or "untitled mission",
                 "created": now_iso(),
                 "status": "draft",
-                "confirmed_by_user": False,
                 "persona": None,
                 "task_type": None,
                 "slo": {"outcome_metric": None, "direction": "lower", "target": None, "unit": None,
@@ -244,7 +321,6 @@ class Mission:
                 "guards": [],
                 "constraints": {"allowed_changes": [], "forbidden_changes": [], "compliance": []},
                 "budget": {"max_iterations": 10, "max_gpu_hours": None, "deadline": None},
-                "environment": {"sandbox_host": False, "sandbox_kube_contexts": []},
                 "thresholds": dict(DEFAULT_THRESHOLDS),
             })
         gi = self.root / ".gitignore"

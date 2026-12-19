@@ -27,9 +27,11 @@
       "items": {
         "type": "object",
         "required": [
+          "evidence_file",
           "name",
           "regime",
-          "share"
+          "share",
+          "source_tool"
         ],
         "properties": {
           "name": {
@@ -65,6 +67,14 @@
             "type": "number",
             "minimum": 0,
             "maximum": 1.2
+          },
+          "source_tool": {
+            "type": "string",
+            "description": "The tool that measured this share."
+          },
+          "evidence_file": {
+            "type": "string",
+            "description": "Existing file (relative to .perf/) that shows this share."
           }
         }
       }

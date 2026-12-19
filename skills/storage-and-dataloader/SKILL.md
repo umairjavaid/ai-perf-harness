@@ -7,7 +7,7 @@ description: Feeding GPUs and checkpointing cheaply - required read bandwidth ma
 
 ## Required bandwidth first
 
-Required read GB/s = samples/s per GPU x GPUs x bytes per sample (after decompression if decoded on the host). Compare to measured storage throughput (`fio`, `gdsio`, `iostat -x 1`). If storage is fast enough, the bottleneck is the loader, not the disk.
+Required read GB/s = samples/s per GPU x GPUs x bytes per sample (after decompression if decoded on the host). Compare to measured storage throughput (`gdsio`, `iostat -x 1`, `iotop`, `nvme smart-log` from nvme-cli; `fio` is outside the book but the standard disk benchmark, run it under `perfctl guard`). If storage is fast enough, the bottleneck is the loader, not the disk.
 
 ## DataLoader checklist
 

@@ -10,14 +10,14 @@ description: Placing a kernel on the roofline (arithmetic intensity vs ridge poi
 - Arithmetic intensity (AI) = FLOPs / bytes moved from DRAM (HBM).
 - Ridge point = peak FLOPS / peak bandwidth for the precision used. Below it, the kernel is memory bound at best; above it, compute bound at best.
 - Attainable = min(peak FLOPS, AI x peak bandwidth).
-- `ceiling_fraction` = achieved / attainable. Record it in the breakdown; at 0.9 or more the speed-of-light stop rule fires.
+- `ceiling_fraction` = achieved / attainable. Record it in the breakdown with `source_tool: "ncu"` and the report as `evidence_file` (without them the stop rule ignores it); at 0.9 or more the speed-of-light stop rule fires.
 
-Always take peaks from the Knowledge Base or the vendor sheet for the exact SKU, precision and sparsity; dense and sparse Tensor Core peaks differ by 2x.
+Always take peaks from the vendor sheet for the exact SKU, precision and sparsity; dense and sparse Tensor Core peaks differ by 2x.
 
 ## Nsight Compute
 
 ```bash
-ncu --set full -k regex:"<kernel>" -c 3 -o .perf/profiles/NNN-k <cmd>
+perfctl guard --memory-gb N --device gpu --vram-gb V -- ncu --set full -k regex:"<kernel>" -c 3 -o .perf/profiles/NNN-k <cmd>
 ncu --import .perf/profiles/NNN-k.ncu-rep --page details --section SpeedOfLight --section Occupancy --section WarpStateStats --section MemoryWorkloadAnalysis
 ```
 

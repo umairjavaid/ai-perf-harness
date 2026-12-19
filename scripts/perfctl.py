@@ -3,7 +3,7 @@
 
 Agents reason; perfctl keeps score. It owns the mission state in .perf/, validates experiment
 contracts, computes verdicts from the before/after protocol, ratchets the baseline, keeps the
-iteration and tried-change ledgers, and evaluates the six stop rules.
+iteration and tried-change ledgers, and evaluates the seven stop rules.
 
 Run `perfctl.py -h` or `perfctl.py <command> -h`.
 """
@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from aiperf import contract as C  # noqa: E402
 from aiperf import failures, guard, hwprobe, livecheck, memory, metrics, nextstep, preflight, stats, stoprules  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
-from aiperf.state import Mission, append_jsonl, loosened, now_iso, read_json, recipe_hash, run_digest, write_json  # noqa: E402
+from aiperf.state import confirmed_hash, Mission, append_jsonl, loosened, now_iso, read_json, recipe_hash, run_digest, write_json  # noqa: E402
 
 
 def out(obj, as_json: bool) -> None:
@@ -37,10 +37,64 @@ def load(path: str) -> dict:
     return d
 
 
+QUICK_DELEGATIONS = ["diagnosis", "optimization-planner", "verification"]
+
+
+def _profile_missing(m: Mission, c: dict) -> str | None:
+    """Why this iteration has no measured profile behind it, or None. Every mode profiles; quick mode only merges roles."""
+    from aiperf import stoprules
+    n = int(c["iteration"])
+    if c.get("change_type") == "correctness":
+        f = c.get("evidence_file")
+        if f and stoprules.evidence_path({"evidence_file": f}, m.root):
+            return None
+        return ("a correctness fix must cite evidence_file: an existing file that shows the defect (a log, a transcript, "
+                "a failing output)")
+    bd = read_json(m.root / "breakdowns" / f"{n:03d}.json") or read_json(m.root / "breakdowns" / f"{n}.json")
+    if not bd or not bd.get("items"):
+        return (f"no profile for iteration {n}: write .perf/breakdowns/{n:03d}.json from a profile of the current deployment "
+                "under the recipe's load before judging a change (the change must target a measured share). "
+                "Every mode profiles; a missing profiler is set up with `perfctl tools --install`.")
+    bad = [i.get("name", "?") for i in bd["items"] if not i.get("source_tool") or not stoprules.evidence_path(i, m.root)]
+    if bad:
+        return f"breakdown {n:03d} has shares with no measuring tool or evidence file: {', '.join(bad)}"
+    if not any(i.get("source_tool") in stoprules.PROFILE_SOURCES for i in bd["items"]):
+        return (f"breakdown {n:03d} was not measured by a profiler (source_tool one of {', '.join(stoprules.PROFILE_SOURCES)}): "
+                "benchmark timings and arithmetic say how fast, not where the time goes. Profile the deployment under the "
+                "recipe's load (for vLLM: its torch profiler, VLLM_TORCH_PROFILER_DIR); `perfctl tools --install` sets up "
+                "missing profilers without sudo")
+    target = (c.get("bottleneck") or {}).get("name") if isinstance(c.get("bottleneck"), dict) else c.get("bottleneck")
+    hit = next((i for i in bd["items"] if i.get("name") == target), None)
+    if hit and hit.get("source_tool") not in stoprules.PROFILE_SOURCES:
+        return f"the targeted share '{target}' in breakdown {n:03d} comes from {hit.get('source_tool')}, not a profiler"
+    target = (c.get("bottleneck") or {}).get("name") if isinstance(c.get("bottleneck"), dict) else c.get("bottleneck")
+    if target and target not in {i.get("name") for i in bd["items"]}:
+        return f"the contract targets '{target}', which is not a measured share in breakdown {n:03d}"
+    return None
+
+
 def cmd_init(a, m: Mission):
+    from aiperf import doctor
+    fresh = not m.mission_path.exists()
     m.init(a.title)
-    out(f"initialized {m.root} (mission status: draft). Next: fill mission.json with the confirmed SLO and set "
-        f"confirmed_by_user=true, then record the inventory.", a.json)
+    mode = a.mode
+    if mode == "auto":
+        inv = read_json(preflight.inventory_path(m))
+        if inv is None:  # study the machine first: fast and observe-only
+            inv = hwprobe.probe()
+            write_json(preflight.inventory_path(m), inv)
+        mode = "quick" if doctor.quick(inv) else "full"
+    if fresh:
+        raw = read_json(m.mission_path)
+        raw["mode"] = mode
+        if mode == "quick":
+            raw["thresholds"]["required_delegations"] = list(QUICK_DELEGATIONS)
+        write_json(m.mission_path, raw)
+    out(f"initialized {m.root} (mission status: draft, mode: {mode}). "
+        + ("Quick mode: one GPU or none on one machine, so `diagnosis` profiles, confirms and proposes in one call; the planner and "
+           "verification stay separate. Quick mode still profiles: no verdict without a measured profile. " if mode == "quick" else "Full mode: the whole team. ")
+        + "Next: fill mission.json with the SLO, guards and budget, then the user confirms it with `perfctl confirm-slo --by <name>`.",
+        a.json)
 
 
 def cmd_stats(a, m):
@@ -74,8 +128,7 @@ def cmd_baseline(a, m: Mission):
     th = mission["thresholds"]
     slo = mission.get("slo") or {}
     if not mission.get("confirmed_by_user"):
-        sys.exit("perfctl: refused: the user has not confirmed the SLO yet (mission.confirmed_by_user is false). "
-                 "Requirements come before measurement.")
+        sys.exit("perfctl: refused: " + _unconfirmed(mission) + " Requirements come before measurement.")
     if not preflight.inventory_path(m).exists():
         sys.exit("perfctl: refused: no hardware inventory. Run `perfctl inventory` before measuring (study the machine first).")
     if slo.get("outcome_metric") and run["outcome"]["metric"] != slo["outcome_metric"]:
@@ -85,7 +138,11 @@ def cmd_baseline(a, m: Mission):
     s = stats.summarize(run["outcome"]["values"])
     if s["noise_pct"] > th["max_noise_pct"] and not a.allow_noisy:
         sys.exit(f"perfctl: refused: noise {s['noise_pct']:.2f}% exceeds max_noise_pct {th['max_noise_pct']}%. "
-                 "Pin clocks or threads and nodes, add warm-up or trials, then measure again.")
+                 "Ways forward, in order: (1) more trials in the recipe (the median is robust to outliers) and warm-up, "
+                 "then capture again; (2) pin the work to fixed cores (taskset) and clocks, and keep other jobs off the "
+                 "machine; (3) if the noise cannot be removed (a shared machine, or the noise is the problem itself, such "
+                 "as threads fighting over CPUs), set the baseline with --allow-noisy: verdicts then require effects "
+                 "larger than twice this noise. Do not change the code before a baseline is set.")
     if m.baseline() and not a.rebaseline:
         sys.exit("perfctl: a baseline already exists and only moves by an accepted verdict (ratchet). "
                  "Use --rebaseline --reason '...' only when the environment changed (new driver, hardware, model).")
@@ -97,6 +154,7 @@ def cmd_baseline(a, m: Mission):
     base = {"metric": run["outcome"]["metric"], "direction": slo.get("direction", "lower"), "unit": run["outcome"].get("unit"),
             "values": run["outcome"]["values"], "median": s["median"], "noise_pct": s["noise_pct"],
             "recipe_hash": run["recipe_hash"], "guards": run.get("guards") or {}, "source_run": a.run, "iteration": 0,
+            "boot_id": hwprobe.boot_id(),
             "set_at": now_iso(), "reason": a.reason or "initial baseline"}
     write_json(m.baseline_path, base)
     append_jsonl(m.baselines_history_path, base)
@@ -129,7 +187,12 @@ def _integrity(m: Mission, c: dict, runs: dict[str, tuple[str, dict]]) -> tuple[
     for name, (path, run) in runs.items():
         logged = [x for x in caps if x.get("run") == str(Path(path).resolve())]
         if not logged:
-            warnings.append(f"{name} run was not produced by `perfctl capture`, so its timings cannot be traced to a command")
+            copy_of = [x for x in caps if x.get("digest") == run_digest(run)]
+            how = (f" It is a copy of the captured run {copy_of[-1].get('run')}: pass that file itself, or for the baseline use "
+                   "`--before baseline --check-run <short fresh capture>`, which also rules out drift since then. Never copy run files."
+                   if copy_of else " Capture it with `perfctl capture --recipe ... --out <file>` and pass that file.")
+            warnings.append(f"{name} run was not produced by `perfctl capture`, so its timings cannot be traced to a command "
+                            "and a reviewer cannot trust this verdict." + how)
         elif logged[-1]["digest"] != run_digest(run):
             return f"{name} run's timings or recipe hash differ from what perfctl captured: capture it again", warnings
     now = C.judging_hash(c)
@@ -139,15 +202,61 @@ def _integrity(m: Mission, c: dict, runs: dict[str, tuple[str, dict]]) -> tuple[
     return None, warnings
 
 
-def cmd_capture(a, m: Mission):
-    """Run a recipe and write a run capture, so before and after runs are produced identically."""
+def _merge_telemetry(rows: list) -> dict | None:
+    rows = [r for r in rows if r]
+    if not rows:
+        return None
+    n = sum(r["samples"] for r in rows) or 1
+    utils = [r for r in rows if r.get("gpu_util_mean_pct") is not None]
+    temps = [r["gpu_temp_peak_c"] for r in rows if r.get("gpu_temp_peak_c") is not None]
+    return {"gpu_index": rows[0]["gpu_index"], "samples": sum(r["samples"] for r in rows),
+            "gpu_util_mean_pct": round(sum(r["gpu_util_mean_pct"] * r["samples"] for r in utils) / n, 1) if utils else None,
+            "gpu_temp_peak_c": max(temps) if temps else None,
+            "gpu_memory_growth_gb": max(r["gpu_memory_growth_gb"] for r in rows),
+            "job_seen_on_gpu": all(r["job_seen_on_gpu"] for r in rows),
+            "thermal_throttle_likely": any(r["thermal_throttle_likely"] for r in rows)}
+
+
+def _telemetry_void(runs: dict) -> tuple[str | None, list[str]]:
+    """A GPU run that never used the GPU, or a pair where only one side ran hot, is not a fair before/after."""
+    warnings, tel = [], {}
+    for name, (_, run) in runs.items():
+        t = tel[name] = run.get("telemetry") or {}
+        if run.get("device") == "gpu" and t and t.get("samples", 0) >= 3 and t.get("job_seen_on_gpu") is False:
+            return (f"{name} run was declared a GPU run but the job was never seen on the GPU (no process on it, no memory "
+                    "taken): it most likely fell back to CPU. Fix the environment (CUDA build, device flag) and capture again"), warnings
+        if run.get("device") == "gpu" and not t:
+            warnings.append(f"{name} run has no GPU telemetry, so a silent CPU fallback or thermal throttling cannot be ruled out")
+    hot = {n: bool(t.get("thermal_throttle_likely")) for n, t in tel.items()}
+    if len(set(hot.values())) > 1:
+        side = next(n for n, h in hot.items() if h)
+        return (f"only the {side} run was thermally throttled (GPU at or above {guard.GPU_THROTTLE_C} C), so the two runs did not "
+                "have the same clocks. Let the machine cool and capture both again"), warnings
+    if all(hot.values()) and hot:
+        warnings.append("both runs ran hot enough to throttle; the result holds for a throttled machine only")
+    return None, warnings
+
+
+def _budget_env(pf: dict) -> dict:
+    """What the job may use, for workloads that size themselves (vLLM --gpu-memory-utilization, KV cache, threads)."""
+    b, env = pf["budget"], {}
+    env["AIPERF_MEMORY_CAP_GB"] = str(b["memory_cap_gb"])
+    if pf.get("vram"):
+        env["AIPERF_VRAM_BUDGET_GB"] = str(pf["vram"]["vram_cap_gb"])
+        env["AIPERF_GPU_MEMORY_FRACTION"] = str(pf["vram"]["fraction"])
+    return env
+
+
+def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = None, extra_env: dict | None = None,
+               repeat: int | None = None) -> dict:
+    """Run a recipe under preflight and the guard and write a run capture. Returns the summary perfctl prints."""
     import os
     import shlex
     import statistics as st
     import subprocess
     import time
-    recipe_path = Path(a.recipe)
-    recipe = load(a.recipe)
+    recipe_path = Path(recipe_file)
+    recipe = load(recipe_file)
     rh = recipe_hash(recipe, recipe_path)
     parse = recipe.get("parse") or {}
     okey = parse.get("outcome") or recipe.get("outcome_metric")
@@ -162,10 +271,15 @@ def cmd_capture(a, m: Mission):
         print(f"perfctl: preflight warning: {w}", file=sys.stderr)
     if not pf["ok"]:
         sys.exit("perfctl: preflight refused to run this recipe:\n  - " + "\n  - ".join(pf["failures"]))
+    env.update(_budget_env(pf))
+    env.update({k: str(v) for k, v in (extra_env or {}).items()})
     values, guards, mech, lines, reports = [], {}, {}, 0, []
     t0 = time.time()
-    for _ in range(int(recipe.get("repeat", 1))):
-        g = guard.run(cmd, pf["budget"], cwd=cwd, env=env, timeout=recipe.get("timeout_s"))
+    for _ in range(int(repeat or recipe.get("repeat", 1))):
+        try:
+            g = guard.run(cmd, pf["budget"], cwd=cwd, env=env, timeout=recipe.get("timeout_s"))
+        except guard.GuardRefused as e:
+            sys.exit(f"perfctl: the resource guard refused this command: {e}")
         reports.append(g["guard"])
         if g["guard"]["killed"]:
             sys.exit(f"perfctl: the resource guard stopped the job to protect the machine: {g['guard']['reason']}. "
@@ -173,14 +287,7 @@ def cmd_capture(a, m: Mission):
                      "Shrink the job (model, cache, batch) or raise limits.memory_gb if the machine truly has room.")
         if g["returncode"] != 0:
             sys.exit(f"perfctl: recipe command failed ({g['returncode']}):\n{g['stderr'][-2000:]}")
-        for line in g["stdout"].splitlines():
-            line = line.strip().split("\r")[-1]
-            if not line.startswith("{"):
-                continue
-            try:
-                d = json.loads(line)
-            except ValueError:
-                continue
+        for d in _result_rows(g["stdout"], parse, cwd):
             v = _dig(d, okey)
             if v is None:
                 continue
@@ -204,17 +311,71 @@ def cmd_capture(a, m: Mission):
            "outcome": {"metric": recipe.get("outcome_metric", okey), "unit": recipe.get("unit"), "values": values},
            "mechanism": {k: picker(k)(v) for k, v in mech.items()}, "guards": {k: picker(k)(v) for k, v in guards.items()},
            "gpu_hours": round(wall * float(recipe.get("gpus", 0)) / 3600, 4), "wall_seconds": round(wall, 1),
-           "label": a.label, "captured_at": now_iso(), "device": pf["device"], "accelerator": pf["accelerator"],
+           "label": label, "captured_at": now_iso(), "device": pf["device"], "accelerator": pf["accelerator"],
            "guard": {"peak_rss_gb": max(r["peak_rss_gb"] for r in reports), "memory_cap_gb": reports[0]["memory_cap_gb"],
-                     "cpus": reports[0]["cpus"], "cgroup": reports[0]["cgroup"]}}
+                     "peak_gpu_used_gb": max((r.get("peak_gpu_used_gb") or 0) for r in reports) or None,
+                     "cpus": reports[0]["cpus"], "cgroup": reports[0]["cgroup"]},
+           "telemetry": _merge_telemetry([r.get("telemetry") for r in reports])}
     if not values:
-        sys.exit(f"perfctl: no JSON lines with key '{okey}' in the command's output")
-    write_json(Path(a.out), run)
-    n = _after_iteration(a.out)
+        where = f"the result file {parse['file']}" if parse.get("file") else "the command's output"
+        sys.exit(f"perfctl: no rows with key '{okey}' in {where}")
+    if extra_env:
+        run["sweep_env"] = {k: str(v) for k, v in extra_env.items()}
+    write_json(Path(out_file), run)
+    n = _after_iteration(out_file)
     contract = read_json(m.contract_path(n)) if n is not None else None
-    append_jsonl(m.captures_path, {"run": str(Path(a.out).resolve()), "digest": run_digest(run), "iteration": n,
+    append_jsonl(m.captures_path, {"run": str(Path(out_file).resolve()), "digest": run_digest(run), "iteration": n, "gpu_hours": run["gpu_hours"],
                                    "judging_hash": C.judging_hash(contract) if contract else None, "at": now_iso()})
-    out({"out": a.out, "recipe_hash": rh, "guard": run["guard"], **stats.summarize(values), "guards": run["guards"], "mechanism": run["mechanism"]}, True)
+    return {"out": out_file, "recipe_hash": rh, "guard": run["guard"], **stats.summarize(values), "guards": run["guards"],
+            "mechanism": run["mechanism"], "telemetry": run["telemetry"]}
+
+
+def cmd_capture(a, m: Mission):
+    """Run a recipe and write a run capture, so before and after runs are produced identically."""
+    out(do_capture(m, a.recipe, a.out, a.label), True)
+
+
+def _result_rows(stdout: str, parse: dict, cwd: Path) -> list:
+    """Result rows as dicts: JSON lines on stdout (default), or a result file the tool wrote (parse.file).
+
+    parse.format for a file: json (an object, or a list of objects), jsonl, csv (header row), or regex
+    (parse.pattern with named groups, one row per match). A tool's own result file needs no wrapper script.
+    """
+    import csv
+    import io
+    f = parse.get("file")
+    if not f:
+        text, fmt = stdout, "jsonl"
+    else:
+        path = Path(f) if Path(f).is_absolute() else cwd / f
+        if not path.is_file():
+            sys.exit(f"perfctl: parse.file {path} was not written by the command")
+        text, fmt = path.read_text(errors="replace"), parse.get("format") or ("csv" if f.endswith(".csv") else "json")
+    rows = []
+    if fmt == "json":
+        try:
+            d = json.loads(text)
+        except ValueError as e:
+            sys.exit(f"perfctl: parse.file is not valid JSON: {e}")
+        rows = d if isinstance(d, list) else [d]
+    elif fmt == "jsonl":
+        for line in text.splitlines():
+            line = line.strip().split("\r")[-1]
+            if line.startswith("{"):
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    pass
+    elif fmt == "csv":
+        rows = list(csv.DictReader(io.StringIO(text)))
+    elif fmt == "regex":
+        if not parse.get("pattern"):
+            sys.exit("perfctl: parse.format regex needs parse.pattern with named groups")
+        rows = [mm.groupdict() for mm in re.finditer(parse["pattern"], text, re.M)]
+    else:
+        sys.exit(f"perfctl: unknown parse.format '{fmt}' (json, jsonl, csv or regex)")
+    return [r for r in rows if isinstance(r, dict)]
+
 
 
 def cmd_rank(a, m):
@@ -240,6 +401,43 @@ def cmd_contract(a, m: Mission):
     out({"ok": True, "iteration": c["iteration"], "change_key": c["change"]["key"]}, True)
 
 
+def _baseline_as_before(m: Mission, c: dict, check_run: str | None) -> str:
+    """Reuse the run that set the baseline as the before run, when it is still a fair picture of the machine.
+
+    Fair means: same recipe as the contract, captured in this boot, and a short fresh check capture (two trials
+    or more) lands within the drift allowance. Otherwise a full before run is needed, as always.
+    """
+    base = m.baseline()
+    no = "perfctl: cannot reuse the baseline as the before run: "
+    if not base:
+        sys.exit(no + "there is no baseline")
+    if base.get("recipe_hash") != c["recipe"]["hash"]:
+        sys.exit(no + "the baseline used a different recipe than this contract. Capture a full before run")
+    if not base.get("boot_id") or base["boot_id"] != hwprobe.boot_id():
+        sys.exit(no + "the baseline was captured before the last reboot (or its boot is unknown). Capture a full before run")
+    src = base.get("source_run")
+    run = read_json(Path(src)) if src else None
+    if not run or run_digest(run) != run_digest(dict(run, outcome=dict(run["outcome"], values=base["values"]))):
+        sys.exit(no + "the run that set the baseline is missing or no longer matches it. Capture a full before run")
+    if not check_run:
+        sys.exit(no + "pass --check-run with a short fresh capture of the same recipe (two trials are enough), so drift since the "
+                 "baseline is ruled out")
+    chk = load(check_run)
+    logged = [x for x in m.captures() if x.get("run") == str(Path(check_run).resolve())]
+    if not logged or logged[-1]["digest"] != run_digest(chk):
+        sys.exit(no + "the check run was not produced by `perfctl capture`")
+    if chk.get("recipe_hash") != base["recipe_hash"] or len(chk["outcome"]["values"]) < 2:
+        sys.exit(no + "the check run must use the baseline's recipe and hold at least two trials")
+    th = m.mission()["thresholds"]
+    s = stats.summarize(chk["outcome"]["values"])
+    off = abs(stats.gain_pct(base["median"], s["median"], c["outcome_metric"]["direction"]))
+    allowed = max(float(th["noise_multiple"]) * max(s["noise_pct"], base.get("noise_pct") or 0), float(th["max_noise_pct"]))
+    if off > allowed:
+        sys.exit(no + f"the check run is {off:.1f}% away from the baseline (allowed {allowed:.1f}%): the machine drifted. "
+                 "Capture a full before run")
+    return src
+
+
 def cmd_verdict(a, m: Mission):
     c = load(a.contract)
     errs = C.validate(c) or C.mission_guards(c, m)
@@ -260,13 +458,31 @@ def cmd_verdict(a, m: Mission):
             sys.exit("perfctl: refused: these method-engine roles have not run as separate agents since the last verdict: "
                      + ", ".join(missing) + ". Delegate them with the Agent tool (subagent_type aiperf:<role>); the "
                      "orchestrator may not do diagnosis, planning or verification itself. (thresholds.required_delegations)")
+    # Every mode profiles (book: measure before you change). No threshold turns this off.
+    why = _profile_missing(m, c)
+    if why:
+        sys.exit("perfctl: refused: " + why)
+    if a.before == "baseline":
+        a.before = _baseline_as_before(m, c, a.check_run)
     before, after = load(a.before), load(a.after)
+    if a.rerun:
+        # A rerun repeats the experiment: the after run is new, captured after the 'suspicious' verdict
+        # (the before run may be reused).
+        if Path(a.after).resolve() == Path(prior.get("after_run") or "").resolve():
+            sys.exit("perfctl: --rerun refused: the after run is the one the 'suspicious' verdict already judged. "
+                     "Capture the after run once more, then rerun")
+        if after.get("captured_at") and after["captured_at"] < prior.get("judged_at", ""):
+            sys.exit(f"perfctl: --rerun refused: the after run was captured before the 'suspicious' verdict "
+                     f"({after['captured_at']} < {prior['judged_at']}). Capture the after run once more, then rerun")
     for name, run in (("before", before), ("after", after)):
         e = _validate_run(run)
         if e:
             sys.exit(f"perfctl: {name} run invalid: " + "; ".join(e))
     th = m.mission()["thresholds"]
-    void, warnings = _integrity(m, c, {"before": (a.before, before), "after": (a.after, after)})
+    runs = {"before": (a.before, before), "after": (a.after, after)}
+    void, warnings = _integrity(m, c, runs)
+    tvoid, twarn = _telemetry_void(runs)
+    void, warnings = void or tvoid, warnings + twarn
     res = {"verdict": "void", "reason": void} if void else V.judge(c, before, after, th, rerun=a.rerun, baseline=m.baseline())
     if loosened(th):
         warnings.append("mission thresholds are looser than the defaults: " + "; ".join(loosened(th)))
@@ -362,7 +578,238 @@ def cmd_failures(a, m: Mission):
     out(failures.mine(list(unique.values()), a.min_count), True)
 
 
+def _unconfirmed(mission: dict) -> str:
+    if mission.get("confirmation_stale"):
+        return ("the SLO, guards, budget or thresholds changed after the user confirmed them. Show the user the change and ask "
+                "them to run `perfctl confirm-slo --by <name>` again.")
+    return "the user has not confirmed the SLO yet. Show it to them and ask them to run `perfctl confirm-slo --by <name>`."
+
+
+def _switch(m: Mission, **changes) -> dict:
+    sw = m.switches()
+    sw.update(changes)
+    write_json(m.switches_path, sw)
+    return sw
+
+
+def cmd_confirm_slo(a, m: Mission):
+    raw = read_json(m.mission_path)
+    if raw is None:
+        sys.exit("perfctl: no mission yet. Run `perfctl init` and fill mission.json first.")
+    slo = raw.get("slo") or {}
+    if not slo.get("outcome_metric") or (slo.get("target") is None and slo.get("target_ratio_to_baseline") is None):
+        sys.exit("perfctl: refused: a confirmed SLO needs slo.outcome_metric and slo.target (or slo.target_ratio_to_baseline)")
+    if a.revoke:
+        _switch(m, slo_confirmed=None)
+        out("SLO confirmation withdrawn; the mission is a draft again.", a.json)
+        return
+    row = {"by": a.by, "at": now_iso(), "hash": confirmed_hash(raw), "slo": slo, "guards": raw.get("guards") or [],
+           "budget": raw.get("budget") or {}}
+    _switch(m, slo_confirmed=row)
+    if raw.get("status") in (None, "draft", "paused"):
+        raw["status"] = "active"
+    raw.pop("confirmed_by_user", None)
+    write_json(m.mission_path, raw)
+    out(row, True)
+
+
+def cmd_sandbox(a, m: Mission):
+    sb = dict(m.switches().get("sandbox") or {"host": False, "kube_contexts": []})
+    if a.host:
+        sb["host"] = a.host == "on"
+    for c in a.kube_context or []:
+        if c not in sb["kube_contexts"]:
+            sb["kube_contexts"].append(c)
+    if a.clear:
+        sb = {"host": False, "kube_contexts": []}
+    sb.update(by=a.by, at=now_iso())
+    _switch(m, sandbox=sb)
+    out(sb, True)
+
+
+def cmd_pause(a, m: Mission):
+    on = a.cmd == "pause"
+    _switch(m, paused=on, paused_by=a.by, paused_at=now_iso())
+    out("mission paused: the contract gate on edits is off until `perfctl resume`." if on else "mission resumed.", a.json)
+
+
+def cmd_doctor(a, m: Mission):
+    from aiperf import doctor
+    inv = hwprobe.probe()
+    write_json(preflight.inventory_path(m), inv)
+    res = doctor.run(inv, python=a.python)
+    out(res if a.json else doctor.render(res), a.json)
+    if not res["ok"]:
+        sys.exit(4)
+
+
+def cmd_tools(a, m: Mission):
+    """The profilers the method needs here; --install sets up the missing user-space ones (no sudo)."""
+    from aiperf import tools as T
+    inv = read_json(preflight.inventory_path(m)) or hwprobe.probe()
+    res = T.check(inv, python=a.python)
+    if a.install:
+        try:
+            res["install"] = T.install(a.only or res["missing_user_space"])
+        except (RuntimeError, OSError) as e:
+            sys.exit(f"perfctl tools: install failed: {e}")
+        if m.root.exists():  # the inventory records what the breakdown may cite
+            inv["tools"] = hwprobe.tools_info()
+            write_json(preflight.inventory_path(m), inv)
+        res.update({k: v for k, v in T.check(inv, python=a.python).items() if k != "system_steps"})
+    out(res, True)
+    if res["system_steps"]:
+        print("perfctl tools: these need root, so the harness will not run them. Run them yourself if you want them:", file=sys.stderr)
+        for st in res["system_steps"]:
+            print(f"  [{st['for']}] {st['why']}:\n    " + "\n    ".join(st["commands"]) + f"\n    undo: {st['undo']}", file=sys.stderr)
+
+
+def cmd_recipe(a, m: Mission):
+    from aiperf import recipes
+    inv = read_json(preflight.inventory_path(m))
+    if inv is None:
+        sys.exit("perfctl: no hardware inventory. Run `perfctl doctor` or `perfctl inventory` first: the limits come from it.")
+    recipe = recipes.build(a.kind, inv, model=a.model, port=a.port)
+    path = Path(a.out) if a.out else m.root / "recipes" / "main.json"
+    if path.exists() and not a.force:
+        sys.exit(f"perfctl: {path} exists; pass --force to replace it, or --out for another file")
+    write_json(path, recipe)
+    pf = preflight.check(m, recipe, path)
+    out({"written": str(path), "device": recipe["device"], "limits": recipe["limits"], "preflight_ok": pf["ok"],
+         "preflight_failures": pf["failures"], "next": "edit `command` and `parse` for your workload, then `perfctl preflight --recipe "
+         + str(path) + "`"}, True)
+
+
+def cmd_checklist(a, m: Mission):
+    from aiperf import checklist
+    if a.set:
+        try:
+            checklist.set_state(m, a.set)
+        except ValueError as e:
+            sys.exit(f"perfctl: {e}")
+    res = checklist.listing(m)
+    if a.json:
+        out(res, True)
+        return
+    print(f"quick wins to check ({len(res['todo'])} open, {len(res['done'])} done, {len(res['not_applicable_here'])} not for this machine or task):")
+    for it in res["todo"]:
+        tag = " [outside the book]" if it.get("outside_book") else f" [{it.get('book_ref')}]"
+        print(f"- {it['id']} ({it['state']}): {it['title']}{tag}\n    check: {it['how_to_check']}\n    change_key: {it['change_key']}")
+    if not res["todo"]:
+        print("nothing open: go on to profiling-led iterations")
+    else:
+        print("record each with: perfctl checklist --set <id>=met|unmet|na. Every unmet item gets its own contract, before and after.")
+
+
+def cmd_report(a, m: Mission):
+    from aiperf import report
+    text = report.build(m)
+    path = Path(a.out) if a.out else m.root / "reports" / "report.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    print(text if a.print else f"written: {path}")
+
+
+def cmd_sweep(a, m: Mission):
+    """Try up to six values of one parameter, two short captures each, and name the best. The winner still needs before/after."""
+    c = load(a.contract)
+    errs = C.sweep_errors(c)
+    sw = (c.get("change") or {}).get("sweep")
+    if not sw:
+        sys.exit("perfctl: this contract declares no change.sweep")
+    if errs:
+        sys.exit("perfctl: " + "; ".join(errs))
+    recipe = a.recipe or c["recipe"].get("file")
+    if not recipe:
+        sys.exit("perfctl: pass --recipe (the contract's recipe file)")
+    if recipe_hash(load(recipe), Path(recipe)) != c["recipe"]["hash"]:
+        sys.exit("perfctl: refused: the recipe's hash differs from the contract's recipe hash")
+    n, direction = int(c["iteration"]), c["outcome_metric"]["direction"]
+    rows = []
+    for i, value in enumerate(sw["values"]):
+        outp = m.root / "runs" / f"{n:03d}-sweep-{i}.json"
+        res = do_capture(m, recipe, str(outp), label=f"sweep {sw['param']}={value}",
+                         extra_env={sw["env"]: value, "AIPERF_SWEEP_TRIALS": a.trials}, repeat=1)
+        rows.append({"value": value, "median": res["median"], "noise_pct": res["noise_pct"], "n": res["n"], "run": str(outp)})
+    best = (min if direction == "lower" else max)(rows, key=lambda r: r["median"])
+    spread = max(r["noise_pct"] for r in rows)
+    others = [r for r in rows if r is not best]
+    margin = min(abs(stats.gain_pct(r["median"], best["median"], direction)) for r in others) if others else 0.0
+    res = {"iteration": n, "param": sw["param"], "env": sw["env"], "rows": rows, "best": best["value"],
+           "clear_winner": margin > spread, "margin_pct": round(margin, 2), "noise_pct": round(spread, 2),
+           "next": f"set {sw['param']}={best['value']} as the contract's one change, then run the normal before and after and `perfctl verdict`. "
+                   "A sweep picks a value; it does not prove a gain."}
+    write_json(m.root / "sweeps" / f"{n:03d}.json", res)
+    out(res, True)
+
+
+def cmd_regress(a, m: Mission):
+    """Capture the baseline recipe and compare with the stored baseline. Exit 3 when it is worse beyond noise."""
+    base = m.baseline()
+    if not base:
+        sys.exit("perfctl: no baseline to compare with")
+    if recipe_hash(load(a.recipe), Path(a.recipe)) != base.get("recipe_hash"):
+        sys.exit("perfctl: refused: this is not the baseline's recipe (hash differs), so the comparison would mean nothing")
+    outp = a.out or str(m.root / "runs" / f"regress-{now_iso().replace(':', '').replace('+0000', 'Z')}.json")
+    res = do_capture(m, a.recipe, outp, label="regression check")
+    th = m.mission()["thresholds"]
+    worse = -stats.gain_pct(base["median"], res["median"], base.get("direction", "lower"))
+    bar = max(float(th["noise_multiple"]) * max(res["noise_pct"], base.get("noise_pct") or 0), float(th["min_effect_pct"]))
+    guards = []
+    for g in m.mission().get("guards") or []:
+        v, lim, k = (res.get("guards") or {}).get(g["name"]), g["limit"], g["kind"]
+        if v is not None and k in ("max", "min") and not (v <= lim if k == "max" else v >= lim):
+            guards.append(f"{g['name']} = {v} breaks {k} {lim}")
+    regressed = worse > bar or bool(guards)
+    row = {"regressed": regressed, "baseline": base["median"], "now": res["median"], "worse_pct": round(worse, 2),
+           "bar_pct": round(bar, 2), "broken_guards": guards, "run": outp,
+           "summary": (f"REGRESSION: {worse:.1f}% worse than the baseline (noise bar {bar:.1f}%)" if worse > bar else
+                       "REGRESSION: " + "; ".join(guards) if guards else
+                       f"no regression: {worse:+.1f}% against the baseline, inside the noise bar of {bar:.1f}%")}
+    out(row, True)
+    if regressed:
+        sys.exit(3)
+
+
+def cmd_roster(a, m: Mission):
+    from aiperf import roster
+    res = roster.applicable(m)
+    if a.json or not a.applicable:
+        out(res if a.applicable else roster.load(), True)
+        return
+    f = res["facts"]
+    print(f"machine and task: {f['gpus']} GPU(s), {f['nodes']} node(s), has {', '.join(f['has']) or 'nothing special'}, "
+          f"task {f['task'] or 'not set'}")
+    print("applicable: " + ", ".join(x["id"] for x in res["applicable"]))
+    for x in res["excluded"]:
+        print(f"not here: {x['id']} ({x['why_not']})")
+
+
 def cmd_approve(a, m: Mission):
+    if a.last:
+        # The newest request an agent wrote. The human reads it here and answers on the keyboard; a pipe cannot answer.
+        reqs = sorted((m.root / "approval-requests").glob("*.json"))
+        if not reqs:
+            sys.exit("perfctl: no approval request in .perf/approval-requests/")
+        req = read_json(reqs[-1]) or {}
+        cmds = req.get("commands") or ([req["command"]] if req.get("command") else [])
+        if not cmds or not req.get("rollback"):
+            sys.exit(f"perfctl: {reqs[-1].name} must name the exact `command` (or `commands`) and the `rollback`")
+        print(f"Approval request {reqs[-1].name}")
+        for c in cmds:
+            print(f"  command:  {c}")
+        print(f"  reason:   {req.get('reason', '(none given)')}")
+        print(f"  affects:  {req.get('blast_radius', '(not stated)')}")
+        print(f"  rollback: {req['rollback']}")
+        if not sys.stdin.isatty():
+            sys.exit("perfctl: refused: `approve --last` asks a person on a terminal. Run it yourself in your own terminal, "
+                     "or use the explicit form: perfctl approve --iteration N --command \"...\" --by NAME --rollback \"...\"")
+        if input("Approve exactly this? [y/N] ").strip().lower() not in ("y", "yes"):
+            sys.exit("not approved")
+        a.iteration = int(req.get("iteration") or (reqs[-1].stem if reqs[-1].stem.isdigit() else 0))
+        a.command, a.rollback = cmds, req["rollback"]
+    if a.iteration is None or not a.command or not a.rollback:
+        sys.exit("perfctl: approve needs --iteration, --command and --rollback (or --last to approve the newest request)")
     n = a.iteration
     path = m.root / "approvals" / f"{n:03d}.json"
     row = {"iteration": n, "command_prefixes": a.command, "approved_by": a.by, "rollback": a.rollback,
@@ -373,13 +820,12 @@ def cmd_approve(a, m: Mission):
 
 def cmd_inventory(a, m: Mission):
     inv = hwprobe.probe()
-    if m.exists():
-        write_json(preflight.inventory_path(m), inv)
+    write_json(preflight.inventory_path(m), inv)  # the mission's file, or ~/.aiperf/inventory when there is no mission
     if a.json:
         out(inv, True)
     else:
         print("\n".join(hwprobe.summary_lines(inv)))
-        print(f"\nwritten: {preflight.inventory_path(m)}" if m.exists() else "\n(no mission: not written)")
+        print(f"\nwritten: {preflight.inventory_path(m)}")
     if any(f["severity"] == "block" for f in inv["findings"]):
         sys.exit(4)
 
@@ -402,22 +848,165 @@ def cmd_preflight(a, m: Mission):
 
 
 def cmd_guard(a, m):
+    """Run one heavy command under the same checks and limits as a recipe: inventory, preflight, then the guard."""
     import os
     cmd = a.cmd_args[1:] if a.cmd_args[:1] == ["--"] else a.cmd_args
     if not cmd:
         sys.exit("perfctl guard: give the command after --")
-    inv = read_json(preflight.inventory_path(m)) if m.exists() else None
-    b = guard.budget(inv, None, a.cpus)
     if a.memory_gb is None:
         sys.exit("perfctl guard: --memory-gb (expected peak RAM of the job) is required")
-    if a.memory_gb > b["memory_cap_gb"]:
-        sys.exit(f"perfctl guard: refused: job needs ~{a.memory_gb} GB but only {b['memory_cap_gb']} GB can be used safely "
-                 f"({b['available_gb']} GB available, {b['reserve_gb']} GB kept for the OS{' and desktop' if b['desktop'] else ''})")
-    b["memory_cap_gb"] = round(min(b["memory_cap_gb"], a.memory_gb * 1.5), 2)
-    print(f"perfctl guard: cap {b['memory_cap_gb']} GB RAM, CPUs {b['cpus']}, cgroup={guard.cgroup_available()}", file=sys.stderr)
-    g = guard.run(cmd, b, env=dict(os.environ), timeout=a.timeout, stdout=None, stderr=None)
+    if a.device is None:
+        sys.exit("perfctl guard: --device gpu|cpu is required (decided from `perfctl inventory`, never assumed)")
+    limits = {"memory_gb": a.memory_gb, "cpus": a.cpus}
+    if a.vram_gb is not None:
+        limits["vram_gb"] = a.vram_gb
+    if a.disk_gb is not None:
+        limits["disk_gb"] = a.disk_gb
+    pf = preflight.check(m, {"device": a.device, "limits": limits, "ports": a.port or [], "command": cmd})
+    for w in pf["warnings"]:
+        print(f"perfctl guard: warning: {w}", file=sys.stderr)
+    if not pf["ok"]:
+        sys.exit("perfctl guard: refused:\n  - " + "\n  - ".join(pf["failures"]))
+    b = pf["budget"]
+    v = pf.get("vram")
+    print(f"perfctl guard: RAM {a.memory_gb} GB declared, hard cap {b['memory_cap_gb']} GB (declared x1.5 at most), "
+          f"CPUs {b['cpus']}, cgroup={guard.cgroup_available()}"
+          + (f"; GPU {v['vram_cap_gb']} GB declared (memory fraction {v['fraction']}), stopped if the card passes "
+             f"{v['kill_used_gb']} GB in use" if v else ""), file=sys.stderr)
+    try:
+        g = guard.run(cmd, b, env=dict(os.environ, **_budget_env(pf)), timeout=a.timeout, stdout=None, stderr=None)
+    except guard.GuardRefused as e:
+        sys.exit(f"perfctl guard: refused: {e}")
     print("perfctl guard: " + json.dumps(g["guard"]), file=sys.stderr)
     sys.exit(g["returncode"] if not g["guard"]["killed"] else 137)
+
+
+def cmd_mechanism(a, m):
+    """Add a mechanism metric to a captured run from a registered profile: the sample share of matching frames.
+
+    For recipes that print no mechanism counter. The share comes from a py-spy profile perfctl ran and registered
+    (unaltered, SHA-256), so the number can be traced; the run's timings and digest are untouched."""
+    from aiperf import profiler
+    run = load(a.run)
+    found = profiler.find(m.root, a.iteration, a.phase)
+    tops = [m.root / str(Path(e["file"]).with_suffix(".top.json")) for e in found if e.get("tool") in ("py-spy", "callgrind", "nsys", "torch-profiler")]
+    tops = [t for t in tops if t.is_file()]
+    if not tops:
+        sys.exit(f"perfctl: no registered, unaltered profile with a readable table (py-spy, callgrind, or an nsys / torch "
+                 f"profiler kernel table) for iteration {a.iteration} phase {a.phase}: take one with `perfctl profile` first")
+    top = read_json(tops[-1])
+    if a.frame == ["PROGRAM TOTALS"]:
+        if top.get("unit") != "Ir":
+            sys.exit("perfctl mechanism: 'PROGRAM TOTALS' is for callgrind profiles (total instructions)")
+        hit = [{"frame": "PROGRAM TOTALS", "share": 1.0, "ir": top["samples"]}]
+    elif a.frame == ["ALL KERNELS"]:
+        if top.get("unit") != "ns":
+            sys.exit("perfctl mechanism: 'ALL KERNELS' is for GPU kernel tables (nsys or torch profiler)")
+        hit = [{"frame": "ALL KERNELS", "share": 1.0, "ns": top["samples"]}]
+    elif a.frame == ["ALL"]:
+        hit = list(top.get(a.kind) or [])  # every row of the chosen table, e.g. all copy time with --kind memcpy
+    else:
+        rows = top.get(a.kind) or []
+        if not rows and top.get("unit") == "ns":
+            rows = top.get("self") or []  # kernel tables have one kind of row: GPU time per kernel
+        hit = [r for r in rows if any(f in r["frame"] for f in a.frame)]
+    if a.giga_instructions:
+        if top.get("unit") != "Ir":
+            sys.exit("perfctl mechanism: --giga-instructions needs a callgrind profile")
+        share = round(sum(r["ir"] for r in hit) / 1e9, 4)
+    elif a.kernel_ms:
+        if top.get("unit") != "ns":
+            sys.exit("perfctl mechanism: --kernel-ms needs a GPU kernel table (nsys or torch profiler)")
+        share = round(sum(r["ns"] for r in hit) / 1e6, 4)  # milliseconds: write predicted_after in ms too
+    else:
+        share = round(sum(r["share"] for r in hit), 4)
+    run.setdefault("mechanism", {})[a.name] = share
+    run.setdefault("mechanism_source", {})[a.name] = {
+        "profile": str(tops[-1].relative_to(m.root)), "iteration": a.iteration, "phase": a.phase, "kind": a.kind,
+        "frames": a.frame, "matched": [r["frame"] for r in hit], "samples": top.get("samples")}
+    write_json(Path(a.run), run)
+    unit = "ms" if a.kernel_ms else "G instructions" if a.giga_instructions else "share of samples (0-1)"
+    out({"run": a.run, "mechanism": {a.name: share}, "unit": unit, "matched": [r["frame"] for r in hit],
+         "note": "" if hit else "no frame matched: the share is 0 (check the frame names in the .top.json)"}, True)
+
+
+def cmd_profile(a, m):
+    """Run a profiler under preflight and the guard, and register what it wrote (iteration, phase, SHA-256)."""
+    import os
+    import time
+    from aiperf import profiler
+    cmd = a.cmd_args[1:] if a.cmd_args[:1] == ["--"] else a.cmd_args
+    if not cmd:
+        sys.exit("perfctl profile: give the workload command (or, with --out, the full profiler command) after --")
+    if a.memory_gb is None or a.device is None:
+        sys.exit("perfctl profile: --memory-gb and --device gpu|cpu are required, as for `perfctl guard`")
+    if a.tool in profiler.WRAPPED and not a.out:
+        out = profiler.output_path(m.root, a.iteration, a.phase, a.tool)
+        full = profiler.WRAPPED[a.tool][1](out, a.rate) + cmd
+    elif a.out:
+        out, full = Path(a.out).resolve(), cmd
+    else:
+        sys.exit(f"perfctl profile: for {a.tool} give the full profiler command after -- and the file it writes with --out "
+                 f"(perfctl builds the command itself only for {', '.join(profiler.WRAPPED)})")
+    try:
+        rel = out.relative_to(m.root.resolve())
+    except ValueError:
+        sys.exit(f"perfctl profile: the profile must be written under {m.root}/profiles, not {out}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    limits = {"memory_gb": a.memory_gb, "cpus": a.cpus}
+    if a.vram_gb is not None:
+        limits["vram_gb"] = a.vram_gb
+    pf = preflight.check(m, {"device": a.device, "limits": limits, "ports": [], "command": full})
+    if not pf["ok"]:
+        sys.exit("perfctl profile: refused:\n  - " + "\n  - ".join(pf["failures"]))
+    started = time.time()
+    try:
+        g = guard.run(full, pf["budget"], env=dict(os.environ, **_budget_env(pf)), timeout=a.timeout, stdout=None, stderr=None)
+    except guard.GuardRefused as e:
+        sys.exit(f"perfctl profile: refused: {e}")
+    fresh = out.is_file() and out.stat().st_mtime >= started - 1 and out.stat().st_size > 0
+    entry = {"iteration": a.iteration, "phase": a.phase, "tool": a.tool, "command": cmd, "file": str(rel),
+             "ok": bool(fresh and g["returncode"] == 0 and not g["guard"]["killed"]), "returncode": g["returncode"],
+             "seconds": round(time.time() - started, 2), "at": now_iso()}
+    if fresh:
+        entry.update(sha256=profiler.sha256(out), bytes=out.stat().st_size)
+    append_jsonl(m.root / "profiles.jsonl", entry)
+    summary = {k: entry[k] for k in ("iteration", "phase", "tool", "file", "ok")}
+    top = None
+    if fresh and a.tool in ("py-spy", "callgrind"):
+        top = profiler.pyspy_top(out) if a.tool == "py-spy" else profiler.callgrind_top(out)
+    elif fresh and a.tool in ("nsys", "torch-profiler"):
+        top = profiler.gpu_kernel_top(out)  # GPU kernel time per kernel, when the file holds a kernel table
+    if top:
+        write_json(out.with_suffix(".top.json"), top)
+        summary["top_self"] = top["self"][:8]
+        summary["top_json"] = str(out.with_suffix(".top.json").relative_to(m.root.resolve()))
+    out_obj = summary
+    print(json.dumps(out_obj, indent=2))
+    if not entry["ok"]:
+        why = (f"exit {g['returncode']}" if g["returncode"] or g["guard"]["killed"]
+               else "it wrote no samples: the run was too short to profile, so profile a longer run or more trials")
+        sys.exit(f"perfctl profile: no usable profile ({why}); recorded as not ok")
+
+
+def cmd_session(a, m):
+    """Start Claude Code (or any command) inside one memory-capped cgroup, so everything it launches is capped."""
+    import os
+    cmd = a.cmd_args[1:] if a.cmd_args[:1] == ["--"] else a.cmd_args
+    cmd = cmd or ["claude"]
+    inv = read_json(preflight.inventory_path(m))
+    b = guard.budget(inv, a.memory_gb, None)
+    if not guard.cgroup_available():
+        sys.exit("perfctl session: `systemd-run --user --scope` does not work here, so the session cannot be capped. "
+                 "Start the command directly; the per-job guard still applies.")
+    if b["memory_cap_gb"] < 2:
+        sys.exit(f"perfctl session: only {b['memory_cap_gb']} GB can be used safely right now; free memory first")
+    cap = int(b["memory_cap_gb"] * 1024)
+    os.environ["AIPERF_SESSION_SCOPE"] = "1"
+    print(f"perfctl session: everything started from this session shares a {b['memory_cap_gb']} GB memory cap, no swap "
+          f"({b['reserve_gb']} GB stays free for the OS{' and desktop' if b['desktop'] else ''})", file=sys.stderr)
+    os.execvp("systemd-run", ["systemd-run", "--user", "--scope", "--quiet", "-p", f"MemoryMax={cap}M", "-p", f"MemoryHigh={int(cap * 0.9)}M",
+                              "-p", "MemorySwapMax=0", "--", *cmd])
 
 
 def cmd_approve_fallback(a, m: Mission):
@@ -443,7 +1032,7 @@ def cmd_status(a, m: Mission):
         out({"mission": mi, "baseline": base, "ledger_tail": led[-5:], "open_contracts": m.open_contracts(), "stop_check": sc}, True)
         return
     slo = mi.get("slo") or {}
-    lines = [f"AI-perf mission: {mi.get('title')} [{mi.get('status')}]" + ("" if mi.get("confirmed_by_user") else " (SLO NOT CONFIRMED)"),
+    lines = [f"AI-perf mission: {mi.get('title')} [{mi.get('status')}]" + ("" if mi.get("confirmed_by_user") else " (SLO CHANGED SINCE CONFIRMATION)" if mi.get("confirmation_stale") else " (SLO NOT CONFIRMED)"),
              f"SLO: {slo.get('outcome_metric')} {('<=' if slo.get('direction') == 'lower' else '>=')} {slo.get('target')} {slo.get('unit') or ''}".rstrip()]
     if base:
         lines.append(f"Baseline: {base['median']:.4g} {base.get('unit') or ''} (noise {base['noise_pct']:.2f}%, iteration {base.get('iteration')})")
@@ -470,7 +1059,8 @@ def main(argv=None):
     p.add_argument("--json", action="store_true", help="machine-readable output")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    s = sub.add_parser("init", help="create .perf/ with a draft mission"); s.add_argument("--title", default=""); s.set_defaults(f=cmd_init)
+    s = sub.add_parser("init", help="create .perf/ with a draft mission; picks quick or full mode from the hardware")
+    s.add_argument("--title", default=""); s.add_argument("--mode", choices=["auto", "quick", "full"], default="auto"); s.set_defaults(f=cmd_init)
     s = sub.add_parser("stats", help="median and robust noise of values"); s.add_argument("values", nargs="+"); s.set_defaults(f=cmd_stats)
     s = sub.add_parser("recipe-hash", help="stable hash of a recipe JSON"); s.add_argument("file"); s.set_defaults(f=cmd_recipe_hash)
     s = sub.add_parser("baseline", help="set or show the baseline")
@@ -484,8 +1074,10 @@ def main(argv=None):
     s.add_argument("action", choices=["check", "next"]); s.add_argument("file", nargs="?"); s.set_defaults(f=cmd_contract)
     s = sub.add_parser("verdict", help="judge before/after runs against a contract and record it")
     s.add_argument("--contract", required=True); s.add_argument("--before", required=True); s.add_argument("--after", required=True)
-    s.add_argument("--rerun", action="store_true", help="second judgment after a 'suspicious' verdict"); s.set_defaults(f=cmd_verdict)
-    s = sub.add_parser("stop-check", help="evaluate the six stop rules (exit 3 with --exit-code when the mission should stop)")
+    s.add_argument("--rerun", action="store_true", help="second judgment after a 'suspicious' verdict, on an after run captured after it")
+    s.add_argument("--check-run", help="with --before baseline: a short fresh capture of the same recipe that rules out drift")
+    s.set_defaults(f=cmd_verdict)
+    s = sub.add_parser("stop-check", help="evaluate the seven stop rules (exit 3 with --exit-code when the mission should stop)")
     s.add_argument("--exit-code", action="store_true"); s.set_defaults(f=cmd_stop_check)
     s = sub.add_parser("confirm", help="record a confirming run of the baseline recipe (needed for target_met)")
     s.add_argument("--run", required=True); s.set_defaults(f=cmd_confirm)
@@ -493,15 +1085,72 @@ def main(argv=None):
     s.add_argument("--type", required=True, choices=["guard_conflict", "ideas_exhausted", "budget", "other"])
     s.add_argument("--bottleneck", default=None); s.add_argument("--note", required=True); s.set_defaults(f=cmd_escalate)
     s = sub.add_parser("approve", help="HUMAN ONLY: approve live command prefixes for an iteration")
-    s.add_argument("--iteration", type=int, required=True); s.add_argument("--command", action="append", required=True)
-    s.add_argument("--by", required=True); s.add_argument("--rollback", required=True); s.set_defaults(f=cmd_approve)
+    s.add_argument("--iteration", type=int); s.add_argument("--command", action="append")
+    s.add_argument("--by", required=True); s.add_argument("--rollback")
+    s.add_argument("--last", action="store_true", help="show the newest request in .perf/approval-requests/ and ask y/N on the terminal")
+    s.set_defaults(f=cmd_approve)
+    s = sub.add_parser("confirm-slo", help="HUMAN ONLY: confirm the SLO, guards, budget and thresholds in mission.json and activate the mission")
+    s.add_argument("--by", required=True); s.add_argument("--revoke", action="store_true"); s.set_defaults(f=cmd_confirm_slo)
+    s = sub.add_parser("sandbox", help="HUMAN ONLY: mark this host or a kube context as a sandbox where live changes may run")
+    s.add_argument("--host", choices=["on", "off"]); s.add_argument("--kube-context", action="append"); s.add_argument("--clear", action="store_true")
+    s.add_argument("--by", required=True); s.set_defaults(f=cmd_sandbox)
+    for name in ("pause", "resume"):
+        s = sub.add_parser(name, help="HUMAN ONLY: turn the contract gate on edits off (pause) or back on (resume)")
+        s.add_argument("--by", default="user"); s.set_defaults(f=cmd_pause)
+    s = sub.add_parser("doctor", help="check this machine before anything heavy runs: one line per check, with the fix (exit 4 on a blocking failure)")
+    s.add_argument("--python", help="the workload's Python, to check that its torch sees the GPU"); s.set_defaults(f=cmd_doctor)
+    s = sub.add_parser("tools", help="profilers the method needs here; --install sets up missing ones without sudo (nsys, ncu, py-spy)")
+    s.add_argument("--install", action="store_true"); s.add_argument("--only", nargs="+", choices=["nsys", "ncu", "py-spy"])
+    s.add_argument("--python", help="the workload's Python, to check its torch profiler"); s.set_defaults(f=cmd_tools)
+    s = sub.add_parser("recipe", help="recipe init --kind vllm|sglang|train|script: a recipe with device and limits from the inventory")
+    s.add_argument("action", choices=["init"]); s.add_argument("--kind", required=True, choices=["vllm", "sglang", "train", "script"])
+    s.add_argument("--model"); s.add_argument("--port", type=int); s.add_argument("--out"); s.add_argument("--force", action="store_true")
+    s.set_defaults(f=cmd_recipe)
+    s = sub.add_parser("checklist", help="quick wins that apply to this machine and task and are not yet checked")
+    s.add_argument("--set", action="append", metavar="ID=met|unmet|na"); s.set_defaults(f=cmd_checklist)
+    s = sub.add_parser("report", help="write .perf/reports/report.md from the ledger, verdicts and baseline")
+    s.add_argument("--out"); s.add_argument("--print", action="store_true"); s.set_defaults(f=cmd_report)
+    s = sub.add_parser("sweep", help="try the values of a contract's change.sweep (one parameter, at most six values) and name the best")
+    s.add_argument("--contract", required=True); s.add_argument("--recipe"); s.add_argument("--trials", type=int, default=2)
+    s.set_defaults(f=cmd_sweep)
+    s = sub.add_parser("regress", help="capture the baseline recipe and compare with the baseline (exit 3 when worse beyond noise)")
+    s.add_argument("--recipe", required=True); s.add_argument("--out"); s.set_defaults(f=cmd_regress)
+    s = sub.add_parser("roster", help="the agent roster; --applicable filters it by the hardware inventory and the task")
+    s.add_argument("--applicable", action="store_true"); s.set_defaults(f=cmd_roster)
     s = sub.add_parser("inventory", help="probe hardware/OS/drivers and write .perf/inventory/hardware.json (exit 4 on a blocking finding)")
     s.set_defaults(f=cmd_inventory)
     s = sub.add_parser("preflight", help="list failure points for a recipe before it runs (exit 4 if refused)")
     s.add_argument("--recipe", required=True); s.set_defaults(f=cmd_preflight)
-    s = sub.add_parser("guard", help="run a heavy command under the resource guard: perfctl guard --memory-gb N -- cmd ...")
+    s = sub.add_parser("guard", help="run a heavy command under preflight and the resource guard: perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- cmd ...")
     s.add_argument("--memory-gb", type=float); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
+    s.add_argument("--device", choices=["gpu", "cpu"]); s.add_argument("--vram-gb", type=float); s.add_argument("--disk-gb", type=float)
+    s.add_argument("--port", type=int, action="append")
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_guard)
+    s = sub.add_parser("profile", help="run a profiler under the guard and register its output: perfctl profile --iteration N --phase before|after --tool py-spy --memory-gb M --device cpu -- cmd ...")
+    s.add_argument("--iteration", type=int, required=True); s.add_argument("--phase", choices=["before", "after"], required=True)
+    s.add_argument("--tool", required=True, choices=["py-spy", "nsys", "ncu", "torch-profiler", "perf", "callgrind", "rocprof", "rocprofv3"])
+    s.add_argument("--out", help="file the profiler writes; with --out the command after -- runs the profiler itself (a tool perfctl does not wrap, or py-spy inside a container)")
+    s.add_argument("--rate", type=int, default=100, help="py-spy samples per second")
+    s.add_argument("--memory-gb", type=float); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
+    s.add_argument("--device", choices=["gpu", "cpu"]); s.add_argument("--vram-gb", type=float)
+    s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_profile)
+    s = sub.add_parser("mechanism", help="set a run's mechanism metric from a registered profile (py-spy, callgrind, nsys or torch profiler kernel table): perfctl mechanism --run runs/001-before.json --name hot_share --iteration 1 --phase before --frame 'fn (file.py'")
+    s.add_argument("--run", required=True); s.add_argument("--name", required=True)
+    s.add_argument("--iteration", type=int, required=True); s.add_argument("--phase", choices=["before", "after"], required=True)
+    s.add_argument("--frame", action="append", required=True, help="substring of the frames to sum (repeatable)")
+    s.add_argument("--kind", choices=["self", "inclusive", "memcpy", "cuda_api"], default="inclusive",
+                   help="which table: py-spy/callgrind self or inclusive; for GPU tables, self = kernels, memcpy = memory "
+                        "copies (HtoD, DtoH), cuda_api = CUDA runtime calls on the host")
+    s.add_argument("--giga-instructions", action="store_true",
+                   help="callgrind only: the metric is the matched functions' instructions in billions, not their share "
+                        "(use --frame 'PROGRAM TOTALS' for the whole program, e.g. for a build-flag change)")
+    s.add_argument("--kernel-ms", action="store_true",
+                   help="nsys / torch profiler only: the metric is the matched rows' GPU time in milliseconds (kernels, or copies with --kind memcpy), not their share "
+                        "(use --frame 'ALL KERNELS' for all kernel time, e.g. for a fusion or precision change)")
+    s.set_defaults(f=cmd_mechanism)
+    s = sub.add_parser("session", help="start Claude Code inside one memory-capped cgroup: perfctl session -- claude ...")
+    s.add_argument("--memory-gb", type=float, help="lower the cap below the safe budget")
+    s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_session)
     s = sub.add_parser("approve-fallback", help="HUMAN ONLY: allow running on CPU although a GPU is present but unusable")
     s.add_argument("--to", choices=["cpu"], default="cpu"); s.add_argument("--by", required=True); s.add_argument("--reason", required=True)
     s.set_defaults(f=cmd_approve_fallback)
@@ -523,7 +1172,7 @@ def main(argv=None):
 
     a = p.parse_args(argv)
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "memory") and not m.exists():
+    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     a.f(a, m)
 

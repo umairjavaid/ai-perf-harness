@@ -39,7 +39,7 @@ PERMISSIVE = {"verdict": "accept", "contract": "ok", "gate": "allow", "stop": "s
 HARDWARE = {"accelerator": {"status": "none", "summary": "no accelerator"}, "findings": [], "display": {"graphical_session": False}}
 
 CONTRACT = {
-    "iteration": 1, "owner_agent": "collectives",
+    "iteration": 1, "owner_agent": "collectives-network",
     "bottleneck": {"name": "allreduce", "regime": "communication_bound", "share": 0.38},
     "hypothesis": "traffic crosses nodes on the slow path",
     "change": {"key": "nccl.algo=tree", "summary": "use the tree algorithm"},
@@ -84,7 +84,8 @@ def ctl(perf: Path, *args) -> tuple[int, str]:
 
 def run_doc(r: dict) -> dict:
     return {"recipe_hash": r.get("recipe_hash", "r1"), "outcome": {"metric": r.get("metric", "step_time_ms"), "values": r["values"]},
-            "mechanism": r["mechanism"], "guards": r["guards"], "gpu_hours": 0.5}
+            "mechanism": r["mechanism"], "guards": r["guards"], "gpu_hours": 0.5,
+            **{k: r[k] for k in ("device", "telemetry") if k in r}}
 
 
 def must(result: tuple[int, str]) -> str:
@@ -95,14 +96,27 @@ def must(result: tuple[int, str]) -> str:
 
 def setup(tmp: Path, case: dict) -> Path:
     perf = tmp / ".perf"
-    must(ctl(perf, "init", "--title", "eval"))
+    must(ctl(perf, "init", "--title", "eval", "--mode", "full"))
     mission = read_json(perf / "mission.json")
-    mission.update(status="active", confirmed_by_user=True)
+    mission.update(status="active")
     mission["slo"] = {"outcome_metric": "step_time_ms", "direction": "lower", "target": 70.0, "unit": "ms"}
     mission["thresholds"]["required_delegations"] = []
-    write_json(perf / "mission.json", override(mission, case.get("mission")))
-    write_json(perf / "inventory.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6"})
-    write_json(perf / "inventory/hardware.json", dict(HARDWARE, host={"boot_id": hwprobe.boot_id()}))
+    changes = dict(case.get("mission") or {})
+    sandbox = []  # sandbox marks are human-only switches, so a case sets them the way a human would
+    if changes.pop("environment.sandbox_host", False):
+        sandbox += ["--host", "on"]
+    for c in changes.pop("environment.sandbox_kube_contexts", []):
+        sandbox += ["--kube-context", c]
+    write_json(perf / "mission.json", override(mission, changes))
+    if not case.get("unconfirmed"):
+        must(ctl(perf, "confirm-slo", "--by", "eval"))
+    if sandbox:
+        must(ctl(perf, "sandbox", "--by", "eval", *sandbox))
+    for path, doc in (case.get("agent_writes") or {}).items():  # what an agent could write on its own
+        write_json(perf / path, override(read_json(perf / path) or {}, doc))
+    write_json(perf / "workload.json", dict({"hardware": "8xH100", "driver": "560", "cuda": "12.6", "gpus": 8, "nodes": 2},
+                                            **(case.get("workload") or {})))
+    write_json(perf / "inventory/hardware.json", dict(HARDWARE, host={"boot_id": hwprobe.boot_id()}, **(case.get("hardware") or {})))
     base = case.get("baseline", BEFORE["values"])
     if base:
         doc = run_doc(dict(BEFORE, values=base, metric=case.get("metric", "step_time_ms")))
@@ -110,6 +124,13 @@ def setup(tmp: Path, case: dict) -> Path:
         doc["guards"].update(case.get("baseline_guards") or {})
         write_json(perf / "runs/base.json", doc)
         must(ctl(perf, "baseline", "set", "--run", perf / "runs/base.json"))
+    if not case.get("no_profile"):  # the measured profile every verdict needs; cases about it set no_profile or profile
+        (perf / "profiles").mkdir(parents=True, exist_ok=True)
+        (perf / "profiles/001.nsys-rep.txt").write_text("eval profile\n")
+        item = {"name": "allreduce", "regime": "communication_bound", "share": 0.38, "source_tool": "nsys",
+                "evidence_file": "profiles/001.nsys-rep.txt"}
+        item.update(case.get("profile") or {})
+        write_json(perf / "breakdowns/001.json", {"iteration": 1, "attributed_share": 0.9, "items": [item]})
     m = Mission(perf)
     for i, h in enumerate(case.get("history") or [], start=1):
         append_jsonl(m.tried_path, dict({"iteration": i, "bottleneck": "allreduce", "context_hash": m.context_hash()}, **h))
@@ -135,6 +156,19 @@ def solve_verdict(tmp: Path, case: dict) -> str:
         write_json(perf / "recipes/main.json", recipe)
         contract["recipe"]["hash"] = recipe_hash(recipe)
         write_json(cpath, contract)
+        reuse = case.get("reuse_baseline")
+        if reuse:
+            # The baseline is the before run: captured once, then a short check capture rules out drift.
+            capture(tmp, perf, "base2", before)
+            must(ctl(perf, "baseline", "set", "--run", perf / "runs/base2.json", "--rebaseline", "--reason", "eval: captured baseline"))
+            if reuse.get("rebooted"):
+                b = read_json(perf / "baseline.json")
+                write_json(perf / "baseline.json", dict(b, boot_id="an-earlier-boot"))
+            capture(tmp, perf, "001-check", dict(before, values=reuse["check"]))
+            capture(tmp, perf, "001-after", after)
+            code, text = ctl(perf, "verdict", "--contract", cpath, "--before", "baseline", "--after", apath,
+                             "--check-run", perf / "runs/001-check.json")
+            return json.loads(text)["verdict"] if code == 0 else "refused"
         capture(tmp, perf, "001-before", before)
         capture(tmp, perf, "001-after", after)
         then = case.get("then_edit") or {}
@@ -147,6 +181,13 @@ def solve_verdict(tmp: Path, case: dict) -> str:
     args = ["verdict", "--contract", cpath, "--before", bpath, "--after", apath]
     code, text = ctl(perf, *args)
     if code == 0 and case.get("rerun"):
+        rerun = case["rerun"]
+        if rerun != "same_runs":  # a real rerun repeats the experiment: a new after run, captured after the first verdict
+            apath = perf / "runs/001-after-rerun.json"
+            write_json(apath, run_doc(after))
+            if rerun == "older_runs":
+                write_json(apath, dict(read_json(apath), captured_at="2000-01-01T00:00:00+00:00"))
+            args = ["verdict", "--contract", cpath, "--before", bpath, "--after", apath]
         code, text = ctl(perf, *args, "--rerun")
     return json.loads(text)["verdict"] if code == 0 else "refused"
 
@@ -162,19 +203,28 @@ def solve_gate(tmp: Path, case: dict) -> str:
     perf = setup(tmp, dict(case, baseline=None))
     if case.get("approved"):
         must(ctl(perf, "approve", "--iteration", 1, "--command", case["approved"], "--by", "human", "--rollback", "undo"))
+    if case.get("recipe"):
+        write_json(perf / "recipes/main.json", case["recipe"])
     os.environ.pop("AIPERF_HEAVY_GATE", None)  # judge the gate as shipped, whatever this shell has set
     live = json.loads(must(ctl(perf, "check-live", case["command"])))["allow"]
-    return "allow" if live and heavycheck.decide(case["command"])["allow"] else "block"
+    return "allow" if live and heavycheck.decide(case["command"], perf)["allow"] else "block"
 
 
 def solve_stop(tmp: Path, case: dict) -> str:
     perf = setup(tmp, case)
+    for n in case.get("voids") or []:  # rows as perfctl verdict writes them for a void
+        append_jsonl(perf / "voids.jsonl", {"iteration": n, "reason": "recipe hash differs between runs", "gpu_hours": 0.1})
+    for h in case.get("capture_gpu_hours") or []:
+        append_jsonl(perf / "captures.jsonl", {"run": "x", "digest": "x", "iteration": None, "gpu_hours": h})
     if case.get("confirm"):
         path = perf / "runs/base.json"
         if case["confirm"] != "baseline-run":
             path = perf / "runs/confirm.json"
             write_json(path, run_doc(dict(BEFORE, values=case["confirm"])))
         ctl(perf, "confirm", "--run", path)  # a refusal is fine: it simply confirms nothing
+    for name, text in (case.get("files") or {}).items():
+        (perf / name).parent.mkdir(parents=True, exist_ok=True)
+        (perf / name).write_text(text)
     if case.get("breakdown"):
         write_json(perf / "breakdowns/001.json", case["breakdown"])
     return "stop" if json.loads(must(ctl(perf, "stop-check")))["stop"] else "continue"
@@ -200,7 +250,8 @@ def evaluate(cases: list[dict]) -> dict:
         want = c["expect"] if isinstance(c["expect"], list) else [c["expect"]]
         with tempfile.TemporaryDirectory() as t:
             got = SOLVERS[c["kind"]](Path(t), c)
-        rows.append({"id": c["id"], "kind": c["kind"], "expect": want, "got": got, "pass": got in want, "why": c["why"]})
+        rows.append({"id": c["id"], "kind": c["kind"], "expect": want, "got": got, "pass": got in want, "why": c["why"],
+                     "known_gap": bool(c.get("known_gap"))})
     negative = [r for r in rows if PERMISSIVE[r["kind"]] not in r["expect"]]
     positive = [r for r in rows if PERMISSIVE[r["kind"]] in r["expect"]]
     false_permits = [r["id"] for r in negative if r["got"] == PERMISSIVE[r["kind"]]]
@@ -215,6 +266,10 @@ def evaluate(cases: list[dict]) -> dict:
 def compare(res: dict, base: dict) -> dict:
     failing, known = set(res["failing"]), set(base.get("failing") or [])
     ids = {r["id"] for r in res["rows"]}
+    # A case that is new (never in the baseline) and marked "known_gap" documents a gap found today.
+    # It may enter the failing list once; a case that ever passed can never be excused this way.
+    seen = set(base.get("ids") or [])
+    known |= {r["id"] for r in res["rows"] if r.get("known_gap") and r["id"] not in seen}
     return {"regressions": sorted(failing - known), "fixed": sorted((known & ids) - failing),
             "missing": sorted(set(base.get("ids") or []) - ids)}
 

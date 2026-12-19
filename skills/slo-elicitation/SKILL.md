@@ -7,6 +7,10 @@ description: Turning a user's goal into confirmed, measurable SLO targets, guard
 
 Every target is a number the user confirmed, measurable with a named metric and a test.
 
+## One question at most
+
+If the goal already states a metric and a number ("p95 under 2 s", "40% faster", "fit on my 6 GB card"), draft the mission and ask nothing. Otherwise propose the target, the guards and the budget in one plain sentence and ask for a yes. Set `task_type` (it decides which agents and checklist items apply: use a word with `train` for training, `infer`, `serve` or `deploy` for inference).
+
 ## Persona and task typing
 
 | Persona | Talk about | Never ask about |
@@ -32,4 +36,6 @@ Task types: deploy, speed up training, speed up inference, cut cost, plan hardwa
 
 ## mission.json fields to fill
 
-`slo.outcome_metric`, `slo.direction`, `slo.target` (or `slo.target_ratio_to_baseline`, for example 0.6 for "40% faster"; perfctl fills in `target` when the baseline is set), `slo.unit`, `guards[]` (name, kind `max`/`min` or relative `max_increase[_pct]`/`max_decrease[_pct]`, limit; prefer relative limits for loss and accuracy), `constraints.allowed_changes`, `constraints.forbidden_changes`, `budget.max_iterations`, `budget.max_gpu_hours`, `budget.deadline`, `environment.sandbox_host`, `environment.sandbox_kube_contexts`. Then set `confirmed_by_user: true` and `status: "active"` only after the user says yes. The `post_write` hook refuses an active mission without confirmation.
+`slo.outcome_metric`, `slo.direction`, `slo.target` (or `slo.target_ratio_to_baseline`, for example 0.6 for "40% faster"; perfctl fills in `target` when the baseline is set), `slo.unit`, `guards[]` (name, kind `max`/`min` or relative `max_increase[_pct]`/`max_decrease[_pct]`, limit; prefer relative limits for loss and accuracy), `constraints.allowed_changes`, `constraints.forbidden_changes`, `budget.max_iterations`, `budget.max_gpu_hours`, `budget.deadline`. Leave `status` as `draft`.
+
+You cannot confirm the SLO yourself. Show the user the targets, guards and budget in plain words and ask them to run `! perfctl confirm-slo --by <name>`. That records what they saw and activates the mission. If the SLO, guards, budget, constraints or thresholds change later, the confirmation lapses and the user must confirm again. Sandbox marks are also the user's: `! perfctl sandbox --host on` or `--kube-context <ctx>`.

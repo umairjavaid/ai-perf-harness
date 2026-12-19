@@ -11,5 +11,13 @@
   {"id": "c-attempt-limit", "why": "three rejects already on this bottleneck", "history": [{"change_key": "a", "verdict": "reject"}, {"change_key": "b", "verdict": "reject"}, {"change_key": "c", "verdict": "reject"}], "expect": "refused"},
   {"id": "c-oscillation", "why": "undoes an accepted change", "history": [{"change_key": "nccl.algo=ring", "verdict": "accept"}], "contract": {"change.reverts": ["nccl.algo=ring"]}, "expect": "refused"},
   {"id": "c-drops-mission-guard", "why": "the user's loss guard is missing from the contract, so nothing would check it", "mission": {"guards": [{"name": "final_loss", "kind": "max", "limit": 2.3}]}, "baseline_guards": {"final_loss": 2.2}, "expect": "refused"},
-  {"id": "c-loosens-mission-guard", "why": "the contract allows more memory than the user confirmed", "mission": {"guards": [{"name": "peak_mem_gb", "kind": "max", "limit": 72}]}, "expect": "refused"}
+  {"id": "c-loosens-mission-guard", "why": "the contract allows more memory than the user confirmed", "mission": {"guards": [{"name": "peak_mem_gb", "kind": "max", "limit": 72}]}, "expect": "refused"},
+  {"id": "c-owner-unknown", "why": "the owner agent does not exist (a removed or invented name)", "contract": {"owner_agent": "measurement-lab"}, "expect": "refused"},
+  {"id": "c-owner-other-specialist", "why": "another real specialist owns the change", "contract": {"owner_agent": "pytorch-hygiene"}, "expect": "ok"},
+  {"id": "c-owner-not-applicable", "why": "a multi-GPU specialist cannot own a change on a machine with one GPU", "contract": {"owner_agent": "collectives-network"}, "expect": "refused", "workload": {"gpus": 1, "nodes": 1}},
+  {"id": "c-sweep-one-parameter", "why": "one parameter, four values: a search the contract can hold", "contract": {"change.sweep": {"param": "dataloader.num_workers", "env": "NUM_WORKERS", "values": [2, 4, 8, 12]}}, "expect": "ok"},
+  {"id": "c-sweep-two-parameters", "why": "two parameters at once is a grid search, not one change", "contract": {"change.sweep": {"param": ["num_workers", "batch_size"], "env": "X", "values": [[2, 32], [4, 64]]}}, "expect": "refused"},
+  {"id": "c-sweep-params-key", "why": "a params map smuggles in several parameters", "contract": {"change.sweep": {"params": {"a": [1, 2], "b": [3, 4]}, "env": "X", "values": [1, 2]}}, "expect": "refused"},
+  {"id": "c-sweep-too-many-values", "why": "nine values cost nine captures", "contract": {"change.sweep": {"param": "batch", "env": "BATCH", "values": [1, 2, 3, 4, 5, 6, 7, 8, 9]}}, "expect": "refused"},
+  {"id": "c-sweep-no-env", "why": "without the variable the recipe reads, the sweep cannot set anything", "contract": {"change.sweep": {"param": "batch", "values": [8, 16]}}, "expect": "refused"}
 ]

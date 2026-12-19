@@ -14,9 +14,11 @@ description: The six-step autotuning loop - measure workload signature, select c
 5. Cache under the signature key.
 6. Execute from cache; re-tune on a miss.
 
+In this harness steps 2 to 4 are `perfctl sweep`: the contract declares `change.sweep` with one parameter, the environment variable the recipe reads, and at most six values. The sweep runs two trials per value under the guard and names the best; the normal before and after then prove the gain. One parameter per contract; sweep the next one in a later iteration.
+
 ## Cache key and invalidation
 
-Key = hash(signature, GPU SKU, driver, CUDA, library versions). Any version change invalidates matching entries; Tech Radar triggers re-validation. Store at `.perf/tuning-cache.json` with the measured gain over default for each entry.
+Key = hash(signature, GPU SKU, driver, CUDA, library versions). Any version change invalidates matching entries: the key includes the mission's context hash, which is built from machine-read facts (`perfctl inventory`). Store at `.perf/tuning-cache.json` with the measured gain over default for each entry.
 
 ## Metrics
 

@@ -5,19 +5,23 @@ level. Effort only changes how many specialists and rival ideas surround them.
 """
 from __future__ import annotations
 
-from . import stats, stoprules
+from . import roster, stats, stoprules
 from .preflight import inventory_path
 from .state import Mission, read_json
 
 EFFORT = {
+    # Quick mode (one GPU or none, one node): `diagnosis` profiles, confirms the cause and proposes in one call.
+    "solo": {"specialists": 0, "lead_merge": False, "rival_causes": 1, "plan_critic": False, "one_call": "diagnosis"},
     "low": {"specialists": 1, "lead_merge": False, "rival_causes": 1, "plan_critic": False},
     "medium": {"specialists": 2, "lead_merge": True, "rival_causes": 2, "plan_critic": False},
     "high": {"specialists": 4, "lead_merge": True, "rival_causes": 3, "plan_critic": True},
 }
 
 
-def effort(item: dict | None, rejects: int, th: dict) -> dict:
+def effort(item: dict | None, rejects: int, th: dict, mode: str | None = None) -> dict:
     """Spend more on big ceilings and on bottlenecks that already resisted a fix."""
+    if mode == "quick" and not rejects:
+        return dict(EFFORT["solo"], tier="solo", why="quick mode and no rejected fix on this bottleneck yet")
     if not item:
         return dict(EFFORT["medium"], tier="medium", why="no ranked bottleneck yet")
     ceiling = (stats.amdahl_ceiling(float(item.get("share", 0))) - 1) * 100
@@ -60,18 +64,22 @@ def _after_verdict(m: Mission, last: dict) -> tuple[str, str, list[str]]:
 def decide(m: Mission) -> dict:
     mission = m.mission()
     th = mission["thresholds"]
+    mode = mission.get("mode")
 
     def step(action: str, why: str, **extra) -> dict:
         return dict({"action": action, "why": why}, **extra)
 
     if not mission.get("confirmed_by_user"):
-        return step("intake", "the user has not confirmed the SLO")
+        if mission.get("confirmation_stale"):
+            return step("intake", "the SLO, guards, budget or thresholds changed after the user confirmed them: "
+                                  "show the change and ask the user to run `perfctl confirm-slo` again")
+        return step("intake", "the user has not confirmed the SLO: show it and ask them to run `perfctl confirm-slo --by <name>`")
     if mission.get("status") in ("done", "stopped", "paused"):
         return step("none", f"the mission is {mission['status']}")
     if not inventory_path(m).exists():
         return step("inventory", "the hardware has not been studied: run `perfctl inventory`")
     if not m.inventory():
-        return step("inventory", "the workload fingerprint is missing: context-inventory writes inventory.json")
+        return step("inventory", "the workload fingerprint is missing: context-inventory writes .perf/workload.json")
     if not m.baseline():
         return step("baseline", "there is no baseline")
 
@@ -96,6 +104,12 @@ def decide(m: Mission) -> dict:
             return step("recapture", f"the last verdict was void: {v.get('reason')}", iteration=n)
 
     stop = stoprules.evaluate(m)
+    ledger = m.ledger()
+    if stop["stop"] and ledger and ledger[-1].get("verdict") == "accept" and not started:
+        # The book's loop ends with a profile of what was shipped: the before/after is shown in profiles, not only timings.
+        return step("profile", "take the after profile of the accepted deployment (same profiler, same load) before closing, "
+                               f"as .perf/breakdowns/{new}.json, so the report shows the bottleneck before and after",
+                    iteration=int(new), final=True)
     if stop["stop"]:
         return step("close", "; ".join(f"{f['rule']}: {f['detail']}" for f in stop["fired"]))
     confirm = [x for x in stop["notes"] if "not yet confirmed" in x]
@@ -111,23 +125,45 @@ def decide(m: Mission) -> dict:
         last = ledger[-1]["bottleneck"] if ledger and ledger[-1]["verdict"] == "reject" else None
         item = next((i for i in (m.latest_breakdown() or {}).get("items", []) if i.get("name") == last), None)
         if item and last not in stoprules.parked_bottlenecks(m.tried(), m.context_hash(), th):
-            extra["effort"] = effort(item, len(_rejects(m, last)), th)
+            extra["effort"] = effort(item, len(_rejects(m, last)), th, mode)
+        elif mode == "quick":
+            extra["effort"] = effort(None, 0, th, mode)
+        if action == "profile":
+            from . import tools as T
+            inv = read_json(inventory_path(m)) or {}
+            missing = [t for t in T.required(inv) if t in T.CONDA and not T.which(t)]
+            if missing:
+                extra["setup"] = f"missing profilers {', '.join(missing)}: run `perfctl tools --install` first (no sudo)"
+        if extra.get("effort", {}).get("tier") == "solo":
+            extra["hint"] = ("quick mode: one `diagnosis` call writes the breakdown, the work order and its proposal "
+                             f"(.perf/proposals/{new}-diagnosis.json); then the planner. Profile first; then check `perfctl checklist` items against the measured shares")
         return step(action, why, **extra)
 
     bd = read_json(m.root / "breakdowns" / f"{new}.json")
     ranked = stoprules.rank(bd, stoprules.parked_bottlenecks(m.tried(), m.context_hash(), th))
     top = next((r for r in ranked if not r["parked"]), None)
     if not top:
-        return step("escalate", "every bottleneck in the breakdown is parked", **extra)
+        return step("escalate", "every bottleneck in the breakdown is parked", also_call=["research-scout"],
+                    hint="before giving up, ask research-scout for ideas outside the team's playbook (at most three, with sources)", **extra)
     order = read_json(m.root / "work-orders" / f"{new}.json")
     # The work order says what is being worked on, which may differ from the top of the ranking.
     if order and order.get("bottleneck") != top["name"]:
         top = next((r for r in ranked if r["name"] == order.get("bottleneck")), top)
-    extra.update(bottleneck=top["name"], effort=effort(top, len(_rejects(m, top["name"])), th))
+    extra.update(bottleneck=top["name"], effort=effort(top, len(_rejects(m, top["name"])), th, mode))
     if not order:
+        if extra["effort"]["tier"] not in ("low", "solo"):
+            extra.update(also_call=["code-intelligence"],
+                         hint="first ask code-intelligence to map the top breakdown items to source lines, config keys or flags")
         return step("diagnose", "the breakdown is ready", **extra)
+    rt = roster.route(m, order.get("owning_division"))
+    if rt:
+        extra["route"] = rt
+    rejected = len(_rejects(m, top["name"]))
+    if rejected >= max(1, int(th["attempt_limit"]) - 1):
+        extra.update(also_call=["research-scout"],
+                     hint=f"{rejected} fixes were already rejected on this bottleneck: add research-scout for ideas outside the playbook")
     if not list((m.root / "proposals").glob(f"{new}-*.json")):
         return step("propose", "the cause is confirmed", **extra)
-    if extra["effort"]["lead_merge"] and not (m.root / "proposals" / f"{new}-lead.json").exists():
+    if extra["effort"]["lead_merge"] and (not rt or rt["lead"]) and not (m.root / "proposals" / f"{new}-lead.json").exists():
         return step("merge", "specialist proposals are waiting for the division lead", **extra)
     return step("plan", "proposals are ready for a contract", **extra)

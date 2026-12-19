@@ -10,6 +10,10 @@ workstation an out-of-memory job does not die cleanly: the desktop swaps, freeze
 has to hold the power button. The kernel OOM killer may pick the compositor before the job (Fregly
 ch. 3, "Memory Isolation and Avoiding the OOM Killer"). So every heavy run goes through four gates.
 
+## 0. One command before anything else
+
+`perfctl doctor` prints one line per check with the fix for each failure: GPU and driver, free GPU memory and what a job may take, the RAM budget, whether the cgroup guard works, whether the session has its own memory cap, hooks, profilers, disk, battery and power profile. If it says NOT READY, stop and show the user the FAIL lines. On battery, GPU recipes are refused.
+
 ## 1. Study the machine first
 
 `perfctl inventory` before anything else. It writes `.perf/inventory/hardware.json` and exits 4 on a
@@ -40,7 +44,7 @@ machine *before* the job starts. `perfctl capture` runs the same preflight and r
 
 Preflight fails on: missing or stale inventory; a GPU present but unusable without a human fallback
 approval; `device: gpu` without a usable GPU; missing `device` or `limits.memory_gb`; memory need above
-the safe budget; not enough disk for downloads (5 GB kept free); a port already in use; a missing
+the safe budget; a GPU recipe without `limits.vram_gb`, or one that needs more GPU memory than is free minus the reserve; not enough disk for downloads (5 GB kept free); a port already in use; a missing
 command. Warnings (shared desktop, swap, GPU driving the display, degraded PCIe link, low headroom)
 are printed and belong in your hand-off.
 
@@ -52,12 +56,16 @@ Peak host RAM of the whole process tree (server + client + workers), not just we
 - KV cache on CPU backends lives in host RAM: set it explicitly (vLLM CPU: `VLLM_CPU_KVCACHE_SPACE` GiB or `--kv-cache-memory-bytes`). Never leave it on an automatic fraction of RAM on a shared machine.
 - Runtime, allocator, compile caches, tokenizer, Python: add 2-4 GB.
 - Loading can briefly hold a second copy of the weights: add one weight size for safety.
-- On GPU, host RAM still holds pinned buffers and the loader's copy; GPU memory is bounded with the engine's own knob (vLLM `--gpu-memory-utilization`, keep <= 0.85 when that GPU drives a display).
+- On GPU, host RAM still holds pinned buffers and the loader's copy.
+
+### Estimating `limits.vram_gb` (required when `device` is `gpu`)
+
+Peak GPU memory of the job: weights (params x bytes/param) + KV cache or activations + 0.5-1 GB runtime. Preflight compares it with the card's free memory minus a reserve: max(1 GB, 15% of the card) when the GPU also drives the display, 0.3 GB otherwise. The job then receives `AIPERF_VRAM_BUDGET_GB` and `AIPERF_GPU_MEMORY_FRACTION` (budget / card size). Engines that preallocate must be told: vLLM takes 90% of the card by default, so pass `--gpu-memory-utilization $AIPERF_GPU_MEMORY_FRACTION` or lower (`serve_bench.py` does this). The watchdog stops the job when the card's used memory passes total minus half the reserve. If the model does not fit, use quantized weights (AWQ or GPTQ 4-bit, book ch. 16), a shorter `--max-model-len`, or a smaller model; never shrink the reserve.
 
 ## 3. Run inside the guard
 
-`perfctl capture` (recipes) and `perfctl guard --memory-gb N -- <cmd>` (anything else heavy) run the
-job:
+`perfctl capture` (recipes) and `perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- <cmd>` (anything else heavy: smoke tests, profilers, sanitizers) run the
+same preflight and then the job. `perfctl guard` needs a fresh `perfctl inventory` even without a mission. Containers: the guard adds `--memory`, `--memory-swap`, `--cpuset-cpus` and `--cidfile` to `docker run` / `podman run`, refuses `-d`, and stops the container by id. The job runs:
 
 - in its own process group, `nice 10`, with `oom_score_adj 800` so the job, not the desktop, is the OOM killer's first choice;
 - pinned to all CPUs except reserved ones (2 on a desktop, 1 on a server);

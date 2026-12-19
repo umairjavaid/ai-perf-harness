@@ -8,6 +8,7 @@ from _common import at_least, block, disabled, mission_for, read_input, rel_to_p
 
 from aiperf import contract as C
 from aiperf import stoprules
+from aiperf.preflight import inventory_path
 from aiperf.state import read_json
 
 
@@ -44,6 +45,24 @@ def main():
         items = doc.get("items")
         if not isinstance(items, list) or not items:
             block("aiperf: time breakdown needs items[] with name, regime and share")
+        errs = []
+        tools = ((read_json(inventory_path(m)) or {}).get("tools")) or {}
+        for i in items:
+            name = i.get("name")
+            if not i.get("source_tool"):
+                errs.append(f"'{name}': source_tool missing (the profiler that measured this share: "
+                            + ", ".join(stoprules.PROFILE_SOURCES) + "; a verdict needs at least the targeted share from one)")
+            elif tools.get(i["source_tool"]) is False:
+                errs.append(f"'{name}': source_tool {i['source_tool']} is not installed on this machine (perfctl inventory); "
+                            "a share cannot come from a tool that did not run")
+            if not stoprules.evidence_path(i, m.root):
+                errs.append(f"'{name}': evidence_file must name an existing, non-empty file under .perf/profiles/ "
+                            "(profiler report, counters log or timing output) that shows this share")
+            if isinstance(i.get("ceiling_fraction"), (int, float)) and stoprules.ceiling_unproven(i, m.root):
+                sys.stderr.write(f"aiperf: '{name}': ceiling_fraction will not count for the speed-of-light stop rule: "
+                                 + stoprules.ceiling_unproven(i, m.root) + "\n")
+        if errs:
+            block("aiperf: time breakdown rejected: every share needs a measurement behind it, not an estimate:\n- " + "\n- ".join(errs))
         total = sum(float(i.get("share", 0)) for i in items)
         if total > 1.05:
             block(f"aiperf: breakdown shares sum to {total:.2f}; shares are fractions of step time and cannot exceed 1")
@@ -76,11 +95,16 @@ def main():
         if errs:
             block("aiperf: fix proposal rejected:\n- " + "\n- ".join(errs))
     elif rel == "mission.json":
-        if doc.get("status") == "active" and not doc.get("confirmed_by_user"):
-            block("aiperf: a mission cannot be active until the user has confirmed the SLO (confirmed_by_user: true)")
-        slo = doc.get("slo") or {}
-        if doc.get("confirmed_by_user") and (slo.get("target") is None or not slo.get("outcome_metric")):
-            block("aiperf: a confirmed SLO needs slo.outcome_metric and a numeric slo.target")
+        raw_paused = doc.get("status") == "paused"
+        eff = m.mission()
+        if doc.get("confirmed_by_user") or doc.get("environment") or raw_paused:
+            sys.stderr.write("aiperf: confirmed_by_user, environment.sandbox_* and status 'paused' in mission.json are ignored. "
+                             "They are human-only switches: perfctl confirm-slo, perfctl sandbox, perfctl pause.\n")
+        if eff.get("confirmation_stale"):
+            block("aiperf: mission.json no longer matches what the user confirmed (SLO, guards, budget, constraints or thresholds "
+                  "changed). The mission is a draft until the user runs `perfctl confirm-slo --by <name>` again. Show them the change.")
+        if doc.get("status") == "active" and not eff.get("confirmed_by_user"):
+            block("aiperf: a mission becomes active only when the user confirms the SLO with `perfctl confirm-slo --by <name>`")
 
 
 if __name__ == "__main__":

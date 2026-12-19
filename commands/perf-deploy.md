@@ -5,8 +5,8 @@ argument-hint: "[model and where it should run]"
 
 Request: $ARGUMENTS
 
-1. Run `/perf-intake` first if no confirmed mission exists; for non-AI users, propose SLO defaults and get a yes.
-2. Use the `deployment` agent with `inference-serving-tuning` and `workload-memory-estimation`: memory fit, engine choice with a one-line reason, first configuration, health check, streaming endpoint, all in the sandbox.
+1. If no confirmed mission exists, call `intake` once; for non-AI users it proposes SLO defaults in one sentence. The user confirms with `! perfctl confirm-slo --by <name>`.
+2. Run `perfctl doctor` and `perfctl inventory`. Use the `deployment` agent with `inference-serving-tuning` and `workload-memory-estimation`: memory fit against the RAM and VRAM budget from `perfctl preflight` (if the model does not fit the card, `quantization` proposes a smaller variant first), engine choice with a one-line reason, a recipe from `perfctl recipe init --kind vllm|sglang`, health check, streaming endpoint. The server starts only through `perfctl capture` or `perfctl guard`.
 3. Use `baseline-benchmark` for a realistic load test and set the baseline.
 4. Deploying to a real cluster is a live change: Guardrails, then the human's approval, then the orchestrator applies it.
-5. Offer `/perf-mission` to tune against the SLO.
+5. Offer `/perf` to tune against the SLO.
