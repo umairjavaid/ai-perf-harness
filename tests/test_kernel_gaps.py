@@ -6,7 +6,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT, Project, perfctl, write
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import ROOT, Project, perfctl, write  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "scripts"))
 from aiperf import flags, ncu  # noqa: E402
