@@ -304,11 +304,19 @@ def flagged(c: dict, m: Mission) -> tuple[list[str], list[str]]:
     ch = c.get("change") or {}
     numerics = ch.get("layer") in NUMERIC_LAYERS or c.get("owner_agent") == "quantization"
     if mode != "off" and numerics and _is_inference(m):
+        from . import modeltypes
+        mt = modeltypes.effective(m)["type"]
+        need = modeltypes.needs_distribution_check(mt)  # None: type unknown, keep the check as it was
         names = {g.get("name") for g in c.get("guards") or []}
-        if not names & DIST_GUARDS:
+        if need is False:
+            warns.append(f"distribution guard: not required for a {mt} model (no token or class probabilities to compare); "
+                         f"use its accuracy guard instead: {modeltypes.TYPES[mt]['accuracy_guards'][0]}")
+        elif not names & DIST_GUARDS:
+            what = ("class probabilities (one position per input)" if mt and modeltypes.TYPES[mt]["distribution_check"] == "class_probabilities"
+                    else "token probabilities")
             put(mode == "block", "distribution guard: a kernel, compiler, quantization or batching change in an inference mission "
                                  f"needs a guard on {sorted(DIST_GUARDS)}, measured by `perfctl distmatch` against the stock "
-                                 "model's token probabilities. Accuracy benchmarks can miss a moved distribution")
+                                 f"model's {what}. Accuracy benchmarks can miss a moved distribution")
     return errs, warns
 
 

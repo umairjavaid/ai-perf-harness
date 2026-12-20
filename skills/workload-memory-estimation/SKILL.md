@@ -23,6 +23,15 @@ FLOPs ~ 6 x P x tokens (forward + backward). Time = FLOPs / (GPUs x peak FLOPS x
 
 Weights: P x bytes per param (BF16 2, FP8 1, INT4 0.5). KV per token: see `kv-cache-engineering`. Add 10-20% for activations, CUDA Graphs and fragmentation.
 
+## Memory for other model types
+
+Check the model type first (`perfctl model show`); the transformer formulas above do not fit every model.
+
+- **CNN or vision classifier**: weights plus activations, which scale with batch x resolution. Activations of the largest layer output (batch x channels x height x width x bytes) usually set the peak; at inference only one or two layers' outputs live at once.
+- **Recommender**: embedding tables dominate. Each table is rows x dimension x bytes (FP32 4, FP16 2, INT8 1); a 100 M-row table at dimension 128 in FP32 is 51 GB. Dense layers are small. Sharding, a hot-row cache and reduced-precision tables decide what fits.
+- **Diffusion**: every component counts: the denoiser (UNet or transformer), the text encoders and the VAE, plus activations at the resolution, which grow with height x width. Offloading the text encoders after encoding is often the first fit fix.
+- **Classic ML (trees, linear models)**: model size from the library's own report (for example the booster's dump size); the request batch and feature matrix are the rest.
+
 ## Inference compute
 
 Forward FLOPs ~ 2 x P per token. Decode at small batch is memory bound: tokens/s per sequence ~ HBM bandwidth / weight bytes. Prefill is compute bound.

@@ -53,6 +53,9 @@ Agents are invoked with the Agent tool. With the plugin installed, use the plugi
 | `engine-tuning` | 3.7 | sandbox | Tunes one serving engine on one node: batching and scheduling, KV cache and prefix caching, decoding and speculative decoding, and application-level savings such as prompt and response caching. Applies only with: inference tasks. |
 | `scale-out-inference` | 3.7 | sandbox | Spreads inference over several GPUs or nodes: tensor and pipeline parallel layouts, prefill and decode disaggregation, MoE expert routing, and KV or tensor transfer between workers. Applies only with: at least 2 GPUs; inference tasks. |
 | `serving-operations` | 3.7 | sandbox | Keeps a served model inside its SLO under real traffic: admission control and load shedding, autoscaling and warm capacity, and runtime adaptation of batch, precision and routing. Applies only with: inference tasks. |
+| `classic-model-serving` | 3.7 | sandbox | Tunes servers for fixed-output models (classifiers, detectors, segmenters, embeddings, speech): Triton Inference Server, TorchServe and ONNX Runtime batching, instances, execution providers and pre- and post-processing. |
+| `recommender-systems` | 3.7 | sandbox | Tunes ranking and recommendation models whose cost is in large embedding tables: sharding and caching of tables, lookup kernels, feature pipelines, and ranking latency at the query rate. |
+| `generative-media` | 3.7 | sandbox | Tunes diffusion and other generative image, video and audio models: denoising steps and schedulers, component placement, compile and attention kernels, and batching, judged by seconds per image under a quality guard. |
 
 ## Level 4, cross-cutting check (called at a named step of the loop)
 
@@ -84,4 +87,4 @@ specialists: the orchestrator calls them directly with the work order.
 | 3.4 Storage & Data Pipeline | none (direct) | data-pipeline |
 | 3.5 GPU Kernel | `lead-gpu-kernel` | kernel-analyst, kernel-optimizer, kernel-author |
 | 3.6 Framework & Compiler | `lead-framework-compiler` | pytorch-hygiene, compiler, memory-manager, distributed-training |
-| 3.7 Inference & Serving | `lead-inference-serving` | deployment, quantization, engine-tuning, scale-out-inference, serving-operations |
+| 3.7 Inference & Serving | `lead-inference-serving` | deployment, quantization, engine-tuning, scale-out-inference, serving-operations, classic-model-serving, recommender-systems, generative-media |

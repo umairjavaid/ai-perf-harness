@@ -2,7 +2,7 @@
 
 aiperf turns Claude Code into an AI performance engineering team. It is built in the style of [ECC](https://github.com/affaan-m/ecc) (agents, skills, commands, hooks, rules), but for one job: making AI training and inference faster, cheaper and more efficient, with proof.
 
-The team started as the 66-agent design in the project's [agent specifications](https://claude.ai/artifact/MUuiE7dF3RnrLyTDdPsbMv) and [design doc](https://claude.ai/artifact/Sjpx4595NiCas3gbktCoTg), based on *AI Systems Performance Engineering* (Fregly). After a [review against the book](https://claude.ai/artifact/XXiEFJ7Yfb8Dk6khyQza2Q) it was merged to 36 agents that each have a caller. The method is a strict before/after loop. Agents do the reasoning. A small deterministic tool, `perfctl`, keeps score, and hooks make the rules hard to skip.
+The team started as the 66-agent design in the project's [agent specifications](https://claude.ai/artifact/MUuiE7dF3RnrLyTDdPsbMv) and [design doc](https://claude.ai/artifact/Sjpx4595NiCas3gbktCoTg), based on *AI Systems Performance Engineering* (Fregly). After a [review against the book](https://claude.ai/artifact/XXiEFJ7Yfb8Dk6khyQza2Q) it was merged to 36 agents that each have a caller; three specialists for non-LLM model types (fixed-output serving, recommenders, generative media) later brought it to 39. The method is a strict before/after loop. Agents do the reasoning. A small deterministic tool, `perfctl`, keeps score, and hooks make the rules hard to skip.
 
 ## Start here
 
@@ -22,8 +22,8 @@ perfctl session -- claude
 
 | Part | Count | Where |
 | --- | --- | --- |
-| Agents (6 levels, 7 stack divisions) | 36 agents + 4 division leads | `agents/`, generated from `spec/roster.json` |
-| Skills (method loop + domain playbooks) | 38 skills | `skills/` |
+| Agents (6 levels, 7 stack divisions) | 39 agents + 4 division leads | `agents/`, generated from `spec/roster.json` |
+| Skills (method loop + domain playbooks) | 39 skills | `skills/` |
 | Slash commands | 10 commands | `commands/` |
 | Hooks | 6 hook scripts on 4 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules (always-follow) | 7 rule files | `rules/aiperf/` |

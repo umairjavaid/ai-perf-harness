@@ -21,6 +21,8 @@ FLAGS = {
     "parallel_search": ("off", "on"),
     # Numerics-changing inference work must carry a token-distribution guard against the stock model.
     "distribution_guard": ("off", "warn", "block"),
+    # Act on the detected model type (agents, next step, accuracy check). A type declared in workload.json is always used.
+    "model_types": ("off", "on"),
 }
 
 CONFIG = Path(__file__).resolve().parents[2] / "config" / "flags.json"

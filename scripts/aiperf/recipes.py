@@ -5,7 +5,7 @@ import math
 
 from . import guard, platforms
 
-KINDS = ("vllm", "sglang", "train", "script", "jax", "torch_xla", "trtexec", "tflite")
+KINDS = ("vllm", "sglang", "train", "script", "jax", "torch_xla", "trtexec", "tflite", "triton", "torchserve", "onnxruntime")
 EDGE_KINDS = ("trtexec", "tflite")  # run on the edge device of an edge-remote mission
 
 # What each kind typically needs when it has the room; the inventory decides what it gets.
@@ -20,6 +20,16 @@ DEFAULTS = {
     # Edge: the job runs on the device; memory_gb is only the local ssh or adb client
     "trtexec": {"memory_gb": 1, "vram_gb": 0, "disk_gb": 0, "timeout_s": 900, "ports": [], "metric": "latency_ms_p99", "unit": "ms"},
     "tflite": {"memory_gb": 1, "vram_gb": 0, "disk_gb": 0, "timeout_s": 900, "ports": [], "metric": "latency_us_avg", "unit": "us"},
+    # Fixed-output model servers (classifiers, detectors, embeddings, rankers): latency per request, not per token
+    "triton": {"memory_gb": 8, "vram_gb": 8, "disk_gb": 4, "timeout_s": 1800, "ports": [8000], "metric": "latency_ms_p95", "unit": "ms"},
+    "torchserve": {"memory_gb": 8, "vram_gb": 8, "disk_gb": 4, "timeout_s": 1800, "ports": [8080], "metric": "latency_ms_p95", "unit": "ms"},
+    "onnxruntime": {"memory_gb": 4, "vram_gb": 4, "disk_gb": 1, "timeout_s": 900, "ports": [], "metric": "latency_ms_p95", "unit": "ms"},
+}
+HTTP_SERVER = {  # what bench_http.py launches and probes for each server kind
+    "triton": {"launch": "tritonserver --model-repository=model_repository --http-port {port}", "health": "/v2/health/ready",
+               "infer": "/v2/models/{model}/infer"},
+    "torchserve": {"launch": "torchserve --start --foreground --ncs --model-store model_store --models {model}={model}.mar",
+                   "health": "/ping", "infer": "/predictions/{model}"},
 }
 
 
@@ -104,6 +114,28 @@ def build(kind: str, inv: dict, model: str | None = None, port: int | None = Non
                  "pattern": r"Inference \(avg\): (?P<latency_us_avg>[\d.e+]+)", "aggregate": "median"}
         notes.append("benchmark_model prints one 'Inference timings in us' line per run. Push the binary and model with adb first "
                      "(adb push is a file copy; adb install is a live change).")
+    elif kind in HTTP_SERVER:
+        h = HTTP_SERVER[kind]
+        cmd = ["python3", "bench_http.py", "--launch", h["launch"].format(port=port_s, model=model), "--port", port_s,
+               "--health", h["health"], "--path", h["infer"].format(model=model), "--body", "request.json",
+               "--concurrency", "8", "--requests", "400", "--trials", "5", "--warmup", "50"]
+        parse = {"outcome": "latency_ms_p95", "guards": {"error_rate": "error_rate"},
+                 "mechanism": {"latency_ms_p50": "latency_ms_p50", "latency_ms_p99": "latency_ms_p99", "throughput_rps": "throughput_rps"},
+                 "aggregate": "median"}
+        notes.append(f"examples/serving/bench_http.py starts the {kind} server, waits for {h['health']}, sends request.json at a fixed "
+                     "concurrency, stops the server and prints one JSON line per trial (latency_ms_p50/p95/p99, throughput_rps, "
+                     "error_rate). request.json is one real request body: it belongs in hash_files, because it is the workload. "
+                     "Add an accuracy guard measured on a fixed labelled set (top1_accuracy) or with `perfctl distmatch` on class "
+                     "probabilities. Batching and instance settings (Triton config.pbtxt dynamic_batching and instance_group; "
+                     "TorchServe batch_size and workers) are what a contract changes.")
+    elif kind == "onnxruntime":
+        cmd = ["python3", "bench_ort.py", "--model", model if model != "<model id or path>" else "model.onnx",
+               "--batch", "1", "--iters", "200", "--trials", "5", "--warmup", "20"]
+        parse = {"outcome": "latency_ms_p95", "guards": {"output_checksum": "output_checksum"},
+                 "mechanism": {"latency_ms_p50": "latency_ms_p50", "items_per_s": "items_per_s"}, "aggregate": "median"}
+        notes.append("examples/serving/bench_ort.py loads the .onnx file with ONNX Runtime in this process, feeds fixed seeded inputs and "
+                     "prints one JSON line per trial with latency percentiles, items_per_s and an output checksum (a guard that "
+                     "catches changed outputs). Execution provider, graph optimization level and thread counts are what a contract changes.")
     else:
         cmd = ["python3", "bench.py"]
         parse = {"outcome": "seconds", "aggregate": "median"}

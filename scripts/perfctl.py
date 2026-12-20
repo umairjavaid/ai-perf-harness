@@ -1043,11 +1043,15 @@ def cmd_inventory(a, m: Mission):
         return _edge_inventory(a, m)
     inv = hwprobe.probe()
     write_json(preflight.inventory_path(m), inv)  # the mission's file, or ~/.aiperf/inventory when there is no mission
+    from aiperf import modeltypes
+    det = modeltypes.record(m)  # static read of the project; never blocks
     if a.json:
-        out(inv, True)
+        out(dict(inv, model=det), True)
     else:
         print("\n".join(hwprobe.summary_lines(inv)))
-        print(f"\nwritten: {preflight.inventory_path(m)}")
+        print(f"model: {det['type'] or 'unknown'} ({det['confidence']} confidence from static evidence; "
+              f"used only when declared in workload.json or the model_types flag is on)")
+        print(f"\nwritten: {preflight.inventory_path(m)}" + (f" and {modeltypes.model_path(m).name}" if m.exists() else ""))
     if any(f["severity"] == "block" for f in inv["findings"]):
         sys.exit(4)
 
@@ -1090,6 +1094,45 @@ def _edge_inventory(a, m: Mission):
                                          f"{inv.get('l4t') or inv.get('model') or inv.get('note') or ''}")
     if not inv.get("usable"):
         sys.exit(4)
+
+
+def cmd_model(a, m: Mission):
+    """What kind of model the workload is: detect (static read, writes inventory/model.json), show, or types."""
+    from aiperf import modeltypes
+    if a.action == "types":
+        out({t: modeltypes.describe(t) for t in modeltypes.TYPES}, a.json)
+        return
+    if a.action == "detect":
+        if a.path:
+            det = modeltypes.detect(Path(a.path))
+        else:
+            det = modeltypes.record(m)
+        if a.json:
+            out(det, True)
+        else:
+            print(det["why"] if det["type"] else "model type: unknown (no model code or config found)")
+            for t, ev in (det.get("evidence") or {}).items():
+                print(f"  {t} ({det['scores'][t]}): " + "; ".join(ev[:3]))
+            if det.get("also_training"):
+                print("  training code is here too: training is a second task, not the model's type")
+            if not a.path and m.exists():
+                print(f"written: {modeltypes.model_path(m)}")
+        return
+    eff = modeltypes.effective(m)
+    res = dict(eff, **({"profile": modeltypes.describe(eff["type"])} if eff["type"] else {}))
+    if a.json:
+        out(res, True)
+    elif eff["type"]:
+        d = res["profile"]
+        print(f"model type: {eff['type']} ({eff['source']}): {d['summary']}")
+        print("  outcome metrics: " + ", ".join(f"{x['name']} ({x['direction']})" for x in d["outcome_metrics"]))
+        print("  SLO questions: " + "; ".join(d["slo_questions"]))
+        print("  accuracy guards: " + "; ".join(d["accuracy_guards"]))
+        print(f"  memory: {d['memory']}")
+        print("  agents: " + ", ".join(d["agents"]))
+    else:
+        print(f"model type: unknown ({eff['source']}). Set \"model_type\" in .perf/workload.json to one of "
+              f"{', '.join(modeltypes.TYPES)}, or run `perfctl model detect` and turn on the model_types flag")
 
 
 def cmd_cluster(a, m: Mission):
@@ -1404,8 +1447,8 @@ def main(argv=None):
     s = sub.add_parser("tools", help="profilers the method needs here; --install sets up missing ones without sudo (nsys, ncu, py-spy)")
     s.add_argument("--install", action="store_true"); s.add_argument("--only", nargs="+", choices=["nsys", "ncu", "py-spy"])
     s.add_argument("--python", help="the workload's Python, to check its torch profiler"); s.set_defaults(f=cmd_tools)
-    s = sub.add_parser("recipe", help="recipe init --kind vllm|sglang|train|script: a recipe with device and limits from the inventory")
-    s.add_argument("action", choices=["init"]); s.add_argument("--kind", required=True, choices=["vllm", "sglang", "train", "script", "jax", "torch_xla", "trtexec", "tflite"])
+    s = sub.add_parser("recipe", help="recipe init --kind vllm|sglang|triton|torchserve|onnxruntime|train|script|...: a recipe with device and limits from the inventory")
+    s.add_argument("action", choices=["init"]); s.add_argument("--kind", required=True, choices=["vllm", "sglang", "train", "script", "jax", "torch_xla", "trtexec", "tflite", "triton", "torchserve", "onnxruntime"])
     s.add_argument("--model"); s.add_argument("--port", type=int); s.add_argument("--out"); s.add_argument("--force", action="store_true")
     s.set_defaults(f=cmd_recipe)
     s = sub.add_parser("checklist", help="quick wins that apply to this machine and task and are not yet checked")
@@ -1442,6 +1485,9 @@ def main(argv=None):
     s.add_argument("--cluster", action="store_true", help="probe every node of a cluster mission through its launcher (read-only) and write inventory/cluster.json")
     s.add_argument("--edge", action="store_true", help="probe the edge device of an edge-remote mission over ssh or adb (read-only) and write inventory/edge.json")
     s.set_defaults(f=cmd_inventory)
+    s = sub.add_parser("model", help="what kind of model the workload is: detect (static read, writes inventory/model.json), show (the type in use and its metrics, checks and agents), types")
+    s.add_argument("action", choices=["detect", "show", "types"]); s.add_argument("--path", help="detect: read this folder instead of the project (writes nothing)")
+    s.set_defaults(f=cmd_model)
     s = sub.add_parser("cluster", help="cluster helpers that run nothing: 'manifest' renders a Kubernetes Job for a human to apply; 'nccl-log' reads NCCL_DEBUG=INFO output")
     s.add_argument("action", choices=["manifest", "nccl-log"]); s.add_argument("file", nargs="?")
     s.add_argument("--image"); s.add_argument("--name", default="aiperf-capture")
@@ -1503,7 +1549,7 @@ def main(argv=None):
 
     a = p.parse_args(argv)
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch") and not m.exists():
+    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     a.f(a, m)
 
