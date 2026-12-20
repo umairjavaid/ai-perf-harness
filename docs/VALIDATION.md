@@ -21,6 +21,7 @@ Last reviewed: 2026-12-19.
 | Kubernetes | **Not validated** | changes are human-approved commands only |
 | Edge devices (Jetson over ssh, Android over adb) through the `edge-remote` platform | **Not validated** | implemented and tested on recorded tegrastats, dumpsys, trtexec and TFLite output; no device run |
 | AMD GPUs through the `amd-local` platform | **Not validated** | implemented and tested on recorded rocm-smi and rocprofv3 output; no AMD GPU run |
+| Hybrid candidate search, do-not-try list, Nsight Compute labels, shape coverage (flags, off by default) | **Not validated** | unit tests on fakes and recorded `ncu` CSV, simulated A/B with pre-registered rules (search: 58% fewer timed runs, best found 99% vs 93%; do-not-try warn: 97% fewer repeated dead ends for 0.7 points of gain, block lost 3.9 points); no GPU run |
 | TPU (JAX, PyTorch/XLA) through the `tpu-vm` platform | **Not validated** | implemented and tested on recorded `tpu-info`, JAX device list, XProf trace and metrics-report samples; `examples/tpu/` is ready for a free Colab TPU check |
 
 ## CPU real-problem tier (aiperf-bench `v1/bench/real`, 2026-12-18 re-check)

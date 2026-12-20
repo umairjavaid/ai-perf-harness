@@ -54,6 +54,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | recipe capture (identical before and after) | sandbox | `perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/NAME.json` |
 | tuning cache | sandbox | file: `.perf/tuning-cache.json` |
 | hardware inventory | observe | `perfctl inventory`; file: `.perf/inventory/hardware.json` |
+| hybrid candidate search (flag parallel_search, cheap layers only) | sandbox | `perfctl search --contract .perf/contracts/NNN.json [--devices 0,1] [--add next-round.json]` |
 
 ## Harness skills to load
 

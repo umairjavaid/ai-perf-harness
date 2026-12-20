@@ -84,6 +84,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | engine, router and job logs | observe | `Read and Grep over the log files; journalctl --user -u <unit>; dmesg (read-only)` |
 | repository, config and environment readers | observe | `Grep, Glob and Read over the project` |
 | one-parameter sweep inside a contract | sandbox | `perfctl sweep --contract .perf/contracts/NNN.json` |
+| hybrid candidate search (flag parallel_search, cheap layers only) | sandbox | `perfctl search --contract .perf/contracts/NNN.json [--devices 0,1] [--add next-round.json]` |
 
 ## When you apply
 

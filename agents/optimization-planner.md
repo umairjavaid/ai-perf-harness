@@ -59,6 +59,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | harness accuracy and prediction error | observe | `perfctl metrics` |
 | experiment contract check | observe | `perfctl contract next; perfctl contract check .perf/contracts/NNN.json`; file: `.perf/contracts/NNN.json` |
 | one-parameter sweep inside a contract | sandbox | `perfctl sweep --contract .perf/contracts/NNN.json` |
+| do-not-try list from past missions in this environment | observe | `perfctl memory dead-ends` |
 
 ## Harness skills to load
 

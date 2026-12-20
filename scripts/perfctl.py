@@ -437,7 +437,11 @@ def cmd_contract(a, m: Mission):
     if errs:
         print(json.dumps({"ok": False, "errors": errs}, indent=2))
         sys.exit(2)
-    out({"ok": True, "iteration": c["iteration"], "change_key": c["change"]["key"]}, True)
+    res = {"ok": True, "iteration": c["iteration"], "change_key": c["change"]["key"]}
+    warns = C.warnings(c, m)
+    if warns:
+        res["warnings"] = warns
+    out(res, True)
 
 
 def _baseline_as_before(m: Mission, c: dict, check_run: str | None) -> str:
@@ -594,6 +598,12 @@ def cmd_memory(a, m: Mission):
         if not a.mission:
             sys.exit("perfctl: memory forget needs --mission ID (promote prints it)")
         res = memory.forget(a.mission)
+    elif a.action == "dead-ends":
+        from aiperf import flags
+        env = memory.environment(m) if m.exists() else {}
+        res = {"environment": env, "dead_ends": memory.dead_ends(env) if env else [], "flag": flags.get("dead_ends"),
+               "note": "changes rejected in earlier missions in this same environment. With the dead_ends flag on, "
+                       "`perfctl contract check` warns about (warn) or refuses (block) them unless change.revisit_reason says what changed"}
     else:
         if not a.query and not a.regime:
             sys.exit("perfctl: memory search needs words or --regime")
@@ -780,6 +790,126 @@ def cmd_sweep(a, m: Mission):
                    "A sweep picks a value; it does not prove a gain."}
     write_json(m.root / "sweeps" / f"{n:03d}.json", res)
     out(res, True)
+
+
+def cmd_search(a, m: Mission):
+    """Hybrid search (flag parallel_search): one round of candidates for a contract's change.search."""
+    import os
+    import shlex
+    import hashlib
+    from aiperf import flags, search
+    if not flags.on("parallel_search"):
+        sys.exit("perfctl: search is off. It is an experimental mode behind a flag (AIPERF_FLAG_PARALLEL_SEARCH=on); "
+                 "use `perfctl sweep` or one change per contract")
+    c = load(a.contract)
+    errs = C.validate(c) or C.search_errors(c)
+    sr = (c.get("change") or {}).get("search")
+    if not sr:
+        sys.exit("perfctl: this contract declares no change.search")
+    if errs:
+        sys.exit("perfctl: " + "; ".join(errs))
+    recipe_file = a.recipe or c["recipe"].get("file")
+    if not recipe_file:
+        sys.exit("perfctl: pass --recipe (the contract's recipe file)")
+    recipe = load(recipe_file)
+    if recipe_hash(recipe, Path(recipe_file)) != c["recipe"]["hash"]:
+        sys.exit("perfctl: refused: the recipe's hash differs from the contract's recipe hash")
+    if recipe.get("device") in ("edge",) or recipe.get("cluster") or recipe.get("launcher"):
+        sys.exit("perfctl: refused: search runs on one local machine; multi-node and edge recipes stay one change at a time")
+    rs = recipe.get("search") or {}
+    layer = sr["layer"]
+    need_check = layer in ("kernel", "compiler_flags")
+    if need_check and not rs.get("check"):
+        sys.exit(f"perfctl: a {layer} search needs recipe.search.check: a command that exits 0 only when the candidate matches "
+                 "the reference (torch.testing.assert_close or exact tokens). A fast wrong candidate must never be timed")
+    n = int(c["iteration"])
+    spath = m.root / "searches" / f"{n:03d}.json"
+    state = read_json(spath) or {"iteration": n, "layer": layer, "beam": sr.get("beam", 3), "change_key": c["change"]["key"]}
+    if a.add:
+        extra = load(a.add)
+        cands = extra.get("candidates") if isinstance(extra, dict) else extra
+        probe = dict(c, change=dict(c["change"], search=dict(sr, candidates=cands)))
+        e2 = C.search_errors(probe)
+        if e2:
+            sys.exit("perfctl: " + "; ".join(e2))
+    else:
+        if state.get("rounds"):
+            sys.exit("perfctl: round 1 already ran for this contract; pass --add FILE with the next round's candidates")
+        cands = sr["candidates"]
+    total = len(state.get("candidates") or {}) + len(cands)
+    if total > C.SEARCH_MAX_TOTAL:
+        sys.exit(f"perfctl: this search would hold {total} candidates; at most {C.SEARCH_MAX_TOTAL} per contract")
+    pf = preflight.check(m, recipe, Path(recipe_file))
+    if not pf["ok"]:
+        sys.exit("perfctl: preflight refused to run this recipe:\n  - " + "\n  - ".join(pf["failures"]))
+    from aiperf import platforms
+    plat = platforms.get(pf["budget"].get("platform"))
+    gpu = recipe.get("device") in ("gpu", "tpu")
+    devices = [d.strip() for d in (a.devices or "").split(",") if d.strip()]
+    jobs = a.jobs or (len(devices) if gpu and devices else 1 if gpu else min(4, os.cpu_count() or 1))
+    if gpu and jobs > max(1, len(devices)):
+        sys.exit("perfctl: on a GPU, parallel builds and checks need one device each (--devices 0,1,...); "
+                 "candidates never share a device")
+    budget = dict(pf["budget"])
+    budget["memory_cap_gb"] = round(float(budget["memory_cap_gb"]) / max(1, jobs), 3)  # parallel jobs share the safe budget
+    cwd = (Path(recipe_file).parent / recipe.get("cwd", ".")).resolve() if not os.path.isabs(recipe.get("cwd", ".")) else Path(recipe["cwd"])
+    base_env = dict(os.environ, **{k: str(v) for k, v in (recipe.get("env") or {}).items()}, **_budget_env(pf))
+
+    def shell(cmd, cand, device):
+        cmd = cmd if isinstance(cmd, list) else shlex.split(cmd)
+        env = dict(base_env, **{k: str(v) for k, v in cand["env"].items()})
+        if device is not None:
+            env["CUDA_VISIBLE_DEVICES"] = env["HIP_VISIBLE_DEVICES"] = str(device)
+        g = plat.run(cmd, budget, cwd=cwd, env=env, timeout=rs.get("timeout_s", 600))
+        if g["guard"]["killed"]:
+            raise RuntimeError(f"guard stopped it: {g['guard']['reason']}")
+        return g
+
+    def build(cand, device):
+        if not rs.get("fingerprint"):
+            return None
+        g = shell(rs["fingerprint"], cand, device)
+        if g["returncode"] != 0:
+            raise RuntimeError(f"fingerprint command failed ({g['returncode']}): {g['stderr'][-300:]}")
+        return "bin:" + hashlib.sha256(g["stdout"].strip().encode()).hexdigest()[:16]
+
+    def check(cand, device):
+        if not rs.get("check"):
+            return None
+        return shell(rs["check"], cand, device)["returncode"] == 0
+
+    ref = devices[0] if devices else None
+
+    def time_one(cand, trials, label):
+        i = len(list((m.root / "runs").glob(f"{n:03d}-search-*.json")))
+        env = dict(cand["env"], AIPERF_SEARCH_TRIALS=trials, AIPERF_SWEEP_TRIALS=trials)
+        if ref is not None:
+            env["CUDA_VISIBLE_DEVICES"] = env["HIP_VISIBLE_DEVICES"] = ref
+        return do_capture(m, recipe_file, str(m.root / "runs" / f"{n:03d}-search-{i:03d}.json"), label=label, extra_env=env, repeat=1)
+
+    summary = search.run_round(state, cands, direction=c["outcome_metric"]["direction"], build=build, check=check, time_one=time_one,
+                               jobs=jobs, devices=devices, screen_trials=a.trials, confirm_trials=a.confirm_trials,
+                               confirm_rounds=a.confirm_rounds, need_check=need_check)
+    write_json(spath, state)
+    best = state["candidates"].get(summary["best"]) if summary["best"] else None
+    out(dict(summary, layer=layer, jobs=jobs, file=str(spath), best_env=best["env"] if best else None,
+             next=("set the best candidate as the contract's one change, then run the normal before and after and `perfctl verdict` "
+                   "on the whole workload. A search picks; it does not prove a gain. Another round: perfctl search --contract C "
+                   "--add next.json")), True)
+
+
+def cmd_ncu_label(a, m: Mission):
+    from aiperf import ncu
+    res = ncu.label_file(Path(a.file), a.kernel)
+    if not res["kernels"]:
+        sys.exit(f"perfctl: no kernel metrics found in {a.file} (export with ncu --import R.ncu-rep --csv --page details)")
+    out(res, True)
+
+
+def cmd_flags(a, m: Mission):
+    from aiperf import flags
+    out({"flags": flags.listing(), "how": "set AIPERF_FLAG_<NAME>=value, or write config/flags.json at the plugin root. "
+                                          "Every flag starts off until an evaluation shows it helps."}, True)
 
 
 def cmd_regress(a, m: Mission):
@@ -1270,6 +1400,16 @@ def main(argv=None):
     s = sub.add_parser("sweep", help="try the values of a contract's change.sweep (one parameter, at most six values) and name the best")
     s.add_argument("--contract", required=True); s.add_argument("--recipe"); s.add_argument("--trials", type=int, default=2)
     s.set_defaults(f=cmd_sweep)
+    s = sub.add_parser("search", help="hybrid search (flag parallel_search): one round of a contract's change.search candidates on a cheap layer")
+    s.add_argument("--contract", required=True); s.add_argument("--recipe"); s.add_argument("--add", help="JSON with the next round's candidates")
+    s.add_argument("--jobs", type=int, help="parallel builds and checks (GPU: one per device)")
+    s.add_argument("--devices", help="GPU indexes for parallel builds and checks, the first also times every candidate")
+    s.add_argument("--trials", type=int, default=2, help="trials per screening run")
+    s.add_argument("--confirm-trials", type=int, default=3); s.add_argument("--confirm-rounds", type=int, default=3)
+    s.set_defaults(f=cmd_search)
+    s = sub.add_parser("ncu-label", help="name a kernel's regime from an Nsight Compute CSV export, citing the counters")
+    s.add_argument("file"); s.add_argument("--kernel", help="regex for the kernel name"); s.set_defaults(f=cmd_ncu_label)
+    s = sub.add_parser("flags", help="experimental engine flags and their current values"); s.set_defaults(f=cmd_flags)
     s = sub.add_parser("regress", help="capture the baseline recipe and compare with the baseline (exit 3 when worse beyond noise)")
     s.add_argument("--recipe", required=True); s.add_argument("--out"); s.set_defaults(f=cmd_regress)
     s = sub.add_parser("roster", help="the agent roster; --applicable filters it by the hardware inventory and the task")
@@ -1331,7 +1471,7 @@ def main(argv=None):
     s = sub.add_parser("regressed", help="mark an accepted change that was later found to be a regression (a false accept)")
     s.add_argument("--iteration", type=int, required=True); s.add_argument("--note", required=True); s.set_defaults(f=cmd_regressed)
     s = sub.add_parser("memory", help="experience shared across missions (judged results only)")
-    s.add_argument("action", choices=["search", "promote", "forget"]); s.add_argument("query", nargs="*")
+    s.add_argument("action", choices=["search", "promote", "forget", "dead-ends"]); s.add_argument("query", nargs="*")
     s.add_argument("--regime", choices=sorted(C.REGIMES)); s.add_argument("--limit", type=int, default=5)
     s.add_argument("--include-untraced", action="store_true", help="also store results whose runs did not come from perfctl capture")
     s.add_argument("--mission", help="mission id to forget"); s.set_defaults(f=cmd_memory)
@@ -1343,7 +1483,7 @@ def main(argv=None):
 
     a = p.parse_args(argv)
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform") and not m.exists():
+    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     a.f(a, m)
 
