@@ -64,11 +64,14 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | NCCL debug logs and topology dump | observe | `in the recipe env: NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT,GRAPH,TUNING NCCL_TOPO_DUMP_FILE=.perf/profiles/nccl-topo.xml` |
 | storage monitors | observe | `iostat -x 1 10; iotop -b -n 5; nvme smart-log /dev/nvme0` |
 | Amdahl ranking | observe | `perfctl rank .perf/breakdowns/NNN.json` |
+| JAX profiler or XProf trace on TPU | sandbox | `perfctl profile --iteration N --phase before\|after --tool jax-profiler --memory-gb M --device tpu --out .perf/profiles/NNN-jax/ -- python3 <script with jax.profiler.trace(dir)>` |
+| PyTorch/XLA metrics report | sandbox | `perfctl profile --iteration N --phase before\|after --tool torch-xla-metrics --memory-gb M --device tpu --out .perf/profiles/NNN-xla.txt -- python3 <script that writes torch_xla.debug.metrics.metrics_report() to that file>; then perfctl mechanism --count --frame CompileTime` |
 
 ## Harness skills to load
 
 - `top-down-profiling` (skills/top-down-profiling/SKILL.md)
 - `amdahl-prioritization` (skills/amdahl-prioritization/SKILL.md)
+- `tpu-xla-performance` (skills/tpu-xla-performance/SKILL.md)
 
 ## Hand-off output
 

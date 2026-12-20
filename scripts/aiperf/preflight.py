@@ -63,8 +63,8 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
     acc = inv.get("accelerator") or {}
     limits = recipe.get("limits") or {}
     device = recipe.get("device")
-    if device not in ("gpu", "cpu", "any"):
-        fails.append("recipe must declare \"device\": \"gpu\" | \"cpu\" | \"any\" (decided from the inventory, never assumed)")
+    if device not in ("gpu", "tpu", "cpu", "any"):
+        fails.append("recipe must declare \"device\": \"gpu\" | \"tpu\" | \"cpu\" | \"any\" (decided from the inventory, never assumed)")
     fb = fallback_approval(m) if m.exists() else None
     if acc.get("status") == "present_unusable" and not fb:
         fails.append(f"{acc.get('summary')}. {acc.get('fix', '')}".strip())
@@ -73,6 +73,10 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
                      "re-run `perfctl inventory`")
     if device == "gpu" and acc.get("status") != "usable":
         fails.append(f"recipe needs a GPU but the accelerator status is '{acc.get('status')}'")
+    elif device == "gpu" and acc.get("kind") == "tpu":
+        fails.append("recipe declares device gpu but this machine's accelerator is a TPU: declare \"device\": \"tpu\"")
+    if device == "tpu" and (acc.get("status") != "usable" or acc.get("kind") != "tpu"):
+        fails.append(f"recipe needs a TPU but the accelerator is '{acc.get('kind')}' with status '{acc.get('status')}'")
     if device in ("cpu", "any") and acc.get("status") == "usable":
         warns.append(f"a usable accelerator ({acc.get('summary')}) exists but this recipe may run on CPU: confirm that is intended")
     if acc.get("status") == "present_unusable" and fb:
@@ -94,21 +98,24 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
     elif need > 0.8 * b["memory_cap_gb"]:
         warns.append(f"job needs ~{need} GB of a {b['memory_cap_gb']} GB budget: little margin before the guard stops it")
     vram = None
-    if device == "gpu" and acc.get("status") == "usable":
+    label = "TPU" if device == "tpu" else "GPU"
+    if device in ("gpu", "tpu") and acc.get("status") == "usable":
         vram = platforms.for_inventory(inv).guard_limits(inv, int(limits.get("gpu_index", 0)))
         vneed = limits.get("vram_gb")
         if vneed is None:
-            fails.append("a GPU recipe must declare limits.vram_gb: the expected peak GPU memory of the job (weights + KV cache "
+            fails.append(f"a {label} recipe must declare limits.vram_gb: the expected peak {label} memory of the job (weights + KV cache "
                          "or activations + runtime), estimated with the workload-memory-estimation skill")
         elif vram is None:
-            warns.append("GPU memory could not be read (not an NVIDIA GPU, or nvidia-smi failed): limits.vram_gb was not checked")
+            warns.append("GPU memory could not be read (not an NVIDIA GPU, or nvidia-smi failed): limits.vram_gb was not checked"
+                         if device == "gpu" else "TPU memory could not be read (tpu-info missing or the runtime not up): "
+                         "limits.vram_gb was not checked")
         elif vneed > vram["vram_cap_gb"]:
-            fails.append(f"job needs ~{vneed} GB GPU memory but only {vram['vram_cap_gb']} GB can be used safely now on GPU "
+            fails.append(f"job needs ~{vneed} GB {label} memory but only {vram['vram_cap_gb']} GB can be used safely now on {label} "
                          f"{vram['gpu_index']} ({vram['total_gb']} GB total, {vram['used_gb']} GB in use, {vram['reserve_gb']} GB kept"
                          f"{' for the display' if vram['drives_display'] else ''}). Use a smaller or quantized model, a shorter "
                          "context, or free GPU memory first")
         elif vneed > 0.9 * vram["vram_cap_gb"]:
-            warns.append(f"job needs ~{vneed} GB of a {vram['vram_cap_gb']} GB GPU memory budget: little margin")
+            warns.append(f"job needs ~{vneed} GB of a {vram['vram_cap_gb']} GB {label} memory budget: little margin")
     disk = limits.get("disk_gb")
     if disk:
         where = Path(os.path.expanduser(limits.get("disk_path") or os.environ.get("HF_HOME") or "~"))

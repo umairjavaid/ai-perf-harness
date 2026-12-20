@@ -19,6 +19,7 @@ Last reviewed: 2026-12-19.
 | vLLM or SGLang on datacenter GPU | **Not validated** | |
 | Data-pipeline-bound training on GPU | **Not validated** | shown only with synthetic numbers (`examples/demo_mission.py`) |
 | Kubernetes | **Not validated** | changes are human-approved commands only |
+| TPU (JAX, PyTorch/XLA) through the `tpu-vm` platform | **Not validated** | implemented and tested on recorded `tpu-info`, JAX device list, XProf trace and metrics-report samples; `examples/tpu/` is ready for a free Colab TPU check |
 
 ## CPU real-problem tier (aiperf-bench `v1/bench/real`, 2026-12-18 re-check)
 

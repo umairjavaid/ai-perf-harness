@@ -71,6 +71,8 @@ def why_not(agent: dict, f: dict) -> str | None:
     missing = [n for n in w.get("needs") or [] if n not in f["has"]]
     if missing:
         return f"needs {', '.join(missing)}, which the inventory does not show"
+    if w.get("needs_any") and not set(w["needs_any"]) & set(f["has"]):
+        return f"needs one of {', '.join(w['needs_any'])}, which the inventory does not show"
     if w.get("task") and f.get("task") and f["task"] not in w["task"]:
         return f"is for {' or '.join(w['task'])} tasks; this mission is {f['task']}"
     return None

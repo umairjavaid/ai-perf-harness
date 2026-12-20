@@ -1,0 +1,21 @@
+Metric: CompileTime
+  TotalSamples: 37
+  Accumulator: 01m02s553ms521.372us
+  ValueRate: 931ms133.231us / second
+  Rate: 1.09487 / second
+  Percentiles: 1%=005ms612.123us; 5%=005ms612.123us; 50%=01s021ms
+Metric: ExecuteTime
+  TotalSamples: 400
+  Accumulator: 12s010ms
+  Percentiles: 1%=028ms; 50%=030ms
+Metric: TransferToDeviceTime
+  TotalSamples: 12
+  Accumulator: 040ms
+Counter: CachedCompile
+  Value: 363
+Counter: aten::nonzero
+  Value: 40
+Counter: aten::_local_scalar_dense
+  Value: 400
+Counter: xla::add
+  Value: 4000

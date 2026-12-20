@@ -1,0 +1,15 @@
+{
+  "_notes": ["A TPU recipe for jax_bench.py. On a Colab TPU: run `perfctl inventory` and `perfctl platform` first; it should say tpu-vm. limits.vram_gb is HBM per chip."],
+  "name": "jax-bench",
+  "device": "tpu",
+  "limits": {"memory_gb": 8, "vram_gb": 4},
+  "timeout_s": 900,
+  "command": ["python3", "jax_bench.py", "--trials", "7", "--steps", "40", "--warmup", "10"],
+  "cwd": ".",
+  "env": {},
+  "outcome_metric": "step_time_ms",
+  "unit": "ms",
+  "gpus": 1,
+  "parse": {"outcome": "step_time_ms", "guards": {"final_loss": "final_loss"}, "mechanism": {"compiles": "compiles"},
+            "aggregate": {"default": "median", "compiles": "last"}}
+}

@@ -66,6 +66,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 - `regime-diagnosis` (skills/regime-diagnosis/SKILL.md)
 - `symptom-tables` (skills/symptom-tables/SKILL.md)
 - `roofline-and-warp-stalls` (skills/roofline-and-warp-stalls/SKILL.md)
+- `tpu-xla-performance` (skills/tpu-xla-performance/SKILL.md)
 
 ## Hand-off output
 

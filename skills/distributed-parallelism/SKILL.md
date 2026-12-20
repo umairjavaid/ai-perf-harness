@@ -27,3 +27,10 @@ Prefill and decode may need different layouts (prefill favors TP for latency, de
 ## Mechanism metrics
 
 Scaling efficiency, exposed communication time, pipeline bubble share, per-rank step spread.
+
+## TPU meshes (JAX and PyTorch/XLA SPMD)
+
+On TPU the layout is a device mesh with named axes. Chips in one slice share ICI; slices share DCN, which is far slower.
+Put the axes that communicate every layer (tensor, FSDP) inside a slice and data parallelism across slices. FSDP over
+DCN is the most common mistake on multi-slice jobs. The collective share in the XProf table is the mechanism metric. See
+the tpu-xla-performance skill.

@@ -63,6 +63,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | NIC and InfiniBand state | observe | `ibstat; rdma link; ethtool <if>; ethtool -S <if>` |
 | package and image versions | observe | `pip list; docker image inspect <image>` |
 | repository, config and environment readers | observe | `Grep, Glob and Read over the project` |
+| TPU chips and runtime metrics | observe | `perfctl inventory; perfctl platform; tpu-info` |
 
 ## Harness skills to load
 

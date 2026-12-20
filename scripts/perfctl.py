@@ -222,11 +222,14 @@ def _telemetry_void(runs: dict) -> tuple[str | None, list[str]]:
     warnings, tel = [], {}
     for name, (_, run) in runs.items():
         t = tel[name] = run.get("telemetry") or {}
-        if run.get("device") == "gpu" and t and t.get("samples", 0) >= 3 and t.get("job_seen_on_gpu") is False:
-            return (f"{name} run was declared a GPU run but the job was never seen on the GPU (no process on it, no memory "
-                    "taken): it most likely fell back to CPU. Fix the environment (CUDA build, device flag) and capture again"), warnings
-        if run.get("device") == "gpu" and not t:
-            warnings.append(f"{name} run has no GPU telemetry, so a silent CPU fallback or thermal throttling cannot be ruled out")
+        dev = run.get("device")
+        label = "TPU" if dev == "tpu" else "GPU"
+        if dev in ("gpu", "tpu") and t and t.get("samples", 0) >= 3 and t.get("job_seen_on_gpu") is False:
+            fix = "JAX or PyTorch/XLA build, libtpu, a device flag" if dev == "tpu" else "CUDA build, device flag"
+            return (f"{name} run was declared a {label} run but the job was never seen on the {label} (no process on it, no memory "
+                    f"taken): it most likely fell back to CPU. Fix the environment ({fix}) and capture again"), warnings
+        if dev in ("gpu", "tpu") and not t:
+            warnings.append(f"{name} run has no {label} telemetry, so a silent CPU fallback or thermal throttling cannot be ruled out")
     hot = {n: bool(t.get("thermal_throttle_likely")) for n, t in tel.items()}
     if len(set(hot.values())) > 1:
         side = next(n for n, h in hot.items() if h)
@@ -915,7 +918,8 @@ def cmd_mechanism(a, m):
     from aiperf import profiler
     run = load(a.run)
     found = profiler.find(m.root, a.iteration, a.phase)
-    tops = [m.root / str(Path(e["file"]).with_suffix(".top.json")) for e in found if e.get("tool") in ("py-spy", "callgrind", "nsys", "torch-profiler")]
+    tops = [m.root / profiler.top_path(Path(e["file"])) for e in found
+            if e.get("tool") in ("py-spy", "callgrind", "nsys", "torch-profiler", "jax-profiler", "torch-xla-metrics")]
     tops = [t for t in tops if t.is_file()]
     if not tops:
         sys.exit(f"perfctl: no registered, unaltered profile with a readable table (py-spy, callgrind, or an nsys / torch "
@@ -933,10 +937,14 @@ def cmd_mechanism(a, m):
         hit = list(top.get(a.kind) or [])  # every row of the chosen table, e.g. all copy time with --kind memcpy
     else:
         rows = top.get(a.kind) or []
-        if not rows and top.get("unit") == "ns":
-            rows = top.get("self") or []  # kernel tables have one kind of row: GPU time per kernel
+        if not rows and top.get("unit") in ("ns", "count"):
+            rows = top.get("self") or []  # kernel and count tables have one kind of row: time per kernel or op, count per name
         hit = [r for r in rows if any(f in r["frame"] for f in a.frame)]
-    if a.giga_instructions:
+    if a.count:
+        if top.get("unit") != "count":
+            sys.exit("perfctl mechanism: --count needs a counts table (a PyTorch/XLA metrics report)")
+        share = float(sum(r["count"] for r in hit))
+    elif a.giga_instructions:
         if top.get("unit") != "Ir":
             sys.exit("perfctl mechanism: --giga-instructions needs a callgrind profile")
         share = round(sum(r["ir"] for r in hit) / 1e9, 4)
@@ -951,7 +959,7 @@ def cmd_mechanism(a, m):
         "profile": str(tops[-1].relative_to(m.root)), "iteration": a.iteration, "phase": a.phase, "kind": a.kind,
         "frames": a.frame, "matched": [r["frame"] for r in hit], "samples": top.get("samples")}
     write_json(Path(a.run), run)
-    unit = "ms" if a.kernel_ms else "G instructions" if a.giga_instructions else "share of samples (0-1)"
+    unit = "ms" if a.kernel_ms else "G instructions" if a.giga_instructions else "count" if a.count else "share of samples (0-1)"
     out({"run": a.run, "mechanism": {a.name: share}, "unit": unit, "matched": [r["frame"] for r in hit],
          "note": "" if hit else "no frame matched: the share is 0 (check the frame names in the .top.json)"}, True)
 
@@ -965,7 +973,7 @@ def cmd_profile(a, m):
     if not cmd:
         sys.exit("perfctl profile: give the workload command (or, with --out, the full profiler command) after --")
     if a.memory_gb is None or a.device is None:
-        sys.exit("perfctl profile: --memory-gb and --device gpu|cpu are required, as for `perfctl guard`")
+        sys.exit("perfctl profile: --memory-gb and --device gpu|tpu|cpu are required, as for `perfctl guard`")
     if a.tool in profiler.WRAPPED and not a.out:
         out = profiler.output_path(m.root, a.iteration, a.phase, a.tool)
         full = profiler.WRAPPED[a.tool][1](out, a.rate) + cmd
@@ -990,6 +998,11 @@ def cmd_profile(a, m):
         g = guard.run(full, pf["budget"], env=dict(os.environ, **_budget_env(pf)), timeout=a.timeout, stdout=None, stderr=None)
     except guard.GuardRefused as e:
         sys.exit(f"perfctl profile: refused: {e}")
+    if a.tool == "jax-profiler" and out.is_dir():
+        # jax.profiler.trace(dir) writes plugins/profile/<run>/<host>.trace.json.gz: register the newest one
+        traces = sorted((t for t in out.rglob("*.trace.json.gz") if t.stat().st_mtime >= started - 1), key=lambda t: t.stat().st_mtime)
+        if traces:
+            out, rel = traces[-1], traces[-1].relative_to(m.root.resolve())
     fresh = out.is_file() and out.stat().st_mtime >= started - 1 and out.stat().st_size > 0
     entry = {"iteration": a.iteration, "phase": a.phase, "tool": a.tool, "command": cmd, "file": str(rel),
              "ok": bool(fresh and g["returncode"] == 0 and not g["guard"]["killed"]), "returncode": g["returncode"],
@@ -1001,12 +1014,15 @@ def cmd_profile(a, m):
     top = None
     if fresh and a.tool in ("py-spy", "callgrind"):
         top = profiler.pyspy_top(out) if a.tool == "py-spy" else profiler.callgrind_top(out)
-    elif fresh and a.tool in ("nsys", "torch-profiler"):
-        top = profiler.gpu_kernel_top(out)  # GPU kernel time per kernel, when the file holds a kernel table
+    elif fresh and a.tool in ("nsys", "torch-profiler", "jax-profiler"):
+        top = profiler.gpu_kernel_top(out)  # device time per kernel or XLA op, when the file holds such a table
+    elif fresh and a.tool == "torch-xla-metrics":
+        top = profiler.torch_xla_metrics_top(out)
     if top:
-        write_json(out.with_suffix(".top.json"), top)
+        top_path = profiler.top_path(out)
+        write_json(top_path, top)
         summary["top_self"] = top["self"][:8]
-        summary["top_json"] = str(out.with_suffix(".top.json").relative_to(m.root.resolve()))
+        summary["top_json"] = str(top_path.relative_to(m.root.resolve()))
     out_obj = summary
     print(json.dumps(out_obj, indent=2))
     if not entry["ok"]:
@@ -1129,7 +1145,7 @@ def main(argv=None):
     s.add_argument("--install", action="store_true"); s.add_argument("--only", nargs="+", choices=["nsys", "ncu", "py-spy"])
     s.add_argument("--python", help="the workload's Python, to check its torch profiler"); s.set_defaults(f=cmd_tools)
     s = sub.add_parser("recipe", help="recipe init --kind vllm|sglang|train|script: a recipe with device and limits from the inventory")
-    s.add_argument("action", choices=["init"]); s.add_argument("--kind", required=True, choices=["vllm", "sglang", "train", "script"])
+    s.add_argument("action", choices=["init"]); s.add_argument("--kind", required=True, choices=["vllm", "sglang", "train", "script", "jax", "torch_xla"])
     s.add_argument("--model"); s.add_argument("--port", type=int); s.add_argument("--out"); s.add_argument("--force", action="store_true")
     s.set_defaults(f=cmd_recipe)
     s = sub.add_parser("checklist", help="quick wins that apply to this machine and task and are not yet checked")
@@ -1151,16 +1167,17 @@ def main(argv=None):
     s.add_argument("--recipe", required=True); s.set_defaults(f=cmd_preflight)
     s = sub.add_parser("guard", help="run a heavy command under preflight and the resource guard: perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- cmd ...")
     s.add_argument("--memory-gb", type=float); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
-    s.add_argument("--device", choices=["gpu", "cpu"]); s.add_argument("--vram-gb", type=float); s.add_argument("--disk-gb", type=float)
+    s.add_argument("--device", choices=["gpu", "tpu", "cpu"]); s.add_argument("--vram-gb", type=float); s.add_argument("--disk-gb", type=float)
     s.add_argument("--port", type=int, action="append")
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_guard)
     s = sub.add_parser("profile", help="run a profiler under the guard and register its output: perfctl profile --iteration N --phase before|after --tool py-spy --memory-gb M --device cpu -- cmd ...")
     s.add_argument("--iteration", type=int, required=True); s.add_argument("--phase", choices=["before", "after"], required=True)
-    s.add_argument("--tool", required=True, choices=["py-spy", "nsys", "ncu", "torch-profiler", "perf", "callgrind", "rocprof", "rocprofv3"])
+    s.add_argument("--tool", required=True, choices=["py-spy", "nsys", "ncu", "torch-profiler", "perf", "callgrind", "rocprof", "rocprofv3",
+                                                    "jax-profiler", "torch-xla-metrics"])
     s.add_argument("--out", help="file the profiler writes; with --out the command after -- runs the profiler itself (a tool perfctl does not wrap, or py-spy inside a container)")
     s.add_argument("--rate", type=int, default=100, help="py-spy samples per second")
     s.add_argument("--memory-gb", type=float); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
-    s.add_argument("--device", choices=["gpu", "cpu"]); s.add_argument("--vram-gb", type=float)
+    s.add_argument("--device", choices=["gpu", "tpu", "cpu"]); s.add_argument("--vram-gb", type=float)
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_profile)
     s = sub.add_parser("mechanism", help="set a run's mechanism metric from a registered profile (py-spy, callgrind, nsys or torch profiler kernel table): perfctl mechanism --run runs/001-before.json --name hot_share --iteration 1 --phase before --frame 'fn (file.py'")
     s.add_argument("--run", required=True); s.add_argument("--name", required=True)
@@ -1175,6 +1192,9 @@ def main(argv=None):
     s.add_argument("--kernel-ms", action="store_true",
                    help="nsys / torch profiler only: the metric is the matched rows' GPU time in milliseconds (kernels, or copies with --kind memcpy), not their share "
                         "(use --frame 'ALL KERNELS' for all kernel time, e.g. for a fusion or precision change)")
+    s.add_argument("--count", action="store_true",
+                   help="PyTorch/XLA metrics report only: the metric is the matched rows' count, e.g. --frame CompileTime for the "
+                        "number of compilations or --frame aten:: for ops that fell back to the CPU")
     s.set_defaults(f=cmd_mechanism)
     s = sub.add_parser("session", help="start Claude Code inside one memory-capped cgroup: perfctl session -- claude ...")
     s.add_argument("--memory-gb", type=float, help="lower the cap below the safe budget")

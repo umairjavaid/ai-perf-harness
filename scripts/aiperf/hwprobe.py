@@ -392,6 +392,9 @@ def probe(extra_paths=()):
            "network": network_info(), "software": software_info(), "tools": tools_info(), "power": power_info()}
     if any(d["vendor"] == "AMD" and d["class"] != "0x0300" for d in pci) or shutil.which("rocm-smi"):
         inv["amd"] = amd_info()
+    from .platforms import tpu_vm
+    if tpu_vm.hints():  # only where a TPU can be: the JAX probe holds the TPU while it runs
+        inv["tpu"] = tpu_vm.TpuVm().inventory()
     inv["accelerator"] = accelerator_status(inv)
     inv["findings"] = findings(inv)
     from . import platforms  # informational: detection always re-reads the inventory's content
@@ -417,6 +420,10 @@ def accelerator_status(inv):
     if nv.get("usable"):
         return {"status": "usable", "kind": "nvidia", "count": len(nv["gpus"]),
                 "summary": ", ".join(g.get("name", "?") for g in nv["gpus"])}
+    tpu = inv.get("tpu") or {}
+    if tpu.get("usable"):
+        kinds = sorted({str(d.get("name")) for d in tpu["devices"]})
+        return {"status": "usable", "kind": "tpu", "count": len(tpu["devices"]), "summary": f"TPU {', '.join(kinds)} x{len(tpu['devices'])}"}
     amd = inv.get("amd") or {}
     if amd.get("usable"):
         return {"status": "usable", "kind": "amd", "count": len(amd["gpus"]), "summary": "AMD ROCm GPU(s)"}
