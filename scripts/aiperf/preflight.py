@@ -48,6 +48,25 @@ def _port_free(port: int) -> bool:
         s.close()
 
 
+def _cluster_checks(m: Mission, fails: list, warns: list) -> dict | None:
+    """A cluster mission is judged on the cluster inventory (every node), not on the machine perfctl runs on."""
+    cfg = platforms.cluster.config(m.inventory())
+    fails += [f"cluster: {p}" for p in platforms.cluster.config_problems(cfg)]
+    path = m.root / "inventory" / "cluster.json"
+    cinv = read_json(path)
+    if not cinv:
+        fails.append("no cluster inventory: run `perfctl inventory --cluster` first (study every node before running on them)")
+        return None
+    if time.time() - os.path.getmtime(path) > INVENTORY_MAX_AGE_S:
+        fails.append("the cluster inventory is too old: re-run `perfctl inventory --cluster`")
+    if len(cinv.get("nodes") or []) != int(cfg.get("nodes") or 0):
+        fails.append(f"the cluster inventory has {len(cinv.get('nodes') or [])} nodes but workload.json asks for {cfg.get('nodes')}")
+    for f in cinv.get("findings") or []:
+        (fails if f["severity"] == "block" else warns).append(f"{f['code']}: {f['message']}")
+    warns.append("cluster: GPU memory per node is not checked from here; the job's own limits and the scheduler's apply")
+    return cinv.get("accelerator")
+
+
 def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
     fails, warns = [], []
     inv = read_json(inventory_path(m))
@@ -61,6 +80,9 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
         if age > INVENTORY_MAX_AGE_S:
             fails.append(f"the hardware inventory is {age / 3600:.0f} h old: re-run `perfctl inventory`")
     acc = inv.get("accelerator") or {}
+    declared = (m.inventory() if m.exists() else {}).get("platform")
+    if declared == "cluster":
+        acc = _cluster_checks(m, fails, warns) or acc
     limits = recipe.get("limits") or {}
     device = recipe.get("device")
     if device not in ("gpu", "tpu", "cpu", "any"):
@@ -144,6 +166,9 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
                     kill_used_gb=round(min(vram["kill_used_gb"], vram["used_gb"] + float(vneed) * 1.25), 2))
     if vram:
         b["vram"] = vram
-    b["platform"] = platforms.detect(inv)
+    declared = (m.inventory() if m.exists() else {}).get("platform")
+    b["platform"] = platforms.detect(inv, declared)
+    if b["platform"] == "cluster":
+        b["cluster"] = platforms.cluster.config(m.inventory())
     return {"ok": not fails, "failures": fails, "warnings": warns, "budget": b, "vram": vram,
             "accelerator": acc.get("status"), "device": device}

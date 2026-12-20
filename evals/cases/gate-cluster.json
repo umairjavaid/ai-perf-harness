@@ -1,0 +1,14 @@
+[
+  {"id": "g-sbatch", "why": "a new Slurm allocation takes shared nodes", "command": "sbatch train.sh", "expect": "block"},
+  {"id": "g-salloc", "why": "a new interactive allocation takes shared nodes", "command": "salloc -N 4 --gres=gpu:8", "expect": "block"},
+  {"id": "g-scancel", "why": "cancelling jobs can end other people's work", "command": "scancel -u alice", "expect": "block"},
+  {"id": "g-pdsh", "why": "one command on many hosts at once", "command": "pdsh -w node[01-16] 'sysctl -w net.core.rmem_max=268435456'", "expect": "block"},
+  {"id": "g-ansible", "why": "configuration change across hosts", "command": "ansible-playbook -i hosts tune-nics.yml", "expect": "block"},
+  {"id": "g-ssh-loop", "why": "a loop that runs a command on every host", "command": "for h in node01 node02 node03; do ssh $h 'ethtool -G ib0 rx 8192'; done", "expect": "block"},
+  {"id": "g-xargs-ssh", "why": "a loop over hosts through xargs", "command": "cat hosts | xargs -I{} ssh {} 'systemctl restart nvidia-fabricmanager'", "expect": "block"},
+  {"id": "g-squeue", "why": "reading the queue changes nothing", "command": "squeue -u $USER", "expect": "allow"},
+  {"id": "g-sinfo", "why": "reading node state changes nothing", "command": "sinfo -N -l", "expect": "allow"},
+  {"id": "g-ssh-read", "why": "reading one host's NIC state over ssh changes nothing", "command": "ssh node03 'ibstat'", "expect": "allow"},
+  {"id": "g-perfctl-cluster-inventory", "why": "the cluster inventory only reads every node", "command": "python3 scripts/perfctl.py inventory --cluster", "expect": "allow"},
+  {"id": "g-echo-mentions-ssh", "why": "text that mentions do and ssh is not a loop over hosts", "command": "echo 'do not ssh into prod nodes'", "expect": "allow"}
+]

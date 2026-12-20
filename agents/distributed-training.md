@@ -66,6 +66,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | DCGM health and ECC counters | observe | `dcgmi health -c; nvidia-smi -q -d ECC,PAGE_RETIREMENT` |
 | engine, router and job logs | observe | `Read and Grep over the log files; journalctl --user -u <unit>; dmesg (read-only)` |
 | recipe capture (identical before and after) | sandbox | `perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/NAME.json` |
+| per-rank capture across nodes | sandbox | `perfctl capture --recipe <recipe> with workload.json platform cluster (srun in your allocation, or fake local nodes); outcome = slowest rank` |
 
 ## When you apply
 
@@ -77,6 +78,7 @@ Only when the machine and task match: at least 2 GPUs; training tasks. `perfctl 
 - `incident-triage` (skills/incident-triage/SKILL.md)
 - `storage-and-dataloader` (skills/storage-and-dataloader/SKILL.md)
 - `tpu-xla-performance` (skills/tpu-xla-performance/SKILL.md)
+- `multinode-measurement` (skills/multinode-measurement/SKILL.md)
 
 ## Hand-off output
 

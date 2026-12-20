@@ -54,3 +54,10 @@ Pitfall: env vars that force an algorithm can win a microbenchmark and lose in t
 - GPUDirect RDMA and NIXL for disaggregated prefill-to-decode KV transfer; NVSHMEM or symmetric memory for fine-grained exchange; UCX for generic transports.
 - Use NIXL (async, callbacks, many backends) for streaming inference data and NCCL for bulk collective training patterns.
 - Mechanism metrics: transfer latency p50/p99 and achieved GB/s per link.
+
+## Across nodes
+
+On a cluster mission (`platform: cluster`), `perfctl inventory --cluster` flags a node whose NIC speed or RDMA devices
+differ from the rest, and `perfctl cluster nccl-log` reads `NCCL_DEBUG=INFO` output to show which host's channels fell
+back to `NET/Socket`. The capture's `rank_spread_pct` shows whether one rank bounds the step. See the
+multinode-measurement skill.

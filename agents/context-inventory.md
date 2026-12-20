@@ -64,11 +64,13 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | package and image versions | observe | `pip list; docker image inspect <image>` |
 | repository, config and environment readers | observe | `Grep, Glob and Read over the project` |
 | TPU chips and runtime metrics | observe | `perfctl inventory; perfctl platform; tpu-info` |
+| cluster inventory (every node, odd node out) | observe | `perfctl inventory --cluster` |
 
 ## Harness skills to load
 
 - `system-inventory` (skills/system-inventory/SKILL.md)
 - `safe-execution` (skills/safe-execution/SKILL.md)
+- `multinode-measurement` (skills/multinode-measurement/SKILL.md)
 
 ## Hand-off output
 

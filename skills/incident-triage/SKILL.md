@@ -32,3 +32,10 @@ Job logs: last successful step, rank that failed first, NCCL watchdog messages (
 ## Resilience planning
 
 Health checks before launch (`dcgmi diag`), automated restart from the latest checkpoint (torchrun elastic, SLURM requeue), node exclusion lists, checkpoint cadence from `storage-and-dataloader`. Restart policy changes on shared clusters are live and need approval.
+
+## Stragglers and hangs on many nodes
+
+Start from the cluster inventory (`perfctl inventory --cluster`): a node with another driver, a slower NIC or hotter GPUs
+is the first suspect. Then the per-rank capture names the slowest rank and its node, and `perfctl cluster nccl-log`
+shows a host on the socket path. Never drain or reboot a node yourself: hand the evidence to the platform team with
+`perfctl handoff` (team-handoff skill).

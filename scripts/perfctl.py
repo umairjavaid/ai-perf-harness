@@ -230,6 +230,15 @@ def _telemetry_void(runs: dict) -> tuple[str | None, list[str]]:
                     f"taken): it most likely fell back to CPU. Fix the environment ({fix}) and capture again"), warnings
         if dev in ("gpu", "tpu") and not t:
             warnings.append(f"{name} run has no {label} telemetry, so a silent CPU fallback or thermal throttling cannot be ruled out")
+    fps = {n: run.get("cluster_fingerprint") for n, (_, run) in runs.items()}
+    if len(set(fps.values())) > 1 and all(fps.values()):
+        return ("the runs used different node sets or nodes that changed (driver, NIC, GPUs) between them, so they are not a fair "
+                "before/after. Capture both on the same allocation"), warnings
+    for name, (_, run) in runs.items():
+        rk = run.get("ranks") or {}
+        if rk.get("rank_spread_pct", 0) > 10:
+            warnings.append(f"{name} run: the slowest rank ({rk.get('slowest_rank')}{', ' + str(rk['slowest_node']) if rk.get('slowest_node') else ''}) "
+                            f"is {rk['rank_spread_pct']}% off the fastest: a straggler bounds the job")
     hot = {n: bool(t.get("thermal_throttle_likely")) for n, t in tel.items()}
     if len(set(hot.values())) > 1:
         side = next(n for n, h in hot.items() if h)
@@ -278,7 +287,7 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
     env.update({k: str(v) for k, v in (extra_env or {}).items()})
     from aiperf import platforms
     plat = platforms.get(pf["budget"].get("platform"))  # where the command runs: this machine, inside the guard
-    values, guards, mech, lines, reports = [], {}, {}, 0, []
+    values, guards, mech, lines, reports, allrows = [], {}, {}, 0, [], []
     t0 = time.time()
     for _ in range(int(repeat or recipe.get("repeat", 1))):
         try:
@@ -292,7 +301,9 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
                      "Shrink the job (model, cache, batch) or raise limits.memory_gb if the machine truly has room.")
         if g["returncode"] != 0:
             sys.exit(f"perfctl: recipe command failed ({g['returncode']}):\n{g['stderr'][-2000:]}")
-        for d in _result_rows(g["stdout"], parse, cwd):
+        rows_now = _result_rows(g["stdout"], parse, cwd)
+        allrows += rows_now
+        for d in rows_now:
             v = _dig(d, okey)
             if v is None:
                 continue
@@ -321,6 +332,19 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
                      "peak_gpu_used_gb": max((r.get("peak_gpu_used_gb") or 0) for r in reports) or None,
                      "cpus": reports[0]["cpus"], "cgroup": reports[0]["cgroup"]},
            "telemetry": _merge_telemetry([r.get("telemetry") for r in reports])}
+    from aiperf.platforms import cluster as cl
+    lower = ((m.mission() or {}).get("slo") or {}).get("direction", "lower") != "higher"
+    ranks = cl.aggregate_ranks(allrows, okey, lower) if values else None
+    if ranks:
+        # A distributed job is as slow as its slowest rank: the outcome per trial is that rank's value.
+        values = ranks.pop("values")
+        run["outcome"]["values"] = values
+        run["ranks"] = ranks
+        run["mechanism"].setdefault("rank_spread_pct", ranks["rank_spread_pct"])
+    if pf["budget"].get("platform") == "cluster":
+        cinv = read_json(m.root / "inventory" / "cluster.json") or {}
+        run["cluster_fingerprint"] = cinv.get("fingerprint")
+        run["nodes"] = len(cinv.get("nodes") or [])
     if not values:
         where = f"the result file {parse['file']}" if parse.get("file") else "the command's output"
         sys.exit(f"perfctl: no rows with key '{okey}' in {where}")
@@ -858,6 +882,8 @@ def cmd_approve(a, m: Mission):
 
 
 def cmd_inventory(a, m: Mission):
+    if a.cluster:
+        return _cluster_inventory(a, m)
     inv = hwprobe.probe()
     write_json(preflight.inventory_path(m), inv)  # the mission's file, or ~/.aiperf/inventory when there is no mission
     if a.json:
@@ -867,6 +893,50 @@ def cmd_inventory(a, m: Mission):
         print(f"\nwritten: {preflight.inventory_path(m)}")
     if any(f["severity"] == "block" for f in inv["findings"]):
         sys.exit(4)
+
+
+def _cluster_inventory(a, m: Mission):
+    """Probe every node through the mission's launcher (read-only) and merge: the odd node out is a finding."""
+    from aiperf import platforms
+    if not m.exists():
+        sys.exit("perfctl inventory --cluster: needs a mission whose workload.json declares \"platform\": \"cluster\"")
+    wl = m.inventory()
+    cfg = platforms.cluster.config(wl)
+    probs = platforms.cluster.config_problems(cfg)
+    if wl.get("platform") != "cluster":
+        probs.insert(0, "workload.json does not declare \"platform\": \"cluster\"")
+    if probs:
+        sys.exit("perfctl inventory --cluster: " + "; ".join(probs))
+    inv = platforms.get("cluster", cfg=cfg).inventory()
+    write_json(m.root / "inventory" / "cluster.json", inv)
+    if a.json:
+        out(inv, True)
+    else:
+        acc = inv.get("accelerator") or {}
+        print(f"cluster: {acc.get('nodes', 0)} node(s), accelerator {acc.get('kind')} ({acc.get('status')}), {acc.get('count')} device(s) in all")
+        for f in inv.get("findings") or []:
+            print(f"  [{f['severity']}] {f['message']}")
+        print(f"\nwritten: {m.root / 'inventory' / 'cluster.json'}")
+    if not inv.get("usable") or any(f["severity"] == "block" for f in inv.get("findings") or []):
+        sys.exit(4)
+
+
+def cmd_cluster(a, m: Mission):
+    """Cluster helpers that run nothing on the cluster: a Job manifest for a human to apply, and NCCL log reading."""
+    from aiperf import platforms
+    if a.action == "nccl-log":
+        out(platforms.cluster.parse_nccl_debug(Path(a.file).read_text(errors="replace")), True)
+        return
+    cmd = a.cmd_args[1:] if a.cmd_args[:1] == ["--"] else a.cmd_args
+    if not cmd or not a.image:
+        sys.exit("perfctl cluster manifest: give --image and the command after --")
+    cfg = platforms.cluster.config(m.inventory() if m.exists() else {})
+    doc = platforms.get("cluster", cfg=dict(cfg, launcher="k8s-job")).manifest(cmd, a.image, a.name)
+    path = m.root / "cluster" / f"{a.name}.json" if m.exists() else Path(f"{a.name}.json")
+    write_json(path, doc)
+    out({"manifest": str(path), "apply": f"kubectl apply -f {path}",
+         "note": "applying it is a live change: ask the human to approve that exact command (perfctl approve), then read logs with "
+                 f"kubectl logs -l job-name={a.name} --prefix"}, True)
 
 
 def cmd_preflight(a, m: Mission):
@@ -1174,7 +1244,12 @@ def main(argv=None):
     s = sub.add_parser("platform", help="the platform adapter this mission uses (inventory, telemetry, run, profilers, guard) and every adapter built or planned")
     s.set_defaults(f=cmd_platform)
     s = sub.add_parser("inventory", help="probe hardware/OS/drivers and write .perf/inventory/hardware.json (exit 4 on a blocking finding)")
+    s.add_argument("--cluster", action="store_true", help="probe every node of a cluster mission through its launcher (read-only) and write inventory/cluster.json")
     s.set_defaults(f=cmd_inventory)
+    s = sub.add_parser("cluster", help="cluster helpers that run nothing: 'manifest' renders a Kubernetes Job for a human to apply; 'nccl-log' reads NCCL_DEBUG=INFO output")
+    s.add_argument("action", choices=["manifest", "nccl-log"]); s.add_argument("file", nargs="?")
+    s.add_argument("--image"); s.add_argument("--name", default="aiperf-capture")
+    s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_cluster)
     s = sub.add_parser("preflight", help="list failure points for a recipe before it runs (exit 4 if refused)")
     s.add_argument("--recipe", required=True); s.set_defaults(f=cmd_preflight)
     s = sub.add_parser("guard", help="run a heavy command under preflight and the resource guard: perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- cmd ...")
