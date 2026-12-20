@@ -33,7 +33,7 @@ class Platform:
     recipe_kinds: tuple = ()    # recipe kinds that run here
     risky_commands: tuple = ()  # (regex, kind, why): live-gate patterns this platform adds (see livecheck.py)
 
-    def __init__(self, runner=None):
+    def __init__(self, runner=None, **_):
         self._runner = runner
 
     # ------------------------------------------------------------------ helpers

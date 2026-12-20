@@ -209,9 +209,12 @@ def _merge_telemetry(rows: list) -> dict | None:
     n = sum(r["samples"] for r in rows) or 1
     utils = [r for r in rows if r.get("gpu_util_mean_pct") is not None]
     temps = [r["gpu_temp_peak_c"] for r in rows if r.get("gpu_temp_peak_c") is not None]
+    powers = [r for r in rows if r.get("gpu_power_mean_w") is not None]
     return {"gpu_index": rows[0]["gpu_index"], "samples": sum(r["samples"] for r in rows),
             "gpu_util_mean_pct": round(sum(r["gpu_util_mean_pct"] * r["samples"] for r in utils) / n, 1) if utils else None,
             "gpu_temp_peak_c": max(temps) if temps else None,
+            "gpu_power_mean_w": (round(sum(r["gpu_power_mean_w"] * r["samples"] for r in powers) / (sum(r["samples"] for r in powers) or 1), 2)
+                                 if powers else None),
             "gpu_memory_growth_gb": max(r["gpu_memory_growth_gb"] for r in rows),
             "job_seen_on_gpu": all(r["job_seen_on_gpu"] for r in rows),
             "thermal_throttle_likely": any(r["thermal_throttle_likely"] for r in rows)}
@@ -341,6 +344,13 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
         run["outcome"]["values"] = values
         run["ranks"] = ranks
         run["mechanism"].setdefault("rank_spread_pct", ranks["rank_spread_pct"])
+    tel = run.get("telemetry") or {}
+    if tel.get("gpu_power_mean_w"):
+        # Energy from the guard's power samples: mean power x wall time, and per item when the recipe says how many.
+        run["energy_j"] = round(tel["gpu_power_mean_w"] * wall, 2)
+        items = float(recipe.get("items_per_trial") or 0) * len(values)
+        if items:
+            run["mechanism"].setdefault("energy_mj_per_item", round(run["energy_j"] * 1000 / items, 3))
     if pf["budget"].get("platform") == "cluster":
         cinv = read_json(m.root / "inventory" / "cluster.json") or {}
         run["cluster_fingerprint"] = cinv.get("fingerprint")
@@ -374,7 +384,7 @@ def _result_rows(stdout: str, parse: dict, cwd: Path) -> list:
     import io
     f = parse.get("file")
     if not f:
-        text, fmt = stdout, "jsonl"
+        text, fmt = stdout, parse.get("format") or "jsonl"  # regex works on stdout too (trtexec, benchmark_model)
     else:
         path = Path(f) if Path(f).is_absolute() else cwd / f
         if not path.is_file():
@@ -884,6 +894,8 @@ def cmd_approve(a, m: Mission):
 def cmd_inventory(a, m: Mission):
     if a.cluster:
         return _cluster_inventory(a, m)
+    if a.edge:
+        return _edge_inventory(a, m)
     inv = hwprobe.probe()
     write_json(preflight.inventory_path(m), inv)  # the mission's file, or ~/.aiperf/inventory when there is no mission
     if a.json:
@@ -918,6 +930,20 @@ def _cluster_inventory(a, m: Mission):
             print(f"  [{f['severity']}] {f['message']}")
         print(f"\nwritten: {m.root / 'inventory' / 'cluster.json'}")
     if not inv.get("usable") or any(f["severity"] == "block" for f in inv.get("findings") or []):
+        sys.exit(4)
+
+
+def _edge_inventory(a, m: Mission):
+    """Read the edge device (ssh or adb, read-only): what it is, its power mode, one telemetry sample."""
+    from aiperf import platforms
+    wl = m.inventory() if m.exists() else {}
+    if wl.get("platform") != "edge-remote":
+        sys.exit("perfctl inventory --edge: workload.json must declare \"platform\": \"edge-remote\" and an \"edge\" block")
+    inv = platforms.get("edge-remote", cfg=wl.get("edge") or {}).inventory()
+    write_json(m.root / "inventory" / "edge.json", inv)
+    out(inv, True) if a.json else print(f"edge: {inv.get('device')} at {inv.get('target')}: usable={inv.get('usable')} "
+                                         f"{inv.get('l4t') or inv.get('model') or inv.get('note') or ''}")
+    if not inv.get("usable"):
         sys.exit(4)
 
 
@@ -999,7 +1025,8 @@ def cmd_mechanism(a, m):
     run = load(a.run)
     found = profiler.find(m.root, a.iteration, a.phase)
     tops = [m.root / profiler.top_path(Path(e["file"])) for e in found
-            if e.get("tool") in ("py-spy", "callgrind", "nsys", "torch-profiler", "jax-profiler", "torch-xla-metrics")]
+            if e.get("tool") in ("py-spy", "callgrind", "nsys", "torch-profiler", "jax-profiler", "torch-xla-metrics", "rocprof", "rocprofv3",
+                                 "trtexec", "tflite-benchmark")]
     tops = [t for t in tops if t.is_file()]
     if not tops:
         sys.exit(f"perfctl: no registered, unaltered profile with a readable table (py-spy, callgrind, or an nsys / torch "
@@ -1053,7 +1080,7 @@ def cmd_profile(a, m):
     if not cmd:
         sys.exit("perfctl profile: give the workload command (or, with --out, the full profiler command) after --")
     if a.memory_gb is None or a.device is None:
-        sys.exit("perfctl profile: --memory-gb and --device gpu|tpu|cpu are required, as for `perfctl guard`")
+        sys.exit("perfctl profile: --memory-gb and --device gpu|tpu|edge|cpu are required, as for `perfctl guard`")
     if a.tool in profiler.WRAPPED and not a.out:
         out = profiler.output_path(m.root, a.iteration, a.phase, a.tool)
         full = profiler.WRAPPED[a.tool][1](out, a.rate) + cmd
@@ -1098,6 +1125,14 @@ def cmd_profile(a, m):
         top = profiler.gpu_kernel_top(out)  # device time per kernel or XLA op, when the file holds such a table
     elif fresh and a.tool == "torch-xla-metrics":
         top = profiler.torch_xla_metrics_top(out)
+    elif fresh and a.tool in ("rocprof", "rocprofv3") and out.suffix == ".csv":
+        top = profiler.rocprof_stats_csv(out.read_text(errors="replace")) or None
+    elif fresh and a.tool == "trtexec":
+        top = profiler.trtexec_profile_top(out)
+    elif fresh and a.tool == "tflite-benchmark":
+        top = profiler.tflite_op_profile_top(out)
+    if top is not None and not (top.get("samples") or top.get("memcpy_ns") or top.get("cuda_api_ns")):
+        top = None
     if top:
         top_path = profiler.top_path(out)
         write_json(top_path, top)
@@ -1225,7 +1260,7 @@ def main(argv=None):
     s.add_argument("--install", action="store_true"); s.add_argument("--only", nargs="+", choices=["nsys", "ncu", "py-spy"])
     s.add_argument("--python", help="the workload's Python, to check its torch profiler"); s.set_defaults(f=cmd_tools)
     s = sub.add_parser("recipe", help="recipe init --kind vllm|sglang|train|script: a recipe with device and limits from the inventory")
-    s.add_argument("action", choices=["init"]); s.add_argument("--kind", required=True, choices=["vllm", "sglang", "train", "script", "jax", "torch_xla"])
+    s.add_argument("action", choices=["init"]); s.add_argument("--kind", required=True, choices=["vllm", "sglang", "train", "script", "jax", "torch_xla", "trtexec", "tflite"])
     s.add_argument("--model"); s.add_argument("--port", type=int); s.add_argument("--out"); s.add_argument("--force", action="store_true")
     s.set_defaults(f=cmd_recipe)
     s = sub.add_parser("checklist", help="quick wins that apply to this machine and task and are not yet checked")
@@ -1245,6 +1280,7 @@ def main(argv=None):
     s.set_defaults(f=cmd_platform)
     s = sub.add_parser("inventory", help="probe hardware/OS/drivers and write .perf/inventory/hardware.json (exit 4 on a blocking finding)")
     s.add_argument("--cluster", action="store_true", help="probe every node of a cluster mission through its launcher (read-only) and write inventory/cluster.json")
+    s.add_argument("--edge", action="store_true", help="probe the edge device of an edge-remote mission over ssh or adb (read-only) and write inventory/edge.json")
     s.set_defaults(f=cmd_inventory)
     s = sub.add_parser("cluster", help="cluster helpers that run nothing: 'manifest' renders a Kubernetes Job for a human to apply; 'nccl-log' reads NCCL_DEBUG=INFO output")
     s.add_argument("action", choices=["manifest", "nccl-log"]); s.add_argument("file", nargs="?")
@@ -1260,11 +1296,11 @@ def main(argv=None):
     s = sub.add_parser("profile", help="run a profiler under the guard and register its output: perfctl profile --iteration N --phase before|after --tool py-spy --memory-gb M --device cpu -- cmd ...")
     s.add_argument("--iteration", type=int, required=True); s.add_argument("--phase", choices=["before", "after"], required=True)
     s.add_argument("--tool", required=True, choices=["py-spy", "nsys", "ncu", "torch-profiler", "perf", "callgrind", "rocprof", "rocprofv3",
-                                                    "jax-profiler", "torch-xla-metrics"])
+                                                    "jax-profiler", "torch-xla-metrics", "trtexec", "tflite-benchmark"])
     s.add_argument("--out", help="file the profiler writes; with --out the command after -- runs the profiler itself (a tool perfctl does not wrap, or py-spy inside a container)")
     s.add_argument("--rate", type=int, default=100, help="py-spy samples per second")
     s.add_argument("--memory-gb", type=float); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
-    s.add_argument("--device", choices=["gpu", "tpu", "cpu"]); s.add_argument("--vram-gb", type=float)
+    s.add_argument("--device", choices=["gpu", "tpu", "edge", "cpu"]); s.add_argument("--vram-gb", type=float)
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_profile)
     s = sub.add_parser("mechanism", help="set a run's mechanism metric from a registered profile (py-spy, callgrind, nsys or torch profiler kernel table): perfctl mechanism --run runs/001-before.json --name hot_share --iteration 1 --phase before --frame 'fn (file.py'")
     s.add_argument("--run", required=True); s.add_argument("--name", required=True)

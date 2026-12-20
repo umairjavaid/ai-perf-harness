@@ -6,20 +6,20 @@ A mission whose workload runs elsewhere (a TPU VM, a cluster, an edge device) de
 """
 from __future__ import annotations
 
+from .amd_local import AmdLocal
 from .base import Platform
 from .cluster import Cluster
+from .edge_remote import EdgeRemote
 from .cpu_local import CpuLocal
 from .nvidia_local import NvidiaLocal
 from .tpu_vm import TpuVm
 
 # Detection order: specific before general. cpu-local is the last resort.
-ORDER = [NvidiaLocal, TpuVm, Cluster, CpuLocal]
+ORDER = [NvidiaLocal, AmdLocal, TpuVm, Cluster, EdgeRemote, CpuLocal]
 REGISTRY = {cls.name: cls for cls in ORDER}
 
 # Named in docs/ROADMAP.md and the capability plan, not built yet. Listed so `perfctl platform` is honest about gaps.
 PLANNED = {
-    "edge-remote": "Jetson boards and Android phones over ssh or adb",
-    "amd-local": "this machine, AMD GPUs through rocm-smi",
 }
 
 DEFAULT = "nvidia-local"  # what the guard assumed before adapters existed, kept for budgets that name no platform
@@ -48,7 +48,7 @@ def detect(inv: dict | None, declared: str | None = None) -> str:
             return cls.name
     acc = inv.get("accelerator") or {}
     if acc.get("status") in ("usable", "present_unusable"):
-        # An accelerator no adapter claims yet (for example AMD before amd-local): keep the original NVIDIA path,
+        # An accelerator no adapter claims (for example Intel): keep the original NVIDIA path,
         # whose probes find nothing, so the guard and preflight behave exactly as before.
         return DEFAULT
     return CpuLocal.name

@@ -65,6 +65,8 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | repository, config and environment readers | observe | `Grep, Glob and Read over the project` |
 | TPU chips and runtime metrics | observe | `perfctl inventory; perfctl platform; tpu-info` |
 | cluster inventory (every node, odd node out) | observe | `perfctl inventory --cluster` |
+| AMD GPUs through rocm-smi | observe | `perfctl inventory; perfctl platform; rocm-smi --showproductname --showmeminfo vram --json` |
+| edge device over ssh or adb | observe | `perfctl inventory --edge` |
 
 ## Harness skills to load
 

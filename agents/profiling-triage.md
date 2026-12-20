@@ -66,6 +66,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | Amdahl ranking | observe | `perfctl rank .perf/breakdowns/NNN.json` |
 | JAX profiler or XProf trace on TPU | sandbox | `perfctl profile --iteration N --phase before\|after --tool jax-profiler --memory-gb M --device tpu --out .perf/profiles/NNN-jax/ -- python3 <script with jax.profiler.trace(dir)>` |
 | PyTorch/XLA metrics report | sandbox | `perfctl profile --iteration N --phase before\|after --tool torch-xla-metrics --memory-gb M --device tpu --out .perf/profiles/NNN-xla.txt -- python3 <script that writes torch_xla.debug.metrics.metrics_report() to that file>; then perfctl mechanism --count --frame CompileTime` |
+| rocprof on AMD GPUs | sandbox | `perfctl profile --tool rocprofv3 --device gpu --out .perf/profiles/NNN-kernel_stats.csv -- rocprofv3 --stats --kernel-trace -d .perf/profiles/NNN -o kernel -- <cmd>` |
 
 ## Harness skills to load
 

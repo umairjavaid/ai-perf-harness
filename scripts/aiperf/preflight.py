@@ -67,6 +67,22 @@ def _cluster_checks(m: Mission, fails: list, warns: list) -> dict | None:
     return cinv.get("accelerator")
 
 
+def _edge_checks(m: Mission, fails: list, warns: list) -> None:
+    """An edge recipe runs on the declared device: it must be reachable and studied first."""
+    wl = m.inventory() if m.exists() else {}
+    if wl.get("platform") != "edge-remote":
+        fails.append("an edge recipe needs workload.json to declare \"platform\": \"edge-remote\" with an \"edge\" block (device, target)")
+        return
+    path = m.root / "inventory" / "edge.json"
+    einv = read_json(path)
+    if not einv or not einv.get("usable"):
+        fails.append("no usable edge inventory: run `perfctl inventory --edge` first (study the device before running on it)")
+    elif time.time() - os.path.getmtime(path) > INVENTORY_MAX_AGE_S:
+        fails.append("the edge inventory is too old: re-run `perfctl inventory --edge`")
+    warns.append("edge: memory on the device is not capped from here; the guard watches its temperature and stops the run at "
+                 f"edge.max_temp_c ({(wl.get('edge') or {}).get('max_temp_c', platforms.edge_remote.DEFAULT_MAX_TEMP_C)} C)")
+
+
 def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
     fails, warns = [], []
     inv = read_json(inventory_path(m))
@@ -85,8 +101,10 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
         acc = _cluster_checks(m, fails, warns) or acc
     limits = recipe.get("limits") or {}
     device = recipe.get("device")
-    if device not in ("gpu", "tpu", "cpu", "any"):
-        fails.append("recipe must declare \"device\": \"gpu\" | \"tpu\" | \"cpu\" | \"any\" (decided from the inventory, never assumed)")
+    if device not in ("gpu", "tpu", "edge", "cpu", "any"):
+        fails.append("recipe must declare \"device\": \"gpu\" | \"tpu\" | \"edge\" | \"cpu\" | \"any\" (decided from the inventory, never assumed)")
+    if device == "edge":
+        _edge_checks(m, fails, warns)
     fb = fallback_approval(m) if m.exists() else None
     if acc.get("status") == "present_unusable" and not fb:
         fails.append(f"{acc.get('summary')}. {acc.get('fix', '')}".strip())
@@ -150,7 +168,7 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
         if not _port_free(port):
             fails.append(f"port {port} is already in use: another server is running (stop it first or change the port)")
     cmd = recipe.get("command")
-    if cmd:
+    if cmd and device != "edge":  # an edge command runs on the device, not here
         exe = cmd[0] if isinstance(cmd, list) else str(cmd).split()[0]
         base = recipe_path.parent / recipe.get("cwd", ".") if recipe_path else Path(".")
         if not (shutil.which(exe) or (base / exe).exists() or Path(os.path.expanduser(exe)).exists()):
@@ -170,5 +188,14 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
     b["platform"] = platforms.detect(inv, declared)
     if b["platform"] == "cluster":
         b["cluster"] = platforms.cluster.config(m.inventory())
+    if b["platform"] == "edge-remote":
+        e = dict(m.inventory().get("edge") or {})
+        b["edge"] = e
+        limit = float(e.get("max_temp_c", platforms.edge_remote.DEFAULT_MAX_TEMP_C))
+        b["max_gpu_temp_c"], b["gpu_throttle_temp_c"] = limit, limit - 5
+        if device == "edge":
+            ev = platforms.get("edge-remote", cfg=e).guard_limits({}, 0)
+            if ev:
+                b["vram"] = ev  # the watchdog then reads the device's temperature once a second
     return {"ok": not fails, "failures": fails, "warnings": warns, "budget": b, "vram": vram,
             "accelerator": acc.get("status"), "device": device}

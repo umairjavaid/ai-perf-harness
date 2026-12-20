@@ -99,6 +99,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | code and config edits under an open contract | sandbox | `Edit on the file the contract names` |
 | resource guard for any heavy command | sandbox | `perfctl guard --memory-gb N --device gpu\|cpu [--vram-gb V] -- <command>` |
 | Pallas kernels on TPU | sandbox | `edit jax.experimental.pallas kernels under an open contract; check with pallas_call(..., interpret=True) on CPU first, then perfctl capture on the TPU` |
+| rocprof kernel statistics on AMD | sandbox | `perfctl profile --iteration N --phase before\|after --tool rocprofv3 --memory-gb M --device gpu --out .perf/profiles/NNN-kernel_stats.csv -- rocprofv3 --stats --kernel-trace -d .perf/profiles/NNN -o kernel -- <cmd> (point --out at the kernel_stats.csv it writes)` |
 
 ## When you apply
 
