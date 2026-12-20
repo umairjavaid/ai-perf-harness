@@ -23,7 +23,7 @@ perfctl session -- claude
 | Part | Count | Where |
 | --- | --- | --- |
 | Agents (6 levels, 7 stack divisions) | 36 agents + 4 division leads | `agents/`, generated from `spec/roster.json` |
-| Skills (method loop + domain playbooks) | 37 skills | `skills/` |
+| Skills (method loop + domain playbooks) | 38 skills | `skills/` |
 | Slash commands | 10 commands | `commands/` |
 | Hooks | 6 hook scripts on 4 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules (always-follow) | 7 rule files | `rules/aiperf/` |

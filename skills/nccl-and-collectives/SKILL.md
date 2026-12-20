@@ -61,3 +61,8 @@ On a cluster mission (`platform: cluster`), `perfctl inventory --cluster` flags 
 differ from the rest, and `perfctl cluster nccl-log` reads `NCCL_DEBUG=INFO` output to show which host's channels fell
 back to `NET/Socket`. The capture's `rank_spread_pct` shows whether one rank bounds the step. See the
 multinode-measurement skill.
+
+## RCCL on AMD
+
+RCCL takes the NCCL environment variables and prints the same `NCCL INFO ... via NET/IB` lines, so the cluster tools and
+`perfctl cluster nccl-log` read it unchanged. xGMI links play NVLink's role inside a node.

@@ -29,7 +29,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | --- | --- | --- |
 | Mission state, ledgers, context hash | `aiperf/state.py` | Implemented |
 | Hardware inventory (CPU, NUMA, THP, GPU, PCIe, NVLink topology, storage, NICs, cgroups) | `aiperf/hwprobe.py` | Implemented, local host only |
-| Platform adapters: one interface for inventory, telemetry, run, profilers and guard limits; `nvidia-local` (the original code path, unchanged), `tpu-vm` (tpu-info, JAX device list, HBM and duty cycle, gcloud TPU live patterns), `cluster` (below) and `cpu-local` | `aiperf/platforms/`, `perfctl platform` | Implemented; conformance suite on recorded output (`tests/test_platforms.py`, `tests/test_tpu.py`); `tpu-vm` not yet validated on a real TPU. Planned adapters: `edge-remote`, `amd-local` |
+| Platform adapters: one interface for inventory, telemetry, run, profilers and guard limits; `nvidia-local` (the original code path, unchanged), `tpu-vm` (tpu-info, JAX device list, HBM and duty cycle, gcloud TPU live patterns), `cluster` (below), `edge-remote` (Jetson over ssh, Android over adb: tegrastats, dumpsys, thermal guard, energy; flashing never allowed), `amd-local` (rocm-smi, rocprofv3) and `cpu-local` | `aiperf/platforms/`, `perfctl platform` | Implemented; conformance suite on recorded output (`tests/test_platforms.py`, `tests/test_tpu.py`); `tpu-vm` not yet validated on a real TPU. `edge-remote` and `amd-local` not yet validated on real hardware |
 | Hand-offs to other teams and approval requests: exact ask, owner, risk, rollback, deadline; every claim must quote a registered profile, captured run, recorded verdict or perfctl record | `aiperf/handoff.py`, `perfctl handoff check|write`, `schemas/handoff.schema.json` | Implemented; writes `.perf/handoffs/` for a human to send, never sends. The inventory is accepted as evidence although the hooks do not protect it |
 | Preflight and machine check | `aiperf/preflight.py`, `aiperf/doctor.py` | Implemented |
 | Resource guard (memory cap via systemd scope, watchdog, GPU memory caps) | `aiperf/guard.py` | Implemented, one job on one host |
@@ -53,7 +53,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 
 ## Other parts
 
-- **Skills:** 37 playbooks in `skills/` (method loop plus domain playbooks such as NCCL, KV cache, storage and dataloader).
+- **Skills:** 38 playbooks in `skills/` (method loop plus domain playbooks such as NCCL, KV cache, storage and dataloader).
 - **Commands:** 10 in `commands/`, with `/perf` as the front door.
 - **Rules:** 7 files in `rules/aiperf/`. **Schemas:** 6 hand-off schemas in `schemas/`. **Contexts:** 3 in `contexts/`.
 - **MCP servers:** none. `.claude-plugin/plugin.json` declares skills and commands; agents and hooks load by convention.

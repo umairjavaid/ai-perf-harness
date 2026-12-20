@@ -21,6 +21,8 @@ FIXTURES = {
                      ("topo", "topo.txt"), ("nvlink", "nvlink.txt"), ("nvidia-smi", "smi.txt")],
     "tpu-vm": [("tpu-info", "tpu-info.txt")],
     "cluster": [],  # driven through its launcher; tests/test_cluster.py runs it on fake local nodes
+    "amd-local": [("--showpids", "pids.json"), ("--showuse", "telemetry.json"), ("rocm-smi", "product.json")],
+    "edge-remote": [],  # needs a declared device; tests/test_edge_amd.py drives it from recorded tegrastats and dumpsys
     "cpu-local": [],
 }
 
@@ -106,7 +108,8 @@ class ConformanceTest(unittest.TestCase):
                 self.assertFalse(g["guard"]["killed"])
 
     def test_profilers_are_known_tools(self):
-        known = {"py-spy", "nsys", "ncu", "torch-profiler", "perf", "callgrind", "rocprof", "rocprofv3", "jax-profiler", "torch-xla-metrics"}
+        known = {"py-spy", "nsys", "ncu", "torch-profiler", "perf", "callgrind", "rocprof", "rocprofv3", "jax-profiler", "torch-xla-metrics",
+                 "trtexec", "tflite-benchmark"}
         for name, p in self.adapters():
             with self.subTest(name):
                 self.assertTrue(set(p.profilers) <= known, p.profilers)

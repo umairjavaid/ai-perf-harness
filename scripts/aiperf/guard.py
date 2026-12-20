@@ -281,11 +281,12 @@ class Watchdog(threading.Thread):
         self.swap0 = self._swap_used()
         self.vram = b.get("vram")  # set by preflight for GPU jobs
         from . import platforms  # the device the job runs on is read through its platform adapter
-        self.platform = platforms.get(b.get("platform"))
+        self.platform = platforms.get(b.get("platform"), cfg=b.get("edge") or b.get("cluster"))
         self.peak_vram = 0.0
         self._vram_at = 0.0
         # What the GPU did while the job ran. A run that never touched the GPU, or ran hot, is not a clean measurement.
         self.vram0, self.util, self.peak_temp, self.peak_power, self.seen_pid, self.hot = None, [], None, None, False, 0
+        self.power = []  # samples, for energy (edge devices, and any device that reports power)
         self._done = threading.Event()  # not _stop: Thread uses that name on Python < 3.13
 
     @staticmethod
@@ -328,6 +329,7 @@ class Watchdog(threading.Thread):
             self.util.append(row["util_pct"])
         if row.get("power_w") is not None:
             self.peak_power = max(self.peak_power or 0, row["power_w"])
+            self.power.append(row["power_w"])
         if not self.seen_pid:
             self.seen_pid = bool(self.platform.compute_pids() & set(_tree_pids(self.proc.pid)))
         if used > self.vram["kill_used_gb"]:
@@ -349,6 +351,7 @@ class Watchdog(threading.Thread):
         return {"gpu_index": self.vram["gpu_index"], "samples": len(self.util),
                 "gpu_util_mean_pct": round(sum(self.util) / len(self.util), 1) if self.util else None,
                 "gpu_temp_peak_c": self.peak_temp, "gpu_power_peak_w": self.peak_power,
+                "gpu_power_mean_w": round(sum(self.power) / len(self.power), 2) if self.power else None,
                 "gpu_memory_growth_gb": round(grew, 3),
                 # Seen by process id, or (inside a container, where ids differ) by memory the job took on the card.
                 "job_seen_on_gpu": bool(self.seen_pid or grew >= 0.2),

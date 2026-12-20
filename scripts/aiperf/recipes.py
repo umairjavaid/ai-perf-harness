@@ -5,7 +5,8 @@ import math
 
 from . import guard, platforms
 
-KINDS = ("vllm", "sglang", "train", "script", "jax", "torch_xla")
+KINDS = ("vllm", "sglang", "train", "script", "jax", "torch_xla", "trtexec", "tflite")
+EDGE_KINDS = ("trtexec", "tflite")  # run on the edge device of an edge-remote mission
 
 # What each kind typically needs when it has the room; the inventory decides what it gets.
 DEFAULTS = {
@@ -16,6 +17,9 @@ DEFAULTS = {
     # TPU training or inference steps; vram_gb is HBM per chip (16 GB on v5e, 32 GB on v6e)
     "jax": {"memory_gb": 16, "vram_gb": 12, "disk_gb": 2, "timeout_s": 1800, "ports": [], "metric": "step_time_ms", "unit": "ms"},
     "torch_xla": {"memory_gb": 16, "vram_gb": 12, "disk_gb": 2, "timeout_s": 1800, "ports": [], "metric": "step_time_ms", "unit": "ms"},
+    # Edge: the job runs on the device; memory_gb is only the local ssh or adb client
+    "trtexec": {"memory_gb": 1, "vram_gb": 0, "disk_gb": 0, "timeout_s": 900, "ports": [], "metric": "latency_ms_p99", "unit": "ms"},
+    "tflite": {"memory_gb": 1, "vram_gb": 0, "disk_gb": 0, "timeout_s": 900, "ports": [], "metric": "latency_us_avg", "unit": "us"},
 }
 
 
@@ -30,18 +34,23 @@ def build(kind: str, inv: dict, model: str | None = None, port: int | None = Non
     d = DEFAULTS[kind]
     acc = inv.get("accelerator") or {}
     device = ("tpu" if acc.get("kind") == "tpu" else "gpu") if acc.get("status") == "usable" else "cpu"
+    if kind in EDGE_KINDS:
+        device = "edge"
     b = guard.budget(inv)
     limits = {"memory_gb": max(1.0, _floor_half(min(d["memory_gb"], b["memory_cap_gb"]))), "disk_gb": d["disk_gb"]}
     notes = [f"memory_gb: the lower of what a {kind} job usually needs ({d['memory_gb']} GB) and what this machine can give now "
              f"({b['memory_cap_gb']} GB after the reserve for the OS{' and desktop' if b['desktop'] else ''})."]
     vram = None
-    if device in ("gpu", "tpu"):
+    if device == "edge":
+        notes.append("device is edge: the command runs on the device named in workload.json (edge.target) through ssh or adb, "
+                     "after `perfctl inventory --edge`; the guard stops it at edge.max_temp_c.")
+    elif device in ("gpu", "tpu"):
         vram = platforms.for_inventory(inv).guard_limits(inv, 0, live) if device == "tpu" else guard.vram_budget(inv, 0, live)
         cap = vram["vram_cap_gb"] if vram else d["vram_gb"]
         limits["vram_gb"] = max(0.5, _floor_half(min(d["vram_gb"], cap)))
         notes.append(f"vram_gb: the lower of the usual need ({d['vram_gb']} GB) and the card's free memory minus the reserve "
                      f"({cap} GB). If the model does not fit in vram_gb, use a smaller or quantized model; do not raise the limit.")
-    else:
+    if device == "cpu":
         notes.append("device is cpu: perfctl inventory found no usable accelerator.")
     if device != "tpu" and kind in ("jax", "torch_xla"):
         notes.append(f"device is {device}: a {kind} recipe usually runs on a TPU; on this machine it runs on {device}.")
@@ -80,14 +89,35 @@ def build(kind: str, inv: dict, model: str | None = None, port: int | None = Non
                  "aggregate": {"default": "median", "compiles": "last"}}
         notes.append("The command prints one JSON line per trial with step_time_ms (timed after torch_xla.sync() and "
                      "xm.wait_device_ops()), final_loss and compiles (CompileTime TotalSamples from the metrics report).")
+    elif kind == "trtexec":
+        cmd = ["trtexec", "--loadEngine=/home/<user>/model.engine", "--warmUp=500", "--iterations=500", "--avgRuns=100"]
+        parse = {"format": "regex", "outcome": "latency_ms_p99",
+                 "pattern": r"Latency: min = [\d.]+ ms, max = [\d.]+ ms, mean = (?P<latency_ms_mean>[\d.]+) ms, median = "
+                            r"(?P<latency_ms_p50>[\d.]+) ms, percentile\(90%\) = [\d.]+ ms, percentile\(95%\) = [\d.]+ ms, "
+                            r"percentile\(99%\) = (?P<latency_ms_p99>[\d.]+) ms",
+                 "mechanism": {"latency_ms_p50": "latency_ms_p50"}, "aggregate": "median"}
+        notes.append("trtexec prints one Latency summary per run; repeat runs the command that many times. Set the engine path on "
+                     "the device. For energy per inference set items_per_trial to the iterations.")
+    elif kind == "tflite":
+        cmd = ["/data/local/tmp/benchmark_model", "--graph=/data/local/tmp/model.tflite", "--num_runs=100", "--warmup_runs=10"]
+        parse = {"format": "regex", "outcome": "latency_us_avg",
+                 "pattern": r"Inference \(avg\): (?P<latency_us_avg>[\d.e+]+)", "aggregate": "median"}
+        notes.append("benchmark_model prints one 'Inference timings in us' line per run. Push the binary and model with adb first "
+                     "(adb push is a file copy; adb install is a live change).")
     else:
         cmd = ["python3", "bench.py"]
         parse = {"outcome": "seconds", "aggregate": "median"}
         notes.append("The command prints one JSON line per trial, or writes a result file named in parse.file "
                      "(parse.format json, jsonl, csv or regex).")
+    if kind in EDGE_KINDS:
+        limits = {"memory_gb": 1.0}
+        recipe_extra = {"repeat": 5}
+    else:
+        recipe_extra = {}
     recipe = {"_notes": notes, "name": f"{kind}-main", "device": device, "limits": limits, "timeout_s": d["timeout_s"],
               "command": cmd, "cwd": "../..", "env": {}, "outcome_metric": d["metric"], "unit": d["unit"],
-              "gpus": 1 if device in ("gpu", "tpu") else 0, "parse": parse}
+              "gpus": 1 if device in ("gpu", "tpu", "edge") else 0, "parse": parse}
     if ports:
         recipe["ports"] = ports
+    recipe.update(recipe_extra)
     return recipe

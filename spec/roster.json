@@ -341,6 +341,16 @@
           "name": "cluster inventory (every node, odd node out)",
           "class": "O",
           "cmd": "perfctl inventory --cluster"
+        },
+        {
+          "name": "AMD GPUs through rocm-smi",
+          "class": "O",
+          "cmd": "perfctl inventory; perfctl platform; rocm-smi --showproductname --showmeminfo vram --json"
+        },
+        {
+          "name": "edge device over ssh or adb",
+          "class": "O",
+          "cmd": "perfctl inventory --edge"
         }
       ],
       "success_metric": "No later surprise about the environment",
@@ -497,6 +507,11 @@
           "name": "PyTorch/XLA metrics report",
           "class": "S",
           "cmd": "perfctl profile --iteration N --phase before|after --tool torch-xla-metrics --memory-gb M --device tpu --out .perf/profiles/NNN-xla.txt -- python3 <script that writes torch_xla.debug.metrics.metrics_report() to that file>; then perfctl mechanism --count --frame CompileTime"
+        },
+        {
+          "name": "rocprof on AMD GPUs",
+          "class": "S",
+          "cmd": "perfctl profile --tool rocprofv3 --device gpu --out .perf/profiles/NNN-kernel_stats.csv -- rocprofv3 --stats --kernel-trace -d .perf/profiles/NNN -o kernel -- <cmd>"
         }
       ],
       "success_metric": "Share of total time attributed to named causes, aiming for 90% or more",
@@ -842,6 +857,11 @@
           "name": "GPU device settings",
           "class": "S,L",
           "cmd": "nvidia-smi -pm 1; nvidia-smi -pl <watts>; nvidia-smi -c <mode> (needs human approval)"
+        },
+        {
+          "name": "edge power rails and temperatures",
+          "class": "O",
+          "cmd": "ssh <target> timeout 3 tegrastats --interval 1000 (Jetson); adb -s <serial> shell dumpsys thermalservice (Android)"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Forecast accuracy of performance per dollar and per watt against what was later measured",
@@ -850,7 +870,8 @@
         "fix proposal"
       ],
       "harness_skills": [
-        "gpu-runtime-config"
+        "gpu-runtime-config",
+        "edge-deployment"
       ]
     },
     {
@@ -1407,6 +1428,11 @@
           "name": "Pallas kernels on TPU",
           "class": "S",
           "cmd": "edit jax.experimental.pallas kernels under an open contract; check with pallas_call(..., interpret=True) on CPU first, then perfctl capture on the TPU"
+        },
+        {
+          "name": "rocprof kernel statistics on AMD",
+          "class": "S",
+          "cmd": "perfctl profile --iteration N --phase before|after --tool rocprofv3 --memory-gb M --device gpu --out .perf/profiles/NNN-kernel_stats.csv -- rocprofv3 --stats --kernel-trace -d .perf/profiles/NNN -o kernel -- <cmd> (point --out at the kernel_stats.csv it writes)"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Kernel performance as a share of its roofline ceiling for its regime",
@@ -1431,7 +1457,8 @@
       "applies_when": {
         "needs_any": [
           "nvidia_gpu",
-          "tpu"
+          "tpu",
+          "amd_gpu"
         ]
       }
     },
@@ -1826,7 +1853,8 @@
       ],
       "harness_skills": [
         "inference-serving-tuning",
-        "workload-memory-estimation"
+        "workload-memory-estimation",
+        "edge-deployment"
       ],
       "applies_when": {
         "task": [
@@ -1897,6 +1925,11 @@
           "name": "serving engine settings",
           "class": "S",
           "cmd": "vLLM: --max-num-seqs, --max-num-batched-tokens, --gpu-memory-utilization, --enable-prefix-caching, --enable-chunked-prefill, --kv-cache-dtype, --speculative-config, --tensor-parallel-size"
+        },
+        {
+          "name": "on-device latency and per-layer time",
+          "class": "S",
+          "cmd": "perfctl recipe init --kind trtexec|tflite; perfctl capture; perfctl profile --tool trtexec|tflite-benchmark --device edge"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Graph breaks, recompilations, Python and launch overhead, scaling efficiency across GPUs, peak memory",
@@ -1907,7 +1940,8 @@
       "harness_skills": [
         "quantization-under-accuracy-floor",
         "numerical-correctness",
-        "workload-memory-estimation"
+        "workload-memory-estimation",
+        "edge-deployment"
       ],
       "merged_from": [
         "model-efficiency",

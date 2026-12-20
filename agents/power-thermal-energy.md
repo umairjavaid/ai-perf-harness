@@ -58,10 +58,12 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | DCGM counters | observe | `dcgmi dmon -e 1001,1002,1003,1004,1005 -c 30` |
 | GPU counters over time | observe | `nvidia-smi dmon -s pucvmet -c 30` |
 | GPU device settings | sandbox, live | `nvidia-smi -pm 1; nvidia-smi -pl <watts>; nvidia-smi -c <mode> (needs human approval)` |
+| edge power rails and temperatures | observe | `ssh <target> timeout 3 tegrastats --interval 1000 (Jetson); adb -s <serial> shell dumpsys thermalservice (Android)` |
 
 ## Harness skills to load
 
 - `gpu-runtime-config` (skills/gpu-runtime-config/SKILL.md)
+- `edge-deployment` (skills/edge-deployment/SKILL.md)
 
 ## Hand-off output
 

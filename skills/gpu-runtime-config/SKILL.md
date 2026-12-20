@@ -42,3 +42,10 @@ Driver supports CUDA versions up to its own; the CUDA forward-compatibility pack
 ## Scheduling and sharing
 
 Topology-aware placement (keep a job inside one NVLink domain), bin-pack compute-heavy beside memory-heavy jobs, MIG for small inference models, quotas per tenant. Simulate a policy change before proposing it.
+
+## Jetson power modes and AMD GPUs
+
+On Jetson the power mode (`nvpmodel -q`) and clock lock (`jetson_clocks`) decide the ceiling; reading them is free,
+changing them is a live change the owner approves (edge-deployment skill). On AMD, `rocm-smi` replaces `nvidia-smi`:
+`perfctl platform` says amd-local, the guard reads VRAM, junction temperature and power through it, and power caps or
+performance levels (`rocm-smi --setpoweroverdrive`, `--setperflevel`) are live like their NVIDIA counterparts.

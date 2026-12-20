@@ -236,6 +236,51 @@ def torch_xla_metrics_top(path, top: int = 400) -> dict:
             "cuda_api_ns": 0, "metrics": metrics, "compiles": compiles, "cpu_fallback_ops": fallbacks, "device": "tpu"}
 
 
+def rocprof_stats_csv(text: str, top: int = 400) -> dict:
+    """GPU time per kernel from rocprof's results.stats.csv or rocprofv3's kernel_stats.csv (Name, TotalDurationNs)."""
+    import csv
+    import io
+    totals = {}
+    for r in csv.DictReader(io.StringIO(text or "")):
+        name = (r.get("Name") or r.get("KernelName") or "").strip().strip('"')
+        try:
+            ns = float(r.get("TotalDurationNs") or r.get("TotalDuration") or "")
+        except ValueError:
+            continue
+        totals[name] = totals.get(name, 0) + ns
+    return _table(totals, top=top)
+
+
+def trtexec_profile_top(path, top: int = 400) -> dict:
+    """Time per layer from `trtexec --exportProfile=profile.json` (a list whose first item is {"count": N})."""
+    doc = json.loads(path.read_text(errors="replace")) if isinstance(path, Path) else path
+    count = next((d.get("count") for d in doc if isinstance(d, dict) and "count" in d), 1) or 1
+    layers = {}
+    for d in doc:
+        if isinstance(d, dict) and "name" in d:
+            ms = d.get("averageMs", (d.get("timeMs") or 0) / count)
+            layers[d["name"]] = layers.get(d["name"], 0) + float(ms) * 1e6
+    t = _table(layers, top=top)
+    t["per"] = "inference"
+    return t
+
+
+def tflite_op_profile_top(path, top: int = 400) -> dict:
+    """Average time per operator type from TFLite benchmark_model --enable_op_profiling=true output."""
+    text = path.read_text(errors="replace") if isinstance(path, Path) else str(path)
+    block = text.split("Summary by node type", 1)
+    rows = {}
+    for line in (block[1] if len(block) > 1 else "").splitlines():
+        m = re.match(r"^\s*([A-Za-z_][\w\-]*)\s+(\d+)\s+([\d.]+)\s+([\d.]+)%", line)
+        if m:
+            rows[m.group(1)] = float(m.group(3)) * 1e6  # avg ms per inference -> ns
+        elif rows and line.strip().startswith("="):
+            break
+    t = _table(rows, top=top)
+    t["per"] = "inference"
+    return t
+
+
 def gpu_kernel_top(path: Path) -> dict | None:
     """GPU time table for a registered GPU profile: an nsys report (read with `nsys stats`: kernels, copies and
     CUDA API calls), one CSV report exported from it, or a PyTorch profiler trace. None when nothing is readable."""
