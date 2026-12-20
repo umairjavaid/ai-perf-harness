@@ -66,7 +66,10 @@ def vram_budget(inv: dict | None = None, gpu_index: int = 0, live: list | None =
     Oversubscription, Fragmentation, and Out-of-Memory Handling").
     """
     inv = inv or {}
-    rows = live if live is not None else hwprobe.gpu_memory()
+    if live is None:
+        from . import platforms
+        live = platforms.for_inventory(inv).memory()
+    rows = live
     gpus = (inv.get("nvidia") or {}).get("gpus") or []
     if not rows:
         for g in gpus:
@@ -277,6 +280,8 @@ class Watchdog(threading.Thread):
         self.killed, self.reason, self.peak_rss = False, None, 0
         self.swap0 = self._swap_used()
         self.vram = b.get("vram")  # set by preflight for GPU jobs
+        from . import platforms  # the device the job runs on is read through its platform adapter
+        self.platform = platforms.get(b.get("platform"))
         self.peak_vram = 0.0
         self._vram_at = 0.0
         # What the GPU did while the job ran. A run that never touched the GPU, or ran hot, is not a clean measurement.
@@ -313,7 +318,7 @@ class Watchdog(threading.Thread):
         if not self.vram or time.time() - self._vram_at < 1.0:
             return None
         self._vram_at = time.time()
-        row = next((r for r in hwprobe.gpu_telemetry() if r["index"] == self.vram["gpu_index"]), None)
+        row = next((r for r in self.platform.telemetry() if r["index"] == self.vram["gpu_index"]), None)
         if not row:
             return None
         used = row["used_mib"] / 1024
@@ -324,7 +329,7 @@ class Watchdog(threading.Thread):
         if row.get("power_w") is not None:
             self.peak_power = max(self.peak_power or 0, row["power_w"])
         if not self.seen_pid:
-            self.seen_pid = bool(hwprobe.gpu_compute_pids() & set(_tree_pids(self.proc.pid)))
+            self.seen_pid = bool(self.platform.compute_pids() & set(_tree_pids(self.proc.pid)))
         if used > self.vram["kill_used_gb"]:
             return (f"GPU {self.vram['gpu_index']} memory in use reached {used:.2f} of {self.vram['total_gb']} GB "
                     f"(limit {self.vram['kill_used_gb']} GB, the rest is kept for the display and other users)")

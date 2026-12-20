@@ -1,0 +1,7 @@
+[
+  {"id": "p-nvidia-usable", "why": "a working NVIDIA GPU is read through the NVIDIA adapter", "hardware": {"accelerator": {"status": "usable", "kind": "nvidia", "count": 1, "summary": "RTX 3050"}, "nvidia": {"usable": true, "gpus": [{"index": "0", "name": "RTX 3050"}]}}, "expect": "nvidia-local"},
+  {"id": "p-nvidia-unusable", "why": "a GPU whose driver is broken keeps the NVIDIA path, so preflight refuses instead of quietly running on CPU", "hardware": {"accelerator": {"status": "present_unusable", "kind": "nvidia", "count": 1, "summary": "driver mismatch"}}, "expect": "nvidia-local"},
+  {"id": "p-cpu-only", "why": "no accelerator at all is CPU only", "expect": "cpu-local"},
+  {"id": "p-stale-name-ignored", "why": "an inventory that names cpu-local but shows a usable NVIDIA GPU is read from its content", "hardware": {"platform": {"name": "cpu-local"}, "accelerator": {"status": "usable", "kind": "nvidia", "count": 8, "summary": "8x H100"}, "nvidia": {"usable": true, "gpus": [{"index": "0"}]}}, "expect": "nvidia-local"},
+  {"id": "p-unknown-declared", "why": "a workload that declares a platform the harness does not have falls back to detection", "workload": {"platform": "no-such-platform"}, "hardware": {"accelerator": {"status": "usable", "kind": "nvidia", "count": 1, "summary": "L4"}, "nvidia": {"usable": true, "gpus": [{"index": "0"}]}}, "expect": "nvidia-local"}
+]

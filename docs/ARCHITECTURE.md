@@ -29,6 +29,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | --- | --- | --- |
 | Mission state, ledgers, context hash | `aiperf/state.py` | Implemented |
 | Hardware inventory (CPU, NUMA, THP, GPU, PCIe, NVLink topology, storage, NICs, cgroups) | `aiperf/hwprobe.py` | Implemented, local host only |
+| Platform adapters: one interface for inventory, telemetry, run, profilers and guard limits; `nvidia-local` (the original code path, unchanged) and `cpu-local` | `aiperf/platforms/`, `perfctl platform` | Implemented; conformance suite on recorded output (`tests/test_platforms.py`). Planned adapters: `tpu-vm`, `cluster`, `edge-remote`, `amd-local` |
 | Preflight and machine check | `aiperf/preflight.py`, `aiperf/doctor.py` | Implemented |
 | Resource guard (memory cap via systemd scope, watchdog, GPU memory caps) | `aiperf/guard.py` | Implemented, one job on one host |
 | Heavy-job and live-change gates | `aiperf/heavycheck.py`, `aiperf/livecheck.py` | Implemented; 3 known gaps |

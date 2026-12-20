@@ -1,0 +1,3 @@
+        GPU0    GPU1    CPU Affinity    NUMA Affinity
+GPU0     X      NV18    0-47            0
+GPU1    NV18     X      0-47            0
