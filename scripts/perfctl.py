@@ -818,6 +818,10 @@ def cmd_search(a, m: Mission):
         sys.exit("perfctl: refused: search runs on one local machine; multi-node and edge recipes stay one change at a time")
     rs = recipe.get("search") or {}
     layer = sr["layer"]
+    if layer == "policy_code" and rs.get("offline_replay") is not True:
+        sys.exit("perfctl: a policy_code search runs only on a recorded trace: set recipe.search.offline_replay to true for a "
+                 "command that replays a trace through the policy (a simulator or replay harness), never live traffic")
+
     need_check = layer in ("kernel", "compiler_flags")
     if need_check and not rs.get("check"):
         sys.exit(f"perfctl: a {layer} search needs recipe.search.check: a command that exits 0 only when the candidate matches "
@@ -904,6 +908,17 @@ def cmd_ncu_label(a, m: Mission):
     if not res["kernels"]:
         sys.exit(f"perfctl: no kernel metrics found in {a.file} (export with ncu --import R.ncu-rep --csv --page details)")
     out(res, True)
+
+
+def cmd_distmatch(a, m: Mission):
+    from aiperf import distmatch
+    res = distmatch.judge(distmatch.compare_files(Path(a.ref), Path(a.cand)), a.max_kl, a.min_top1)
+    if a.row:  # one JSON line, so a recipe command can end with it and parse.guards can read the dist_* keys
+        print(json.dumps({k: res[k] for k in ("dist_kl_mean", "dist_kl_ub", "dist_top1_agree", "dist_lp_diff_p99") if k in res}))
+    else:
+        out(res, True)
+    if res["verdict"] != "pass" and a.strict:
+        sys.exit(3)
 
 
 def cmd_flags(a, m: Mission):
@@ -1410,6 +1425,11 @@ def main(argv=None):
     s = sub.add_parser("ncu-label", help="name a kernel's regime from an Nsight Compute CSV export, citing the counters")
     s.add_argument("file"); s.add_argument("--kernel", help="regex for the kernel name"); s.set_defaults(f=cmd_ncu_label)
     s = sub.add_parser("flags", help="experimental engine flags and their current values"); s.set_defaults(f=cmd_flags)
+    s = sub.add_parser("distmatch", help="compare token log probabilities of a changed build with the stock model's (JSONL per prompt)")
+    s.add_argument("--ref", required=True, help="stock model's per-position log probabilities"); s.add_argument("--cand", required=True)
+    s.add_argument("--max-kl", type=float, default=0.005); s.add_argument("--min-top1", type=float, default=0.99)
+    s.add_argument("--row", action="store_true", help="print one JSON line of dist_* values for a recipe's parse.guards")
+    s.add_argument("--strict", action="store_true", help="exit 3 when the limits are not met"); s.set_defaults(f=cmd_distmatch)
     s = sub.add_parser("regress", help="capture the baseline recipe and compare with the baseline (exit 3 when worse beyond noise)")
     s.add_argument("--recipe", required=True); s.add_argument("--out"); s.set_defaults(f=cmd_regress)
     s = sub.add_parser("roster", help="the agent roster; --applicable filters it by the hardware inventory and the task")
@@ -1483,7 +1503,7 @@ def main(argv=None):
 
     a = p.parse_args(argv)
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags") and not m.exists():
+    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     a.f(a, m)
 

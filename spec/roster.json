@@ -689,6 +689,11 @@
           "name": "version control and rollback",
           "class": "S",
           "cmd": "git diff; git stash; git checkout -- <file>"
+        },
+        {
+          "name": "token distribution against the stock model",
+          "class": "O",
+          "cmd": "perfctl distmatch --ref .perf/dist/stock.jsonl --cand .perf/dist/changed.jsonl [--row]"
         }
       ],
       "success_metric": "Zero false accepts, meaning no accepted change later caught as a regression",
@@ -1960,6 +1965,11 @@
           "name": "on-device latency and per-layer time",
           "class": "S",
           "cmd": "perfctl recipe init --kind trtexec|tflite; perfctl capture; perfctl profile --tool trtexec|tflite-benchmark --device edge"
+        },
+        {
+          "name": "token distribution against the stock model",
+          "class": "O",
+          "cmd": "perfctl distmatch --ref .perf/dist/stock.jsonl --cand .perf/dist/changed.jsonl [--row]"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Graph breaks, recompilations, Python and launch overhead, scaling efficiency across GPUs, peak memory",
@@ -2361,6 +2371,11 @@
           "name": "torch.compile with explain and logs",
           "class": "S",
           "cmd": "torch.compile(model, mode=...); TORCH_LOGS=graph_breaks,recompiles,perf_hints; torch._dynamo.explain(fn)(*args)"
+        },
+        {
+          "name": "token distribution against the stock model",
+          "class": "O",
+          "cmd": "perfctl distmatch --ref .perf/dist/stock.jsonl --cand .perf/dist/changed.jsonl [--row]"
         }
       ],
       "success_metric": "No accepted change later found to break correctness",

@@ -12,6 +12,8 @@ Arms
   sequential  today's loop: one candidate per contract, a 5-trial before and a 5-trial after run each, in the order
               the ideas come; a wrong candidate is caught by the correctness guard after it was timed.
   hybrid      perfctl search: dedup by artifact, check before timing, screen (2 trials), confirm the beam interleaved.
+  predict     hybrid plus a cheap predictor before timing (a simulator such as Dynamo's AISim, or a roofline estimate)
+              that is off by 10% per candidate; only the 5 best predicted candidates are timed.
   parallel    what hybrid would do if timing ran concurrently on shared hardware (heavy layers): every timed run
               is slowed by 0 to 15% contention at random. Shown to justify keeping heavy layers sequential.
 
@@ -20,6 +22,8 @@ layers only if, against sequential,
   1. hybrid finds a candidate within 1% of the true best at least as often, minus 2 points (non-inferior), and
   2. hybrid needs at least 30% fewer timed runs to cover the same candidates, and
   3. hybrid never picks a wrong candidate.
+Added Dec 20 2026, before the predict arm first ran: keep the predict step (change.search.predict_keep) only if, against
+hybrid, it loses at most 2 points of within-1%-of-best and saves at least 20% of timed runs.
 Otherwise the flag stays off. Passing this proxy does not switch the flag on by itself: the default stays off until
 the same comparison holds on a real GPU. The parallel arm is reported, not judged.
 """
@@ -38,7 +42,7 @@ from aiperf import search  # noqa: E402
 
 NOISE = 0.01
 DRIFT = 0.0005  # per timed run
-RULE = {"non_inferiority_pts": 2.0, "min_run_saving_pct": 30.0}
+RULE = {"non_inferiority_pts": 2.0, "min_run_saving_pct": 30.0, "predict_max_loss_pts": 2.0, "predict_min_saving_pct": 20.0}
 
 
 def family(rng: random.Random, k: int) -> list[dict]:
@@ -92,26 +96,30 @@ def arm_sequential(cands, rng):
     return pick, mach.runs, timed_wrong
 
 
-def arm_hybrid(cands, rng, contention=0.0):
+def arm_hybrid(cands, rng, contention=0.0, predictor_err=None, keep=5):
     mach = Machine(rng, contention)
+    prng = random.Random(rng.random())
     by = {c["id"]: c for c in cands}
     state = {"beam": 3}
     s = search.run_round(state, [{"id": c["id"], "env": {"V": c["id"]}} for c in cands], direction="lower",
                          build=lambda c, d: by[c["id"]]["bin"], check=lambda c, d: by[c["id"]]["ok"],
                          time_one=lambda c, n, label: mach.measure(by[c["id"]]["t"], n), need_check=True,
-                         screen_trials=2, confirm_trials=3, confirm_rounds=3)
+                         screen_trials=2, confirm_trials=3, confirm_rounds=3,
+                         predict=(lambda c, d: by[c["id"]]["t"] * (1 + prng.gauss(0, predictor_err))) if predictor_err else None,
+                         predict_keep=keep if predictor_err else None)
     pick = by.get(s["best"]) if s["best"] else None
     return pick, mach.runs, 0
 
 
 def run(families: int = 300, seed: int = 0) -> dict:
     rng = random.Random(seed)
-    rows = {a: {"hit": 0, "runs": [], "wrong_picks": 0, "timed_wrong": 0} for a in ("sequential", "hybrid", "parallel")}
+    rows = {a: {"hit": 0, "runs": [], "wrong_picks": 0, "timed_wrong": 0} for a in ("sequential", "hybrid", "predict", "parallel")}
     for k in range(families):
         cands = family(rng, k)
         best = true_best(cands)
         for arm, fn in (("sequential", lambda: arm_sequential(cands, random.Random(rng.random()))),
                         ("hybrid", lambda: arm_hybrid(cands, random.Random(rng.random()))),
+                        ("predict", lambda: arm_hybrid(cands, random.Random(rng.random()), predictor_err=0.10)),
                         ("parallel", lambda: arm_hybrid(cands, random.Random(rng.random()), contention=0.15))):
             pick, runs, tw = fn()
             r = rows[arm]
@@ -130,9 +138,15 @@ def run(families: int = 300, seed: int = 0) -> dict:
     checks = {"non_inferior": hyb["within_1pct_of_best_pct"] >= seq["within_1pct_of_best_pct"] - RULE["non_inferiority_pts"],
               "run_saving_pct": round(saving, 1), "saves_enough": saving >= RULE["min_run_saving_pct"],
               "no_wrong_picks": hyb["wrong_picks"] == 0}
+    pr = out["predict"]
+    psave = 100 * (hyb["timed_runs_mean"] - pr["timed_runs_mean"]) / hyb["timed_runs_mean"]
+    checks["predict"] = {"loss_pts": round(hyb["within_1pct_of_best_pct"] - pr["within_1pct_of_best_pct"], 1),
+                         "run_saving_pct": round(psave, 1), "no_wrong_picks": pr["wrong_picks"] == 0,
+                         "passes": hyb["within_1pct_of_best_pct"] - pr["within_1pct_of_best_pct"] <= RULE["predict_max_loss_pts"]
+                         and psave >= RULE["predict_min_saving_pct"] and pr["wrong_picks"] == 0}
     return {"families": families, "seed": seed, "arms": out, "rule": RULE, "checks": checks,
             "decision": "passes the rule: parallel_search may be switched on for cheap layers after a real-hardware check"
-            if all(v for k, v in checks.items() if k != "run_saving_pct") else "fails the rule: parallel_search stays off", "note": "simulated proxy; not validated on real hardware"}
+            if all(v for k, v in checks.items() if k not in ("run_saving_pct", "predict")) else "fails the rule: parallel_search stays off", "note": "simulated proxy; not validated on real hardware"}
 
 
 def main(argv=None) -> int:
@@ -149,6 +163,8 @@ def main(argv=None) -> int:
             print(f"{arm:11s} within 1% of best {r['within_1pct_of_best_pct']:5.1f}%  timed runs {r['timed_runs_mean']:6.1f}  "
                   f"wrong picks {r['wrong_picks']}  wrong candidates timed {r['wrong_candidates_timed']}")
         print(f"run saving {res['checks']['run_saving_pct']}%  ->  {res['decision']} ({res['note']})")
+        p = res["checks"]["predict"]
+        print(f"predict step: loses {p['loss_pts']} pts, saves {p['run_saving_pct']}% of timed runs  ->  passes rule: {p['passes']}")
     return 0
 
 

@@ -32,6 +32,17 @@ Two more failures that a short benchmark never shows:
 - Races between blocks that write the same value (a shared scratch buffer, two query heads writing one KV head under GQA) are undefined behavior even when today's GPU hides them: run `compute-sanitizer --tool racecheck` and give each write one owner.
 - Counters that grow every step (an atomic shared across layers) overflow after hours: check the arithmetic for the longest run the deployment allows, or reset per step.
 
+## Token distributions for serving changes
+
+A kernel, compiler, quantization or batching change can keep a benchmark score and still move the model's output distribution. Score the same token sequences under the stock and the changed build (vLLM `prompt_logprobs`, or greedy decode with the same prefix, top-k log probabilities per position) on a few dozen varied prompts, then:
+
+```bash
+perfctl distmatch --ref .perf/dist/stock.jsonl --cand .perf/dist/changed.jsonl          # verdict and numbers
+perfctl distmatch --ref ... --cand ... --row                                             # one line for a recipe's parse.guards
+```
+
+It reports mean KL over each position's top-k tokens, its 95% bootstrap upper bound over prompts, top-1 agreement and the 99th percentile logprob difference. Defaults (`--max-kl 0.005`, `--min-top1 0.99`) suit changes that should not move numerics. With the `distribution_guard` flag on, an inference mission's kernel, compiler, quantization or serving change must carry a `dist_kl_mean`, `dist_kl_ub` or `dist_top1_agree` guard. In the simulated A/B (`evals/ab_distmatch.py`) the benchmark alone let 89% of damaged changes through and the guard caught 84% of those with no false rejects; not yet validated on a real model.
+
 ## Debugging drift
 
 - NaN/Inf: `torch.autograd.set_detect_anomaly(True)` (slow, debugging only), forward hooks checking `isfinite`, `compute-sanitizer --tool initcheck`.

@@ -54,18 +54,22 @@ def _safe(fn, *args):
 
 
 def run_round(state: dict, cands: list, *, direction: str, build, check, time_one, jobs: int = 1, devices: list | None = None,
-              screen_trials: int = 2, confirm_trials: int = 3, confirm_rounds: int = 3, need_check: bool = False) -> dict:
+              screen_trials: int = 2, confirm_trials: int = 3, confirm_rounds: int = 3, need_check: bool = False,
+              predict=None, predict_keep: int | None = None) -> dict:
     """One round. `state` carries candidates and fingerprints across rounds and is updated in place.
 
     build(cand, device) -> fingerprint string or None (None: use the config fingerprint); raise to mark a build failure
     check(cand, device) -> True when the candidate matches the reference; None when the recipe has no check
+    predict(cand, device) -> predicted outcome from a cheap model; with predict_keep, only the best predicted candidates are
+        timed. Not exposed by perfctl: in evals/ab_search.py it saved too few timed runs on cheap layers to pass its rule.
     time_one(cand, trials, label) -> {"median": float, "noise_pct": float}
     """
     devices = devices or []
     seen = state.setdefault("fingerprints", {})
     table = state.setdefault("candidates", {})
     rnd = len(state.setdefault("rounds", [])) + 1
-    counts = {"proposed": len(cands), "duplicates": 0, "build_failed": 0, "incorrect": 0, "screened": 0, "confirm_runs": 0}
+    counts = {"proposed": len(cands), "duplicates": 0, "build_failed": 0, "incorrect": 0, "pruned_by_prediction": 0,
+              "screened": 0, "confirm_runs": 0}
 
     fresh = []
     for c in cands:
@@ -106,8 +110,24 @@ def run_round(state: dict, cands: list, *, direction: str, build, check, time_on
         row["checked"] = ok is True
         correct.append(c)
 
-    # Screening: serial, on the reference device only. Timing is never shared.
     sign = 1 if direction == "lower" else -1
+    if predict is not None and predict_keep and len(correct) > predict_keep:
+        preds = _parallel(lambda c, d: _safe(predict, c, d), correct, jobs, devices)
+        known, unknown = [], []
+        for c, (val, err) in zip(correct, preds):
+            if err is None and isinstance(val, (int, float)):
+                table[c["id"]]["predicted"] = val
+                known.append(c)
+            else:
+                unknown.append(c)
+        known.sort(key=lambda c: sign * table[c["id"]]["predicted"])
+        keep = max(0, int(predict_keep) - len(unknown))
+        for c in known[keep:]:
+            table[c["id"]]["status"] = "pruned by prediction"
+            counts["pruned_by_prediction"] += 1
+        correct = unknown + known[:keep] if keep or unknown else known[:1]
+
+    # Screening: serial, on the reference device only. Timing is never shared.
     screened = []
     for c in correct:
         res, err = _safe(time_one, c, screen_trials, f"search r{rnd} screen {c['id']}")

@@ -19,6 +19,8 @@ FLAGS = {
     "shape_coverage": ("off", "warn", "block"),
     # Hybrid search: several candidates per round on cheap, isolated layers; one change at a time elsewhere.
     "parallel_search": ("off", "on"),
+    # Numerics-changing inference work must carry a token-distribution guard against the stock model.
+    "distribution_guard": ("off", "warn", "block"),
 }
 
 CONFIG = Path(__file__).resolve().parents[2] / "config" / "flags.json"

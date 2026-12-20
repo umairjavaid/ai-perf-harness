@@ -300,7 +300,26 @@ def flagged(c: dict, m: Mission) -> tuple[list[str], list[str]]:
                 elif prim["regime"] != b["regime"]:
                     put(mode == "check", f"ncu label: the contract says {b['regime']} but the counters for {prim['kernel']} say "
                                          f"{prim['regime']} ({prim['why']})")
+    mode = flags.get("distribution_guard")
+    ch = c.get("change") or {}
+    numerics = ch.get("layer") in NUMERIC_LAYERS or c.get("owner_agent") == "quantization"
+    if mode != "off" and numerics and _is_inference(m):
+        names = {g.get("name") for g in c.get("guards") or []}
+        if not names & DIST_GUARDS:
+            put(mode == "block", "distribution guard: a kernel, compiler, quantization or batching change in an inference mission "
+                                 f"needs a guard on {sorted(DIST_GUARDS)}, measured by `perfctl distmatch` against the stock "
+                                 "model's token probabilities. Accuracy benchmarks can miss a moved distribution")
     return errs, warns
+
+
+NUMERIC_LAYERS = ("kernel", "compiler_flags", "quantization", "serving_config")
+DIST_GUARDS = {"dist_kl_mean", "dist_kl_ub", "dist_top1_agree"}
+
+
+def _is_inference(m: Mission) -> bool:
+    from .roster import task_kind
+    wl = m.inventory()
+    return "inference" in (task_kind(m.mission().get("task_type")), task_kind(wl.get("task"))) or bool(wl.get("engine"))
 
 
 SEARCH_MAX_ROUND = 16
@@ -311,6 +330,8 @@ PARALLEL_LAYERS = {
     "compiler_flags": "a compile option changes one build; it is checked and timed without touching the machine",
     "serving_config": "batch size, KV cache, scheduler limits: one server process per candidate, restarted cleanly",
     "framework_options": "framework switches (allocator, cuDNN benchmark, threads) are read at start-up and isolated per run",
+    # AlphaEvolve-style: policy code (batching, routing, admission, scheduling heuristics) scored on a replayed trace, not live traffic.
+    "policy_code": "a batching, routing or scheduling policy scored offline on a recorded trace (recipe.search.offline_replay), never on live traffic",
 }
 # Layers where a trial is expensive or changes interact: one change per contract, as always.
 SERIAL_LAYERS = {

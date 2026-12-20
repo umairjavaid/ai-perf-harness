@@ -57,6 +57,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | recipe capture (identical before and after) | sandbox | `perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/NAME.json` |
 | Compute Sanitizer | sandbox | `perfctl guard --memory-gb N --device gpu\|cpu [--vram-gb V] -- compute-sanitizer --tool memcheck\|racecheck\|initcheck\|synccheck <cmd>` |
 | torch.compile with explain and logs | sandbox | `torch.compile(model, mode=...); TORCH_LOGS=graph_breaks,recompiles,perf_hints; torch._dynamo.explain(fn)(*args)` |
+| token distribution against the stock model | observe | `perfctl distmatch --ref .perf/dist/stock.jsonl --cand .perf/dist/changed.jsonl [--row]` |
 
 ## Harness skills to load
 
