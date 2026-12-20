@@ -790,6 +790,16 @@ def cmd_roster(a, m: Mission):
         print(f"not here: {x['id']} ({x['why_not']})")
 
 
+def cmd_handoff(a, m: Mission):
+    """Check (and with `write`, record) a request to another team: every claim must point to perfctl's own evidence."""
+    from aiperf import handoff
+    doc = load(a.file)
+    res = handoff.write(doc, m) if a.action == "write" else handoff.check(doc, m)
+    out(res, True)
+    if not res["ok"]:
+        sys.exit(1)
+
+
 def cmd_platform(a, m: Mission):
     """Which platform adapter this mission uses, and every adapter the harness has or plans."""
     from aiperf import platforms
@@ -1159,6 +1169,8 @@ def main(argv=None):
     s.add_argument("--recipe", required=True); s.add_argument("--out"); s.set_defaults(f=cmd_regress)
     s = sub.add_parser("roster", help="the agent roster; --applicable filters it by the hardware inventory and the task")
     s.add_argument("--applicable", action="store_true"); s.set_defaults(f=cmd_roster)
+    s = sub.add_parser("handoff", help="check or write a request to another team; refused unless every claim quotes a registered profile, captured run, verdict or perfctl record")
+    s.add_argument("action", choices=["check", "write"]); s.add_argument("file"); s.set_defaults(f=cmd_handoff)
     s = sub.add_parser("platform", help="the platform adapter this mission uses (inventory, telemetry, run, profilers, guard) and every adapter built or planned")
     s.set_defaults(f=cmd_platform)
     s = sub.add_parser("inventory", help="probe hardware/OS/drivers and write .perf/inventory/hardware.json (exit 4 on a blocking finding)")

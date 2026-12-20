@@ -56,10 +56,12 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | iteration and tried-change ledgers | observe | `perfctl status`; file: `.perf/ledger.jsonl, .perf/tried.jsonl, .perf/verdicts/` |
 | mission report from the ledger | observe | `perfctl report`; file: `.perf/reports/report.md` |
 | mission file (SLO, guards, budget) | observe | `perfctl status`; file: `.perf/mission.json` |
+| checked hand-off to another team | observe | `perfctl handoff check\|write .perf/handoffs/draft-<team>.json` |
 
 ## Harness skills to load
 
 - `explain-results` (skills/explain-results/SKILL.md)
+- `team-handoff` (skills/team-handoff/SKILL.md)
 
 ## Hand-off output
 

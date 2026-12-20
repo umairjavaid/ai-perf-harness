@@ -62,6 +62,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 ## Harness skills to load
 
 - `incident-triage` (skills/incident-triage/SKILL.md)
+- `team-handoff` (skills/team-handoff/SKILL.md)
 
 ## Hand-off output
 
