@@ -42,3 +42,12 @@ Check that pointwise ops fused, that GEMMs went to cuBLAS or a tuned Triton temp
 ## Mechanism metrics
 
 Graph count, graph breaks, recompiles per epoch, kernel count per step, compile seconds.
+
+## PyTorch/XLA on TPU
+
+`torch.compile` is not the path on TPU: PyTorch/XLA traces lazily and compiles each new graph with XLA. The same two
+failures appear under other names. A **graph break** is a sync: `.item()`, printing a tensor, or an op with no XLA
+lowering (it shows as an `aten::` counter in the metrics report and runs on the CPU). A **recompile** is a new graph,
+usually from a new shape (`CompileTime` TotalSamples grows). Profile with `perfctl profile --tool torch-xla-metrics` and
+use `perfctl mechanism --count --frame CompileTime` or `--frame aten::` as the mechanism metric. See the
+tpu-xla-performance skill.

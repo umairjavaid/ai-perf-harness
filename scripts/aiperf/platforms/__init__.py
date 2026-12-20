@@ -9,14 +9,14 @@ from __future__ import annotations
 from .base import Platform
 from .cpu_local import CpuLocal
 from .nvidia_local import NvidiaLocal
+from .tpu_vm import TpuVm
 
 # Detection order: specific before general. cpu-local is the last resort.
-ORDER = [NvidiaLocal, CpuLocal]
+ORDER = [NvidiaLocal, TpuVm, CpuLocal]
 REGISTRY = {cls.name: cls for cls in ORDER}
 
 # Named in docs/ROADMAP.md and the capability plan, not built yet. Listed so `perfctl platform` is honest about gaps.
 PLANNED = {
-    "tpu-vm": "Cloud TPU VM or Colab TPU through JAX and PyTorch/XLA",
     "cluster": "one distributed workload across nodes, through Slurm, torchrun or a Kubernetes Job",
     "edge-remote": "Jetson boards and Android phones over ssh or adb",
     "amd-local": "this machine, AMD GPUs through rocm-smi",

@@ -76,6 +76,7 @@ Only when the machine and task match: at least 2 GPUs; training tasks. `perfctl 
 - `distributed-parallelism` (skills/distributed-parallelism/SKILL.md)
 - `incident-triage` (skills/incident-triage/SKILL.md)
 - `storage-and-dataloader` (skills/storage-and-dataloader/SKILL.md)
+- `tpu-xla-performance` (skills/tpu-xla-performance/SKILL.md)
 
 ## Hand-off output
 

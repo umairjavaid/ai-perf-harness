@@ -325,6 +325,11 @@
           "name": "repository, config and environment readers",
           "class": "O",
           "cmd": "Grep, Glob and Read over the project"
+        },
+        {
+          "name": "TPU chips and runtime metrics",
+          "class": "O",
+          "cmd": "perfctl inventory; perfctl platform; tpu-info"
         }
       ],
       "success_metric": "No later surprise about the environment",
@@ -470,6 +475,16 @@
           "name": "Amdahl ranking",
           "class": "O",
           "cmd": "perfctl rank .perf/breakdowns/NNN.json"
+        },
+        {
+          "name": "JAX profiler or XProf trace on TPU",
+          "class": "S",
+          "cmd": "perfctl profile --iteration N --phase before|after --tool jax-profiler --memory-gb M --device tpu --out .perf/profiles/NNN-jax/ -- python3 <script with jax.profiler.trace(dir)>"
+        },
+        {
+          "name": "PyTorch/XLA metrics report",
+          "class": "S",
+          "cmd": "perfctl profile --iteration N --phase before|after --tool torch-xla-metrics --memory-gb M --device tpu --out .perf/profiles/NNN-xla.txt -- python3 <script that writes torch_xla.debug.metrics.metrics_report() to that file>; then perfctl mechanism --count --frame CompileTime"
         }
       ],
       "success_metric": "Share of total time attributed to named causes, aiming for 90% or more",
@@ -479,7 +494,8 @@
       ],
       "harness_skills": [
         "top-down-profiling",
-        "amdahl-prioritization"
+        "amdahl-prioritization",
+        "tpu-xla-performance"
       ]
     },
     {
@@ -539,7 +555,8 @@
       "harness_skills": [
         "regime-diagnosis",
         "symptom-tables",
-        "roofline-and-warp-stalls"
+        "roofline-and-warp-stalls",
+        "tpu-xla-performance"
       ]
     },
     {
@@ -1357,6 +1374,11 @@
           "name": "resource guard for any heavy command",
           "class": "S",
           "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- <command>"
+        },
+        {
+          "name": "Pallas kernels on TPU",
+          "class": "S",
+          "cmd": "edit jax.experimental.pallas kernels under an open contract; check with pallas_call(..., interpret=True) on CPU first, then perfctl capture on the TPU"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Kernel performance as a share of its roofline ceiling for its regime",
@@ -1368,7 +1390,8 @@
         "cuda-kernel-optimization",
         "roofline-and-warp-stalls",
         "numerical-correctness",
-        "cuda-graphs-and-launch"
+        "cuda-graphs-and-launch",
+        "pallas-kernels"
       ],
       "merged_from": [
         "memory-access",
@@ -1378,8 +1401,9 @@
         "launch-orchestration"
       ],
       "applies_when": {
-        "needs": [
-          "nvidia_gpu"
+        "needs_any": [
+          "nvidia_gpu",
+          "tpu"
         ]
       }
     },
@@ -1553,6 +1577,11 @@
           "name": "code and config edits under an open contract",
           "class": "S",
           "cmd": "Edit on the file the contract names"
+        },
+        {
+          "name": "XLA dumps and recompile logs",
+          "class": "S",
+          "cmd": "XLA_FLAGS=--xla_dump_to=.perf/xla-dump PT_XLA_DEBUG_LEVEL=2 perfctl guard --memory-gb N --device tpu -- <cmd>; JAX: jax.config.update('jax_log_compiles', True)"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Graph breaks, recompilations, Python and launch overhead, scaling efficiency across GPUs, peak memory",
@@ -1561,7 +1590,8 @@
         "fix proposal"
       ],
       "harness_skills": [
-        "torch-compile-debugging"
+        "torch-compile-debugging",
+        "tpu-xla-performance"
       ]
     },
     {
@@ -1609,6 +1639,11 @@
           "name": "nvidia-smi queries",
           "class": "O",
           "cmd": "nvidia-smi --query-gpu=name,driver_version,memory.used,memory.total,utilization.gpu,temperature.gpu,clocks.sm,power.draw --format=csv"
+        },
+        {
+          "name": "TPU HBM usage and device memory profile",
+          "class": "O",
+          "cmd": "tpu-info; jax.profiler.save_device_memory_profile('.perf/profiles/NNN-mem.prof')"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Graph breaks, recompilations, Python and launch overhead, scaling efficiency across GPUs, peak memory",
@@ -1618,7 +1653,8 @@
       ],
       "harness_skills": [
         "gpu-memory-management",
-        "workload-memory-estimation"
+        "workload-memory-estimation",
+        "tpu-xla-performance"
       ]
     },
     {
@@ -1684,7 +1720,8 @@
       "harness_skills": [
         "distributed-parallelism",
         "incident-triage",
-        "storage-and-dataloader"
+        "storage-and-dataloader",
+        "tpu-xla-performance"
       ],
       "merged_from": [
         "distributed-training",

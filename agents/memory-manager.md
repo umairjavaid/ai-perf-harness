@@ -62,11 +62,13 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | DDP and FSDP settings | sandbox | `in the training config: bucket_cap_mb, gradient accumulation, FSDP sharding and offload` |
 | memory and compute estimate per model | observe | file: `skills/workload-memory-estimation/SKILL.md` |
 | nvidia-smi queries | observe | `nvidia-smi --query-gpu=name,driver_version,memory.used,memory.total,utilization.gpu,temperature.gpu,clocks.sm,power.draw --format=csv` |
+| TPU HBM usage and device memory profile | observe | `tpu-info; jax.profiler.save_device_memory_profile('.perf/profiles/NNN-mem.prof')` |
 
 ## Harness skills to load
 
 - `gpu-memory-management` (skills/gpu-memory-management/SKILL.md)
 - `workload-memory-estimation` (skills/workload-memory-estimation/SKILL.md)
+- `tpu-xla-performance` (skills/tpu-xla-performance/SKILL.md)
 
 ## Hand-off output
 

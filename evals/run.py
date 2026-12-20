@@ -245,7 +245,7 @@ SOLVERS = {"verdict": solve_verdict, "contract": solve_contract, "gate": solve_g
 def load_cases() -> list[dict]:
     cases = []
     for p in sorted(CASES.glob("*.json")):
-        cases += [dict(c, kind=p.stem) for c in json.loads(p.read_text())]
+        cases += [dict(c, kind=p.stem.split("-")[0]) for c in json.loads(p.read_text())]  # gate-tpu.json holds gate cases
     ids = [c["id"] for c in cases]
     dup = {i for i in ids if ids.count(i) > 1}
     if dup:

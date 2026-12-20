@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import math
 
-from . import guard
+from . import guard, platforms
 
-KINDS = ("vllm", "sglang", "train", "script")
+KINDS = ("vllm", "sglang", "train", "script", "jax", "torch_xla")
 
 # What each kind typically needs when it has the room; the inventory decides what it gets.
 DEFAULTS = {
@@ -13,6 +13,9 @@ DEFAULTS = {
     "sglang": {"memory_gb": 12, "vram_gb": 20, "disk_gb": 10, "timeout_s": 5400, "ports": [30000], "metric": "ttft_ms_p95", "unit": "ms"},
     "train": {"memory_gb": 16, "vram_gb": 20, "disk_gb": 2, "timeout_s": 1800, "ports": [], "metric": "step_time_ms", "unit": "ms"},
     "script": {"memory_gb": 4, "vram_gb": 4, "disk_gb": 1, "timeout_s": 900, "ports": [], "metric": "seconds", "unit": "s"},
+    # TPU training or inference steps; vram_gb is HBM per chip (16 GB on v5e, 32 GB on v6e)
+    "jax": {"memory_gb": 16, "vram_gb": 12, "disk_gb": 2, "timeout_s": 1800, "ports": [], "metric": "step_time_ms", "unit": "ms"},
+    "torch_xla": {"memory_gb": 16, "vram_gb": 12, "disk_gb": 2, "timeout_s": 1800, "ports": [], "metric": "step_time_ms", "unit": "ms"},
 }
 
 
@@ -26,20 +29,22 @@ def build(kind: str, inv: dict, model: str | None = None, port: int | None = Non
         raise ValueError(f"unknown kind '{kind}' (one of {', '.join(KINDS)})")
     d = DEFAULTS[kind]
     acc = inv.get("accelerator") or {}
-    device = "gpu" if acc.get("status") == "usable" else "cpu"
+    device = ("tpu" if acc.get("kind") == "tpu" else "gpu") if acc.get("status") == "usable" else "cpu"
     b = guard.budget(inv)
     limits = {"memory_gb": max(1.0, _floor_half(min(d["memory_gb"], b["memory_cap_gb"]))), "disk_gb": d["disk_gb"]}
     notes = [f"memory_gb: the lower of what a {kind} job usually needs ({d['memory_gb']} GB) and what this machine can give now "
              f"({b['memory_cap_gb']} GB after the reserve for the OS{' and desktop' if b['desktop'] else ''})."]
     vram = None
-    if device == "gpu":
-        vram = guard.vram_budget(inv, 0, live)
+    if device in ("gpu", "tpu"):
+        vram = platforms.for_inventory(inv).guard_limits(inv, 0, live) if device == "tpu" else guard.vram_budget(inv, 0, live)
         cap = vram["vram_cap_gb"] if vram else d["vram_gb"]
         limits["vram_gb"] = max(0.5, _floor_half(min(d["vram_gb"], cap)))
         notes.append(f"vram_gb: the lower of the usual need ({d['vram_gb']} GB) and the card's free memory minus the reserve "
                      f"({cap} GB). If the model does not fit in vram_gb, use a smaller or quantized model; do not raise the limit.")
     else:
         notes.append("device is cpu: perfctl inventory found no usable accelerator.")
+    if device != "tpu" and kind in ("jax", "torch_xla"):
+        notes.append(f"device is {device}: a {kind} recipe usually runs on a TPU; on this machine it runs on {device}.")
     ports = [port] if port else list(d["ports"])
     model = model or "<model id or path>"
     port_s = str(ports[0]) if ports else ""
@@ -62,6 +67,19 @@ def build(kind: str, inv: dict, model: str | None = None, port: int | None = Non
                  "aggregate": "median"}
         notes.append("The command prints one JSON line per trial with step_time_ms (timed with torch.cuda.synchronize around the "
                      "timed steps), final_loss and the mechanism metric.")
+    elif kind == "jax":
+        cmd = ["python3", "jax_bench.py", "--trials", "7", "--steps", "40", "--warmup", "10"]
+        parse = {"outcome": "step_time_ms", "guards": {"final_loss": "final_loss"}, "mechanism": {"compiles": "compiles"},
+                 "aggregate": {"default": "median", "compiles": "last"}}
+        notes.append("The command prints one JSON line per trial with step_time_ms (timed around the steps with "
+                     "jax.block_until_ready on the output, after warm-up steps that include compilation), final_loss and "
+                     "compiles (the jitted function's cache size, so a recompile shows up). examples/tpu/jax_bench.py does this.")
+    elif kind == "torch_xla":
+        cmd = ["python3", "xla_bench.py", "--trials", "7", "--steps", "40", "--warmup", "10"]
+        parse = {"outcome": "step_time_ms", "guards": {"final_loss": "final_loss"}, "mechanism": {"compiles": "compiles"},
+                 "aggregate": {"default": "median", "compiles": "last"}}
+        notes.append("The command prints one JSON line per trial with step_time_ms (timed after torch_xla.sync() and "
+                     "xm.wait_device_ops()), final_loss and compiles (CompileTime TotalSamples from the metrics report).")
     else:
         cmd = ["python3", "bench.py"]
         parse = {"outcome": "seconds", "aggregate": "median"}
@@ -69,7 +87,7 @@ def build(kind: str, inv: dict, model: str | None = None, port: int | None = Non
                      "(parse.format json, jsonl, csv or regex).")
     recipe = {"_notes": notes, "name": f"{kind}-main", "device": device, "limits": limits, "timeout_s": d["timeout_s"],
               "command": cmd, "cwd": "../..", "env": {}, "outcome_metric": d["metric"], "unit": d["unit"],
-              "gpus": 1 if device == "gpu" else 0, "parse": parse}
+              "gpus": 1 if device in ("gpu", "tpu") else 0, "parse": parse}
     if ports:
         recipe["ports"] = ports
     return recipe

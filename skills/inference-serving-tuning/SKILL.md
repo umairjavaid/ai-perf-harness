@@ -38,3 +38,10 @@ Every serving agent is judged on goodput: requests per second per GPU that meet 
 ## Measuring
 
 Report TTFT, TPOT, p50/p95/p99 end to end, throughput, goodput and cost per million tokens at a fixed arrival rate and length mix. Engine metrics to capture as mechanisms: running/waiting requests, KV usage, preemptions, prefix hit rate, batch size, spec-decode acceptance rate.
+
+## Serving on TPU
+
+vLLM runs on TPU through its XLA backend, and JetStream serves JAX models. The same symptoms apply, plus two of TPU's
+own: every new (batch, sequence) shape compiles, so the engine pads requests into buckets (a recompile under load shows
+as a latency spike), and HBM per chip is small on v5e (16 GB), so the KV cache budget is tight. Warm every bucket before
+timing and check `compiles` stays flat during the load test.

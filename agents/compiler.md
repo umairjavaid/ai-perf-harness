@@ -64,10 +64,12 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | generated-code inspection | observe | `TORCH_LOGS=output_code; TORCH_COMPILE_DEBUG=1 (writes torch_compile_debug/)` |
 | PyTorch profiler (Kineto, Perfetto view) | sandbox | `torch.profiler.profile(activities=[CPU, CUDA], record_shapes=True) around the loop, run under perfctl guard; prof.key_averages().table(); prof.export_chrome_trace(...)` |
 | code and config edits under an open contract | sandbox | `Edit on the file the contract names` |
+| XLA dumps and recompile logs | sandbox | `XLA_FLAGS=--xla_dump_to=.perf/xla-dump PT_XLA_DEBUG_LEVEL=2 perfctl guard --memory-gb N --device tpu -- <cmd>; JAX: jax.config.update('jax_log_compiles', True)` |
 
 ## Harness skills to load
 
 - `torch-compile-debugging` (skills/torch-compile-debugging/SKILL.md)
+- `tpu-xla-performance` (skills/tpu-xla-performance/SKILL.md)
 
 ## Hand-off output
 

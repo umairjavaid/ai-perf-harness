@@ -19,6 +19,7 @@ FIXTURES = {
     "nvidia-local": [("--query-compute-apps", "pids.txt"), ("utilization.gpu", "telemetry.csv"),
                      ("--query-gpu=index,memory.total,memory.used", "memory.csv"), ("--query-gpu=", "query-gpu.csv"),
                      ("topo", "topo.txt"), ("nvlink", "nvlink.txt"), ("nvidia-smi", "smi.txt")],
+    "tpu-vm": [("tpu-info", "tpu-info.txt")],
     "cpu-local": [],
 }
 
@@ -104,10 +105,10 @@ class ConformanceTest(unittest.TestCase):
                 self.assertFalse(g["guard"]["killed"])
 
     def test_profilers_are_known_tools(self):
-        known = {"py-spy", "nsys", "ncu", "torch-profiler", "perf", "callgrind", "rocprof", "rocprofv3"}
+        known = {"py-spy", "nsys", "ncu", "torch-profiler", "perf", "callgrind", "rocprof", "rocprofv3", "jax-profiler", "torch-xla-metrics"}
         for name, p in self.adapters():
             with self.subTest(name):
-                self.assertTrue(set(p.profilers) <= known | set(getattr(p, "extra_profilers", ())), p.profilers)
+                self.assertTrue(set(p.profilers) <= known, p.profilers)
 
 
 class NvidiaLocalTest(unittest.TestCase):
