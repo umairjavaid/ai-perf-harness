@@ -20,6 +20,7 @@ FIXTURES = {
                      ("--query-gpu=index,memory.total,memory.used", "memory.csv"), ("--query-gpu=", "query-gpu.csv"),
                      ("topo", "topo.txt"), ("nvlink", "nvlink.txt"), ("nvidia-smi", "smi.txt")],
     "tpu-vm": [("tpu-info", "tpu-info.txt")],
+    "cluster": [],  # driven through its launcher; tests/test_cluster.py runs it on fake local nodes
     "cpu-local": [],
 }
 

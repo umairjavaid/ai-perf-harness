@@ -15,7 +15,7 @@ Last reviewed: 2026-12-19.
 | Simulated benchmark (aiperf-bench v2, 1000 cases) | Built, not run | no model runs yet; draft PR 1 there adds the agent-team experiment |
 | Datacenter GPU (A100 or H100 class) | **Not validated** | no run |
 | Multi-GPU training | **Not validated** | no run on more than one GPU |
-| Multi-node | **Not validated** | no multi-node launcher exists |
+| Multi-node | **Not validated** | `cluster` platform implemented (srun inside your allocation, Kubernetes Job manifest, fake local nodes); tested on fake local nodes only |
 | vLLM or SGLang on datacenter GPU | **Not validated** | |
 | Data-pipeline-bound training on GPU | **Not validated** | shown only with synthetic numbers (`examples/demo_mission.py`) |
 | Kubernetes | **Not validated** | changes are human-approved commands only |

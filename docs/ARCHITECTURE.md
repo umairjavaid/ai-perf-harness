@@ -29,7 +29,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | --- | --- | --- |
 | Mission state, ledgers, context hash | `aiperf/state.py` | Implemented |
 | Hardware inventory (CPU, NUMA, THP, GPU, PCIe, NVLink topology, storage, NICs, cgroups) | `aiperf/hwprobe.py` | Implemented, local host only |
-| Platform adapters: one interface for inventory, telemetry, run, profilers and guard limits; `nvidia-local` (the original code path, unchanged), `tpu-vm` (tpu-info, JAX device list, HBM and duty cycle, gcloud TPU live patterns) and `cpu-local` | `aiperf/platforms/`, `perfctl platform` | Implemented; conformance suite on recorded output (`tests/test_platforms.py`, `tests/test_tpu.py`); `tpu-vm` not yet validated on a real TPU. Planned adapters: `cluster`, `edge-remote`, `amd-local` |
+| Platform adapters: one interface for inventory, telemetry, run, profilers and guard limits; `nvidia-local` (the original code path, unchanged), `tpu-vm` (tpu-info, JAX device list, HBM and duty cycle, gcloud TPU live patterns), `cluster` (below) and `cpu-local` | `aiperf/platforms/`, `perfctl platform` | Implemented; conformance suite on recorded output (`tests/test_platforms.py`, `tests/test_tpu.py`); `tpu-vm` not yet validated on a real TPU. Planned adapters: `edge-remote`, `amd-local` |
 | Hand-offs to other teams and approval requests: exact ask, owner, risk, rollback, deadline; every claim must quote a registered profile, captured run, recorded verdict or perfctl record | `aiperf/handoff.py`, `perfctl handoff check|write`, `schemas/handoff.schema.json` | Implemented; writes `.perf/handoffs/` for a human to send, never sends. The inventory is accepted as evidence although the hooks do not protect it |
 | Preflight and machine check | `aiperf/preflight.py`, `aiperf/doctor.py` | Implemented |
 | Resource guard (memory cap via systemd scope, watchdog, GPU memory caps) | `aiperf/guard.py` | Implemented, one job on one host |
@@ -49,11 +49,11 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | Version-control snapshot and automatic rollback | none | Planned (rollback is a required text field today) |
 | Built-in output comparison for correctness | none | Planned (correctness comes from guards the recipe prints) |
 | Prometheus and DCGM readers | none in perfctl | Planned (agents can run `dcgmi dmon` or `curl` through Bash) |
-| Multi-node inventory and launch | none | Planned |
+| Multi-node inventory and launch: per-node probe and merge (odd node out), srun inside your allocation, Kubernetes Job manifest, fake local nodes; slowest-rank outcome, rank spread, node-set fingerprint in the verdict; NCCL transport per host | `aiperf/platforms/cluster.py`, `aiperf/fakelaunch.py`, `perfctl inventory --cluster`, `perfctl cluster` | Implemented; tested on fake local nodes, not validated on a cluster |
 
 ## Other parts
 
-- **Skills:** 36 playbooks in `skills/` (method loop plus domain playbooks such as NCCL, KV cache, storage and dataloader).
+- **Skills:** 37 playbooks in `skills/` (method loop plus domain playbooks such as NCCL, KV cache, storage and dataloader).
 - **Commands:** 10 in `commands/`, with `/perf` as the front door.
 - **Rules:** 7 files in `rules/aiperf/`. **Schemas:** 6 hand-off schemas in `schemas/`. **Contexts:** 3 in `contexts/`.
 - **MCP servers:** none. `.claude-plugin/plugin.json` declares skills and commands; agents and hooks load by convention.

@@ -37,7 +37,7 @@ Each item: purpose; dependencies; acceptance; tests; class; blocks release.
 
 ### P1: engine depth (open source, after or alongside M2)
 
-- **P1-1 Multi-node inventory and launcher** (per-node `hwprobe`, torchrun across hosts, nccl-tests as a recipe). Accept: one 2-node mission recorded. Tests: unit tests with a fake second host; eval cases.
+- **P1-1 Multi-node inventory and launcher** (per-node `hwprobe`, torchrun across hosts, nccl-tests as a recipe). Accept: one 2-node mission recorded. Tests: unit tests with a fake second host; eval cases. Implemented by P1-8 (d); the 2-node recorded mission is still open.
 - **P1-2 Read-only Prometheus and DCGM readers in perfctl.** Accept: breakdowns can cite telemetry series; no write access. Tests: fixture responses.
 - **P1-3 Stable JSON contracts** ([COMPATIBILITY.md](COMPATIBILITY.md) list: `schema_version`, exit codes, `report --json`, contract tests).
 - **P1-4 Experiment isolation** (container per experiment where Docker is present). Tests: guard and gate cases.
@@ -45,7 +45,7 @@ Each item: purpose; dependencies; acceptance; tests; class; blocks release.
 - **P1-6 Error recovery** (resume after a crashed capture or killed session). Tests: interrupted-mission fixtures.
 - **P1-7 Agent-level regression testing** through aiperf-bench's promotion gate before each release. Deps: model run budget, owner approval to run.
 
-- **P1-8 Hardware beyond one NVIDIA machine** (plan: aiperf-bench `experiments/plans/harness-capability-plan.md`, approved by the owner 2026-12-20). Steps, one draft PR each: (a) platform adapter layer with the NVIDIA code behind it, no behavior change: **implemented, draft PR waiting for review**; (b) `tpu-vm` adapter, TPU and Pallas skills: **implemented, draft PR waiting for review, not yet validated on a real TPU**; (c) checked hand-offs to other teams: **implemented, draft PR waiting for review**; (d) `cluster` adapter with a fake-node launcher; (e) `edge-remote` and `amd-local`. Accept per step: the adapter passes the conformance suite in `tests/test_platforms.py`, labelled eval cases in `evals/cases/`, matching coverage cells in aiperf-bench, and "not yet validated" in [VALIDATION.md](VALIDATION.md) until a real run. Class: open source core. Blocks release: no (each step ships only if finished; release notes say what is validated).
+- **P1-8 Hardware beyond one NVIDIA machine** (plan: aiperf-bench `experiments/plans/harness-capability-plan.md`, approved by the owner 2026-12-20). Steps, one draft PR each: (a) platform adapter layer with the NVIDIA code behind it, no behavior change: **implemented, draft PR waiting for review**; (b) `tpu-vm` adapter, TPU and Pallas skills: **implemented, draft PR waiting for review, not yet validated on a real TPU**; (c) checked hand-offs to other teams: **implemented, draft PR waiting for review**; (d) `cluster` adapter with a fake-node launcher: **implemented, draft PR waiting for review, tested on fake nodes only**; (e) `edge-remote` and `amd-local`. Accept per step: the adapter passes the conformance suite in `tests/test_platforms.py`, labelled eval cases in `evals/cases/`, matching coverage cells in aiperf-bench, and "not yet validated" in [VALIDATION.md](VALIDATION.md) until a real run. Class: open source core. Blocks release: no (each step ships only if finished; release notes say what is validated).
 
 ### P2: adoption
 

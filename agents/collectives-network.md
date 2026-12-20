@@ -79,6 +79,8 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | Nsight Systems timeline | sandbox | `perfctl guard --memory-gb N --device gpu\|cpu [--vram-gb V] -- nsys profile -t cuda,nvtx,osrt,cudnn,cublas -o .perf/profiles/NNN <cmd>; then nsys stats .perf/profiles/NNN.nsys-rep` |
 | Holistic Trace Analysis for multi-GPU traces | observe | `python -c "from hta.trace_analysis import TraceAnalysis; TraceAnalysis(trace_dir='...').get_temporal_breakdown()"` |
 | DDP and FSDP settings | sandbox | `in the training config: bucket_cap_mb, gradient accumulation, FSDP sharding and offload` |
+| NCCL transport per host | observe | `NCCL_DEBUG=INFO in the recipe's env, output to .perf/logs/nccl.log; then perfctl cluster nccl-log .perf/logs/nccl.log` |
+| cluster inventory (every node, odd node out) | observe | `perfctl inventory --cluster` |
 
 ## When you apply
 
@@ -88,6 +90,7 @@ Only when the machine and task match: at least 2 GPUs. `perfctl roster --applica
 
 - `nccl-and-collectives` (skills/nccl-and-collectives/SKILL.md)
 - `distributed-parallelism` (skills/distributed-parallelism/SKILL.md)
+- `multinode-measurement` (skills/multinode-measurement/SKILL.md)
 
 ## Hand-off output
 

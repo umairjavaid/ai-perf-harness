@@ -58,11 +58,13 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | nvidia-smi queries | observe | `nvidia-smi --query-gpu=name,driver_version,memory.used,memory.total,utilization.gpu,temperature.gpu,clocks.sm,power.draw --format=csv` |
 | experience from past missions | observe | `perfctl memory search "<bottleneck or change>" --regime <regime>` |
 | hardware inventory | observe | `perfctl inventory`; file: `.perf/inventory/hardware.json` |
+| NCCL transport per host | observe | `perfctl cluster nccl-log <NCCL_DEBUG=INFO log>` |
 
 ## Harness skills to load
 
 - `incident-triage` (skills/incident-triage/SKILL.md)
 - `team-handoff` (skills/team-handoff/SKILL.md)
+- `multinode-measurement` (skills/multinode-measurement/SKILL.md)
 
 ## Hand-off output
 

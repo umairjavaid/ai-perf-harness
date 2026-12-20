@@ -7,17 +7,17 @@ A mission whose workload runs elsewhere (a TPU VM, a cluster, an edge device) de
 from __future__ import annotations
 
 from .base import Platform
+from .cluster import Cluster
 from .cpu_local import CpuLocal
 from .nvidia_local import NvidiaLocal
 from .tpu_vm import TpuVm
 
 # Detection order: specific before general. cpu-local is the last resort.
-ORDER = [NvidiaLocal, TpuVm, CpuLocal]
+ORDER = [NvidiaLocal, TpuVm, Cluster, CpuLocal]
 REGISTRY = {cls.name: cls for cls in ORDER}
 
 # Named in docs/ROADMAP.md and the capability plan, not built yet. Listed so `perfctl platform` is honest about gaps.
 PLANNED = {
-    "cluster": "one distributed workload across nodes, through Slurm, torchrun or a Kubernetes Job",
     "edge-remote": "Jetson boards and Android phones over ssh or adb",
     "amd-local": "this machine, AMD GPUs through rocm-smi",
 }
@@ -29,13 +29,13 @@ def names() -> list:
     return list(REGISTRY)
 
 
-def get(name: str | None = None, runner=None) -> Platform:
+def get(name: str | None = None, runner=None, **kw) -> Platform:
     cls = REGISTRY.get(name or DEFAULT)
     if cls is None:
         known = ", ".join(REGISTRY)
         planned = f" ({name} is planned, not built)" if name in PLANNED else ""
         raise KeyError(f"unknown platform '{name}'{planned}; registered: {known}")
-    return cls(runner=runner)
+    return cls(runner=runner, **kw)
 
 
 def detect(inv: dict | None, declared: str | None = None) -> str:

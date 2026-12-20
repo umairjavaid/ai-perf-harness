@@ -336,6 +336,11 @@
           "name": "TPU chips and runtime metrics",
           "class": "O",
           "cmd": "perfctl inventory; perfctl platform; tpu-info"
+        },
+        {
+          "name": "cluster inventory (every node, odd node out)",
+          "class": "O",
+          "cmd": "perfctl inventory --cluster"
         }
       ],
       "success_metric": "No later surprise about the environment",
@@ -345,7 +350,8 @@
       ],
       "harness_skills": [
         "system-inventory",
-        "safe-execution"
+        "safe-execution",
+        "multinode-measurement"
       ]
     },
     {
@@ -1031,6 +1037,11 @@
           "name": "repository, config and environment readers",
           "class": "O",
           "cmd": "Grep, Glob and Read over the project"
+        },
+        {
+          "name": "Kubernetes Job manifest for a capture",
+          "class": "O",
+          "cmd": "perfctl cluster manifest --image <image> -- <cmd> (the human approves the kubectl apply)"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Run-to-run jitter, startup time, host-side stalls on the timeline",
@@ -1133,6 +1144,16 @@
           "name": "DDP and FSDP settings",
           "class": "S",
           "cmd": "in the training config: bucket_cap_mb, gradient accumulation, FSDP sharding and offload"
+        },
+        {
+          "name": "NCCL transport per host",
+          "class": "O",
+          "cmd": "NCCL_DEBUG=INFO in the recipe's env, output to .perf/logs/nccl.log; then perfctl cluster nccl-log .perf/logs/nccl.log"
+        },
+        {
+          "name": "cluster inventory (every node, odd node out)",
+          "class": "O",
+          "cmd": "perfctl inventory --cluster"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Achieved bandwidth as a share of link peak; communication time left exposed, not overlapped",
@@ -1142,7 +1163,8 @@
       ],
       "harness_skills": [
         "nccl-and-collectives",
-        "distributed-parallelism"
+        "distributed-parallelism",
+        "multinode-measurement"
       ],
       "merged_from": [
         "topology",
@@ -1716,6 +1738,11 @@
           "name": "recipe capture (identical before and after)",
           "class": "S",
           "cmd": "perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/NAME.json"
+        },
+        {
+          "name": "per-rank capture across nodes",
+          "class": "S",
+          "cmd": "perfctl capture --recipe <recipe> with workload.json platform cluster (srun in your allocation, or fake local nodes); outcome = slowest rank"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Graph breaks, recompilations, Python and launch overhead, scaling efficiency across GPUs, peak memory",
@@ -1727,7 +1754,8 @@
         "distributed-parallelism",
         "incident-triage",
         "storage-and-dataloader",
-        "tpu-xla-performance"
+        "tpu-xla-performance",
+        "multinode-measurement"
       ],
       "merged_from": [
         "distributed-training",
@@ -2058,6 +2086,11 @@
           "name": "NCCL bandwidth tests",
           "class": "S",
           "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- mpirun -np <n> all_reduce_perf -b 8 -e 8G -f 2 -g 1 (nccl-tests, outside the book)"
+        },
+        {
+          "name": "cluster inventory (every node, odd node out)",
+          "class": "O",
+          "cmd": "perfctl inventory --cluster"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
@@ -2069,7 +2102,8 @@
         "inference-serving-tuning",
         "distributed-parallelism",
         "kv-cache-engineering",
-        "nccl-and-collectives"
+        "nccl-and-collectives",
+        "multinode-measurement"
       ],
       "merged_from": [
         "parallelism-strategist",
@@ -2410,6 +2444,11 @@
           "class": "O",
           "cmd": "perfctl inventory",
           "file": ".perf/inventory/hardware.json"
+        },
+        {
+          "name": "NCCL transport per host",
+          "class": "O",
+          "cmd": "perfctl cluster nccl-log <NCCL_DEBUG=INFO log>"
         }
       ],
       "success_metric": "Share of incidents where its top suggested cause was correct",
@@ -2419,7 +2458,8 @@
       ],
       "harness_skills": [
         "incident-triage",
-        "team-handoff"
+        "team-handoff",
+        "multinode-measurement"
       ]
     },
     {
