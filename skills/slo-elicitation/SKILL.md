@@ -25,13 +25,19 @@ Task types: deploy, speed up training, speed up inference, cut cost, plan hardwa
 ## Targets by task
 
 - **Training**: step time or samples/s per GPU; time-to-train; scaling efficiency; guard: loss curve within tolerance at step K, peak memory.
-- **Inference**: TTFT p95, TPOT p95, end-to-end p99, goodput (req/s per GPU meeting SLO), cost per million tokens; guard: eval accuracy floor, output equivalence.
+- **Inference**: the targets depend on the model type (`perfctl model show`, or `model_type` in `.perf/workload.json`); never assume a language model.
+  - LLM serving: TTFT p95, TPOT p95, end-to-end p99, goodput (req/s per GPU meeting SLO), cost per million tokens; guard: eval accuracy floor, `perfctl distmatch` on token probabilities.
+  - Classifier, detector, embedding or speech model behind Triton, TorchServe or ONNX Runtime: request latency p95 or p99 at the batch size clients send, requests or items per second; guard: top-1 accuracy or mAP on a fixed labelled set, or `perfctl distmatch` on class probabilities.
+  - Recommender: ranking latency p99 at the query rate, candidates scored per request; guard: AUC or NDCG on a fixed held-out set.
+  - Image, video or audio generation: seconds per image at the resolution and step count, images per second; guard: a quality score on fixed prompts with fixed seeds.
 - **Cost**: cost per run or per million tokens; guard: the latency SLO.
 - **Energy**: performance per watt; guard: throughput.
 
 ## Defaults for non-AI users (state them and ask for a yes)
 
 - Chat model: TTFT p95 <= 1 s, TPOT p95 <= 50 ms, accuracy unchanged on a 200-prompt golden set.
+- Image or text classifier behind an API: p95 request latency <= 100 ms at the current request rate, top-1 accuracy unchanged on a fixed labelled set.
+- Image generation: seconds per image at the current resolution and steps 30% lower, quality score unchanged on a fixed prompt set.
 - Batch job: finish within the stated window at the lowest cost.
 
 ## mission.json fields to fill

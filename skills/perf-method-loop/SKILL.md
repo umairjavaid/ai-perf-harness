@@ -38,6 +38,7 @@ After an accept, go back to stage 3: fixing one bottleneck exposes the next. Aft
 3. The verdict comes from `perfctl verdict`, not from an agent's opinion.
 4. Run `perfctl stop-check` after every verdict and obey it.
 5. Live changes need a human approval file (`perfctl approve`, run by the human).
+6. Hybrid search, when the `parallel_search` flag is on: several candidates per round only on cheap, isolated layers (kernels, compiler flags, serving settings, framework options), one change per contract everywhere else. Timing never shares a device, and the final verdict always comes from the whole workload.
 
 ## Iteration file naming
 

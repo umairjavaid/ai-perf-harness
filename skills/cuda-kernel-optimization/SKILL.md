@@ -40,6 +40,10 @@ Only work on a kernel that Profiling showed matters, after Kernel Analyst named 
 - Persistent kernels and warp specialization on Hopper+.
 - Profile with Proton; compare against the torch.compile Inductor kernel before keeping yours.
 
+## Decode at small batch
+
+For token-by-token decode at batch 1 to 8, see [decode-patterns.md](decode-patterns.md): fused norm and matrix-vector product, fused QK norm with rotary embedding and KV write, split-K decode attention, multi-step CUDA graphs, and the cost check to make before a whole-model persistent kernel.
+
 ## Correctness gate (always)
 
 ```bash
@@ -53,3 +57,10 @@ Compare against the reference: bit-exact for integer and same-precision changes;
 ## Kernel Author loop
 
 Generate, compile, sanitize, compare, profile, refine. Stop at the contract target or the attempt limit (default 5 variants), and keep the best verified variant.
+
+## AMD (HIP, Composable Kernel)
+
+On an amd-local platform the same method holds with ROCm tools: `rocprofv3 --stats --kernel-trace` for the kernel table
+(`perfctl profile --tool rocprofv3`, its kernel_stats.csv becomes the ranked table), hipBLASLt tuning for GEMMs,
+Composable Kernel or Triton (ROCm backend) for custom kernels. Wavefronts are 64 wide on Instinct GPUs, so block sizes
+tuned for 32-wide warps may leave lanes idle.

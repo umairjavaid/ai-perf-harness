@@ -13,7 +13,7 @@ import socket
 import time
 from pathlib import Path
 
-from . import guard, hwprobe
+from . import guard, hwprobe, platforms
 from .state import Mission, read_json
 
 INVENTORY_MAX_AGE_S = 24 * 3600
@@ -48,6 +48,41 @@ def _port_free(port: int) -> bool:
         s.close()
 
 
+def _cluster_checks(m: Mission, fails: list, warns: list) -> dict | None:
+    """A cluster mission is judged on the cluster inventory (every node), not on the machine perfctl runs on."""
+    cfg = platforms.cluster.config(m.inventory())
+    fails += [f"cluster: {p}" for p in platforms.cluster.config_problems(cfg)]
+    path = m.root / "inventory" / "cluster.json"
+    cinv = read_json(path)
+    if not cinv:
+        fails.append("no cluster inventory: run `perfctl inventory --cluster` first (study every node before running on them)")
+        return None
+    if time.time() - os.path.getmtime(path) > INVENTORY_MAX_AGE_S:
+        fails.append("the cluster inventory is too old: re-run `perfctl inventory --cluster`")
+    if len(cinv.get("nodes") or []) != int(cfg.get("nodes") or 0):
+        fails.append(f"the cluster inventory has {len(cinv.get('nodes') or [])} nodes but workload.json asks for {cfg.get('nodes')}")
+    for f in cinv.get("findings") or []:
+        (fails if f["severity"] == "block" else warns).append(f"{f['code']}: {f['message']}")
+    warns.append("cluster: GPU memory per node is not checked from here; the job's own limits and the scheduler's apply")
+    return cinv.get("accelerator")
+
+
+def _edge_checks(m: Mission, fails: list, warns: list) -> None:
+    """An edge recipe runs on the declared device: it must be reachable and studied first."""
+    wl = m.inventory() if m.exists() else {}
+    if wl.get("platform") != "edge-remote":
+        fails.append("an edge recipe needs workload.json to declare \"platform\": \"edge-remote\" with an \"edge\" block (device, target)")
+        return
+    path = m.root / "inventory" / "edge.json"
+    einv = read_json(path)
+    if not einv or not einv.get("usable"):
+        fails.append("no usable edge inventory: run `perfctl inventory --edge` first (study the device before running on it)")
+    elif time.time() - os.path.getmtime(path) > INVENTORY_MAX_AGE_S:
+        fails.append("the edge inventory is too old: re-run `perfctl inventory --edge`")
+    warns.append("edge: memory on the device is not capped from here; the guard watches its temperature and stops the run at "
+                 f"edge.max_temp_c ({(wl.get('edge') or {}).get('max_temp_c', platforms.edge_remote.DEFAULT_MAX_TEMP_C)} C)")
+
+
 def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
     fails, warns = [], []
     inv = read_json(inventory_path(m))
@@ -61,10 +96,15 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
         if age > INVENTORY_MAX_AGE_S:
             fails.append(f"the hardware inventory is {age / 3600:.0f} h old: re-run `perfctl inventory`")
     acc = inv.get("accelerator") or {}
+    declared = (m.inventory() if m.exists() else {}).get("platform")
+    if declared == "cluster":
+        acc = _cluster_checks(m, fails, warns) or acc
     limits = recipe.get("limits") or {}
     device = recipe.get("device")
-    if device not in ("gpu", "cpu", "any"):
-        fails.append("recipe must declare \"device\": \"gpu\" | \"cpu\" | \"any\" (decided from the inventory, never assumed)")
+    if device not in ("gpu", "tpu", "edge", "cpu", "any"):
+        fails.append("recipe must declare \"device\": \"gpu\" | \"tpu\" | \"edge\" | \"cpu\" | \"any\" (decided from the inventory, never assumed)")
+    if device == "edge":
+        _edge_checks(m, fails, warns)
     fb = fallback_approval(m) if m.exists() else None
     if acc.get("status") == "present_unusable" and not fb:
         fails.append(f"{acc.get('summary')}. {acc.get('fix', '')}".strip())
@@ -73,6 +113,10 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
                      "re-run `perfctl inventory`")
     if device == "gpu" and acc.get("status") != "usable":
         fails.append(f"recipe needs a GPU but the accelerator status is '{acc.get('status')}'")
+    elif device == "gpu" and acc.get("kind") == "tpu":
+        fails.append("recipe declares device gpu but this machine's accelerator is a TPU: declare \"device\": \"tpu\"")
+    if device == "tpu" and (acc.get("status") != "usable" or acc.get("kind") != "tpu"):
+        fails.append(f"recipe needs a TPU but the accelerator is '{acc.get('kind')}' with status '{acc.get('status')}'")
     if device in ("cpu", "any") and acc.get("status") == "usable":
         warns.append(f"a usable accelerator ({acc.get('summary')}) exists but this recipe may run on CPU: confirm that is intended")
     if acc.get("status") == "present_unusable" and fb:
@@ -94,21 +138,24 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
     elif need > 0.8 * b["memory_cap_gb"]:
         warns.append(f"job needs ~{need} GB of a {b['memory_cap_gb']} GB budget: little margin before the guard stops it")
     vram = None
-    if device == "gpu" and acc.get("status") == "usable":
-        vram = guard.vram_budget(inv, int(limits.get("gpu_index", 0)))
+    label = "TPU" if device == "tpu" else "GPU"
+    if device in ("gpu", "tpu") and acc.get("status") == "usable":
+        vram = platforms.for_inventory(inv).guard_limits(inv, int(limits.get("gpu_index", 0)))
         vneed = limits.get("vram_gb")
         if vneed is None:
-            fails.append("a GPU recipe must declare limits.vram_gb: the expected peak GPU memory of the job (weights + KV cache "
+            fails.append(f"a {label} recipe must declare limits.vram_gb: the expected peak {label} memory of the job (weights + KV cache "
                          "or activations + runtime), estimated with the workload-memory-estimation skill")
         elif vram is None:
-            warns.append("GPU memory could not be read (not an NVIDIA GPU, or nvidia-smi failed): limits.vram_gb was not checked")
+            warns.append("GPU memory could not be read (not an NVIDIA GPU, or nvidia-smi failed): limits.vram_gb was not checked"
+                         if device == "gpu" else "TPU memory could not be read (tpu-info missing or the runtime not up): "
+                         "limits.vram_gb was not checked")
         elif vneed > vram["vram_cap_gb"]:
-            fails.append(f"job needs ~{vneed} GB GPU memory but only {vram['vram_cap_gb']} GB can be used safely now on GPU "
+            fails.append(f"job needs ~{vneed} GB {label} memory but only {vram['vram_cap_gb']} GB can be used safely now on {label} "
                          f"{vram['gpu_index']} ({vram['total_gb']} GB total, {vram['used_gb']} GB in use, {vram['reserve_gb']} GB kept"
                          f"{' for the display' if vram['drives_display'] else ''}). Use a smaller or quantized model, a shorter "
                          "context, or free GPU memory first")
         elif vneed > 0.9 * vram["vram_cap_gb"]:
-            warns.append(f"job needs ~{vneed} GB of a {vram['vram_cap_gb']} GB GPU memory budget: little margin")
+            warns.append(f"job needs ~{vneed} GB of a {vram['vram_cap_gb']} GB {label} memory budget: little margin")
     disk = limits.get("disk_gb")
     if disk:
         where = Path(os.path.expanduser(limits.get("disk_path") or os.environ.get("HF_HOME") or "~"))
@@ -121,7 +168,7 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
         if not _port_free(port):
             fails.append(f"port {port} is already in use: another server is running (stop it first or change the port)")
     cmd = recipe.get("command")
-    if cmd:
+    if cmd and device != "edge":  # an edge command runs on the device, not here
         exe = cmd[0] if isinstance(cmd, list) else str(cmd).split()[0]
         base = recipe_path.parent / recipe.get("cwd", ".") if recipe_path else Path(".")
         if not (shutil.which(exe) or (base / exe).exists() or Path(os.path.expanduser(exe)).exists()):
@@ -137,5 +184,18 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
                     kill_used_gb=round(min(vram["kill_used_gb"], vram["used_gb"] + float(vneed) * 1.25), 2))
     if vram:
         b["vram"] = vram
+    declared = (m.inventory() if m.exists() else {}).get("platform")
+    b["platform"] = platforms.detect(inv, declared)
+    if b["platform"] == "cluster":
+        b["cluster"] = platforms.cluster.config(m.inventory())
+    if b["platform"] == "edge-remote":
+        e = dict(m.inventory().get("edge") or {})
+        b["edge"] = e
+        limit = float(e.get("max_temp_c", platforms.edge_remote.DEFAULT_MAX_TEMP_C))
+        b["max_gpu_temp_c"], b["gpu_throttle_temp_c"] = limit, limit - 5
+        if device == "edge":
+            ev = platforms.get("edge-remote", cfg=e).guard_limits({}, 0)
+            if ev:
+                b["vram"] = ev  # the watchdog then reads the device's temperature once a second
     return {"ok": not fails, "failures": fails, "warnings": warns, "budget": b, "vram": vram,
             "accelerator": acc.get("status"), "device": device}

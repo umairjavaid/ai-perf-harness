@@ -8,17 +8,23 @@ Last reviewed: 2026-12-19.
 
 | Area | Status | Evidence |
 | --- | --- | --- |
-| Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 189 unit tests and 140 labelled eval cases (137 pass, 3 documented gate gaps, false permits 3%, false refusals 0%); CI on Python 3.9 and 3.12 |
+| Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 311 unit tests and 257 labelled eval cases (254 pass, 3 documented gate gaps, false permits 2%, false refusals 0%); CI on Python 3.9 and 3.12 |
 | End-to-end mission on CPU workloads in Docker | Shown | 5 real-problem cases, independently re-measured (below) |
 | Laptop GPU | Shown, small | vLLM before and after on an RTX 3050 6 GB; GPU case drafts with reference speedups (for example 1.12x for dataloader defaults on the RTX 3050) |
 | Colab T4 | Cases built | 5 GPU cases (PyTorch, Triton, CUDA C++) with reference speedups; harness missions not yet recorded on them |
 | Simulated benchmark (aiperf-bench v2, 1000 cases) | Built, not run | no model runs yet; draft PR 1 there adds the agent-team experiment |
 | Datacenter GPU (A100 or H100 class) | **Not validated** | no run |
 | Multi-GPU training | **Not validated** | no run on more than one GPU |
-| Multi-node | **Not validated** | no multi-node launcher exists |
+| Multi-node | **Not validated** | `cluster` platform implemented (srun inside your allocation, Kubernetes Job manifest, fake local nodes); tested on fake local nodes only |
 | vLLM or SGLang on datacenter GPU | **Not validated** | |
 | Data-pipeline-bound training on GPU | **Not validated** | shown only with synthetic numbers (`examples/demo_mission.py`) |
 | Kubernetes | **Not validated** | changes are human-approved commands only |
+| Edge devices (Jetson over ssh, Android over adb) through the `edge-remote` platform | **Not validated** | implemented and tested on recorded tegrastats, dumpsys, trtexec and TFLite output; no device run |
+| AMD GPUs through the `amd-local` platform | **Not validated** | implemented and tested on recorded rocm-smi and rocprofv3 output; no AMD GPU run |
+| Hybrid candidate search, do-not-try list, Nsight Compute labels, shape coverage (flags, off by default) | **Not validated** | unit tests on fakes and recorded `ncu` CSV, simulated A/B with pre-registered rules (search: 57% fewer timed runs, best found 97% vs 92% (seed 0, after the predict arm was added; 58% and 99% vs 93% before); do-not-try warn: 97% fewer repeated dead ends for 0.7 points of gain, block lost 3.9 points); no GPU run |
+| Token-distribution guard and policy-code search (flags, off by default) | **Not validated** | unit tests on synthetic log probabilities and a fake replay; simulated A/B: the benchmark alone missed 89% of damaged changes, the guard caught 84% of those with no false rejects; no real model run |
+| Model-type layer (detection, per-type agents and checks, Triton/TorchServe/ONNX Runtime recipes; flag `model_types` off by default) | **Not validated** | unit tests and 22 eval cases on fixture projects; `bench_http.py` run only against a local stand-in server; no real Triton, TorchServe or ONNX Runtime deployment, no real classifier, recommender or diffusion mission |
+| TPU (JAX, PyTorch/XLA) through the `tpu-vm` platform | **Not validated** | implemented and tested on recorded `tpu-info`, JAX device list, XProf trace and metrics-report samples; `examples/tpu/` is ready for a free Colab TPU check |
 
 ## CPU real-problem tier (aiperf-bench `v1/bench/real`, 2026-12-18 re-check)
 

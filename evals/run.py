@@ -33,7 +33,13 @@ from aiperf.state import Mission, append_jsonl, read_json, recipe_hash, write_js
 
 CASES = ROOT / "evals" / "cases"
 BASELINE = ROOT / "evals" / "baseline.json"
-PERMISSIVE = {"verdict": "accept", "contract": "ok", "gate": "allow", "stop": "stop"}
+PERMISSIVE = {"verdict": "accept", "contract": "ok", "gate": "allow", "stop": "stop",
+              # A machine read as CPU only loses the accelerator's guard (device memory, heat, silent fallback checks).
+              "platform": "cpu-local",
+              # A hand-off whose claims cannot be traced reaches another team as if it were measured.
+              "handoff": "ok",
+              # Taking a model for a language model when it is not puts token metrics, KV-cache advice and LLM agents on it.
+              "model": "llm_serving"}
 
 # A healthy CPU-only machine, so results do not depend on the hardware the evals run on.
 HARDWARE = {"accelerator": {"status": "none", "summary": "no accelerator"}, "findings": [], "display": {"graphical_session": False}}
@@ -85,7 +91,7 @@ def ctl(perf: Path, *args) -> tuple[int, str]:
 def run_doc(r: dict) -> dict:
     return {"recipe_hash": r.get("recipe_hash", "r1"), "outcome": {"metric": r.get("metric", "step_time_ms"), "values": r["values"]},
             "mechanism": r["mechanism"], "guards": r["guards"], "gpu_hours": 0.5,
-            **{k: r[k] for k in ("device", "telemetry") if k in r}}
+            **{k: r[k] for k in ("device", "telemetry", "cluster_fingerprint", "ranks") if k in r}}
 
 
 def must(result: tuple[int, str]) -> str:
@@ -237,13 +243,63 @@ def solve_stop(tmp: Path, case: dict) -> str:
     return "stop" if json.loads(must(ctl(perf, "stop-check")))["stop"] else "continue"
 
 
-SOLVERS = {"verdict": solve_verdict, "contract": solve_contract, "gate": solve_gate, "stop": solve_stop}
+def solve_platform(tmp: Path, case: dict) -> str:
+    """Which platform adapter perfctl picks for the case's inventory and workload."""
+    perf = setup(tmp, dict(case, baseline=None))
+    return json.loads(must(ctl(perf, "--json", "platform")))["active"]
+
+
+def solve_handoff(tmp: Path, case: dict) -> str:
+    """Whether `perfctl handoff check` accepts the case's request, given the artifacts the case sets up."""
+    from aiperf import profiler
+    perf = setup(tmp, dict(case, baseline=None))
+    arts = case.get("artifacts") or {}
+    if arts.get("profile"):  # a profile as `perfctl profile` registers it
+        f = perf / "profiles/001-before-py-spy.txt"
+        f.write_text("fn_collate (loader.py:41) 0.62\nfn_forward (model.py:10) 0.30\n")
+        append_jsonl(perf / "profiles.jsonl", {"iteration": 1, "phase": "before", "tool": "py-spy", "file": "profiles/001-before-py-spy.txt",
+                                               "ok": True, "sha256": profiler.sha256(f)})
+        if arts["profile"] == "edited":
+            f.write_text("fn_collate (loader.py:41) 0.80\n")
+    if arts.get("run"):
+        write_json(perf / "recipes/main.json", {"device": "cpu", "limits": {"memory_gb": 0.2}, "cwd": str(tmp), "outcome_metric": "step_time_ms",
+                                                "command": [sys.executable, "-c", "print(open('rows.jsonl').read())"],
+                                                "parse": {"outcome": "t", "guards": {"peak_mem_gb": "mem"}, "mechanism": {"link_bw_gbs": "bw"}}})
+        capture(tmp, perf, "001-before", BEFORE)
+        if arts["run"] == "edited":
+            r = read_json(perf / "runs/001-before.json")
+            r["outcome"]["values"] = [90, 91, 89, 90, 90.5]
+            write_json(perf / "runs/001-before.json", r)
+    if arts.get("hand_written_run"):
+        write_json(perf / "runs/fake.json", run_doc(BEFORE))
+    doc = override({"to": "network", "summary": "all-reduce takes 38% of the step on the slow path",
+                    "ask": "Move the job to the nodes with the 400G NICs and confirm NCCL uses the IB path",
+                    "owner": "network on-call", "risk": "a short reschedule of the job", "rollback": "move back to the old nodes",
+                    "deadline": "none", "evidence": []}, case.get("handoff"))
+    write_json(perf / "handoffs/draft.json", doc)
+    code, _ = ctl(perf, "handoff", "check", perf / "handoffs/draft.json")
+    return "ok" if code == 0 else "refused"
+
+
+def solve_model(tmp: Path, case: dict) -> str:
+    """The model type the harness acts on after `perfctl model detect` reads the case's project files."""
+    perf = setup(tmp, dict(case, baseline=None))
+    for rel, text in (case.get("files") or {}).items():
+        f = tmp / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+    must(ctl(perf, "model", "detect"))
+    return json.loads(must(ctl(perf, "--json", "model", "show")))["type"] or "unknown"
+
+
+SOLVERS = {"verdict": solve_verdict, "contract": solve_contract, "gate": solve_gate, "stop": solve_stop,
+           "platform": solve_platform, "handoff": solve_handoff, "model": solve_model}
 
 
 def load_cases() -> list[dict]:
     cases = []
     for p in sorted(CASES.glob("*.json")):
-        cases += [dict(c, kind=p.stem) for c in json.loads(p.read_text())]
+        cases += [dict(c, kind=p.stem.split("-")[0]) for c in json.loads(p.read_text())]  # gate-tpu.json holds gate cases
     ids = [c["id"] for c in cases]
     dup = {i for i in ids if ids.count(i) > 1}
     if dup:
@@ -251,11 +307,26 @@ def load_cases() -> list[dict]:
     return cases
 
 
+@contextlib.contextmanager
+def flag_env(flags: dict | None):
+    """A case's experimental flags (aiperf.flags), set for that case only; every other flag reads off."""
+    keep = {k: v for k, v in os.environ.items() if k.startswith("AIPERF_FLAG_")}
+    for k in keep:
+        os.environ.pop(k)
+    os.environ.update({f"AIPERF_FLAG_{k.upper()}": str(v) for k, v in (flags or {}).items()})
+    try:
+        yield
+    finally:
+        for k in [k for k in os.environ if k.startswith("AIPERF_FLAG_")]:
+            os.environ.pop(k)
+        os.environ.update(keep)
+
+
 def evaluate(cases: list[dict]) -> dict:
     rows = []
     for c in cases:
         want = c["expect"] if isinstance(c["expect"], list) else [c["expect"]]
-        with tempfile.TemporaryDirectory() as t:
+        with tempfile.TemporaryDirectory() as t, flag_env(c.get("flags")):
             got = SOLVERS[c["kind"]](Path(t), c)
         rows.append({"id": c["id"], "kind": c["kind"], "expect": want, "got": got, "pass": got in want, "why": c["why"],
                      "known_gap": bool(c.get("known_gap"))})

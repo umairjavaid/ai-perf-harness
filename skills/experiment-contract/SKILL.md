@@ -38,6 +38,35 @@ When the change is one setting with several plausible values (worker count, batc
 
 The recipe's command must read the value from the named environment variable. `autotuning-loop` runs `perfctl sweep --contract ... --recipe ...`: two trials per value under the guard, the best value named in `.perf/sweeps/NNN.json`. Then set that value as the contract's one change and run the normal before and after. One parameter, at most six values; the contract check refuses a second parameter. A sweep picks a value, it does not prove a gain.
 
+## A candidate search inside a contract (flag `parallel_search`, cheap layers only)
+
+Where a trial is cheap, isolated and quick to measure, several candidates can be tried in one round instead of one per contract:
+
+| Layer (`change.search.layer`) | Why parallel is fair |
+| --- | --- |
+| `kernel` | a variant is checked and timed alone in seconds |
+| `compiler_flags` | a compile option changes one build |
+| `serving_config` | batch size, KV cache, scheduler limits: one server process per candidate |
+| `framework_options` | allocator, cuDNN benchmark, thread settings, read at start-up |
+| `policy_code` | a batching, routing or scheduling policy scored offline on a recorded trace (the recipe sets `search.offline_replay: true`), never on live traffic |
+
+Host and OS, driver and runtime, containers, Kubernetes, multi-node, network, storage and data pipelines stay one change per contract: trials there are expensive, leave state behind, or share hardware, and the contract check refuses a search on them.
+
+```json
+"change": {"key": "triton.matvec.variant", "summary": "pick the matvec variant", "layer": "kernel",
+           "search": {"layer": "kernel", "beam": 3, "candidates": [{"id": "bk128", "env": {"VARIANT": "bk128"}}, {"id": "split4", "env": {"VARIANT": "split4"}}]}}
+```
+
+The recipe reads the candidate from its environment and, for kernel and compiler searches, declares `search.check` (exits 0 only when the candidate matches the reference) and optionally `search.fingerprint` (prints a hash of the compiled artifact, so two candidates that compile to the same binary are timed once). `perfctl search --contract ...` fingerprints and checks candidates in parallel (on a GPU, one device each with `--devices 0,1,...`), times them one at a time on the first device, confirms the best few in interleaved order, and keeps a beam for the next round (`--add next.json`, at most 16 candidates a round and 48 a contract). A search picks; the winner becomes one contract's change and goes through the normal before and after on the whole workload.
+
+## Optional fields used by flagged checks
+
+- `change.layer`: `kernel` marks a kernel change (as does a kernel owner agent).
+- `correctness.shapes` (flag `shape_coverage`): the shapes checked against the reference, at least three, one tagged `max` (the largest size the deployment allows) and one tagged `irregular` (not a multiple of the tile).
+- `bottleneck.ncu_csv` and `bottleneck.kernel` (flag `ncu_label`): an Nsight Compute CSV export; `perfctl ncu-label` names the regime from its counters and the contract's regime must match.
+- A `dist_kl_ub`, `dist_kl_mean` or `dist_top1_agree` guard (flag `distribution_guard`): required for kernel, compiler, quantization and serving changes in an inference mission; measured with `perfctl distmatch`.
+- `change.revisit_reason` (flag `dead_ends`): why a change rejected in an earlier mission deserves another try now.
+
 ## Calibrating the prediction
 
 Run `perfctl metrics` before predicting. If the bias for the proposing agent is clearly negative (gains keep landing below the promise), lower the range by about that much and say so in the hypothesis. With fewer than about ten judged iterations, treat the bias as a hint.

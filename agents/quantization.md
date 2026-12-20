@@ -72,12 +72,15 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | export and conversion tooling | sandbox | `torch.onnx.export; trtexec --onnx=<file> --saveEngine=<file>; optimum-cli export` |
 | device-side profilers | observe | `the target runtime's profiler: trtexec --dumpProfile, onnxruntime profiling, llama.cpp timings` |
 | serving engine settings | sandbox | `vLLM: --max-num-seqs, --max-num-batched-tokens, --gpu-memory-utilization, --enable-prefix-caching, --enable-chunked-prefill, --kv-cache-dtype, --speculative-config, --tensor-parallel-size` |
+| on-device latency and per-layer time | sandbox | `perfctl recipe init --kind trtexec\|tflite; perfctl capture; perfctl profile --tool trtexec\|tflite-benchmark --device edge` |
+| token distribution against the stock model | observe | `perfctl distmatch --ref .perf/dist/stock.jsonl --cand .perf/dist/changed.jsonl [--row]` |
 
 ## Harness skills to load
 
 - `quantization-under-accuracy-floor` (skills/quantization-under-accuracy-floor/SKILL.md)
 - `numerical-correctness` (skills/numerical-correctness/SKILL.md)
 - `workload-memory-estimation` (skills/workload-memory-estimation/SKILL.md)
+- `edge-deployment` (skills/edge-deployment/SKILL.md)
 
 ## Hand-off output
 

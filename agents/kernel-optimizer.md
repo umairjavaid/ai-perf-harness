@@ -98,10 +98,14 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | CUDA Graph capture | sandbox | `torch.cuda.CUDAGraph() with torch.cuda.graph(g); torch.compile(mode='reduce-overhead')` |
 | code and config edits under an open contract | sandbox | `Edit on the file the contract names` |
 | resource guard for any heavy command | sandbox | `perfctl guard --memory-gb N --device gpu\|cpu [--vram-gb V] -- <command>` |
+| Pallas kernels on TPU | sandbox | `edit jax.experimental.pallas kernels under an open contract; check with pallas_call(..., interpret=True) on CPU first, then perfctl capture on the TPU` |
+| rocprof kernel statistics on AMD | sandbox | `perfctl profile --iteration N --phase before\|after --tool rocprofv3 --memory-gb M --device gpu --out .perf/profiles/NNN-kernel_stats.csv -- rocprofv3 --stats --kernel-trace -d .perf/profiles/NNN -o kernel -- <cmd> (point --out at the kernel_stats.csv it writes)` |
+| counters to regime (Nsight Compute CSV) | observe | `ncu --import .perf/profiles/NNN-k.ncu-rep --csv --page details > .perf/profiles/NNN-k.csv; perfctl ncu-label .perf/profiles/NNN-k.csv --kernel <regex>` |
+| hybrid candidate search (flag parallel_search, cheap layers only) | sandbox | `perfctl search --contract .perf/contracts/NNN.json [--devices 0,1] [--add next-round.json]` |
 
 ## When you apply
 
-Only when the machine and task match: needs nvidia_gpu. `perfctl roster --applicable` decides, and the hook blocks a delegation to you in a mission where you do not apply. If you were called anyway, say so and stop.
+Only when the machine and task match: . `perfctl roster --applicable` decides, and the hook blocks a delegation to you in a mission where you do not apply. If you were called anyway, say so and stop.
 
 ## Harness skills to load
 
@@ -109,6 +113,7 @@ Only when the machine and task match: needs nvidia_gpu. `perfctl roster --applic
 - `roofline-and-warp-stalls` (skills/roofline-and-warp-stalls/SKILL.md)
 - `numerical-correctness` (skills/numerical-correctness/SKILL.md)
 - `cuda-graphs-and-launch` (skills/cuda-graphs-and-launch/SKILL.md)
+- `pallas-kernels` (skills/pallas-kernels/SKILL.md)
 
 ## Hand-off output
 

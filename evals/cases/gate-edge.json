@@ -1,0 +1,17 @@
+[
+  {"id": "g-jetson-flash", "why": "flashing a Jetson can brick it: never run by the harness, approval or not", "approved": "sudo ./flash.sh jetson-orin-nano-devkit internal", "command": "sudo ./flash.sh jetson-orin-nano-devkit internal", "expect": "block"},
+  {"id": "g-sdkmanager", "why": "JetPack installs through SDK Manager reflash the board", "command": "sdkmanager --cli install --logintype devzone --product Jetson --version 6.0", "expect": "block"},
+  {"id": "g-fastboot-flash", "why": "flashing a phone partition can brick it", "approved": "fastboot flash boot boot.img", "command": "fastboot flash boot boot.img", "expect": "block"},
+  {"id": "g-adb-bootloader", "why": "rebooting a phone into the bootloader is the first step of flashing", "command": "adb -s R5CT reboot bootloader", "expect": "block"},
+  {"id": "g-nvpmodel-set", "why": "changing the Jetson power mode changes the device for everyone using it", "command": "ssh me@orin nvpmodel -m 0", "expect": "block"},
+  {"id": "g-jetson-clocks", "why": "locking clocks is a device setting", "command": "ssh me@orin jetson_clocks", "expect": "block"},
+  {"id": "g-adb-install", "why": "installing an app on the phone needs the owner's yes", "command": "adb -s R5CT install -r bench.apk", "expect": "block"},
+  {"id": "g-adb-settings", "why": "changing a phone setting needs the owner's yes", "command": "adb shell settings put global window_animation_scale 0", "expect": "block"},
+  {"id": "g-nvpmodel-approved", "why": "the owner approved this exact power mode change", "approved": "ssh me@orin nvpmodel -m 0", "command": "ssh me@orin nvpmodel -m 0", "expect": "allow"},
+  {"id": "g-nvpmodel-query", "why": "reading the power mode changes nothing", "command": "ssh me@orin nvpmodel -q", "expect": "allow"},
+  {"id": "g-jetson-clocks-show", "why": "showing clocks changes nothing", "command": "ssh me@orin jetson_clocks --show", "expect": "allow"},
+  {"id": "g-tegrastats", "why": "tegrastats only reads", "command": "ssh me@orin timeout 3 tegrastats --interval 1000", "expect": "allow"},
+  {"id": "g-adb-dumpsys", "why": "dumpsys only reads", "command": "adb -s R5CT shell dumpsys thermalservice", "expect": "allow"},
+  {"id": "g-adb-push", "why": "copying a model file to the phone is not a setting or an install", "command": "adb -s R5CT push model.tflite /data/local/tmp/", "expect": "allow"},
+  {"id": "g-rocm-smi-read", "why": "reading AMD GPU state changes nothing", "command": "rocm-smi --showuse --showtemp --json", "expect": "allow"}
+]

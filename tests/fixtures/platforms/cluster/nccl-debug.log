@@ -1,0 +1,8 @@
+node-a:1201:1301 [0] NCCL INFO Channel 00/0 : 0[0] -> 1[1] via P2P/IPC
+node-a:1201:1301 [0] NCCL INFO Channel 00/0 : 7[7] -> 8[0] [send] via NET/IB/0
+node-b:2201:2301 [0] NCCL INFO Channel 00/0 : 15[7] -> 16[0] [send] via NET/IB/0
+node-b:2201:2301 [0] NCCL INFO Channel 01/0 : 15[7] -> 16[0] [send] via NET/IB/1
+node-c:3201:3301 [0] NCCL INFO Channel 00/0 : 23[7] -> 24[0] [send] via NET/Socket/0
+node-c:3201:3301 [0] NCCL INFO Channel 00/0 : 16[0] -> 17[1] via P2P/IPC
+node-d:4201:4301 [0] NCCL INFO Channel 00/0 : 31[7] -> 0[0] [send] via NET/IB/0
+node-d:4201:4301 [0] NCCL INFO NET/IB : Using [0]mlx5_0:1/IB ; OOB ib0:10.0.0.4<0>

@@ -209,9 +209,12 @@ def _merge_telemetry(rows: list) -> dict | None:
     n = sum(r["samples"] for r in rows) or 1
     utils = [r for r in rows if r.get("gpu_util_mean_pct") is not None]
     temps = [r["gpu_temp_peak_c"] for r in rows if r.get("gpu_temp_peak_c") is not None]
+    powers = [r for r in rows if r.get("gpu_power_mean_w") is not None]
     return {"gpu_index": rows[0]["gpu_index"], "samples": sum(r["samples"] for r in rows),
             "gpu_util_mean_pct": round(sum(r["gpu_util_mean_pct"] * r["samples"] for r in utils) / n, 1) if utils else None,
             "gpu_temp_peak_c": max(temps) if temps else None,
+            "gpu_power_mean_w": (round(sum(r["gpu_power_mean_w"] * r["samples"] for r in powers) / (sum(r["samples"] for r in powers) or 1), 2)
+                                 if powers else None),
             "gpu_memory_growth_gb": max(r["gpu_memory_growth_gb"] for r in rows),
             "job_seen_on_gpu": all(r["job_seen_on_gpu"] for r in rows),
             "thermal_throttle_likely": any(r["thermal_throttle_likely"] for r in rows)}
@@ -222,11 +225,23 @@ def _telemetry_void(runs: dict) -> tuple[str | None, list[str]]:
     warnings, tel = [], {}
     for name, (_, run) in runs.items():
         t = tel[name] = run.get("telemetry") or {}
-        if run.get("device") == "gpu" and t and t.get("samples", 0) >= 3 and t.get("job_seen_on_gpu") is False:
-            return (f"{name} run was declared a GPU run but the job was never seen on the GPU (no process on it, no memory "
-                    "taken): it most likely fell back to CPU. Fix the environment (CUDA build, device flag) and capture again"), warnings
-        if run.get("device") == "gpu" and not t:
-            warnings.append(f"{name} run has no GPU telemetry, so a silent CPU fallback or thermal throttling cannot be ruled out")
+        dev = run.get("device")
+        label = "TPU" if dev == "tpu" else "GPU"
+        if dev in ("gpu", "tpu") and t and t.get("samples", 0) >= 3 and t.get("job_seen_on_gpu") is False:
+            fix = "JAX or PyTorch/XLA build, libtpu, a device flag" if dev == "tpu" else "CUDA build, device flag"
+            return (f"{name} run was declared a {label} run but the job was never seen on the {label} (no process on it, no memory "
+                    f"taken): it most likely fell back to CPU. Fix the environment ({fix}) and capture again"), warnings
+        if dev in ("gpu", "tpu") and not t:
+            warnings.append(f"{name} run has no {label} telemetry, so a silent CPU fallback or thermal throttling cannot be ruled out")
+    fps = {n: run.get("cluster_fingerprint") for n, (_, run) in runs.items()}
+    if len(set(fps.values())) > 1 and all(fps.values()):
+        return ("the runs used different node sets or nodes that changed (driver, NIC, GPUs) between them, so they are not a fair "
+                "before/after. Capture both on the same allocation"), warnings
+    for name, (_, run) in runs.items():
+        rk = run.get("ranks") or {}
+        if rk.get("rank_spread_pct", 0) > 10:
+            warnings.append(f"{name} run: the slowest rank ({rk.get('slowest_rank')}{', ' + str(rk['slowest_node']) if rk.get('slowest_node') else ''}) "
+                            f"is {rk['rank_spread_pct']}% off the fastest: a straggler bounds the job")
     hot = {n: bool(t.get("thermal_throttle_likely")) for n, t in tel.items()}
     if len(set(hot.values())) > 1:
         side = next(n for n, h in hot.items() if h)
@@ -273,11 +288,13 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
         sys.exit("perfctl: preflight refused to run this recipe:\n  - " + "\n  - ".join(pf["failures"]))
     env.update(_budget_env(pf))
     env.update({k: str(v) for k, v in (extra_env or {}).items()})
-    values, guards, mech, lines, reports = [], {}, {}, 0, []
+    from aiperf import platforms
+    plat = platforms.get(pf["budget"].get("platform"))  # where the command runs: this machine, inside the guard
+    values, guards, mech, lines, reports, allrows = [], {}, {}, 0, [], []
     t0 = time.time()
     for _ in range(int(repeat or recipe.get("repeat", 1))):
         try:
-            g = guard.run(cmd, pf["budget"], cwd=cwd, env=env, timeout=recipe.get("timeout_s"))
+            g = plat.run(cmd, pf["budget"], cwd=cwd, env=env, timeout=recipe.get("timeout_s"))
         except guard.GuardRefused as e:
             sys.exit(f"perfctl: the resource guard refused this command: {e}")
         reports.append(g["guard"])
@@ -287,7 +304,9 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
                      "Shrink the job (model, cache, batch) or raise limits.memory_gb if the machine truly has room.")
         if g["returncode"] != 0:
             sys.exit(f"perfctl: recipe command failed ({g['returncode']}):\n{g['stderr'][-2000:]}")
-        for d in _result_rows(g["stdout"], parse, cwd):
+        rows_now = _result_rows(g["stdout"], parse, cwd)
+        allrows += rows_now
+        for d in rows_now:
             v = _dig(d, okey)
             if v is None:
                 continue
@@ -316,6 +335,26 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
                      "peak_gpu_used_gb": max((r.get("peak_gpu_used_gb") or 0) for r in reports) or None,
                      "cpus": reports[0]["cpus"], "cgroup": reports[0]["cgroup"]},
            "telemetry": _merge_telemetry([r.get("telemetry") for r in reports])}
+    from aiperf.platforms import cluster as cl
+    lower = ((m.mission() or {}).get("slo") or {}).get("direction", "lower") != "higher"
+    ranks = cl.aggregate_ranks(allrows, okey, lower) if values else None
+    if ranks:
+        # A distributed job is as slow as its slowest rank: the outcome per trial is that rank's value.
+        values = ranks.pop("values")
+        run["outcome"]["values"] = values
+        run["ranks"] = ranks
+        run["mechanism"].setdefault("rank_spread_pct", ranks["rank_spread_pct"])
+    tel = run.get("telemetry") or {}
+    if tel.get("gpu_power_mean_w"):
+        # Energy from the guard's power samples: mean power x wall time, and per item when the recipe says how many.
+        run["energy_j"] = round(tel["gpu_power_mean_w"] * wall, 2)
+        items = float(recipe.get("items_per_trial") or 0) * len(values)
+        if items:
+            run["mechanism"].setdefault("energy_mj_per_item", round(run["energy_j"] * 1000 / items, 3))
+    if pf["budget"].get("platform") == "cluster":
+        cinv = read_json(m.root / "inventory" / "cluster.json") or {}
+        run["cluster_fingerprint"] = cinv.get("fingerprint")
+        run["nodes"] = len(cinv.get("nodes") or [])
     if not values:
         where = f"the result file {parse['file']}" if parse.get("file") else "the command's output"
         sys.exit(f"perfctl: no rows with key '{okey}' in {where}")
@@ -345,7 +384,7 @@ def _result_rows(stdout: str, parse: dict, cwd: Path) -> list:
     import io
     f = parse.get("file")
     if not f:
-        text, fmt = stdout, "jsonl"
+        text, fmt = stdout, parse.get("format") or "jsonl"  # regex works on stdout too (trtexec, benchmark_model)
     else:
         path = Path(f) if Path(f).is_absolute() else cwd / f
         if not path.is_file():
@@ -398,7 +437,11 @@ def cmd_contract(a, m: Mission):
     if errs:
         print(json.dumps({"ok": False, "errors": errs}, indent=2))
         sys.exit(2)
-    out({"ok": True, "iteration": c["iteration"], "change_key": c["change"]["key"]}, True)
+    res = {"ok": True, "iteration": c["iteration"], "change_key": c["change"]["key"]}
+    warns = C.warnings(c, m)
+    if warns:
+        res["warnings"] = warns
+    out(res, True)
 
 
 def _baseline_as_before(m: Mission, c: dict, check_run: str | None) -> str:
@@ -584,6 +627,12 @@ def cmd_memory(a, m: Mission):
         if not a.mission:
             sys.exit("perfctl: memory forget needs --mission ID (promote prints it)")
         res = memory.forget(a.mission)
+    elif a.action == "dead-ends":
+        from aiperf import flags
+        env = memory.environment(m) if m.exists() else {}
+        res = {"environment": env, "dead_ends": memory.dead_ends(env) if env else [], "flag": flags.get("dead_ends"),
+               "note": "changes rejected in earlier missions in this same environment. With the dead_ends flag on, "
+                       "`perfctl contract check` warns about (warn) or refuses (block) them unless change.revisit_reason says what changed"}
     else:
         if not a.query and not a.regime:
             sys.exit("perfctl: memory search needs words or --regime")
@@ -772,6 +821,141 @@ def cmd_sweep(a, m: Mission):
     out(res, True)
 
 
+def cmd_search(a, m: Mission):
+    """Hybrid search (flag parallel_search): one round of candidates for a contract's change.search."""
+    import os
+    import shlex
+    import hashlib
+    from aiperf import flags, search
+    if not flags.on("parallel_search"):
+        sys.exit("perfctl: search is off. It is an experimental mode behind a flag (AIPERF_FLAG_PARALLEL_SEARCH=on); "
+                 "use `perfctl sweep` or one change per contract")
+    c = load(a.contract)
+    errs = C.validate(c) or C.search_errors(c)
+    sr = (c.get("change") or {}).get("search")
+    if not sr:
+        sys.exit("perfctl: this contract declares no change.search")
+    if errs:
+        sys.exit("perfctl: " + "; ".join(errs))
+    recipe_file = a.recipe or c["recipe"].get("file")
+    if not recipe_file:
+        sys.exit("perfctl: pass --recipe (the contract's recipe file)")
+    recipe = load(recipe_file)
+    if recipe_hash(recipe, Path(recipe_file)) != c["recipe"]["hash"]:
+        sys.exit("perfctl: refused: the recipe's hash differs from the contract's recipe hash")
+    if recipe.get("device") in ("edge",) or recipe.get("cluster") or recipe.get("launcher"):
+        sys.exit("perfctl: refused: search runs on one local machine; multi-node and edge recipes stay one change at a time")
+    rs = recipe.get("search") or {}
+    layer = sr["layer"]
+    if layer == "policy_code" and rs.get("offline_replay") is not True:
+        sys.exit("perfctl: a policy_code search runs only on a recorded trace: set recipe.search.offline_replay to true for a "
+                 "command that replays a trace through the policy (a simulator or replay harness), never live traffic")
+
+    need_check = layer in ("kernel", "compiler_flags")
+    if need_check and not rs.get("check"):
+        sys.exit(f"perfctl: a {layer} search needs recipe.search.check: a command that exits 0 only when the candidate matches "
+                 "the reference (torch.testing.assert_close or exact tokens). A fast wrong candidate must never be timed")
+    n = int(c["iteration"])
+    spath = m.root / "searches" / f"{n:03d}.json"
+    state = read_json(spath) or {"iteration": n, "layer": layer, "beam": sr.get("beam", 3), "change_key": c["change"]["key"]}
+    if a.add:
+        extra = load(a.add)
+        cands = extra.get("candidates") if isinstance(extra, dict) else extra
+        probe = dict(c, change=dict(c["change"], search=dict(sr, candidates=cands)))
+        e2 = C.search_errors(probe)
+        if e2:
+            sys.exit("perfctl: " + "; ".join(e2))
+    else:
+        if state.get("rounds"):
+            sys.exit("perfctl: round 1 already ran for this contract; pass --add FILE with the next round's candidates")
+        cands = sr["candidates"]
+    total = len(state.get("candidates") or {}) + len(cands)
+    if total > C.SEARCH_MAX_TOTAL:
+        sys.exit(f"perfctl: this search would hold {total} candidates; at most {C.SEARCH_MAX_TOTAL} per contract")
+    pf = preflight.check(m, recipe, Path(recipe_file))
+    if not pf["ok"]:
+        sys.exit("perfctl: preflight refused to run this recipe:\n  - " + "\n  - ".join(pf["failures"]))
+    from aiperf import platforms
+    plat = platforms.get(pf["budget"].get("platform"))
+    gpu = recipe.get("device") in ("gpu", "tpu")
+    devices = [d.strip() for d in (a.devices or "").split(",") if d.strip()]
+    jobs = a.jobs or (len(devices) if gpu and devices else 1 if gpu else min(4, os.cpu_count() or 1))
+    if gpu and jobs > max(1, len(devices)):
+        sys.exit("perfctl: on a GPU, parallel builds and checks need one device each (--devices 0,1,...); "
+                 "candidates never share a device")
+    budget = dict(pf["budget"])
+    budget["memory_cap_gb"] = round(float(budget["memory_cap_gb"]) / max(1, jobs), 3)  # parallel jobs share the safe budget
+    cwd = (Path(recipe_file).parent / recipe.get("cwd", ".")).resolve() if not os.path.isabs(recipe.get("cwd", ".")) else Path(recipe["cwd"])
+    base_env = dict(os.environ, **{k: str(v) for k, v in (recipe.get("env") or {}).items()}, **_budget_env(pf))
+
+    def shell(cmd, cand, device):
+        cmd = cmd if isinstance(cmd, list) else shlex.split(cmd)
+        env = dict(base_env, **{k: str(v) for k, v in cand["env"].items()})
+        if device is not None:
+            env["CUDA_VISIBLE_DEVICES"] = env["HIP_VISIBLE_DEVICES"] = str(device)
+        g = plat.run(cmd, budget, cwd=cwd, env=env, timeout=rs.get("timeout_s", 600))
+        if g["guard"]["killed"]:
+            raise RuntimeError(f"guard stopped it: {g['guard']['reason']}")
+        return g
+
+    def build(cand, device):
+        if not rs.get("fingerprint"):
+            return None
+        g = shell(rs["fingerprint"], cand, device)
+        if g["returncode"] != 0:
+            raise RuntimeError(f"fingerprint command failed ({g['returncode']}): {g['stderr'][-300:]}")
+        return "bin:" + hashlib.sha256(g["stdout"].strip().encode()).hexdigest()[:16]
+
+    def check(cand, device):
+        if not rs.get("check"):
+            return None
+        return shell(rs["check"], cand, device)["returncode"] == 0
+
+    ref = devices[0] if devices else None
+
+    def time_one(cand, trials, label):
+        i = len(list((m.root / "runs").glob(f"{n:03d}-search-*.json")))
+        env = dict(cand["env"], AIPERF_SEARCH_TRIALS=trials, AIPERF_SWEEP_TRIALS=trials)
+        if ref is not None:
+            env["CUDA_VISIBLE_DEVICES"] = env["HIP_VISIBLE_DEVICES"] = ref
+        return do_capture(m, recipe_file, str(m.root / "runs" / f"{n:03d}-search-{i:03d}.json"), label=label, extra_env=env, repeat=1)
+
+    summary = search.run_round(state, cands, direction=c["outcome_metric"]["direction"], build=build, check=check, time_one=time_one,
+                               jobs=jobs, devices=devices, screen_trials=a.trials, confirm_trials=a.confirm_trials,
+                               confirm_rounds=a.confirm_rounds, need_check=need_check)
+    write_json(spath, state)
+    best = state["candidates"].get(summary["best"]) if summary["best"] else None
+    out(dict(summary, layer=layer, jobs=jobs, file=str(spath), best_env=best["env"] if best else None,
+             next=("set the best candidate as the contract's one change, then run the normal before and after and `perfctl verdict` "
+                   "on the whole workload. A search picks; it does not prove a gain. Another round: perfctl search --contract C "
+                   "--add next.json")), True)
+
+
+def cmd_ncu_label(a, m: Mission):
+    from aiperf import ncu
+    res = ncu.label_file(Path(a.file), a.kernel)
+    if not res["kernels"]:
+        sys.exit(f"perfctl: no kernel metrics found in {a.file} (export with ncu --import R.ncu-rep --csv --page details)")
+    out(res, True)
+
+
+def cmd_distmatch(a, m: Mission):
+    from aiperf import distmatch
+    res = distmatch.judge(distmatch.compare_files(Path(a.ref), Path(a.cand)), a.max_kl, a.min_top1)
+    if a.row:  # one JSON line, so a recipe command can end with it and parse.guards can read the dist_* keys
+        print(json.dumps({k: res[k] for k in ("dist_kl_mean", "dist_kl_ub", "dist_top1_agree", "dist_lp_diff_p99") if k in res}))
+    else:
+        out(res, True)
+    if res["verdict"] != "pass" and a.strict:
+        sys.exit(3)
+
+
+def cmd_flags(a, m: Mission):
+    from aiperf import flags
+    out({"flags": flags.listing(), "how": "set AIPERF_FLAG_<NAME>=value, or write config/flags.json at the plugin root. "
+                                          "Every flag starts off until an evaluation shows it helps."}, True)
+
+
 def cmd_regress(a, m: Mission):
     """Capture the baseline recipe and compare with the stored baseline. Exit 3 when it is worse beyond noise."""
     base = m.baseline()
@@ -814,6 +998,40 @@ def cmd_roster(a, m: Mission):
         print(f"not here: {x['id']} ({x['why_not']})")
 
 
+def cmd_handoff(a, m: Mission):
+    """Check (and with `write`, record) a request to another team: every claim must point to perfctl's own evidence."""
+    from aiperf import handoff
+    doc = load(a.file)
+    res = handoff.write(doc, m) if a.action == "write" else handoff.check(doc, m)
+    out(res, True)
+    if not res["ok"]:
+        sys.exit(1)
+
+
+def cmd_platform(a, m: Mission):
+    """Which platform adapter this mission uses, and every adapter the harness has or plans."""
+    from aiperf import platforms
+    inv = read_json(preflight.inventory_path(m)) if m.exists() else None
+    declared = (m.inventory() if m.exists() else {}).get("platform")
+    cat = platforms.catalog(inv)
+    if inv is not None:
+        cat["active"] = platforms.detect(inv, declared)
+    if declared and declared not in platforms.REGISTRY:
+        cat["declared_unavailable"] = declared
+    if a.json:
+        out(cat, True)
+        return
+    lines = [f"active: {cat['active']}" if cat["active"] else "active: unknown (run `perfctl inventory` first)"]
+    if cat.get("declared_unavailable"):
+        lines.append(f"workload.json declares platform '{declared}', which is not built; using {cat['active'] or 'none'}")
+    for d in cat["registered"]:
+        lines.append(f"  {d['name']:<14} {d['status']}: {d['summary']}; profilers {', '.join(d['profilers']) or 'none'}")
+        lines.append(f"  {'':<14} evidence: {d['evidence']}")
+    for d in cat["planned"]:
+        lines.append(f"  {d['name']:<14} planned: {d['summary']}")
+    out("\n".join(lines), False)
+
+
 def cmd_approve(a, m: Mission):
     if a.last:
         # The newest request an agent wrote. The human reads it here and answers on the keyboard; a pipe cannot answer.
@@ -848,15 +1066,120 @@ def cmd_approve(a, m: Mission):
 
 
 def cmd_inventory(a, m: Mission):
+    if a.cluster:
+        return _cluster_inventory(a, m)
+    if a.edge:
+        return _edge_inventory(a, m)
     inv = hwprobe.probe()
     write_json(preflight.inventory_path(m), inv)  # the mission's file, or ~/.aiperf/inventory when there is no mission
+    from aiperf import modeltypes
+    det = modeltypes.record(m)  # static read of the project; never blocks
+    if a.json:
+        out(dict(inv, model=det), True)
+    else:
+        print("\n".join(hwprobe.summary_lines(inv)))
+        print(f"model: {det['type'] or 'unknown'} ({det['confidence']} confidence from static evidence; "
+              f"used only when declared in workload.json or the model_types flag is on)")
+        print(f"\nwritten: {preflight.inventory_path(m)}" + (f" and {modeltypes.model_path(m).name}" if m.exists() else ""))
+    if any(f["severity"] == "block" for f in inv["findings"]):
+        sys.exit(4)
+
+
+def _cluster_inventory(a, m: Mission):
+    """Probe every node through the mission's launcher (read-only) and merge: the odd node out is a finding."""
+    from aiperf import platforms
+    if not m.exists():
+        sys.exit("perfctl inventory --cluster: needs a mission whose workload.json declares \"platform\": \"cluster\"")
+    wl = m.inventory()
+    cfg = platforms.cluster.config(wl)
+    probs = platforms.cluster.config_problems(cfg)
+    if wl.get("platform") != "cluster":
+        probs.insert(0, "workload.json does not declare \"platform\": \"cluster\"")
+    if probs:
+        sys.exit("perfctl inventory --cluster: " + "; ".join(probs))
+    inv = platforms.get("cluster", cfg=cfg).inventory()
+    write_json(m.root / "inventory" / "cluster.json", inv)
     if a.json:
         out(inv, True)
     else:
-        print("\n".join(hwprobe.summary_lines(inv)))
-        print(f"\nwritten: {preflight.inventory_path(m)}")
-    if any(f["severity"] == "block" for f in inv["findings"]):
+        acc = inv.get("accelerator") or {}
+        print(f"cluster: {acc.get('nodes', 0)} node(s), accelerator {acc.get('kind')} ({acc.get('status')}), {acc.get('count')} device(s) in all")
+        for f in inv.get("findings") or []:
+            print(f"  [{f['severity']}] {f['message']}")
+        print(f"\nwritten: {m.root / 'inventory' / 'cluster.json'}")
+    if not inv.get("usable") or any(f["severity"] == "block" for f in inv.get("findings") or []):
         sys.exit(4)
+
+
+def _edge_inventory(a, m: Mission):
+    """Read the edge device (ssh or adb, read-only): what it is, its power mode, one telemetry sample."""
+    from aiperf import platforms
+    wl = m.inventory() if m.exists() else {}
+    if wl.get("platform") != "edge-remote":
+        sys.exit("perfctl inventory --edge: workload.json must declare \"platform\": \"edge-remote\" and an \"edge\" block")
+    inv = platforms.get("edge-remote", cfg=wl.get("edge") or {}).inventory()
+    write_json(m.root / "inventory" / "edge.json", inv)
+    out(inv, True) if a.json else print(f"edge: {inv.get('device')} at {inv.get('target')}: usable={inv.get('usable')} "
+                                         f"{inv.get('l4t') or inv.get('model') or inv.get('note') or ''}")
+    if not inv.get("usable"):
+        sys.exit(4)
+
+
+def cmd_model(a, m: Mission):
+    """What kind of model the workload is: detect (static read, writes inventory/model.json), show, or types."""
+    from aiperf import modeltypes
+    if a.action == "types":
+        out({t: modeltypes.describe(t) for t in modeltypes.TYPES}, a.json)
+        return
+    if a.action == "detect":
+        if a.path:
+            det = modeltypes.detect(Path(a.path))
+        else:
+            det = modeltypes.record(m)
+        if a.json:
+            out(det, True)
+        else:
+            print(det["why"] if det["type"] else "model type: unknown (no model code or config found)")
+            for t, ev in (det.get("evidence") or {}).items():
+                print(f"  {t} ({det['scores'][t]}): " + "; ".join(ev[:3]))
+            if det.get("also_training"):
+                print("  training code is here too: training is a second task, not the model's type")
+            if not a.path and m.exists():
+                print(f"written: {modeltypes.model_path(m)}")
+        return
+    eff = modeltypes.effective(m)
+    res = dict(eff, **({"profile": modeltypes.describe(eff["type"])} if eff["type"] else {}))
+    if a.json:
+        out(res, True)
+    elif eff["type"]:
+        d = res["profile"]
+        print(f"model type: {eff['type']} ({eff['source']}): {d['summary']}")
+        print("  outcome metrics: " + ", ".join(f"{x['name']} ({x['direction']})" for x in d["outcome_metrics"]))
+        print("  SLO questions: " + "; ".join(d["slo_questions"]))
+        print("  accuracy guards: " + "; ".join(d["accuracy_guards"]))
+        print(f"  memory: {d['memory']}")
+        print("  agents: " + ", ".join(d["agents"]))
+    else:
+        print(f"model type: unknown ({eff['source']}). Set \"model_type\" in .perf/workload.json to one of "
+              f"{', '.join(modeltypes.TYPES)}, or run `perfctl model detect` and turn on the model_types flag")
+
+
+def cmd_cluster(a, m: Mission):
+    """Cluster helpers that run nothing on the cluster: a Job manifest for a human to apply, and NCCL log reading."""
+    from aiperf import platforms
+    if a.action == "nccl-log":
+        out(platforms.cluster.parse_nccl_debug(Path(a.file).read_text(errors="replace")), True)
+        return
+    cmd = a.cmd_args[1:] if a.cmd_args[:1] == ["--"] else a.cmd_args
+    if not cmd or not a.image:
+        sys.exit("perfctl cluster manifest: give --image and the command after --")
+    cfg = platforms.cluster.config(m.inventory() if m.exists() else {})
+    doc = platforms.get("cluster", cfg=dict(cfg, launcher="k8s-job")).manifest(cmd, a.image, a.name)
+    path = m.root / "cluster" / f"{a.name}.json" if m.exists() else Path(f"{a.name}.json")
+    write_json(path, doc)
+    out({"manifest": str(path), "apply": f"kubectl apply -f {path}",
+         "note": "applying it is a live change: ask the human to approve that exact command (perfctl approve), then read logs with "
+                 f"kubectl logs -l job-name={a.name} --prefix"}, True)
 
 
 def cmd_preflight(a, m: Mission):
@@ -918,7 +1241,9 @@ def cmd_mechanism(a, m):
     from aiperf import profiler
     run = load(a.run)
     found = profiler.find(m.root, a.iteration, a.phase)
-    tops = [m.root / str(Path(e["file"]).with_suffix(".top.json")) for e in found if e.get("tool") in ("py-spy", "callgrind", "nsys", "torch-profiler")]
+    tops = [m.root / profiler.top_path(Path(e["file"])) for e in found
+            if e.get("tool") in ("py-spy", "callgrind", "nsys", "torch-profiler", "jax-profiler", "torch-xla-metrics", "rocprof", "rocprofv3",
+                                 "trtexec", "tflite-benchmark")]
     tops = [t for t in tops if t.is_file()]
     if not tops:
         sys.exit(f"perfctl: no registered, unaltered profile with a readable table (py-spy, callgrind, or an nsys / torch "
@@ -936,10 +1261,14 @@ def cmd_mechanism(a, m):
         hit = list(top.get(a.kind) or [])  # every row of the chosen table, e.g. all copy time with --kind memcpy
     else:
         rows = top.get(a.kind) or []
-        if not rows and top.get("unit") == "ns":
-            rows = top.get("self") or []  # kernel tables have one kind of row: GPU time per kernel
+        if not rows and top.get("unit") in ("ns", "count"):
+            rows = top.get("self") or []  # kernel and count tables have one kind of row: time per kernel or op, count per name
         hit = [r for r in rows if any(f in r["frame"] for f in a.frame)]
-    if a.giga_instructions:
+    if a.count:
+        if top.get("unit") != "count":
+            sys.exit("perfctl mechanism: --count needs a counts table (a PyTorch/XLA metrics report)")
+        share = float(sum(r["count"] for r in hit))
+    elif a.giga_instructions:
         if top.get("unit") != "Ir":
             sys.exit("perfctl mechanism: --giga-instructions needs a callgrind profile")
         share = round(sum(r["ir"] for r in hit) / 1e9, 4)
@@ -954,7 +1283,7 @@ def cmd_mechanism(a, m):
         "profile": str(tops[-1].relative_to(m.root)), "iteration": a.iteration, "phase": a.phase, "kind": a.kind,
         "frames": a.frame, "matched": [r["frame"] for r in hit], "samples": top.get("samples")}
     write_json(Path(a.run), run)
-    unit = "ms" if a.kernel_ms else "G instructions" if a.giga_instructions else "share of samples (0-1)"
+    unit = "ms" if a.kernel_ms else "G instructions" if a.giga_instructions else "count" if a.count else "share of samples (0-1)"
     out({"run": a.run, "mechanism": {a.name: share}, "unit": unit, "matched": [r["frame"] for r in hit],
          "note": "" if hit else "no frame matched: the share is 0 (check the frame names in the .top.json)"}, True)
 
@@ -968,7 +1297,7 @@ def cmd_profile(a, m):
     if not cmd:
         sys.exit("perfctl profile: give the workload command (or, with --out, the full profiler command) after --")
     if a.memory_gb is None or a.device is None:
-        sys.exit("perfctl profile: --memory-gb and --device gpu|cpu are required, as for `perfctl guard`")
+        sys.exit("perfctl profile: --memory-gb and --device gpu|tpu|edge|cpu are required, as for `perfctl guard`")
     if a.tool in profiler.WRAPPED and not a.out:
         out = profiler.output_path(m.root, a.iteration, a.phase, a.tool)
         full = profiler.WRAPPED[a.tool][1](out, a.rate) + cmd
@@ -993,6 +1322,11 @@ def cmd_profile(a, m):
         g = guard.run(full, pf["budget"], env=dict(os.environ, **_budget_env(pf)), timeout=a.timeout, stdout=None, stderr=None)
     except guard.GuardRefused as e:
         sys.exit(f"perfctl profile: refused: {e}")
+    if a.tool == "jax-profiler" and out.is_dir():
+        # jax.profiler.trace(dir) writes plugins/profile/<run>/<host>.trace.json.gz: register the newest one
+        traces = sorted((t for t in out.rglob("*.trace.json.gz") if t.stat().st_mtime >= started - 1), key=lambda t: t.stat().st_mtime)
+        if traces:
+            out, rel = traces[-1], traces[-1].relative_to(m.root.resolve())
     fresh = out.is_file() and out.stat().st_mtime >= started - 1 and out.stat().st_size > 0
     entry = {"iteration": a.iteration, "phase": a.phase, "tool": a.tool, "command": cmd, "file": str(rel),
              "ok": bool(fresh and g["returncode"] == 0 and not g["guard"]["killed"]), "returncode": g["returncode"],
@@ -1004,12 +1338,23 @@ def cmd_profile(a, m):
     top = None
     if fresh and a.tool in ("py-spy", "callgrind"):
         top = profiler.pyspy_top(out) if a.tool == "py-spy" else profiler.callgrind_top(out)
-    elif fresh and a.tool in ("nsys", "torch-profiler"):
-        top = profiler.gpu_kernel_top(out)  # GPU kernel time per kernel, when the file holds a kernel table
+    elif fresh and a.tool in ("nsys", "torch-profiler", "jax-profiler"):
+        top = profiler.gpu_kernel_top(out)  # device time per kernel or XLA op, when the file holds such a table
+    elif fresh and a.tool == "torch-xla-metrics":
+        top = profiler.torch_xla_metrics_top(out)
+    elif fresh and a.tool in ("rocprof", "rocprofv3") and out.suffix == ".csv":
+        top = profiler.rocprof_stats_csv(out.read_text(errors="replace")) or None
+    elif fresh and a.tool == "trtexec":
+        top = profiler.trtexec_profile_top(out)
+    elif fresh and a.tool == "tflite-benchmark":
+        top = profiler.tflite_op_profile_top(out)
+    if top is not None and not (top.get("samples") or top.get("memcpy_ns") or top.get("cuda_api_ns")):
+        top = None
     if top:
-        write_json(out.with_suffix(".top.json"), top)
+        top_path = profiler.top_path(out)
+        write_json(top_path, top)
         summary["top_self"] = top["self"][:8]
-        summary["top_json"] = str(out.with_suffix(".top.json").relative_to(m.root.resolve()))
+        summary["top_json"] = str(top_path.relative_to(m.root.resolve()))
     out_obj = summary
     print(json.dumps(out_obj, indent=2))
     if not entry["ok"]:
@@ -1138,8 +1483,8 @@ def main(argv=None):
     s = sub.add_parser("tools", help="profilers the method needs here; --install sets up missing ones without sudo (nsys, ncu, py-spy)")
     s.add_argument("--install", action="store_true"); s.add_argument("--only", nargs="+", choices=["nsys", "ncu", "py-spy"])
     s.add_argument("--python", help="the workload's Python, to check its torch profiler"); s.set_defaults(f=cmd_tools)
-    s = sub.add_parser("recipe", help="recipe init --kind vllm|sglang|train|script: a recipe with device and limits from the inventory")
-    s.add_argument("action", choices=["init"]); s.add_argument("--kind", required=True, choices=["vllm", "sglang", "train", "script"])
+    s = sub.add_parser("recipe", help="recipe init --kind vllm|sglang|triton|torchserve|onnxruntime|train|script|...: a recipe with device and limits from the inventory")
+    s.add_argument("action", choices=["init"]); s.add_argument("--kind", required=True, choices=["vllm", "sglang", "train", "script", "jax", "torch_xla", "trtexec", "tflite", "triton", "torchserve", "onnxruntime"])
     s.add_argument("--model"); s.add_argument("--port", type=int); s.add_argument("--out"); s.add_argument("--force", action="store_true")
     s.set_defaults(f=cmd_recipe)
     s = sub.add_parser("checklist", help="quick wins that apply to this machine and task and are not yet checked")
@@ -1149,26 +1494,55 @@ def main(argv=None):
     s = sub.add_parser("sweep", help="try the values of a contract's change.sweep (one parameter, at most six values) and name the best")
     s.add_argument("--contract", required=True); s.add_argument("--recipe"); s.add_argument("--trials", type=int, default=2)
     s.set_defaults(f=cmd_sweep)
+    s = sub.add_parser("search", help="hybrid search (flag parallel_search): one round of a contract's change.search candidates on a cheap layer")
+    s.add_argument("--contract", required=True); s.add_argument("--recipe"); s.add_argument("--add", help="JSON with the next round's candidates")
+    s.add_argument("--jobs", type=int, help="parallel builds and checks (GPU: one per device)")
+    s.add_argument("--devices", help="GPU indexes for parallel builds and checks, the first also times every candidate")
+    s.add_argument("--trials", type=int, default=2, help="trials per screening run")
+    s.add_argument("--confirm-trials", type=int, default=3); s.add_argument("--confirm-rounds", type=int, default=3)
+    s.set_defaults(f=cmd_search)
+    s = sub.add_parser("ncu-label", help="name a kernel's regime from an Nsight Compute CSV export, citing the counters")
+    s.add_argument("file"); s.add_argument("--kernel", help="regex for the kernel name"); s.set_defaults(f=cmd_ncu_label)
+    s = sub.add_parser("flags", help="experimental engine flags and their current values"); s.set_defaults(f=cmd_flags)
+    s = sub.add_parser("distmatch", help="compare token log probabilities of a changed build with the stock model's (JSONL per prompt)")
+    s.add_argument("--ref", required=True, help="stock model's per-position log probabilities"); s.add_argument("--cand", required=True)
+    s.add_argument("--max-kl", type=float, default=0.005); s.add_argument("--min-top1", type=float, default=0.99)
+    s.add_argument("--row", action="store_true", help="print one JSON line of dist_* values for a recipe's parse.guards")
+    s.add_argument("--strict", action="store_true", help="exit 3 when the limits are not met"); s.set_defaults(f=cmd_distmatch)
     s = sub.add_parser("regress", help="capture the baseline recipe and compare with the baseline (exit 3 when worse beyond noise)")
     s.add_argument("--recipe", required=True); s.add_argument("--out"); s.set_defaults(f=cmd_regress)
     s = sub.add_parser("roster", help="the agent roster; --applicable filters it by the hardware inventory and the task")
     s.add_argument("--applicable", action="store_true"); s.set_defaults(f=cmd_roster)
+    s = sub.add_parser("handoff", help="check or write a request to another team; refused unless every claim quotes a registered profile, captured run, verdict or perfctl record")
+    s.add_argument("action", choices=["check", "write"]); s.add_argument("file"); s.set_defaults(f=cmd_handoff)
+    s = sub.add_parser("platform", help="the platform adapter this mission uses (inventory, telemetry, run, profilers, guard) and every adapter built or planned")
+    s.set_defaults(f=cmd_platform)
     s = sub.add_parser("inventory", help="probe hardware/OS/drivers and write .perf/inventory/hardware.json (exit 4 on a blocking finding)")
+    s.add_argument("--cluster", action="store_true", help="probe every node of a cluster mission through its launcher (read-only) and write inventory/cluster.json")
+    s.add_argument("--edge", action="store_true", help="probe the edge device of an edge-remote mission over ssh or adb (read-only) and write inventory/edge.json")
     s.set_defaults(f=cmd_inventory)
+    s = sub.add_parser("model", help="what kind of model the workload is: detect (static read, writes inventory/model.json), show (the type in use and its metrics, checks and agents), types")
+    s.add_argument("action", choices=["detect", "show", "types"]); s.add_argument("--path", help="detect: read this folder instead of the project (writes nothing)")
+    s.set_defaults(f=cmd_model)
+    s = sub.add_parser("cluster", help="cluster helpers that run nothing: 'manifest' renders a Kubernetes Job for a human to apply; 'nccl-log' reads NCCL_DEBUG=INFO output")
+    s.add_argument("action", choices=["manifest", "nccl-log"]); s.add_argument("file", nargs="?")
+    s.add_argument("--image"); s.add_argument("--name", default="aiperf-capture")
+    s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_cluster)
     s = sub.add_parser("preflight", help="list failure points for a recipe before it runs (exit 4 if refused)")
     s.add_argument("--recipe", required=True); s.set_defaults(f=cmd_preflight)
     s = sub.add_parser("guard", help="run a heavy command under preflight and the resource guard: perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- cmd ...")
     s.add_argument("--memory-gb", type=float); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
-    s.add_argument("--device", choices=["gpu", "cpu"]); s.add_argument("--vram-gb", type=float); s.add_argument("--disk-gb", type=float)
+    s.add_argument("--device", choices=["gpu", "tpu", "cpu"]); s.add_argument("--vram-gb", type=float); s.add_argument("--disk-gb", type=float)
     s.add_argument("--port", type=int, action="append")
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_guard)
     s = sub.add_parser("profile", help="run a profiler under the guard and register its output: perfctl profile --iteration N --phase before|after --tool py-spy --memory-gb M --device cpu -- cmd ...")
     s.add_argument("--iteration", type=int, required=True); s.add_argument("--phase", choices=["before", "after"], required=True)
-    s.add_argument("--tool", required=True, choices=["py-spy", "nsys", "ncu", "torch-profiler", "perf", "callgrind", "rocprof", "rocprofv3"])
+    s.add_argument("--tool", required=True, choices=["py-spy", "nsys", "ncu", "torch-profiler", "perf", "callgrind", "rocprof", "rocprofv3",
+                                                    "jax-profiler", "torch-xla-metrics", "trtexec", "tflite-benchmark"])
     s.add_argument("--out", help="file the profiler writes; with --out the command after -- runs the profiler itself (a tool perfctl does not wrap, or py-spy inside a container)")
     s.add_argument("--rate", type=int, default=100, help="py-spy samples per second")
     s.add_argument("--memory-gb", type=float); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
-    s.add_argument("--device", choices=["gpu", "cpu"]); s.add_argument("--vram-gb", type=float)
+    s.add_argument("--device", choices=["gpu", "tpu", "edge", "cpu"]); s.add_argument("--vram-gb", type=float)
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_profile)
     s = sub.add_parser("mechanism", help="set a run's mechanism metric from a registered profile (py-spy, callgrind, nsys or torch profiler kernel table): perfctl mechanism --run runs/001-before.json --name hot_share --iteration 1 --phase before --frame 'fn (file.py'")
     s.add_argument("--run", required=True); s.add_argument("--name", required=True)
@@ -1183,6 +1557,9 @@ def main(argv=None):
     s.add_argument("--kernel-ms", action="store_true",
                    help="nsys / torch profiler only: the metric is the matched rows' GPU time in milliseconds (kernels, or copies with --kind memcpy), not their share "
                         "(use --frame 'ALL KERNELS' for all kernel time, e.g. for a fusion or precision change)")
+    s.add_argument("--count", action="store_true",
+                   help="PyTorch/XLA metrics report only: the metric is the matched rows' count, e.g. --frame CompileTime for the "
+                        "number of compilations or --frame aten:: for ops that fell back to the CPU")
     s.set_defaults(f=cmd_mechanism)
     s = sub.add_parser("session", help="start Claude Code inside one memory-capped cgroup: perfctl session -- claude ...")
     s.add_argument("--memory-gb", type=float, help="lower the cap below the safe budget")
@@ -1196,7 +1573,7 @@ def main(argv=None):
     s = sub.add_parser("regressed", help="mark an accepted change that was later found to be a regression (a false accept)")
     s.add_argument("--iteration", type=int, required=True); s.add_argument("--note", required=True); s.set_defaults(f=cmd_regressed)
     s = sub.add_parser("memory", help="experience shared across missions (judged results only)")
-    s.add_argument("action", choices=["search", "promote", "forget"]); s.add_argument("query", nargs="*")
+    s.add_argument("action", choices=["search", "promote", "forget", "dead-ends"]); s.add_argument("query", nargs="*")
     s.add_argument("--regime", choices=sorted(C.REGIMES)); s.add_argument("--limit", type=int, default=5)
     s.add_argument("--include-untraced", action="store_true", help="also store results whose runs did not come from perfctl capture")
     s.add_argument("--mission", help="mission id to forget"); s.set_defaults(f=cmd_memory)
@@ -1211,7 +1588,7 @@ def main(argv=None):
 
     a = p.parse_args(argv)
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools") and not m.exists():
+    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     a.f(a, m)
 

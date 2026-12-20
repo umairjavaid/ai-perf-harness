@@ -21,6 +21,15 @@ perfctl guard --memory-gb N --device gpu --vram-gb V -- ncu --set full -k regex:
 ncu --import .perf/profiles/NNN-k.ncu-rep --page details --section SpeedOfLight --section Occupancy --section WarpStateStats --section MemoryWorkloadAnalysis
 ```
 
+To have the counters name the regime instead of reading them by eye, export a CSV and label it:
+
+```bash
+ncu --import .perf/profiles/NNN-k.ncu-rep --csv --page details > .perf/profiles/NNN-k.csv
+perfctl ncu-label .perf/profiles/NNN-k.csv --kernel "<regex>"
+```
+
+It applies the regime table below and cites the metrics it used. With the `ncu_label` flag set to `check`, a kernel contract must cite the CSV as `bottleneck.ncu_csv` and its regime must match the label.
+
 Read in this order: Speed of Light (compute % and memory % of peak), Roofline chart, Occupancy (achieved vs theoretical, limiter: registers, shared memory, block size), Warp State Statistics (stall reasons), Memory Workload Analysis (L1/L2 hit rates, sectors per request).
 
 ## Stall reasons and what they point to

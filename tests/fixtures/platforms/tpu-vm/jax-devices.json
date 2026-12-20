@@ -1,0 +1,2 @@
+WARNING: some libtpu message on stderr merged here
+{"backend": "tpu", "version": "0.4.38", "devices": [{"id": 0, "kind": "TPU v5 lite", "platform": "tpu", "coords": [0, 0, 0], "core": 0}, {"id": 1, "kind": "TPU v5 lite", "platform": "tpu", "coords": [1, 0, 0], "core": 0}]}

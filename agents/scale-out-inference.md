@@ -75,6 +75,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | gateway, router and pool configuration | sandbox, live | `the router or gateway config file; kubectl apply --dry-run=server in the sandbox, live only after approval` |
 | engine, router and job logs | observe | `Read and Grep over the log files; journalctl --user -u <unit>; dmesg (read-only)` |
 | NCCL bandwidth tests | sandbox | `perfctl guard --memory-gb N --device gpu\|cpu [--vram-gb V] -- mpirun -np <n> all_reduce_perf -b 8 -e 8G -f 2 -g 1 (nccl-tests, outside the book)` |
+| cluster inventory (every node, odd node out) | observe | `perfctl inventory --cluster` |
 
 ## When you apply
 
@@ -86,6 +87,7 @@ Only when the machine and task match: at least 2 GPUs; inference tasks. `perfctl
 - `distributed-parallelism` (skills/distributed-parallelism/SKILL.md)
 - `kv-cache-engineering` (skills/kv-cache-engineering/SKILL.md)
 - `nccl-and-collectives` (skills/nccl-and-collectives/SKILL.md)
+- `multinode-measurement` (skills/multinode-measurement/SKILL.md)
 
 ## Hand-off output
 

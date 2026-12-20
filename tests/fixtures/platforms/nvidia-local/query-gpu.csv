@@ -1,0 +1,2 @@
+0, NVIDIA H100 80GB HBM3, 00000000:18:00.0, 560.35.03, 81559, 1210, 9.0, Enabled, Disabled, Enabled, 1980, 1980, 700.00, 700.00, 41, 5, 5, 16, 16, Disabled, Default
+1, NVIDIA H100 80GB HBM3, 00000000:2A:00.0, 560.35.03, 81559, 3, 9.0, Enabled, Disabled, Enabled, 1980, 345, 700.00, 700.00, 33, 5, 5, 16, 16, Disabled, Default

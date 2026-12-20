@@ -1,0 +1,7 @@
+============================== Summary by node type ==============================
+	             [Node type]	  [count]	  [avg ms]	    [avg %]	    [cdf %]	  [mem KB]	[times called]
+	                 CONV_2D	       31	     4.120	    62.123%	    62.123%	     0.000	       31
+	       DEPTHWISE_CONV_2D	       13	     1.980	    29.856%	    91.979%	     0.000	       13
+	                     ADD	       10	     0.320	     4.825%	    96.804%	     0.000	       10
+
+Timings (microseconds): count=50 first=6789 curr=6600 min=6500 max=7100 avg=6640 std=110

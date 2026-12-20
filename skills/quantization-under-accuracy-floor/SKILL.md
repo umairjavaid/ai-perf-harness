@@ -24,3 +24,11 @@ The accuracy floor is a guard in the contract, measured on a fixed evaluation se
 ## Guard examples
 
 `{"name": "eval_accuracy", "kind": "min", "limit": 0.712}`, `{"name": "ppl", "kind": "max", "limit": 6.05}`, `{"name": "golden_agreement", "kind": "min", "limit": 0.98}`.
+
+For serving, also compare the token distribution with the stock model: `perfctl distmatch --ref stock.jsonl --cand quant.jsonl --row` gives `dist_kl_ub` and `dist_top1_agree` to use as guards. Loosen `--max-kl` for an intended approximation and say why in the contract; a benchmark score alone can miss a moved distribution (see numerical-correctness).
+
+## On the device
+
+For an edge target, calibrate INT8 on inputs captured on the device and check the accuracy floor on the device's own
+outputs, not the server's: TensorRT and TFLite kernels round differently. Latency and energy per inference come from
+the edge recipe (`perfctl recipe init --kind trtexec|tflite`). See the edge-deployment skill.

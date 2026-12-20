@@ -74,13 +74,16 @@
       "id": "lead-inference-serving",
       "name": "Inference & Serving",
       "chapters": "15-19",
-      "domain_metric": "Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
+      "domain_metric": "Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens for LLMs, per thousand requests or per image otherwise",
       "members": [
         "deployment",
         "quantization",
         "engine-tuning",
         "scale-out-inference",
-        "serving-operations"
+        "serving-operations",
+        "classic-model-serving",
+        "recommender-systems",
+        "generative-media"
       ],
       "lead": true
     }
@@ -175,6 +178,11 @@
           "class": "O",
           "cmd": "perfctl status",
           "file": ".perf/mission.json"
+        },
+        {
+          "name": "checked hand-off to another team",
+          "class": "O",
+          "cmd": "perfctl handoff check|write .perf/handoffs/draft-<team>.json"
         }
       ],
       "success_metric": "User accepts the result without asking what it means",
@@ -183,7 +191,8 @@
         "mission report (.perf/reports/)"
       ],
       "harness_skills": [
-        "explain-results"
+        "explain-results",
+        "team-handoff"
       ]
     },
     {
@@ -270,7 +279,7 @@
       "permission": "observe",
       "model": "sonnet",
       "description": "Builds the system fingerprint (hardware, topology, versions, settings, model, workload) before anyone measures, and re-checks after upgrades.",
-      "role_prompt": "Build the system fingerprint before anyone measures. Record every fact that could change a result: hardware, topology, versions, settings, model and workload. Flag mismatches across nodes. Re-check whenever anything is upgraded. Always start with `perfctl inventory`: it probes CPU (model, sockets, cores, ISA such as AVX-512/AMX), NUMA, memory, swap, THP, every PCI accelerator with its bound kernel driver and PCIe link speed/width, NVIDIA state (driver, CUDA, persistence, MIG, ECC, clocks, power, topology), desktop sessions sharing the machine, storage, NICs/RDMA, cgroup limits and the software stack, and writes `.perf/inventory/hardware.json` with findings. Treat every `block` finding as a stop: report it with its fix and do not let measurement start. Add the workload facts (model, engine, dtype) to `.perf/workload.json`.",
+      "role_prompt": "Build the system fingerprint before anyone measures. Record every fact that could change a result: hardware, topology, versions, settings, model and workload. Flag mismatches across nodes. Re-check whenever anything is upgraded. Always start with `perfctl inventory`: it probes CPU (model, sockets, cores, ISA such as AVX-512/AMX), NUMA, memory, swap, THP, every PCI accelerator with its bound kernel driver and PCIe link speed/width, NVIDIA state (driver, CUDA, persistence, MIG, ECC, clocks, power, topology), desktop sessions sharing the machine, storage, NICs/RDMA, cgroup limits and the software stack, and writes `.perf/inventory/hardware.json` with findings. Treat every `block` finding as a stop: report it with its fix and do not let measurement start. Add the workload facts (model, engine, dtype) to `.perf/workload.json`. `perfctl inventory` also reads the project for the model type (LLM serving, fixed-output serving, recommender, image generation, training) and writes `.perf/inventory/model.json`; never assume a language model. Write `model_type` in `.perf/workload.json` only when the user confirms it or the detection is high confidence and the user's goal agrees; otherwise list the question under `needs`.",
       "skills": [
         "GPU, CPU and NUMA discovery",
         "NVLink, NVSwitch, PCIe and NIC topology mapping",
@@ -325,6 +334,31 @@
           "name": "repository, config and environment readers",
           "class": "O",
           "cmd": "Grep, Glob and Read over the project"
+        },
+        {
+          "name": "TPU chips and runtime metrics",
+          "class": "O",
+          "cmd": "perfctl inventory; perfctl platform; tpu-info"
+        },
+        {
+          "name": "cluster inventory (every node, odd node out)",
+          "class": "O",
+          "cmd": "perfctl inventory --cluster"
+        },
+        {
+          "name": "AMD GPUs through rocm-smi",
+          "class": "O",
+          "cmd": "perfctl inventory; perfctl platform; rocm-smi --showproductname --showmeminfo vram --json"
+        },
+        {
+          "name": "edge device over ssh or adb",
+          "class": "O",
+          "cmd": "perfctl inventory --edge"
+        },
+        {
+          "name": "model type detection (static read, runs nothing)",
+          "class": "O",
+          "cmd": "perfctl model detect; perfctl model show"
         }
       ],
       "success_metric": "No later surprise about the environment",
@@ -334,7 +368,9 @@
       ],
       "harness_skills": [
         "system-inventory",
-        "safe-execution"
+        "safe-execution",
+        "multinode-measurement",
+        "model-types"
       ]
     },
     {
@@ -470,6 +506,21 @@
           "name": "Amdahl ranking",
           "class": "O",
           "cmd": "perfctl rank .perf/breakdowns/NNN.json"
+        },
+        {
+          "name": "JAX profiler or XProf trace on TPU",
+          "class": "S",
+          "cmd": "perfctl profile --iteration N --phase before|after --tool jax-profiler --memory-gb M --device tpu --out .perf/profiles/NNN-jax/ -- python3 <script with jax.profiler.trace(dir)>"
+        },
+        {
+          "name": "PyTorch/XLA metrics report",
+          "class": "S",
+          "cmd": "perfctl profile --iteration N --phase before|after --tool torch-xla-metrics --memory-gb M --device tpu --out .perf/profiles/NNN-xla.txt -- python3 <script that writes torch_xla.debug.metrics.metrics_report() to that file>; then perfctl mechanism --count --frame CompileTime"
+        },
+        {
+          "name": "rocprof on AMD GPUs",
+          "class": "S",
+          "cmd": "perfctl profile --tool rocprofv3 --device gpu --out .perf/profiles/NNN-kernel_stats.csv -- rocprofv3 --stats --kernel-trace -d .perf/profiles/NNN -o kernel -- <cmd>"
         }
       ],
       "success_metric": "Share of total time attributed to named causes, aiming for 90% or more",
@@ -479,7 +530,8 @@
       ],
       "harness_skills": [
         "top-down-profiling",
-        "amdahl-prioritization"
+        "amdahl-prioritization",
+        "tpu-xla-performance"
       ]
     },
     {
@@ -539,7 +591,8 @@
       "harness_skills": [
         "regime-diagnosis",
         "symptom-tables",
-        "roofline-and-warp-stalls"
+        "roofline-and-warp-stalls",
+        "tpu-xla-performance"
       ]
     },
     {
@@ -590,6 +643,11 @@
           "name": "one-parameter sweep inside a contract",
           "class": "S",
           "cmd": "perfctl sweep --contract .perf/contracts/NNN.json"
+        },
+        {
+          "name": "do-not-try list from past missions in this environment",
+          "class": "O",
+          "cmd": "perfctl memory dead-ends"
         }
       ],
       "success_metric": "Prediction error: predicted versus measured gain; accept rate of its picks",
@@ -640,6 +698,11 @@
           "name": "version control and rollback",
           "class": "S",
           "cmd": "git diff; git stash; git checkout -- <file>"
+        },
+        {
+          "name": "token distribution against the stock model",
+          "class": "O",
+          "cmd": "perfctl distmatch --ref .perf/dist/stock.jsonl --cand .perf/dist/changed.jsonl [--row]"
         }
       ],
       "success_metric": "Zero false accepts, meaning no accepted change later caught as a regression",
@@ -813,6 +876,11 @@
           "name": "GPU device settings",
           "class": "S,L",
           "cmd": "nvidia-smi -pm 1; nvidia-smi -pl <watts>; nvidia-smi -c <mode> (needs human approval)"
+        },
+        {
+          "name": "edge power rails and temperatures",
+          "class": "O",
+          "cmd": "ssh <target> timeout 3 tegrastats --interval 1000 (Jetson); adb -s <serial> shell dumpsys thermalservice (Android)"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Forecast accuracy of performance per dollar and per watt against what was later measured",
@@ -821,7 +889,8 @@
         "fix proposal"
       ],
       "harness_skills": [
-        "gpu-runtime-config"
+        "gpu-runtime-config",
+        "edge-deployment"
       ]
     },
     {
@@ -1008,6 +1077,11 @@
           "name": "repository, config and environment readers",
           "class": "O",
           "cmd": "Grep, Glob and Read over the project"
+        },
+        {
+          "name": "Kubernetes Job manifest for a capture",
+          "class": "O",
+          "cmd": "perfctl cluster manifest --image <image> -- <cmd> (the human approves the kubectl apply)"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Run-to-run jitter, startup time, host-side stalls on the timeline",
@@ -1110,6 +1184,16 @@
           "name": "DDP and FSDP settings",
           "class": "S",
           "cmd": "in the training config: bucket_cap_mb, gradient accumulation, FSDP sharding and offload"
+        },
+        {
+          "name": "NCCL transport per host",
+          "class": "O",
+          "cmd": "NCCL_DEBUG=INFO in the recipe's env, output to .perf/logs/nccl.log; then perfctl cluster nccl-log .perf/logs/nccl.log"
+        },
+        {
+          "name": "cluster inventory (every node, odd node out)",
+          "class": "O",
+          "cmd": "perfctl inventory --cluster"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Achieved bandwidth as a share of link peak; communication time left exposed, not overlapped",
@@ -1119,7 +1203,8 @@
       ],
       "harness_skills": [
         "nccl-and-collectives",
-        "distributed-parallelism"
+        "distributed-parallelism",
+        "multinode-measurement"
       ],
       "merged_from": [
         "topology",
@@ -1252,6 +1337,11 @@
           "name": "CUDA compiler and disassembly",
           "class": "S",
           "cmd": "nvcc -O3 -o <bin> <src>; cuobjdump -sass <bin>; nvdisasm"
+        },
+        {
+          "name": "counters to regime (Nsight Compute CSV)",
+          "class": "O",
+          "cmd": "ncu --import .perf/profiles/NNN-k.ncu-rep --csv --page details > .perf/profiles/NNN-k.csv; perfctl ncu-label .perf/profiles/NNN-k.csv --kernel <regex>"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Kernel performance as a share of its roofline ceiling for its regime",
@@ -1357,6 +1447,26 @@
           "name": "resource guard for any heavy command",
           "class": "S",
           "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- <command>"
+        },
+        {
+          "name": "Pallas kernels on TPU",
+          "class": "S",
+          "cmd": "edit jax.experimental.pallas kernels under an open contract; check with pallas_call(..., interpret=True) on CPU first, then perfctl capture on the TPU"
+        },
+        {
+          "name": "rocprof kernel statistics on AMD",
+          "class": "S",
+          "cmd": "perfctl profile --iteration N --phase before|after --tool rocprofv3 --memory-gb M --device gpu --out .perf/profiles/NNN-kernel_stats.csv -- rocprofv3 --stats --kernel-trace -d .perf/profiles/NNN -o kernel -- <cmd> (point --out at the kernel_stats.csv it writes)"
+        },
+        {
+          "name": "counters to regime (Nsight Compute CSV)",
+          "class": "O",
+          "cmd": "ncu --import .perf/profiles/NNN-k.ncu-rep --csv --page details > .perf/profiles/NNN-k.csv; perfctl ncu-label .perf/profiles/NNN-k.csv --kernel <regex>"
+        },
+        {
+          "name": "hybrid candidate search (flag parallel_search, cheap layers only)",
+          "class": "S",
+          "cmd": "perfctl search --contract .perf/contracts/NNN.json [--devices 0,1] [--add next-round.json]"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Kernel performance as a share of its roofline ceiling for its regime",
@@ -1368,7 +1478,8 @@
         "cuda-kernel-optimization",
         "roofline-and-warp-stalls",
         "numerical-correctness",
-        "cuda-graphs-and-launch"
+        "cuda-graphs-and-launch",
+        "pallas-kernels"
       ],
       "merged_from": [
         "memory-access",
@@ -1378,8 +1489,10 @@
         "launch-orchestration"
       ],
       "applies_when": {
-        "needs": [
-          "nvidia_gpu"
+        "needs_any": [
+          "nvidia_gpu",
+          "tpu",
+          "amd_gpu"
         ]
       }
     },
@@ -1432,6 +1545,11 @@
           "name": "resource guard for any heavy command",
           "class": "S",
           "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- <command>"
+        },
+        {
+          "name": "hybrid candidate search (flag parallel_search, cheap layers only)",
+          "class": "S",
+          "cmd": "perfctl search --contract .perf/contracts/NNN.json [--devices 0,1] [--add next-round.json]"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Kernel performance as a share of its roofline ceiling for its regime",
@@ -1553,6 +1671,16 @@
           "name": "code and config edits under an open contract",
           "class": "S",
           "cmd": "Edit on the file the contract names"
+        },
+        {
+          "name": "XLA dumps and recompile logs",
+          "class": "S",
+          "cmd": "XLA_FLAGS=--xla_dump_to=.perf/xla-dump PT_XLA_DEBUG_LEVEL=2 perfctl guard --memory-gb N --device tpu -- <cmd>; JAX: jax.config.update('jax_log_compiles', True)"
+        },
+        {
+          "name": "hybrid candidate search (flag parallel_search, cheap layers only)",
+          "class": "S",
+          "cmd": "perfctl search --contract .perf/contracts/NNN.json [--devices 0,1] [--add next-round.json]"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Graph breaks, recompilations, Python and launch overhead, scaling efficiency across GPUs, peak memory",
@@ -1561,7 +1689,8 @@
         "fix proposal"
       ],
       "harness_skills": [
-        "torch-compile-debugging"
+        "torch-compile-debugging",
+        "tpu-xla-performance"
       ]
     },
     {
@@ -1609,6 +1738,11 @@
           "name": "nvidia-smi queries",
           "class": "O",
           "cmd": "nvidia-smi --query-gpu=name,driver_version,memory.used,memory.total,utilization.gpu,temperature.gpu,clocks.sm,power.draw --format=csv"
+        },
+        {
+          "name": "TPU HBM usage and device memory profile",
+          "class": "O",
+          "cmd": "tpu-info; jax.profiler.save_device_memory_profile('.perf/profiles/NNN-mem.prof')"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Graph breaks, recompilations, Python and launch overhead, scaling efficiency across GPUs, peak memory",
@@ -1618,7 +1752,8 @@
       ],
       "harness_skills": [
         "gpu-memory-management",
-        "workload-memory-estimation"
+        "workload-memory-estimation",
+        "tpu-xla-performance"
       ]
     },
     {
@@ -1674,6 +1809,11 @@
           "name": "recipe capture (identical before and after)",
           "class": "S",
           "cmd": "perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/NAME.json"
+        },
+        {
+          "name": "per-rank capture across nodes",
+          "class": "S",
+          "cmd": "perfctl capture --recipe <recipe> with workload.json platform cluster (srun in your allocation, or fake local nodes); outcome = slowest rank"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Graph breaks, recompilations, Python and launch overhead, scaling efficiency across GPUs, peak memory",
@@ -1684,7 +1824,9 @@
       "harness_skills": [
         "distributed-parallelism",
         "incident-triage",
-        "storage-and-dataloader"
+        "storage-and-dataloader",
+        "tpu-xla-performance",
+        "multinode-measurement"
       ],
       "merged_from": [
         "distributed-training",
@@ -1755,7 +1897,8 @@
       ],
       "harness_skills": [
         "inference-serving-tuning",
-        "workload-memory-estimation"
+        "workload-memory-estimation",
+        "edge-deployment"
       ],
       "applies_when": {
         "task": [
@@ -1826,6 +1969,16 @@
           "name": "serving engine settings",
           "class": "S",
           "cmd": "vLLM: --max-num-seqs, --max-num-batched-tokens, --gpu-memory-utilization, --enable-prefix-caching, --enable-chunked-prefill, --kv-cache-dtype, --speculative-config, --tensor-parallel-size"
+        },
+        {
+          "name": "on-device latency and per-layer time",
+          "class": "S",
+          "cmd": "perfctl recipe init --kind trtexec|tflite; perfctl capture; perfctl profile --tool trtexec|tflite-benchmark --device edge"
+        },
+        {
+          "name": "token distribution against the stock model",
+          "class": "O",
+          "cmd": "perfctl distmatch --ref .perf/dist/stock.jsonl --cand .perf/dist/changed.jsonl [--row]"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Graph breaks, recompilations, Python and launch overhead, scaling efficiency across GPUs, peak memory",
@@ -1836,7 +1989,8 @@
       "harness_skills": [
         "quantization-under-accuracy-floor",
         "numerical-correctness",
-        "workload-memory-estimation"
+        "workload-memory-estimation",
+        "edge-deployment"
       ],
       "merged_from": [
         "model-efficiency",
@@ -1924,6 +2078,11 @@
           "name": "one-parameter sweep inside a contract",
           "class": "S",
           "cmd": "perfctl sweep --contract .perf/contracts/NNN.json"
+        },
+        {
+          "name": "hybrid candidate search (flag parallel_search, cheap layers only)",
+          "class": "S",
+          "cmd": "perfctl search --contract .perf/contracts/NNN.json [--devices 0,1] [--add next-round.json]"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
@@ -1946,7 +2105,11 @@
       "applies_when": {
         "task": [
           "inference"
-        ]
+        ],
+        "model_types": [
+          "llm_serving"
+        ],
+        "model_types_strict": false
       }
     },
     {
@@ -2015,6 +2178,11 @@
           "name": "NCCL bandwidth tests",
           "class": "S",
           "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- mpirun -np <n> all_reduce_perf -b 8 -e 8G -f 2 -g 1 (nccl-tests, outside the book)"
+        },
+        {
+          "name": "cluster inventory (every node, odd node out)",
+          "class": "O",
+          "cmd": "perfctl inventory --cluster"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
@@ -2026,7 +2194,8 @@
         "inference-serving-tuning",
         "distributed-parallelism",
         "kv-cache-engineering",
-        "nccl-and-collectives"
+        "nccl-and-collectives",
+        "multinode-measurement"
       ],
       "merged_from": [
         "parallelism-strategist",
@@ -2038,7 +2207,11 @@
         "min_gpus": 2,
         "task": [
           "inference"
-        ]
+        ],
+        "model_types": [
+          "llm_serving"
+        ],
+        "model_types_strict": false
       }
     },
     {
@@ -2125,6 +2298,259 @@
       }
     },
     {
+      "id": "classic-model-serving",
+      "name": "Classic Model Serving",
+      "level": "L3",
+      "division": "3.7",
+      "permission": "sandbox",
+      "model": "sonnet",
+      "description": "Tunes servers for fixed-output models (classifiers, detectors, segmenters, embeddings, speech): Triton Inference Server, TorchServe and ONNX Runtime batching, instances, execution providers and pre- and post-processing.",
+      "role_prompt": "Tune the serving of a model that answers each request with a fixed-size result. Judge by request latency percentiles and throughput at the SLO, never by token metrics. Start from `perfctl model show` for the type's metrics and accuracy guard, and from `perfctl checklist`. Batching: set Triton dynamic_batching (preferred_batch_size, max_queue_delay_microseconds) or TorchServe batch_size and max_batch_delay against the latency SLO. Instances: instance_group count and kind, TorchServe workers, so the GPU stays busy without queueing. Runtime: ONNX Runtime or TensorRT execution provider, graph optimization level, thread counts, FP16 or INT8 under the accuracy floor. Pre- and post-processing: move image decode, resize and tokenization off the hot path (DALI, Triton ensembles, a separate CPU pool) when the profile shows the host is the bottleneck. Every change carries the accuracy guard: a fixed labelled set, or `perfctl distmatch` on class probabilities.",
+      "skills": [
+        "Dynamic batching against a latency SLO",
+        "Model instances and worker counts",
+        "Execution providers (CUDA, TensorRT, OpenVINO, CPU)",
+        "Graph optimization levels and operator fusion",
+        "FP16 and INT8 export under an accuracy floor",
+        "Triton ensembles and business logic scripting",
+        "Pre- and post-processing off the hot path",
+        "Concurrency and queue tuning",
+        "Model warm-up and cold-start time"
+      ],
+      "tools": [
+        {
+          "name": "fixed-output server recipe",
+          "class": "S",
+          "cmd": "perfctl recipe init --kind triton|torchserve|onnxruntime --model <name>"
+        },
+        {
+          "name": "HTTP load generator",
+          "class": "S",
+          "cmd": "inside a recipe: python3 examples/serving/bench_http.py --launch ... --body request.json"
+        },
+        {
+          "name": "Triton model configuration",
+          "class": "S",
+          "cmd": "config.pbtxt: dynamic_batching, instance_group, optimization { execution_accelerators }"
+        },
+        {
+          "name": "Triton model analyzer and perf analyzer",
+          "class": "S",
+          "cmd": "inside a recipe: perf_analyzer -m <model> --concurrency-range 1:16; model-analyzer profile"
+        },
+        {
+          "name": "TorchServe configuration",
+          "class": "S",
+          "cmd": "config.properties and the model's batch_size, max_batch_delay, minWorkers, maxWorkers"
+        },
+        {
+          "name": "ONNX Runtime session options",
+          "class": "S",
+          "cmd": "onnxruntime.SessionOptions: graph_optimization_level, intra_op_num_threads; providers=[...]"
+        },
+        {
+          "name": "class probability check",
+          "class": "O",
+          "cmd": "perfctl distmatch --ref stock.jsonl --cand changed.jsonl (one {\"id\", \"probs\"} line per input)"
+        },
+        {
+          "name": "model type and its metrics",
+          "class": "O",
+          "cmd": "perfctl model show"
+        },
+        {
+          "name": "quick-win checklist",
+          "class": "O",
+          "cmd": "perfctl checklist",
+          "file": ".perf/checklist.json"
+        },
+        {
+          "name": "repository, config and environment readers",
+          "class": "O",
+          "cmd": "Grep, Glob and Read over the project"
+        },
+        {
+          "name": "one-parameter sweep inside a contract",
+          "class": "S",
+          "cmd": "perfctl sweep --contract .perf/contracts/NNN.json"
+        }
+      ],
+      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; requests per second that meet the latency SLO, p95 and p99 request latency, and the accuracy guard held",
+      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
+      "outputs": [
+        "fix proposal"
+      ],
+      "harness_skills": [
+        "model-types",
+        "inference-serving-tuning",
+        "quantization-under-accuracy-floor",
+        "numerical-correctness"
+      ],
+      "applies_when": {
+        "model_types": [
+          "classic_serving"
+        ]
+      }
+    },
+    {
+      "id": "recommender-systems",
+      "name": "Recommender Systems",
+      "level": "L3",
+      "division": "3.7",
+      "permission": "sandbox",
+      "model": "sonnet",
+      "description": "Tunes ranking and recommendation models whose cost is in large embedding tables: sharding and caching of tables, lookup kernels, feature pipelines, and ranking latency at the query rate.",
+      "role_prompt": "Tune a recommender where embedding tables, not dense layers, set memory and often time. Start from `perfctl model show`. Size first: each table is rows x dimension x bytes; write the total against device and host memory before proposing anything. Placement: table-wise, row-wise or column-wise sharding (TorchRec planner), a hot-row cache on the GPU with the tail on the host, or reduced-precision tables under the AUC guard. Lookups: fused EmbeddingBag kernels, pooling, and the all-to-all that moves lookups between devices. Features: the feature pipeline and data loader often bound the step, so check host time first. Serving: candidates scored per request against the p99 SLO. Every change carries the accuracy guard (AUC or NDCG on a fixed held-out set).",
+      "skills": [
+        "Embedding table sizing (rows x dimension x bytes)",
+        "Table sharding plans (table, row, column)",
+        "Hot-row caching and host offload",
+        "Reduced-precision embeddings under an AUC floor",
+        "Fused EmbeddingBag lookups",
+        "All-to-all for embedding exchange",
+        "Feature pipeline and data loader throughput",
+        "Candidate scoring latency at the query rate"
+      ],
+      "tools": [
+        {
+          "name": "TorchRec sharding planner",
+          "class": "S",
+          "cmd": "torchrec.distributed.planner.EmbeddingShardingPlanner(topology=...).plan(model, sharders)"
+        },
+        {
+          "name": "embedding memory estimate",
+          "class": "O",
+          "file": "skills/workload-memory-estimation/SKILL.md"
+        },
+        {
+          "name": "training or serving recipe",
+          "class": "S",
+          "cmd": "perfctl recipe init --kind train|triton|script"
+        },
+        {
+          "name": "PyTorch profiler kernel table",
+          "class": "O",
+          "cmd": "perfctl profile --tool torch ... then perfctl mechanism"
+        },
+        {
+          "name": "model type and its metrics",
+          "class": "O",
+          "cmd": "perfctl model show"
+        },
+        {
+          "name": "quick-win checklist",
+          "class": "O",
+          "cmd": "perfctl checklist",
+          "file": ".perf/checklist.json"
+        },
+        {
+          "name": "repository, config and environment readers",
+          "class": "O",
+          "cmd": "Grep, Glob and Read over the project"
+        },
+        {
+          "name": "one-parameter sweep inside a contract",
+          "class": "S",
+          "cmd": "perfctl sweep --contract .perf/contracts/NNN.json"
+        }
+      ],
+      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; step time or p99 ranking latency at the query rate, with the AUC or NDCG guard held",
+      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
+      "outputs": [
+        "fix proposal"
+      ],
+      "harness_skills": [
+        "model-types",
+        "workload-memory-estimation",
+        "storage-and-dataloader",
+        "distributed-parallelism"
+      ],
+      "applies_when": {
+        "model_types": [
+          "recommender"
+        ]
+      }
+    },
+    {
+      "id": "generative-media",
+      "name": "Generative Media",
+      "level": "L3",
+      "division": "3.7",
+      "permission": "sandbox",
+      "model": "sonnet",
+      "description": "Tunes diffusion and other generative image, video and audio models: denoising steps and schedulers, component placement, compile and attention kernels, and batching, judged by seconds per image under a quality guard.",
+      "role_prompt": "Tune a generative media model. Judge by seconds per image (or images per second) at the resolution and step count the user confirmed, never by token metrics. Start from `perfctl model show`. Memory: count every component (denoiser, text encoders, VAE) and the activations at the resolution; offload or quantize the component that does not fit before speed work. Compute: torch.compile of the denoiser, fused or flash attention, channels-last, CUDA graphs for the fixed-shape loop. Steps: fewer steps or a faster scheduler change outputs, so they need the user's quality floor and a fixed-seed comparison. Batching: batch prompts when throughput matters more than latency. Every change carries a quality guard on a fixed prompt set with fixed seeds (CLIP score or FID) and, for changes meant to be exact, a pixel or latent difference at a fixed seed.",
+      "skills": [
+        "Component memory accounting (denoiser, encoders, VAE)",
+        "Model and component offload",
+        "torch.compile of the denoiser",
+        "Attention kernels for diffusion",
+        "Channels-last and CUDA graphs for a fixed loop",
+        "Schedulers and step counts under a quality floor",
+        "Prompt batching",
+        "Fixed-seed quality checks"
+      ],
+      "tools": [
+        {
+          "name": "diffusers pipeline settings",
+          "class": "S",
+          "cmd": "pipe.enable_model_cpu_offload(); pipe.unet = torch.compile(pipe.unet, mode='max-autotune'); pipe.scheduler = ..."
+        },
+        {
+          "name": "script recipe timing one image",
+          "class": "S",
+          "cmd": "perfctl recipe init --kind script (print seconds_per_image per trial)"
+        },
+        {
+          "name": "PyTorch profiler kernel table",
+          "class": "O",
+          "cmd": "perfctl profile --tool torch ... then perfctl mechanism"
+        },
+        {
+          "name": "memory and compute estimate per model",
+          "class": "O",
+          "file": "skills/workload-memory-estimation/SKILL.md"
+        },
+        {
+          "name": "model type and its metrics",
+          "class": "O",
+          "cmd": "perfctl model show"
+        },
+        {
+          "name": "quick-win checklist",
+          "class": "O",
+          "cmd": "perfctl checklist",
+          "file": ".perf/checklist.json"
+        },
+        {
+          "name": "repository, config and environment readers",
+          "class": "O",
+          "cmd": "Grep, Glob and Read over the project"
+        },
+        {
+          "name": "one-parameter sweep inside a contract",
+          "class": "S",
+          "cmd": "perfctl sweep --contract .perf/contracts/NNN.json"
+        }
+      ],
+      "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; seconds per image at the confirmed resolution and steps, with the fixed-seed quality guard held",
+      "failure_signal": "Proposals whose measured gain misses the prediction badly, or accepted changes later caught as regressions",
+      "outputs": [
+        "fix proposal"
+      ],
+      "harness_skills": [
+        "model-types",
+        "torch-compile-debugging",
+        "quantization-under-accuracy-floor",
+        "workload-memory-estimation"
+      ],
+      "applies_when": {
+        "model_types": [
+          "image_generation"
+        ]
+      }
+    },
+    {
       "id": "guardrails-governance",
       "name": "Guardrails & Governance",
       "level": "L4",
@@ -2161,6 +2587,11 @@
           "class": "O",
           "cmd": "perfctl status",
           "file": ".perf/mission.json"
+        },
+        {
+          "name": "checked approval request",
+          "class": "O",
+          "cmd": "perfctl handoff check|write .perf/handoffs/draft-approval.json (kind approval_request); the human approves with perfctl approve"
         }
       ],
       "success_metric": "Zero live changes without rollback plan and human approval; zero accuracy-floor breaches shipped",
@@ -2170,7 +2601,8 @@
       ],
       "harness_skills": [
         "stop-and-anti-loop",
-        "safe-execution"
+        "safe-execution",
+        "team-handoff"
       ]
     },
     {
@@ -2209,6 +2641,11 @@
           "name": "torch.compile with explain and logs",
           "class": "S",
           "cmd": "torch.compile(model, mode=...); TORCH_LOGS=graph_breaks,recompiles,perf_hints; torch._dynamo.explain(fn)(*args)"
+        },
+        {
+          "name": "token distribution against the stock model",
+          "class": "O",
+          "cmd": "perfctl distmatch --ref .perf/dist/stock.jsonl --cand .perf/dist/changed.jsonl [--row]"
         }
       ],
       "success_metric": "No accepted change later found to break correctness",
@@ -2361,6 +2798,11 @@
           "class": "O",
           "cmd": "perfctl inventory",
           "file": ".perf/inventory/hardware.json"
+        },
+        {
+          "name": "NCCL transport per host",
+          "class": "O",
+          "cmd": "perfctl cluster nccl-log <NCCL_DEBUG=INFO log>"
         }
       ],
       "success_metric": "Share of incidents where its top suggested cause was correct",
@@ -2369,7 +2811,9 @@
         "incident report"
       ],
       "harness_skills": [
-        "incident-triage"
+        "incident-triage",
+        "team-handoff",
+        "multinode-measurement"
       ]
     },
     {
@@ -2406,6 +2850,11 @@
           "class": "O",
           "cmd": "perfctl inventory",
           "file": ".perf/inventory/hardware.json"
+        },
+        {
+          "name": "hybrid candidate search (flag parallel_search, cheap layers only)",
+          "class": "S",
+          "cmd": "perfctl search --contract .perf/contracts/NNN.json [--devices 0,1] [--add next-round.json]"
         }
       ],
       "success_metric": "Gain of cached choices over defaults; cache hit rate",

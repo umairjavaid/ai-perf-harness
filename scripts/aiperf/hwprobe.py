@@ -194,11 +194,12 @@ def pci_accelerators():
     return devs
 
 
-def nvidia_info():
+def nvidia_info(run=None):
+    run = run or _run
     q = ("index,name,pci.bus_id,driver_version,memory.total,memory.used,compute_cap,persistence_mode,mig.mode.current,"
          "ecc.mode.current,clocks.max.sm,clocks.sm,power.limit,power.max_limit,temperature.gpu,pcie.link.gen.current,"
          "pcie.link.gen.max,pcie.link.width.current,pcie.link.width.max,display_active,compute_mode")
-    out = _run(["nvidia-smi", f"--query-gpu={q}", "--format=csv,noheader,nounits"], timeout=15)
+    out = run(["nvidia-smi", f"--query-gpu={q}", "--format=csv,noheader,nounits"], timeout=15)
     if out is None:
         return {"usable": False, "nvidia_smi": shutil.which("nvidia-smi") is not None,
                 "kernel_module": _read("/proc/driver/nvidia/version"), "gpus": []}
@@ -207,20 +208,19 @@ def nvidia_info():
     for line in out.strip().splitlines():
         vals = [v.strip() for v in line.split(",")]
         gpus.append(dict(zip(keys, vals)))
-    topo = _run(["nvidia-smi", "topo", "-m"], timeout=15)
+    topo = run(["nvidia-smi", "topo", "-m"], timeout=15)
     cuda = None
-    m = re.search(r"CUDA Version:\s*([\d.]+)", _run(["nvidia-smi"], timeout=15) or "")
+    m = re.search(r"CUDA Version:\s*([\d.]+)", run(["nvidia-smi"], timeout=15) or "")
     if m:
         cuda = m.group(1)
     return {"usable": bool(gpus), "gpus": gpus, "driver_cuda": cuda, "topology": topo,
-            "nvlink": _run(["nvidia-smi", "nvlink", "-s"], timeout=15)}
+            "nvlink": run(["nvidia-smi", "nvlink", "-s"], timeout=15)}
 
 
-def gpu_memory():
-    """Live per-GPU memory in MiB from nvidia-smi: [{index, total_mib, used_mib}], or [] when it cannot be read."""
-    out = _run(["nvidia-smi", "--query-gpu=index,memory.total,memory.used", "--format=csv,noheader,nounits"], timeout=10)
+def parse_gpu_memory(text):
+    """Rows of `nvidia-smi --query-gpu=index,memory.total,memory.used --format=csv,noheader,nounits`."""
     rows = []
-    for line in (out or "").strip().splitlines():
+    for line in (text or "").strip().splitlines():
         try:
             i, total, used = [float(x) for x in line.split(",")]
             rows.append({"index": int(i), "total_mib": total, "used_mib": used})
@@ -229,8 +229,14 @@ def gpu_memory():
     return rows
 
 
-def amd_info():
-    out = _run(["rocm-smi", "--showproductname", "--showmeminfo", "vram", "--json"], timeout=15)
+def gpu_memory(run=None):
+    """Live per-GPU memory in MiB from nvidia-smi: [{index, total_mib, used_mib}], or [] when it cannot be read."""
+    out = (run or _run)(["nvidia-smi", "--query-gpu=index,memory.total,memory.used", "--format=csv,noheader,nounits"], timeout=10)
+    return parse_gpu_memory(out)
+
+
+def amd_info(run=None):
+    out = (run or _run)(["rocm-smi", "--showproductname", "--showmeminfo", "vram", "--json"], timeout=15)
     if out is None:
         return {"usable": False, "gpus": []}
     try:
@@ -331,12 +337,10 @@ def software_info():
             "systemd_run": shutil.which("systemd-run") is not None}
 
 
-def gpu_telemetry():
-    """Live per-GPU sample: [{index, total_mib, used_mib, util_pct, temp_c, power_w}] plus the pids computing on GPUs."""
-    out = _run(["nvidia-smi", "--query-gpu=index,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw",
-                "--format=csv,noheader,nounits"], timeout=10)
+def parse_gpu_telemetry(text):
+    """Rows of `nvidia-smi --query-gpu=index,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw`."""
     rows = []
-    for line in (out or "").strip().splitlines():
+    for line in (text or "").strip().splitlines():
         parts = [x.strip() for x in line.split(",")]
 
         def num(i):
@@ -351,8 +355,15 @@ def gpu_telemetry():
     return rows
 
 
-def gpu_compute_pids():
-    out = _run(["nvidia-smi", "--query-compute-apps=pid", "--format=csv,noheader,nounits"], timeout=10)
+def gpu_telemetry(run=None):
+    """Live per-GPU sample: [{index, total_mib, used_mib, util_pct, temp_c, power_w}] plus the pids computing on GPUs."""
+    out = (run or _run)(["nvidia-smi", "--query-gpu=index,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw",
+                         "--format=csv,noheader,nounits"], timeout=10)
+    return parse_gpu_telemetry(out)
+
+
+def gpu_compute_pids(run=None):
+    out = (run or _run)(["nvidia-smi", "--query-compute-apps=pid", "--format=csv,noheader,nounits"], timeout=10)
     return {int(x) for x in (out or "").split() if x.strip().isdigit()}
 
 
@@ -381,8 +392,13 @@ def probe(extra_paths=()):
            "network": network_info(), "software": software_info(), "tools": tools_info(), "power": power_info()}
     if any(d["vendor"] == "AMD" and d["class"] != "0x0300" for d in pci) or shutil.which("rocm-smi"):
         inv["amd"] = amd_info()
+    from .platforms import tpu_vm
+    if tpu_vm.hints():  # only where a TPU can be: the JAX probe holds the TPU while it runs
+        inv["tpu"] = tpu_vm.TpuVm().inventory()
     inv["accelerator"] = accelerator_status(inv)
     inv["findings"] = findings(inv)
+    from . import platforms  # informational: detection always re-reads the inventory's content
+    inv["platform"] = {"name": platforms.detect(inv)}
     return inv
 
 
@@ -404,6 +420,10 @@ def accelerator_status(inv):
     if nv.get("usable"):
         return {"status": "usable", "kind": "nvidia", "count": len(nv["gpus"]),
                 "summary": ", ".join(g.get("name", "?") for g in nv["gpus"])}
+    tpu = inv.get("tpu") or {}
+    if tpu.get("usable"):
+        kinds = sorted({str(d.get("name")) for d in tpu["devices"]})
+        return {"status": "usable", "kind": "tpu", "count": len(tpu["devices"]), "summary": f"TPU {', '.join(kinds)} x{len(tpu['devices'])}"}
     amd = inv.get("amd") or {}
     if amd.get("usable"):
         return {"status": "usable", "kind": "amd", "count": len(amd["gpus"]), "summary": "AMD ROCm GPU(s)"}

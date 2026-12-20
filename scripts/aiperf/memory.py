@@ -107,3 +107,38 @@ def search(query: str = "", regime: str | None = None, context: dict | None = No
                      "mission": e["mission"], "iteration": e["iteration"], "traced": e["traced"], "score": round(score, 3),
                      "why": {"words": sorted(shared), "regime": same_regime, "context_same": same, "context_differs": differ}})
     return sorted(hits, key=lambda h: -h["score"])[:limit]
+
+
+ENV_KEYS = ("hardware", "driver", "cuda", "nccl", "framework", "engine", "model", "workload")
+
+
+def environment(m: Mission) -> dict:
+    """The facts a past result is compared on: the mission context without the recipe and host kernel."""
+    ctx = m.context()
+    return {k: ctx.get(k) for k in ENV_KEYS if ctx.get(k) is not None}
+
+
+def dead_ends(context: dict, key: str | None = None) -> list[dict]:
+    """Changes rejected in earlier missions in this same environment: the cross-mission "do not try" list.
+
+    Same environment means the past entry recorded its context, its hardware matches, and no fact known on
+    both sides differs. A result from other hardware, another model or another workload is only a prior
+    (`memory search`), never a dead end. Untraced results and later-regressed accepts never count.
+    """
+    from .contract import norm_key
+    out = []
+    for e in load():
+        if e.get("verdict") != "reject" or not e.get("traced"):
+            continue
+        if key is not None and norm_key(e.get("change_key")) != norm_key(key):
+            continue
+        theirs = e.get("context") or {}
+        if not theirs or not context.get("hardware") or theirs.get("hardware") != context.get("hardware"):
+            continue
+        differ = [k for k, v in context.items() if v is not None and k in theirs and theirs[k] != v]
+        if differ:
+            continue
+        out.append({"change_key": e["change_key"], "change": e["change"], "bottleneck": e["bottleneck"], "reason": e.get("reason"),
+                    "mission": e["mission"], "mission_id": e["mission_id"], "iteration": e["iteration"], "gain_pct": e["gain_pct"],
+                    "same_on": sorted(k for k in context if k in theirs)})
+    return out

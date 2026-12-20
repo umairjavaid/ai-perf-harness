@@ -1,0 +1,4 @@
+"Name","Calls","TotalDurationNs","AverageNs","Percentage"
+"Cijk_Alik_Bljk_HHS_BH_MT256x256x64_MI32x32x8",120,90000000,750000,72.5
+"void at::native::vectorized_elementwise_kernel<4, at::native::GeluCUDAKernelImpl>",240,24000000,100000,19.3
+"__amd_rocclr_copyBuffer",60,10000000,166666,8.2

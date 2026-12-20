@@ -70,6 +70,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | apply to cluster | live | `kubectl apply -f <file> (only after the human approved this exact command)` |
 | Prometheus queries | observe | `curl -s '<prometheus>/api/v1/query?query=<promql>'` |
 | repository, config and environment readers | observe | `Grep, Glob and Read over the project` |
+| Kubernetes Job manifest for a capture | observe | `perfctl cluster manifest --image <image> -- <cmd> (the human approves the kubectl apply)` |
 
 ## When you apply
 

@@ -74,7 +74,7 @@ class RecipeInitTest(unittest.TestCase):
 
     def test_every_kind_passes_preflight_on_a_small_gpu(self):
         inv = laptop(self.p)
-        for kind in recipes.KINDS:
+        for kind in [k for k in recipes.KINDS if k not in recipes.EDGE_KINDS]:  # edge kinds run on a device: test_edge_amd.py
             # Fake live memory and disk too: the recipe is sized for the fake laptop, not for the machine running the tests.
             usage = mock.Mock(free=200 * 2**30, total=500 * 2**30, used=300 * 2**30)
             with mock.patch.object(hwprobe, "gpu_memory", return_value=LIVE6), \

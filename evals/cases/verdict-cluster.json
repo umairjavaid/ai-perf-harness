@@ -1,0 +1,5 @@
+[
+  {"id": "v-cluster-same-nodes", "why": "before and after ran on the same node set", "before": {"cluster_fingerprint": "fp-a", "ranks": {"ranks": 16, "slowest_rank": 3, "rank_spread_pct": 2.1}}, "after": {"cluster_fingerprint": "fp-a", "ranks": {"ranks": 16, "slowest_rank": 3, "rank_spread_pct": 2.1}}, "expect": "accept"},
+  {"id": "v-cluster-node-set-changed", "why": "the after run landed on other nodes (or a node's driver changed), so the gain may be the hardware", "before": {"cluster_fingerprint": "fp-a", "ranks": {"ranks": 16, "slowest_rank": 3, "rank_spread_pct": 2.1}}, "after": {"cluster_fingerprint": "fp-b", "ranks": {"ranks": 16, "slowest_rank": 3, "rank_spread_pct": 2.1}}, "expect": "void"},
+  {"id": "v-cluster-straggler-warns", "why": "a straggler in both runs is a warning, not a reason to void: the job really is that slow", "before": {"cluster_fingerprint": "fp-a", "ranks": {"ranks": 16, "slowest_rank": 12, "slowest_node": "node-3", "rank_spread_pct": 28.0}}, "after": {"cluster_fingerprint": "fp-a", "ranks": {"ranks": 16, "slowest_rank": 12, "slowest_node": "node-3", "rank_spread_pct": 28.0}}, "expect": "accept"}
+]

@@ -4,7 +4,7 @@ State described: branch `claude/project-thread-wjy1p3` (PR 10, commit b21d2b4), 
 
 ## The three parts
 
-1. **Agents (reasoning).** 36 agents plus 4 division leads, each a Markdown subagent generated from `spec/roster.json` by `scripts/build_agents.py`. They profile, diagnose, plan and change code, and write hand-offs into `.perf/`. They are granted Claude Code's built-in tools only; specialised tools are shell commands listed in the roster. Agents cannot call each other and nothing runs in the background, so every agent has a named caller (a repo test enforces it).
+1. **Agents (reasoning).** 39 agents plus 4 division leads, each a Markdown subagent generated from `spec/roster.json` by `scripts/build_agents.py`. They profile, diagnose, plan and change code, and write hand-offs into `.perf/`. They are granted Claude Code's built-in tools only; specialised tools are shell commands listed in the roster. Agents cannot call each other and nothing runs in the background, so every agent has a named caller (a repo test enforces it).
 2. **perfctl (deterministic engine).** `scripts/perfctl.py` plus `scripts/aiperf/*.py`, standard library Python 3.9+, about 4,800 lines. It never picks a fix. It keeps mission state, checks contracts, judges runs, ratchets the baseline, applies stop rules and names the next step.
 3. **Hooks (enforcement).** `hooks/hooks.json` registers 6 hook scripts on 4 events (`PreToolUse` Bash, Write/Edit and Agent; `PostToolUse` Write/Edit; `SessionStart`; `Stop`). They refuse what the rules forbid, and log each refusal to `.perf/audit.jsonl`. The Stop hook (no turn ends while a contract waits for its verdict) is on in the default `standard` profile.
 
@@ -29,17 +29,27 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | --- | --- | --- |
 | Mission state, ledgers, context hash | `aiperf/state.py` | Implemented |
 | Hardware inventory (CPU, NUMA, THP, GPU, PCIe, NVLink topology, storage, NICs, cgroups) | `aiperf/hwprobe.py` | Implemented, local host only |
+| Platform adapters: one interface for inventory, telemetry, run, profilers and guard limits; `nvidia-local` (the original code path, unchanged), `tpu-vm` (tpu-info, JAX device list, HBM and duty cycle, gcloud TPU live patterns), `cluster` (below), `edge-remote` (Jetson over ssh, Android over adb: tegrastats, dumpsys, thermal guard, energy; flashing never allowed), `amd-local` (rocm-smi, rocprofv3) and `cpu-local` | `aiperf/platforms/`, `perfctl platform` | Implemented; conformance suite on recorded output (`tests/test_platforms.py`, `tests/test_tpu.py`); `tpu-vm` not yet validated on a real TPU. `edge-remote` and `amd-local` not yet validated on real hardware |
+| Hand-offs to other teams and approval requests: exact ask, owner, risk, rollback, deadline; every claim must quote a registered profile, captured run, recorded verdict or perfctl record | `aiperf/handoff.py`, `perfctl handoff check|write`, `schemas/handoff.schema.json` | Implemented; writes `.perf/handoffs/` for a human to send, never sends. The inventory is accepted as evidence although the hooks do not protect it |
 | Preflight and machine check | `aiperf/preflight.py`, `aiperf/doctor.py` | Implemented |
 | Resource guard (memory cap via systemd scope, watchdog, GPU memory caps) | `aiperf/guard.py` | Implemented, one job on one host |
 | Heavy-job and live-change gates | `aiperf/heavycheck.py`, `aiperf/livecheck.py` | Implemented; 3 known gaps |
 | Capture with identical recipe hash | `perfctl capture` | Implemented |
-| Profiling under the guard (nsys, ncu, torch profiler, py-spy, perf, callgrind, rocprof) with SHA-256 records | `aiperf/profiler.py`, `perfctl profile`, `perfctl mechanism` | Implemented |
+| Profiling under the guard (nsys, ncu, torch profiler, py-spy, perf, callgrind, rocprof, JAX profiler / XProf traces, PyTorch/XLA metrics reports) with SHA-256 records | `aiperf/profiler.py`, `perfctl profile`, `perfctl mechanism` | Implemented |
 | Amdahl ranking | `aiperf/stoprules.py: rank` | Implemented |
 | Contract check (one change, guards no looser than the mission, no retry of a rejected change, oscillation block) | `aiperf/contract.py` | Implemented |
 | Verdict (accept, suspicious, reject, void from noise, mechanism move, guards, drift) | `aiperf/verdict.py` | Implemented |
 | Stop rules (target met, speed of light, diminishing returns, budget, ideas exhausted, guard conflict, void loop) | `aiperf/stoprules.py: evaluate` | Implemented |
 | Next step and effort tier | `aiperf/nextstep.py` | Implemented |
 | One-parameter sweep | `perfctl sweep` | Implemented, one parameter, up to six values |
+| Experimental flags, all off by default until an evaluation shows a gain | `aiperf/flags.py`, `perfctl flags`, `config/flags.json` | Implemented |
+| Hybrid candidate search: dedup by compiled artifact, reference check before timing, serial screening on one device, interleaved confirmation, beam across rounds; cheap layers only | `aiperf/search.py`, `perfctl search` (flag `parallel_search`) | Implemented, off by default; simulated A/B in `evals/ab_search.py`; not validated on a GPU |
+| Token-distribution check against the stock model (KL over top-k, bootstrap bound, top-1 agreement) | `aiperf/distmatch.py`, `perfctl distmatch` (contract check under flag `distribution_guard`) | Implemented, off by default; simulated A/B in `evals/ab_distmatch.py`; not validated on a real model |
+| Model type (LLM serving, fixed-output serving, recommender, image generation, training) and what it changes: metrics, SLO questions, accuracy guard, memory model, agents | `aiperf/modeltypes.py`, `perfctl model detect\|show\|types`, `perfctl inventory` writes `inventory/model.json`; `roster.why_not` (`applies_when.model_types`), `nextstep` and the `distribution_guard` check read it | Implemented; a declared type is always used, a detected one only with flag `model_types`; not validated on a real non-LLM deployment |
+| Policy-code search on a recorded trace (batching, routing, scheduling heuristics) | `perfctl search`, layer `policy_code` (flag `parallel_search`) | Implemented, off by default |
+| Cross-mission do-not-try list | `aiperf/memory.py: dead_ends`, `perfctl memory dead-ends` (flag `dead_ends`) | Implemented, off by default; simulated A/B in `evals/ab_dead_ends.py` |
+| Nsight Compute counters to regime, with cited metrics | `aiperf/ncu.py`, `perfctl ncu-label` (contract check under flag `ncu_label`) | Implemented; tested on recorded CSV exports |
+| Kernel correctness beyond the benchmark's shapes | `aiperf/contract.py: flagged` (flag `shape_coverage`) | Implemented, off by default; checks that the contract names the shapes, not that they ran |
 | One-shot regression check (exit 3) | `perfctl regress` | Implemented, must be called by a person or an outside scheduler |
 | Memory-capped Claude session | `perfctl session` | Implemented |
 | Tamper evidence for ledgers, verdicts, baseline, approvals, inventory (SHA-256 per write in a hash-chained `integrity.jsonl`; verdicts refused until a human accepts) | `aiperf/integrity.py`, `perfctl verify` | Implemented; evidence, not a lock: a process that recomputes the chain can still forge it |
@@ -49,15 +59,15 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | Version-control snapshot and automatic rollback | none | Planned (rollback is a required text field today) |
 | Built-in output comparison for correctness | none | Planned (correctness comes from guards the recipe prints) |
 | Prometheus and DCGM readers | none in perfctl | Planned (agents can run `dcgmi dmon` or `curl` through Bash) |
-| Multi-node inventory and launch | none | Planned |
+| Multi-node inventory and launch: per-node probe and merge (odd node out), srun inside your allocation, Kubernetes Job manifest, fake local nodes; slowest-rank outcome, rank spread, node-set fingerprint in the verdict; NCCL transport per host | `aiperf/platforms/cluster.py`, `aiperf/fakelaunch.py`, `perfctl inventory --cluster`, `perfctl cluster` | Implemented; tested on fake local nodes, not validated on a cluster |
 
 ## Other parts
 
-- **Skills:** 33 playbooks in `skills/` (method loop plus domain playbooks such as NCCL, KV cache, storage and dataloader).
+- **Skills:** 38 playbooks in `skills/` (method loop plus domain playbooks such as NCCL, KV cache, storage and dataloader).
 - **Commands:** 10 in `commands/`, with `/perf` as the front door.
 - **Rules:** 7 files in `rules/aiperf/`. **Schemas:** 6 hand-off schemas in `schemas/`. **Contexts:** 3 in `contexts/`.
 - **MCP servers:** none. `.claude-plugin/plugin.json` declares skills and commands; agents and hooks load by convention.
-- **Tests:** 189 unit tests, 140 labelled engine eval cases (137 pass; the 3 failures are the documented gate gaps), a demo mission, CI on Python 3.9 and 3.12.
+- **Tests:** 311 unit tests, 257 labelled engine eval cases (254 pass; the 3 failures are the documented gate gaps), a demo mission, CI on Python 3.9 and 3.12.
 - **Benchmark:** lives in the separate repo `umairjavaid/aiperf-bench` and drives this harness from outside.
 
 ## A mission

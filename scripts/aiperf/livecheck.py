@@ -69,9 +69,15 @@ def segments(cmd: str) -> list[dict]:
     return [{"tokens": t, "text": " ".join(t), "nested": any(NESTED.search(x) for x in t)} for t in out if t]
 
 
+def platform_patterns() -> list:
+    """Live patterns each platform adapter adds (TPU VM create/delete, ...). Always on, whatever the active platform."""
+    from . import platforms
+    return [pat for cls in platforms.ORDER for pat in cls.risky_commands]
+
+
 def _hits(text: str) -> list[dict]:
     flat = " ".join(text.split("\n"))
-    return [{"scope": scope, "what": desc} for pat, scope, desc in LIVE_PATTERNS if re.search(pat, flat)]
+    return [{"scope": scope, "what": desc} for pat, scope, desc in LIVE_PATTERNS + platform_patterns() if re.search(pat, flat)]
 
 
 def _live_segments(cmd: str) -> tuple[list[dict], list[dict]]:

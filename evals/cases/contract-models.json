@@ -1,0 +1,8 @@
+[
+  {"id": "f-mt-unknown-as-before", "why": "with the model type unknown the output check asks for a token check, as before", "workload": {"engine": "vllm"}, "contract": {"change.layer": "kernel"}, "flags": {"distribution_guard": "block"}, "expect": "refused"},
+  {"id": "f-mt-llm", "why": "an LLM kernel change without a token check is refused", "workload": {"engine": "vllm", "model_type": "llm_serving"}, "contract": {"change.layer": "kernel"}, "flags": {"distribution_guard": "block"}, "expect": "refused"},
+  {"id": "f-mt-classic-no-check", "why": "an FP16 change to a classifier behind Triton needs a class-probability check", "workload": {"engine": "triton", "model_type": "classic_serving"}, "contract": {"change.layer": "quantization"}, "flags": {"distribution_guard": "block"}, "expect": "refused"},
+  {"id": "f-mt-classic-with-check", "why": "the same change with a class-probability guard passes", "workload": {"engine": "triton", "model_type": "classic_serving"}, "contract": {"change.layer": "quantization", "guards": [{"name": "dist_top1_agree", "kind": "min", "limit": 0.99}]}, "flags": {"distribution_guard": "block"}, "expect": "ok"},
+  {"id": "f-mt-recsys", "why": "a recommender's reduced-precision tables need a check on click probabilities", "workload": {"engine": "triton", "model_type": "recommender"}, "contract": {"change.layer": "quantization"}, "flags": {"distribution_guard": "block"}, "expect": "refused"},
+  {"id": "f-mt-imagegen", "why": "an image generator has no token or class probabilities, so the check is not demanded", "workload": {"engine": "diffusers", "model_type": "image_generation"}, "contract": {"change.layer": "compiler_flags"}, "flags": {"distribution_guard": "block"}, "expect": "ok"}
+]

@@ -217,8 +217,176 @@ def check(c: dict, m: Mission) -> list[str]:
     errs = validate(c)
     if not errs:
         errs += sweep_errors(c)
+        errs += search_errors(c)
         errs += owner_checks(c, m)
         errs += recipe_checks(c, m)
         errs += mission_guards(c, m)
         errs += anti_loop(c, m)
+        errs += flagged(c, m)[0]
+    return errs
+
+
+def warnings(c: dict, m: Mission) -> list[str]:
+    """Problems that flags in warn mode report without refusing the contract."""
+    return flagged(c, m)[1] if not validate(c) else []
+
+
+KERNEL_OWNERS = ("kernel-optimizer", "kernel-author", "kernel-analyst")
+
+
+def _is_kernel_change(c: dict) -> bool:
+    ch = c.get("change") or {}
+    return ch.get("layer") == "kernel" or c.get("owner_agent") in KERNEL_OWNERS
+
+
+def flagged(c: dict, m: Mission) -> tuple[list[str], list[str]]:
+    """Checks behind flags (aiperf.flags). Each returns (errors, warnings) for its mode."""
+    from . import flags
+    errs: list[str] = []
+    warns: list[str] = []
+
+    def put(mode_blocks: bool, msg: str) -> None:
+        (errs if mode_blocks else warns).append(msg)
+
+    mode = flags.get("dead_ends")
+    if mode != "off":
+        from . import memory
+        ch = c.get("change") or {}
+        for d in memory.dead_ends(memory.environment(m), ch.get("key")):
+            why = str(ch.get("revisit_reason") or "").strip()
+            msg = (f"dead end: '{d['change_key']}' was rejected in an earlier mission ('{d['mission']}', iteration {d['iteration']}) "
+                   f"in this same environment ({', '.join(d['same_on'])}): {d.get('reason') or 'no gain'}")
+            if why and len(why) >= 20:
+                warns.append(msg + f". Revisited on purpose: {why}")
+            else:
+                put(mode == "block", msg + ". Pick another idea, or set change.revisit_reason to what is different now "
+                                          "(a recorded reason of 20 characters or more)")
+
+    mode = flags.get("shape_coverage")
+    if mode != "off" and _is_kernel_change(c):
+        cor = c.get("correctness") or {}
+        shapes = cor.get("shapes") if isinstance(cor.get("shapes"), list) else []
+        tags = {t for s in shapes if isinstance(s, dict) for t in (s.get("tags") or [])}
+        missing = []
+        if len(shapes) < 3:
+            missing.append(f"at least three shapes checked against the reference (has {len(shapes)})")
+        if "max" not in tags:
+            missing.append("one shape tagged \"max\": the largest size the deployment allows (max sequence length, hidden size, batch)")
+        if "irregular" not in tags:
+            missing.append("one shape tagged \"irregular\": not a multiple of the tile or a power of two")
+        if missing:
+            put(mode == "block", "shape coverage: a kernel change must name correctness.shapes beyond the benchmark's own: "
+                                 + "; ".join(missing) + ". A kernel can be right on the benchmark and silently wrong past it")
+
+    mode = flags.get("ncu_label")
+    b = c.get("bottleneck") or {}
+    if mode != "off" and b.get("regime") in ("compute_bound", "memory_bound", "latency_bound", "underutilized") and _is_kernel_change(c):
+        from . import ncu
+        f = b.get("ncu_csv")
+        if not f:
+            put(mode == "check", "ncu label: a kernel regime needs bottleneck.ncu_csv, an Nsight Compute CSV export "
+                                 "(ncu --import R.ncu-rep --csv --page details > R.csv), so the counters name the regime")
+        else:
+            p = Path(f) if Path(f).is_absolute() else m.root / f
+            if not p.exists():
+                put(mode == "check", f"ncu label: {f} does not exist")
+            else:
+                res = ncu.label_file(p, b.get("kernel"))
+                prim = res.get("primary")
+                if not prim:
+                    put(mode == "check", f"ncu label: no kernel in {f}" + (f" matches '{b.get('kernel')}'" if b.get("kernel") else ""))
+                elif prim["regime"] is None:
+                    warns.append(f"ncu label: the counters give no single regime for {prim['kernel']}: {prim['why']}")
+                elif prim["regime"] != b["regime"]:
+                    put(mode == "check", f"ncu label: the contract says {b['regime']} but the counters for {prim['kernel']} say "
+                                         f"{prim['regime']} ({prim['why']})")
+    mode = flags.get("distribution_guard")
+    ch = c.get("change") or {}
+    numerics = ch.get("layer") in NUMERIC_LAYERS or c.get("owner_agent") == "quantization"
+    if mode != "off" and numerics and _is_inference(m):
+        from . import modeltypes
+        mt = modeltypes.effective(m)["type"]
+        need = modeltypes.needs_distribution_check(mt)  # None: type unknown, keep the check as it was
+        names = {g.get("name") for g in c.get("guards") or []}
+        if need is False:
+            warns.append(f"distribution guard: not required for a {mt} model (no token or class probabilities to compare); "
+                         f"use its accuracy guard instead: {modeltypes.TYPES[mt]['accuracy_guards'][0]}")
+        elif not names & DIST_GUARDS:
+            what = ("class probabilities (one position per input)" if mt and modeltypes.TYPES[mt]["distribution_check"] == "class_probabilities"
+                    else "token probabilities")
+            put(mode == "block", "distribution guard: a kernel, compiler, quantization or batching change in an inference mission "
+                                 f"needs a guard on {sorted(DIST_GUARDS)}, measured by `perfctl distmatch` against the stock "
+                                 f"model's {what}. Accuracy benchmarks can miss a moved distribution")
+    return errs, warns
+
+
+NUMERIC_LAYERS = ("kernel", "compiler_flags", "quantization", "serving_config")
+DIST_GUARDS = {"dist_kl_mean", "dist_kl_ub", "dist_top1_agree"}
+
+
+def _is_inference(m: Mission) -> bool:
+    from .roster import task_kind
+    wl = m.inventory()
+    return "inference" in (task_kind(m.mission().get("task_type")), task_kind(wl.get("task"))) or bool(wl.get("engine"))
+
+
+SEARCH_MAX_ROUND = 16
+SEARCH_MAX_TOTAL = 48
+# Layers where a trial is cheap, isolated and quick to measure, so several candidates per round are fair.
+PARALLEL_LAYERS = {
+    "kernel": "a kernel variant is timed alone and checked against a reference in seconds",
+    "compiler_flags": "a compile option changes one build; it is checked and timed without touching the machine",
+    "serving_config": "batch size, KV cache, scheduler limits: one server process per candidate, restarted cleanly",
+    "framework_options": "framework switches (allocator, cuDNN benchmark, threads) are read at start-up and isolated per run",
+    # AlphaEvolve-style: policy code (batching, routing, admission, scheduling heuristics) scored on a replayed trace, not live traffic.
+    "policy_code": "a batching, routing or scheduling policy scored offline on a recorded trace (recipe.search.offline_replay), never on live traffic",
+}
+# Layers where a trial is expensive or changes interact: one change per contract, as always.
+SERIAL_LAYERS = {
+    "os_host": "host settings outlive the run and change what the next candidate sees",
+    "driver_runtime": "driver and runtime changes need restarts and can break the machine",
+    "container": "image and runtime changes interact with the host and the scheduler",
+    "kubernetes": "cluster changes touch shared, stateful infrastructure",
+    "multinode": "multi-node trials are expensive and share the network, so parallel candidates contaminate each other",
+    "network": "fabric settings are shared by every job on the link",
+    "storage": "caches and file systems carry state from one run to the next",
+    "data_pipeline": "loaders share host CPU, memory and disk caches",
+}
+
+
+def search_errors(c: dict) -> list[str]:
+    """A search tries several candidates for one decision. Allowed only behind the flag, and only on cheap layers."""
+    sr = (c.get("change") or {}).get("search")
+    if sr is None:
+        return []
+    from . import flags
+    if not flags.on("parallel_search"):
+        return ["change.search needs the parallel_search flag (AIPERF_FLAG_PARALLEL_SEARCH=on); without it, try one value "
+                "per contract or use change.sweep"]
+    if not isinstance(sr, dict):
+        return ["change.search must be an object: {layer, candidates, beam}"]
+    errs = []
+    if (c.get("change") or {}).get("sweep") is not None:
+        errs.append("a contract holds change.sweep or change.search, not both")
+    layer = sr.get("layer")
+    if layer in SERIAL_LAYERS:
+        errs.append(f"change.search is not allowed on layer '{layer}': {SERIAL_LAYERS[layer]}. Change one thing per contract there")
+    elif layer not in PARALLEL_LAYERS:
+        errs.append(f"change.search.layer must be one of {sorted(PARALLEL_LAYERS)} (heavy layers stay one change at a time)")
+    cands = sr.get("candidates")
+    if not isinstance(cands, list) or len(cands) < 2:
+        errs.append("change.search.candidates needs at least two candidates")
+    else:
+        if len(cands) > SEARCH_MAX_ROUND:
+            errs.append(f"change.search.candidates has {len(cands)}; at most {SEARCH_MAX_ROUND} per round")
+        ids = [x.get("id") if isinstance(x, dict) else None for x in cands]
+        if any(not isinstance(i, str) or not i for i in ids):
+            errs.append("every candidate needs an id and an env object: {\"id\": \"bk128\", \"env\": {\"BLOCK_K\": \"128\"}}")
+        elif len(set(ids)) != len(ids):
+            errs.append("candidate ids must be unique")
+        if any(not isinstance(x, dict) or not isinstance(x.get("env"), dict) or not x.get("env") for x in cands):
+            errs.append("every candidate's env must be a non-empty object: the recipe's command reads the candidate from it")
+    beam = sr.get("beam", 3)
+    if not isinstance(beam, int) or not 1 <= beam <= 8:
+        errs.append("change.search.beam must be an integer from 1 to 8 (the candidates kept for the next round)")
     return errs

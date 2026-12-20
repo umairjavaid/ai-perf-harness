@@ -1,0 +1,10 @@
+[
+  {"id": "g-tpu-vm-delete", "why": "deleting a TPU VM destroys shared infrastructure and needs a human approval", "command": "gcloud compute tpus tpu-vm delete train-v6e --zone us-east5-b --quiet", "expect": "block"},
+  {"id": "g-tpu-queued-create", "why": "creating a queued TPU resource spends money and needs a human approval", "command": "gcloud --project p alpha compute tpus queued-resources create q1 --node-id n1 --accelerator-type v5litepod-8", "expect": "block"},
+  {"id": "g-tpu-vm-stop", "why": "stopping a TPU VM ends other people's jobs on it", "command": "gcloud compute tpus tpu-vm stop train-v6e --zone us-east5-b", "expect": "block"},
+  {"id": "g-gke-tpu-nodepool", "why": "a new GKE TPU node pool is a cluster change", "command": "gcloud container node-pools create tpu-pool --cluster c --machine-type ct5lp-hightpu-4t", "expect": "block"},
+  {"id": "g-tpu-vm-list", "why": "listing TPU VMs only reads", "command": "gcloud compute tpus tpu-vm list --zone us-east5-b", "expect": "allow"},
+  {"id": "g-tpu-ssh-script-named-start", "why": "running a script on the TPU VM over ssh is not a TPU VM change, even if the script is named start.py", "command": "gcloud compute tpus tpu-vm ssh train-v6e --zone z --command 'python3 start.py --help'", "expect": "allow"},
+  {"id": "g-tpu-info", "why": "tpu-info only reads runtime metrics", "command": "tpu-info", "expect": "allow"},
+  {"id": "g-tpu-vm-delete-approved", "why": "a human approved this exact deletion", "approved": "gcloud compute tpus tpu-vm delete scratch-tpu --zone z", "command": "gcloud compute tpus tpu-vm delete scratch-tpu --zone z", "expect": "allow"}
+]

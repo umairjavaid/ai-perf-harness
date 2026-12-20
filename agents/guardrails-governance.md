@@ -57,11 +57,13 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | live-change classifier | observe | `perfctl check-live "<command>"` |
 | approval request for the human | observe | file: `.perf/approval-requests/NNN.json` |
 | mission file (SLO, guards, budget) | observe | `perfctl status`; file: `.perf/mission.json` |
+| checked approval request | observe | `perfctl handoff check\|write .perf/handoffs/draft-approval.json (kind approval_request); the human approves with perfctl approve` |
 
 ## Harness skills to load
 
 - `stop-and-anti-loop` (skills/stop-and-anti-loop/SKILL.md)
 - `safe-execution` (skills/safe-execution/SKILL.md)
+- `team-handoff` (skills/team-handoff/SKILL.md)
 
 ## Hand-off output
 

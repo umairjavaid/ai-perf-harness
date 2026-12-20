@@ -42,8 +42,11 @@ You lead the Inference & Serving division. You receive work orders from Diagnosi
 - `engine-tuning`: Tunes one serving engine on one node: batching and scheduling, KV cache and prefix caching, decoding and speculative decoding, and application-level savings such as prompt and response caching.
 - `scale-out-inference`: Spreads inference over several GPUs or nodes: tensor and pipeline parallel layouts, prefill and decode disaggregation, MoE expert routing, and KV or tensor transfer between workers.
 - `serving-operations`: Keeps a served model inside its SLO under real traffic: admission control and load shedding, autoscaling and warm capacity, and runtime adaptation of batch, precision and routing.
+- `classic-model-serving`: Tunes servers for fixed-output models (classifiers, detectors, segmenters, embeddings, speech): Triton Inference Server, TorchServe and ONNX Runtime batching, instances, execution providers and pre- and post-processing.
+- `recommender-systems`: Tunes ranking and recommendation models whose cost is in large embedding tables: sharding and caching of tables, lookup kernels, feature pipelines, and ranking latency at the query rate.
+- `generative-media`: Tunes diffusion and other generative image, video and audio models: denoising steps and schedulers, component placement, compile and attention kernels, and batching, judged by seconds per image under a quality guard.
 
-Domain metric (distance to the layer's physical limit): Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens.
+Domain metric (distance to the layer's physical limit): Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens for LLMs, per thousand requests or per image otherwise.
 
 ## Two calls per work order
 

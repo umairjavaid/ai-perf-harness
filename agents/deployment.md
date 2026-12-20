@@ -70,6 +70,7 @@ Only when the machine and task match: inference tasks. `perfctl roster --applica
 
 - `inference-serving-tuning` (skills/inference-serving-tuning/SKILL.md)
 - `workload-memory-estimation` (skills/workload-memory-estimation/SKILL.md)
+- `edge-deployment` (skills/edge-deployment/SKILL.md)
 
 ## Hand-off output
 

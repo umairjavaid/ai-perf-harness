@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 PHASES = ("before", "after")
@@ -27,6 +28,15 @@ def sha256(path: Path) -> str:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def top_path(path: Path) -> Path:
+    """Where a profile's readable table is written: next to it, as <name>.top.json."""
+    path = Path(path)
+    for ext in (".trace.json.gz", ".json.gz"):
+        if path.name.endswith(ext):
+            return path.with_name(path.name[:-len(ext)] + ".top.json")
+    return path.with_suffix(".top.json")
 
 
 def output_path(root: Path, iteration: int, phase: str, tool: str) -> Path:
@@ -126,8 +136,7 @@ def nsys_kernel_csv(text: str, top: int = 400) -> dict:
 
 def torch_trace_kernels(path: Path, top: int = 400) -> dict:
     """GPU time from a PyTorch profiler Chrome trace: kernels, memory copies and CUDA runtime calls."""
-    doc = json.loads(path.read_text(errors="replace"))
-    events = doc.get("traceEvents", doc) if isinstance(doc, dict) else doc
+    events = _load_trace(path)
     tables = {"kernel": {}, "gpu_memcpy": {}, "gpu_memset": {}, "cuda_runtime": {}, "cuda_driver": {}}
     for e in events if isinstance(events, list) else []:
         cat = str(e.get("cat", "")).lower() if isinstance(e, dict) else ""
@@ -136,6 +145,140 @@ def torch_trace_kernels(path: Path, top: int = 400) -> dict:
             tables[cat][name] = tables[cat].get(name, 0) + float(e.get("dur", 0)) * 1000.0
     copies = {**tables["gpu_memcpy"], **tables["gpu_memset"]}
     return _table(tables["kernel"], copies, {**tables["cuda_runtime"], **tables["cuda_driver"]}, top)
+
+
+# Device op names that move data rather than compute, on TPU (XLA) traces.
+XLA_COPY = ("copy-start", "copy-done", "copy.", "infeed", "outfeed", "transfer", "host-to-device", "device-to-host")
+
+
+def _load_trace(path: Path):
+    import gzip
+    raw = path.read_bytes()
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    doc = json.loads(raw.decode("utf-8", errors="replace"))
+    return doc.get("traceEvents", doc) if isinstance(doc, dict) else doc
+
+
+def is_xla_trace(events) -> bool:
+    return any(isinstance(e, dict) and e.get("ph") == "M" and e.get("name") == "process_name"
+               and "/device:tpu" in str((e.get("args") or {}).get("name", "")).lower() for e in events or [])
+
+
+def xla_trace_top(path: Path, top: int = 400) -> dict:
+    """Device time from a JAX profiler / XProf Chrome trace (*.trace.json.gz): XLA ops on the TPU ("self"), data
+    movement on the device ("memcpy") and host-side runtime events such as dispatch and compile ("cuda_api" slot).
+    Same table shape as the GPU tables, so `perfctl mechanism --kernel-ms` and ALL KERNELS work on it."""
+    events = _load_trace(path) if isinstance(path, Path) else path
+    procs = {}
+    for e in events if isinstance(events, list) else []:
+        if isinstance(e, dict) and e.get("ph") == "M" and e.get("name") == "process_name":
+            procs[e.get("pid")] = str((e.get("args") or {}).get("name", ""))
+    device = {pid for pid, n in procs.items() if "/device:tpu" in n.lower()}
+    host = {pid for pid, n in procs.items() if "/host:" in n.lower()}
+    ops, copies, runtime = {}, {}, {}
+    for e in events if isinstance(events, list) else []:
+        if not isinstance(e, dict) or e.get("ph") != "X":
+            continue
+        name, ns = str(e.get("name", "?")), float(e.get("dur", 0)) * 1000.0
+        if e.get("pid") in device:
+            bucket = copies if any(k in name.lower() for k in XLA_COPY) else ops
+            bucket[name] = bucket.get(name, 0) + ns
+        elif e.get("pid") in host and any(k in name for k in ("Pjit", "Execute", "Compile", "Transfer", "jit_", "BlockUntilReady")):
+            runtime[name] = runtime.get(name, 0) + ns
+    t = _table(ops, copies, runtime, top)
+    t["device"] = "tpu"
+    return t
+
+
+def _xla_duration_ms(text: str) -> float | None:
+    """'01m02s553ms521.372us' -> milliseconds; None when the accumulator is not a duration (bytes, counts)."""
+    parts = re.findall(r"([\d.]+)(h|m(?!s)|s|ms|us|ns)", text.strip())
+    if not parts or "".join(a + b for a, b in parts) != text.strip().replace(" ", ""):
+        return None
+    scale = {"h": 3.6e6, "m": 6e4, "s": 1e3, "ms": 1.0, "us": 1e-3, "ns": 1e-6}
+    return round(sum(float(a) * scale[b] for a, b in parts), 3)
+
+
+def torch_xla_metrics_top(path, top: int = 400) -> dict:
+    """Counts from a PyTorch/XLA metrics report (torch_xla.debug.metrics.metrics_report()). Rows are metrics (count =
+    TotalSamples, e.g. CompileTime = number of compilations) and counters (count = Value, e.g. aten::nonzero = ops
+    that fell back to the CPU). `perfctl mechanism --count --frame CompileTime` turns one into a mechanism metric."""
+    text = path.read_text(errors="replace") if isinstance(path, Path) else str(path)
+    rows, metrics, cur, kind = {}, {}, None, None
+    for line in text.splitlines():
+        m = re.match(r"^(Metric|Counter):\s*(\S+)", line.strip())
+        if m:
+            kind, cur = m.group(1).lower(), m.group(2)
+            if kind == "metric":
+                metrics[cur] = {}
+            continue
+        kv = re.match(r"^\s+(TotalSamples|Value|Accumulator):\s*(.+)$", line)
+        if cur and kv:
+            key, val = kv.group(1), kv.group(2).strip()
+            if key in ("TotalSamples", "Value"):
+                try:
+                    rows[cur] = {"frame": cur, "kind": kind, "count": int(float(val))}
+                except ValueError:
+                    pass
+            elif kind == "metric":
+                metrics[cur]["accumulator"] = val
+                ms = _xla_duration_ms(val)
+                if ms is not None:
+                    metrics[cur]["accumulator_ms"] = ms
+    total = sum(r["count"] for r in rows.values()) or 1
+    ranked = sorted(rows.values(), key=lambda r: -r["count"])[:top]
+    for r in ranked:
+        r["share"] = round(r["count"] / total, 4)
+    compiles = (rows.get("CompileTime") or {}).get("count", 0)
+    fallbacks = sum(r["count"] for r in rows.values() if r["kind"] == "counter" and r["frame"].startswith("aten::"))
+    return {"samples": total, "unit": "count", "self": ranked, "inclusive": [], "memcpy": [], "cuda_api": [], "memcpy_ns": 0,
+            "cuda_api_ns": 0, "metrics": metrics, "compiles": compiles, "cpu_fallback_ops": fallbacks, "device": "tpu"}
+
+
+def rocprof_stats_csv(text: str, top: int = 400) -> dict:
+    """GPU time per kernel from rocprof's results.stats.csv or rocprofv3's kernel_stats.csv (Name, TotalDurationNs)."""
+    import csv
+    import io
+    totals = {}
+    for r in csv.DictReader(io.StringIO(text or "")):
+        name = (r.get("Name") or r.get("KernelName") or "").strip().strip('"')
+        try:
+            ns = float(r.get("TotalDurationNs") or r.get("TotalDuration") or "")
+        except ValueError:
+            continue
+        totals[name] = totals.get(name, 0) + ns
+    return _table(totals, top=top)
+
+
+def trtexec_profile_top(path, top: int = 400) -> dict:
+    """Time per layer from `trtexec --exportProfile=profile.json` (a list whose first item is {"count": N})."""
+    doc = json.loads(path.read_text(errors="replace")) if isinstance(path, Path) else path
+    count = next((d.get("count") for d in doc if isinstance(d, dict) and "count" in d), 1) or 1
+    layers = {}
+    for d in doc:
+        if isinstance(d, dict) and "name" in d:
+            ms = d.get("averageMs", (d.get("timeMs") or 0) / count)
+            layers[d["name"]] = layers.get(d["name"], 0) + float(ms) * 1e6
+    t = _table(layers, top=top)
+    t["per"] = "inference"
+    return t
+
+
+def tflite_op_profile_top(path, top: int = 400) -> dict:
+    """Average time per operator type from TFLite benchmark_model --enable_op_profiling=true output."""
+    text = path.read_text(errors="replace") if isinstance(path, Path) else str(path)
+    block = text.split("Summary by node type", 1)
+    rows = {}
+    for line in (block[1] if len(block) > 1 else "").splitlines():
+        m = re.match(r"^\s*([A-Za-z_][\w\-]*)\s+(\d+)\s+([\d.]+)\s+([\d.]+)%", line)
+        if m:
+            rows[m.group(1)] = float(m.group(3)) * 1e6  # avg ms per inference -> ns
+        elif rows and line.strip().startswith("="):
+            break
+    t = _table(rows, top=top)
+    t["per"] = "inference"
+    return t
 
 
 def gpu_kernel_top(path: Path) -> dict | None:
@@ -152,10 +295,11 @@ def gpu_kernel_top(path: Path) -> dict | None:
                                capture_output=True, text=True, timeout=600)
             got[report] = _csv_totals(r.stdout)[0]
         top = _table(got["cuda_gpu_kern_sum"], got["cuda_gpu_mem_time_sum"], got["cuda_api_sum"])
-    elif path.suffix == ".json":
+    elif path.suffix == ".json" or path.name.endswith((".json.gz", ".trace.json.gz")):
         try:
-            top = torch_trace_kernels(path)
-        except ValueError:
+            events = _load_trace(path)
+            top = xla_trace_top(events) if is_xla_trace(events) else torch_trace_kernels(path)
+        except (ValueError, OSError):
             return None
     else:
         top = nsys_kernel_csv(path.read_text(errors="replace"))

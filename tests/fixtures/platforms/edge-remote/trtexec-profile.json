@@ -1,0 +1,1 @@
+[{"count": 500}, {"name": "conv1 + relu1", "timeMs": 120.5, "averageMs": 0.241, "medianMs": 0.24, "percentage": 19.3}, {"name": "attn_block_0", "timeMs": 410.0, "averageMs": 0.82, "medianMs": 0.81, "percentage": 65.7}, {"name": "head", "timeMs": 93.5, "averageMs": 0.187, "medianMs": 0.18, "percentage": 15.0}]
