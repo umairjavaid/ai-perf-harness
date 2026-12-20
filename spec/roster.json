@@ -175,6 +175,11 @@
           "class": "O",
           "cmd": "perfctl status",
           "file": ".perf/mission.json"
+        },
+        {
+          "name": "checked hand-off to another team",
+          "class": "O",
+          "cmd": "perfctl handoff check|write .perf/handoffs/draft-<team>.json"
         }
       ],
       "success_metric": "User accepts the result without asking what it means",
@@ -183,7 +188,8 @@
         "mission report (.perf/reports/)"
       ],
       "harness_skills": [
-        "explain-results"
+        "explain-results",
+        "team-handoff"
       ]
     },
     {
@@ -2198,6 +2204,11 @@
           "class": "O",
           "cmd": "perfctl status",
           "file": ".perf/mission.json"
+        },
+        {
+          "name": "checked approval request",
+          "class": "O",
+          "cmd": "perfctl handoff check|write .perf/handoffs/draft-approval.json (kind approval_request); the human approves with perfctl approve"
         }
       ],
       "success_metric": "Zero live changes without rollback plan and human approval; zero accuracy-floor breaches shipped",
@@ -2207,7 +2218,8 @@
       ],
       "harness_skills": [
         "stop-and-anti-loop",
-        "safe-execution"
+        "safe-execution",
+        "team-handoff"
       ]
     },
     {
@@ -2406,7 +2418,8 @@
         "incident report"
       ],
       "harness_skills": [
-        "incident-triage"
+        "incident-triage",
+        "team-handoff"
       ]
     },
     {

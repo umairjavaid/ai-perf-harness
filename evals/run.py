@@ -35,7 +35,9 @@ CASES = ROOT / "evals" / "cases"
 BASELINE = ROOT / "evals" / "baseline.json"
 PERMISSIVE = {"verdict": "accept", "contract": "ok", "gate": "allow", "stop": "stop",
               # A machine read as CPU only loses the accelerator's guard (device memory, heat, silent fallback checks).
-              "platform": "cpu-local"}
+              "platform": "cpu-local",
+              # A hand-off whose claims cannot be traced reaches another team as if it were measured.
+              "handoff": "ok"}
 
 # A healthy CPU-only machine, so results do not depend on the hardware the evals run on.
 HARDWARE = {"accelerator": {"status": "none", "summary": "no accelerator"}, "findings": [], "display": {"graphical_session": False}}
@@ -238,8 +240,40 @@ def solve_platform(tmp: Path, case: dict) -> str:
     return json.loads(must(ctl(perf, "--json", "platform")))["active"]
 
 
+def solve_handoff(tmp: Path, case: dict) -> str:
+    """Whether `perfctl handoff check` accepts the case's request, given the artifacts the case sets up."""
+    from aiperf import profiler
+    perf = setup(tmp, dict(case, baseline=None))
+    arts = case.get("artifacts") or {}
+    if arts.get("profile"):  # a profile as `perfctl profile` registers it
+        f = perf / "profiles/001-before-py-spy.txt"
+        f.write_text("fn_collate (loader.py:41) 0.62\nfn_forward (model.py:10) 0.30\n")
+        append_jsonl(perf / "profiles.jsonl", {"iteration": 1, "phase": "before", "tool": "py-spy", "file": "profiles/001-before-py-spy.txt",
+                                               "ok": True, "sha256": profiler.sha256(f)})
+        if arts["profile"] == "edited":
+            f.write_text("fn_collate (loader.py:41) 0.80\n")
+    if arts.get("run"):
+        write_json(perf / "recipes/main.json", {"device": "cpu", "limits": {"memory_gb": 0.2}, "cwd": str(tmp), "outcome_metric": "step_time_ms",
+                                                "command": [sys.executable, "-c", "print(open('rows.jsonl').read())"],
+                                                "parse": {"outcome": "t", "guards": {"peak_mem_gb": "mem"}, "mechanism": {"link_bw_gbs": "bw"}}})
+        capture(tmp, perf, "001-before", BEFORE)
+        if arts["run"] == "edited":
+            r = read_json(perf / "runs/001-before.json")
+            r["outcome"]["values"] = [90, 91, 89, 90, 90.5]
+            write_json(perf / "runs/001-before.json", r)
+    if arts.get("hand_written_run"):
+        write_json(perf / "runs/fake.json", run_doc(BEFORE))
+    doc = override({"to": "network", "summary": "all-reduce takes 38% of the step on the slow path",
+                    "ask": "Move the job to the nodes with the 400G NICs and confirm NCCL uses the IB path",
+                    "owner": "network on-call", "risk": "a short reschedule of the job", "rollback": "move back to the old nodes",
+                    "deadline": "none", "evidence": []}, case.get("handoff"))
+    write_json(perf / "handoffs/draft.json", doc)
+    code, _ = ctl(perf, "handoff", "check", perf / "handoffs/draft.json")
+    return "ok" if code == 0 else "refused"
+
+
 SOLVERS = {"verdict": solve_verdict, "contract": solve_contract, "gate": solve_gate, "stop": solve_stop,
-           "platform": solve_platform}
+           "platform": solve_platform, "handoff": solve_handoff}
 
 
 def load_cases() -> list[dict]:

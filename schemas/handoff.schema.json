@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/umairjavaid/ai-perf-harness/schemas/handoff.schema.json",
+  "title": "Hand-off to another team (checked by perfctl handoff)",
+  "type": "object",
+  "required": [
+    "to",
+    "summary",
+    "ask",
+    "owner",
+    "evidence",
+    "risk",
+    "rollback",
+    "deadline"
+  ],
+  "properties": {
+    "kind": {
+      "enum": [
+        "handoff",
+        "approval_request"
+      ],
+      "default": "handoff"
+    },
+    "to": {
+      "enum": [
+        "infra",
+        "platform",
+        "kernel",
+        "network",
+        "storage",
+        "data",
+        "serving",
+        "product",
+        "security",
+        "vendor",
+        "other"
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "description": "one line: what was found and what it costs"
+    },
+    "ask": {
+      "type": "string",
+      "description": "exactly what the other team should do"
+    },
+    "owner": {
+      "type": "string",
+      "description": "who should act (team or role)"
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "claim",
+          "source",
+          "quote"
+        ],
+        "properties": {
+          "claim": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "description": "path under .perf/ to an artifact perfctl produced"
+          },
+          "quote": {
+            "type": "string",
+            "description": "text that must appear in the source"
+          }
+        }
+      }
+    },
+    "risk": {
+      "type": "string"
+    },
+    "rollback": {
+      "type": "string"
+    },
+    "deadline": {
+      "type": "string",
+      "description": "YYYY-MM-DD or none"
+    },
+    "context": {
+      "type": "string"
+    }
+  }
+}
