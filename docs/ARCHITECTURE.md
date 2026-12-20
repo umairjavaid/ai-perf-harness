@@ -42,6 +42,11 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | Stop rules (target met, speed of light, diminishing returns, budget, ideas exhausted, guard conflict, void loop) | `aiperf/stoprules.py: evaluate` | Implemented |
 | Next step and effort tier | `aiperf/nextstep.py` | Implemented |
 | One-parameter sweep | `perfctl sweep` | Implemented, one parameter, up to six values |
+| Experimental flags, all off by default until an evaluation shows a gain | `aiperf/flags.py`, `perfctl flags`, `config/flags.json` | Implemented |
+| Hybrid candidate search: dedup by compiled artifact, reference check before timing, serial screening on one device, interleaved confirmation, beam across rounds; cheap layers only | `aiperf/search.py`, `perfctl search` (flag `parallel_search`) | Implemented, off by default; simulated A/B in `evals/ab_search.py`; not validated on a GPU |
+| Cross-mission do-not-try list | `aiperf/memory.py: dead_ends`, `perfctl memory dead-ends` (flag `dead_ends`) | Implemented, off by default; simulated A/B in `evals/ab_dead_ends.py` |
+| Nsight Compute counters to regime, with cited metrics | `aiperf/ncu.py`, `perfctl ncu-label` (contract check under flag `ncu_label`) | Implemented; tested on recorded CSV exports |
+| Kernel correctness beyond the benchmark's shapes | `aiperf/contract.py: flagged` (flag `shape_coverage`) | Implemented, off by default; checks that the contract names the shapes, not that they ran |
 | One-shot regression check (exit 3) | `perfctl regress` | Implemented, must be called by a person or an outside scheduler |
 | Memory-capped Claude session | `perfctl session` | Implemented |
 | Cross-mission memory | `aiperf/memory.py` (`~/.aiperf/experience.jsonl` or `AIPERF_MEMORY_DIR`) | Partial: flat file, one user, no locking |

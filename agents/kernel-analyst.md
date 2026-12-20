@@ -59,6 +59,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | Nsight Systems timeline | sandbox | `perfctl guard --memory-gb N --device gpu\|cpu [--vram-gb V] -- nsys profile -t cuda,nvtx,osrt,cudnn,cublas -o .perf/profiles/NNN <cmd>; then nsys stats .perf/profiles/NNN.nsys-rep` |
 | repository, config and environment readers | observe | `Grep, Glob and Read over the project` |
 | CUDA compiler and disassembly | sandbox | `nvcc -O3 -o <bin> <src>; cuobjdump -sass <bin>; nvdisasm` |
+| counters to regime (Nsight Compute CSV) | observe | `ncu --import .perf/profiles/NNN-k.ncu-rep --csv --page details > .perf/profiles/NNN-k.csv; perfctl ncu-label .perf/profiles/NNN-k.csv --kernel <regex>` |
 
 ## When you apply
 

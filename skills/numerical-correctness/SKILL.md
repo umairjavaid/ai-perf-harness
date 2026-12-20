@@ -24,6 +24,14 @@ Use `torch.testing.assert_close(actual, expected, rtol=..., atol=...)` against a
 3. Training: loss curve within a band of the baseline run for the first K steps with the same seed.
 4. Task: the user's eval metric on a fixed set.
 
+## Beyond the benchmark's shapes
+
+A kernel can pass at the benchmark's shapes and be silently wrong past them: a split-K attention kernel with a fixed chunk count attended to at most 2,048 tokens while the server allowed 4,096, and fused GEMV kernels hard-coded one hidden size. Check the reference at three shapes at least: the benchmark's, the largest the deployment allows (`max`), and one that is not a multiple of the tile or a power of two (`irregular`). With the `shape_coverage` flag on, a kernel contract must list them in `correctness.shapes`.
+
+Two more failures that a short benchmark never shows:
+- Races between blocks that write the same value (a shared scratch buffer, two query heads writing one KV head under GQA) are undefined behavior even when today's GPU hides them: run `compute-sanitizer --tool racecheck` and give each write one owner.
+- Counters that grow every step (an atomic shared across layers) overflow after hours: check the arithmetic for the longest run the deployment allows, or reset per step.
+
 ## Debugging drift
 
 - NaN/Inf: `torch.autograd.set_detect_anomaly(True)` (slow, debugging only), forward hooks checking `isfinite`, `compute-sanitizer --tool initcheck`.

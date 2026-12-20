@@ -100,6 +100,8 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | resource guard for any heavy command | sandbox | `perfctl guard --memory-gb N --device gpu\|cpu [--vram-gb V] -- <command>` |
 | Pallas kernels on TPU | sandbox | `edit jax.experimental.pallas kernels under an open contract; check with pallas_call(..., interpret=True) on CPU first, then perfctl capture on the TPU` |
 | rocprof kernel statistics on AMD | sandbox | `perfctl profile --iteration N --phase before\|after --tool rocprofv3 --memory-gb M --device gpu --out .perf/profiles/NNN-kernel_stats.csv -- rocprofv3 --stats --kernel-trace -d .perf/profiles/NNN -o kernel -- <cmd> (point --out at the kernel_stats.csv it writes)` |
+| counters to regime (Nsight Compute CSV) | observe | `ncu --import .perf/profiles/NNN-k.ncu-rep --csv --page details > .perf/profiles/NNN-k.csv; perfctl ncu-label .perf/profiles/NNN-k.csv --kernel <regex>` |
+| hybrid candidate search (flag parallel_search, cheap layers only) | sandbox | `perfctl search --contract .perf/contracts/NNN.json [--devices 0,1] [--add next-round.json]` |
 
 ## When you apply
 

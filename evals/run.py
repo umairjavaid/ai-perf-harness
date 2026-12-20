@@ -287,11 +287,26 @@ def load_cases() -> list[dict]:
     return cases
 
 
+@contextlib.contextmanager
+def flag_env(flags: dict | None):
+    """A case's experimental flags (aiperf.flags), set for that case only; every other flag reads off."""
+    keep = {k: v for k, v in os.environ.items() if k.startswith("AIPERF_FLAG_")}
+    for k in keep:
+        os.environ.pop(k)
+    os.environ.update({f"AIPERF_FLAG_{k.upper()}": str(v) for k, v in (flags or {}).items()})
+    try:
+        yield
+    finally:
+        for k in [k for k in os.environ if k.startswith("AIPERF_FLAG_")]:
+            os.environ.pop(k)
+        os.environ.update(keep)
+
+
 def evaluate(cases: list[dict]) -> dict:
     rows = []
     for c in cases:
         want = c["expect"] if isinstance(c["expect"], list) else [c["expect"]]
-        with tempfile.TemporaryDirectory() as t:
+        with tempfile.TemporaryDirectory() as t, flag_env(c.get("flags")):
             got = SOLVERS[c["kind"]](Path(t), c)
         rows.append({"id": c["id"], "kind": c["kind"], "expect": want, "got": got, "pass": got in want, "why": c["why"],
                      "known_gap": bool(c.get("known_gap"))})

@@ -1,0 +1,4 @@
+"ID","Kernel Name","gpu__time_duration.sum","sm__throughput.avg.pct_of_peak_sustained_elapsed","gpu__compute_memory_throughput.avg.pct_of_peak_sustained_elapsed","sm__warps_active.avg.pct_of_peak_sustained_active","smsp__warp_issue_stalled_long_scoreboard_per_warp_active.pct","smsp__warp_issue_stalled_math_pipe_throttle_per_warp_active.pct"
+"","","nsecond","%","%","%","%","%"
+"0","gather_kernel","812,000","22.5","48.9","61.0","55.2","3.1"
+"1","gemm_kernel","400,000","81.3","40.2","50.0","5.0","44.0"

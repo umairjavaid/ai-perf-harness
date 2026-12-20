@@ -634,6 +634,11 @@
           "name": "one-parameter sweep inside a contract",
           "class": "S",
           "cmd": "perfctl sweep --contract .perf/contracts/NNN.json"
+        },
+        {
+          "name": "do-not-try list from past missions in this environment",
+          "class": "O",
+          "cmd": "perfctl memory dead-ends"
         }
       ],
       "success_metric": "Prediction error: predicted versus measured gain; accept rate of its picks",
@@ -1318,6 +1323,11 @@
           "name": "CUDA compiler and disassembly",
           "class": "S",
           "cmd": "nvcc -O3 -o <bin> <src>; cuobjdump -sass <bin>; nvdisasm"
+        },
+        {
+          "name": "counters to regime (Nsight Compute CSV)",
+          "class": "O",
+          "cmd": "ncu --import .perf/profiles/NNN-k.ncu-rep --csv --page details > .perf/profiles/NNN-k.csv; perfctl ncu-label .perf/profiles/NNN-k.csv --kernel <regex>"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Kernel performance as a share of its roofline ceiling for its regime",
@@ -1433,6 +1443,16 @@
           "name": "rocprof kernel statistics on AMD",
           "class": "S",
           "cmd": "perfctl profile --iteration N --phase before|after --tool rocprofv3 --memory-gb M --device gpu --out .perf/profiles/NNN-kernel_stats.csv -- rocprofv3 --stats --kernel-trace -d .perf/profiles/NNN -o kernel -- <cmd> (point --out at the kernel_stats.csv it writes)"
+        },
+        {
+          "name": "counters to regime (Nsight Compute CSV)",
+          "class": "O",
+          "cmd": "ncu --import .perf/profiles/NNN-k.ncu-rep --csv --page details > .perf/profiles/NNN-k.csv; perfctl ncu-label .perf/profiles/NNN-k.csv --kernel <regex>"
+        },
+        {
+          "name": "hybrid candidate search (flag parallel_search, cheap layers only)",
+          "class": "S",
+          "cmd": "perfctl search --contract .perf/contracts/NNN.json [--devices 0,1] [--add next-round.json]"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Kernel performance as a share of its roofline ceiling for its regime",
@@ -1511,6 +1531,11 @@
           "name": "resource guard for any heavy command",
           "class": "S",
           "cmd": "perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- <command>"
+        },
+        {
+          "name": "hybrid candidate search (flag parallel_search, cheap layers only)",
+          "class": "S",
+          "cmd": "perfctl search --contract .perf/contracts/NNN.json [--devices 0,1] [--add next-round.json]"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Kernel performance as a share of its roofline ceiling for its regime",
@@ -1637,6 +1662,11 @@
           "name": "XLA dumps and recompile logs",
           "class": "S",
           "cmd": "XLA_FLAGS=--xla_dump_to=.perf/xla-dump PT_XLA_DEBUG_LEVEL=2 perfctl guard --memory-gb N --device tpu -- <cmd>; JAX: jax.config.update('jax_log_compiles', True)"
+        },
+        {
+          "name": "hybrid candidate search (flag parallel_search, cheap layers only)",
+          "class": "S",
+          "cmd": "perfctl search --contract .perf/contracts/NNN.json [--devices 0,1] [--add next-round.json]"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Graph breaks, recompilations, Python and launch overhead, scaling efficiency across GPUs, peak memory",
@@ -2029,6 +2059,11 @@
           "name": "one-parameter sweep inside a contract",
           "class": "S",
           "cmd": "perfctl sweep --contract .perf/contracts/NNN.json"
+        },
+        {
+          "name": "hybrid candidate search (flag parallel_search, cheap layers only)",
+          "class": "S",
+          "cmd": "perfctl search --contract .perf/contracts/NNN.json [--devices 0,1] [--add next-round.json]"
         }
       ],
       "success_metric": "Prediction accuracy on its fix proposals; regressions caused per accepted change; division domain metric: Goodput: requests per second per GPU that meet the SLO; p95 and p99 latency; cost per million tokens",
@@ -2530,6 +2565,11 @@
           "class": "O",
           "cmd": "perfctl inventory",
           "file": ".perf/inventory/hardware.json"
+        },
+        {
+          "name": "hybrid candidate search (flag parallel_search, cheap layers only)",
+          "class": "S",
+          "cmd": "perfctl search --contract .perf/contracts/NNN.json [--devices 0,1] [--add next-round.json]"
         }
       ],
       "success_metric": "Gain of cached choices over defaults; cache hit rate",

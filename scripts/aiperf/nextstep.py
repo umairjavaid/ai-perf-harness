@@ -61,13 +61,28 @@ def _after_verdict(m: Mission, last: dict) -> tuple[str, str, list[str]]:
     return "profile", why + ". Reuse the last breakdown if nothing else changed", _untried(m, n)
 
 
+def _flag_hints(m: Mission) -> dict:
+    """What the experimental flags add to a planning step: the do-not-try list and where parallel search is allowed."""
+    from . import contract, flags, memory
+    extra = {}
+    if flags.on("dead_ends"):
+        dead = memory.dead_ends(memory.environment(m))
+        extra["dead_ends"] = sorted({d["change_key"] for d in dead})
+    if flags.on("parallel_search"):
+        extra["parallel_search_layers"] = sorted(contract.PARALLEL_LAYERS)
+    return extra
+
+
 def decide(m: Mission) -> dict:
     mission = m.mission()
     th = mission["thresholds"]
     mode = mission.get("mode")
 
     def step(action: str, why: str, **extra) -> dict:
-        return dict({"action": action, "why": why}, **extra)
+        res = dict({"action": action, "why": why}, **extra)
+        if action in ("diagnose", "propose", "merge", "plan"):
+            res.update(_flag_hints(m))
+        return res
 
     if not mission.get("confirmed_by_user"):
         if mission.get("confirmation_stale"):

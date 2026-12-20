@@ -62,6 +62,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | Nsight Compute on one named kernel | sandbox | `perfctl guard --memory-gb N --device gpu\|cpu [--vram-gb V] -- ncu --set full -k regex:<kernel> -c 3 -o .perf/profiles/NNN-k <cmd>; then ncu --import .perf/profiles/NNN-k.ncu-rep --page details` |
 | code and config edits under an open contract | sandbox | `Edit on the file the contract names` |
 | resource guard for any heavy command | sandbox | `perfctl guard --memory-gb N --device gpu\|cpu [--vram-gb V] -- <command>` |
+| hybrid candidate search (flag parallel_search, cheap layers only) | sandbox | `perfctl search --contract .perf/contracts/NNN.json [--devices 0,1] [--add next-round.json]` |
 
 ## When you apply
 

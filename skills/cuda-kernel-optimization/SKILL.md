@@ -40,6 +40,10 @@ Only work on a kernel that Profiling showed matters, after Kernel Analyst named 
 - Persistent kernels and warp specialization on Hopper+.
 - Profile with Proton; compare against the torch.compile Inductor kernel before keeping yours.
 
+## Decode at small batch
+
+For token-by-token decode at batch 1 to 8, see [decode-patterns.md](decode-patterns.md): fused norm and matrix-vector product, fused QK norm with rotary embedding and KV write, split-K decode attention, multi-step CUDA graphs, and the cost check to make before a whole-model persistent kernel.
+
 ## Correctness gate (always)
 
 ```bash
