@@ -35,6 +35,8 @@ Every serving agent is judged on goodput: requests per second per GPU that meet 
 - Autoscale with warm spares; cut model load time (local weights cache, safetensors, CUDA Graph prewarm).
 - Application level: shorter prompts, prefix-stable templates, model cascades (small model first), request coalescing.
 
+For Dynamo deployments (router, Planner, simulation tools), see [dynamo.md](dynamo.md).
+
 ## Measuring
 
 Report TTFT, TPOT, p50/p95/p99 end to end, throughput, goodput and cost per million tokens at a fixed arrival rate and length mix. Engine metrics to capture as mechanisms: running/waiting requests, KV usage, preemptions, prefix hit rate, batch size, spec-decode acceptance rate.

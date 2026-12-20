@@ -48,6 +48,7 @@ Where a trial is cheap, isolated and quick to measure, several candidates can be
 | `compiler_flags` | a compile option changes one build |
 | `serving_config` | batch size, KV cache, scheduler limits: one server process per candidate |
 | `framework_options` | allocator, cuDNN benchmark, thread settings, read at start-up |
+| `policy_code` | a batching, routing or scheduling policy scored offline on a recorded trace (the recipe sets `search.offline_replay: true`), never on live traffic |
 
 Host and OS, driver and runtime, containers, Kubernetes, multi-node, network, storage and data pipelines stay one change per contract: trials there are expensive, leave state behind, or share hardware, and the contract check refuses a search on them.
 
@@ -63,6 +64,7 @@ The recipe reads the candidate from its environment and, for kernel and compiler
 - `change.layer`: `kernel` marks a kernel change (as does a kernel owner agent).
 - `correctness.shapes` (flag `shape_coverage`): the shapes checked against the reference, at least three, one tagged `max` (the largest size the deployment allows) and one tagged `irregular` (not a multiple of the tile).
 - `bottleneck.ncu_csv` and `bottleneck.kernel` (flag `ncu_label`): an Nsight Compute CSV export; `perfctl ncu-label` names the regime from its counters and the contract's regime must match.
+- A `dist_kl_ub`, `dist_kl_mean` or `dist_top1_agree` guard (flag `distribution_guard`): required for kernel, compiler, quantization and serving changes in an inference mission; measured with `perfctl distmatch`.
 - `change.revisit_reason` (flag `dead_ends`): why a change rejected in an earlier mission deserves another try now.
 
 ## Calibrating the prediction
