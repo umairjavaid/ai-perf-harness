@@ -22,6 +22,10 @@ HEAVY_PATTERNS = [
     (r"\bollama\b\s+(serve|run)\b", "Ollama"),
     (r"\btext-generation-launcher\b|\btgi\b\s+serve", "TGI server"),
     (r"\btritonserver\b", "Triton server"),
+    (r"\btorchserve\b\s+(--start|--foreground)|\btorch-model-archiver\b.*--serve", "TorchServe server"),
+    (r"\bonnxruntime_server\b|\bonnxruntime\.server\b", "ONNX Runtime server"),
+    (r"\bbentoml\b\s+serve\b", "BentoML server"),
+    (r"\bmlflow\b\s+models\s+serve\b", "MLflow model server"),
     (r"\btorchrun\b|\btorch\.distributed\.(run|launch)\b|\bdeepspeed\b\s|\baccelerate\b\s+launch\b", "distributed training launcher"),
     (r"\b(docker|podman)\b\s+run\b.*(--gpus|--device\s*=?\s*nvidia|vllm|sglang|tgi|ollama)", "GPU / model-server container"),
     # Profilers and checkers that launch the workload themselves are as heavy as the workload.
@@ -39,7 +43,7 @@ HEAVY_PATTERNS = [
 RUNNERS = re.compile(r"^(python[\d.]*|bash|sh|zsh|uv|env|nohup|setsid|time|nice|taskset|numactl|timeout|xargs|exec|stdbuf|"
                      r"chrt|ionice|systemd-run|watch|srun)$")
 # The example workloads are heavy wherever they run, recipe or not. Running one is heavy; reading or editing it is not.
-WORKLOADS = {"serve_bench.py", "train_bench.py"}
+WORKLOADS = {"serve_bench.py", "train_bench.py", "bench_http.py", "bench_ort.py"}
 CHECK_ONLY_MODULES = {"py_compile", "compileall", "pyflakes", "flake8", "pylint", "mypy", "black", "ruff", "pycodestyle", "tabnanny"}
 GUARDED = re.compile(r"\bperfctl(\.py)?\b\s+(--perf-dir\s+\S+\s+)?(capture|guard|profile)\b")
 

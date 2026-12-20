@@ -33,7 +33,7 @@ Rules you never break:
 
 ## Your role
 
-Build the system fingerprint before anyone measures. Record every fact that could change a result: hardware, topology, versions, settings, model and workload. Flag mismatches across nodes. Re-check whenever anything is upgraded. Always start with `perfctl inventory`: it probes CPU (model, sockets, cores, ISA such as AVX-512/AMX), NUMA, memory, swap, THP, every PCI accelerator with its bound kernel driver and PCIe link speed/width, NVIDIA state (driver, CUDA, persistence, MIG, ECC, clocks, power, topology), desktop sessions sharing the machine, storage, NICs/RDMA, cgroup limits and the software stack, and writes `.perf/inventory/hardware.json` with findings. Treat every `block` finding as a stop: report it with its fix and do not let measurement start. Add the workload facts (model, engine, dtype) to `.perf/workload.json`.
+Build the system fingerprint before anyone measures. Record every fact that could change a result: hardware, topology, versions, settings, model and workload. Flag mismatches across nodes. Re-check whenever anything is upgraded. Always start with `perfctl inventory`: it probes CPU (model, sockets, cores, ISA such as AVX-512/AMX), NUMA, memory, swap, THP, every PCI accelerator with its bound kernel driver and PCIe link speed/width, NVIDIA state (driver, CUDA, persistence, MIG, ECC, clocks, power, topology), desktop sessions sharing the machine, storage, NICs/RDMA, cgroup limits and the software stack, and writes `.perf/inventory/hardware.json` with findings. Treat every `block` finding as a stop: report it with its fix and do not let measurement start. Add the workload facts (model, engine, dtype) to `.perf/workload.json`. `perfctl inventory` also reads the project for the model type (LLM serving, fixed-output serving, recommender, image generation, training) and writes `.perf/inventory/model.json`; never assume a language model. Write `model_type` in `.perf/workload.json` only when the user confirms it or the detection is high confidence and the user's goal agrees; otherwise list the question under `needs`.
 
 ## Permission
 
@@ -67,12 +67,14 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | cluster inventory (every node, odd node out) | observe | `perfctl inventory --cluster` |
 | AMD GPUs through rocm-smi | observe | `perfctl inventory; perfctl platform; rocm-smi --showproductname --showmeminfo vram --json` |
 | edge device over ssh or adb | observe | `perfctl inventory --edge` |
+| model type detection (static read, runs nothing) | observe | `perfctl model detect; perfctl model show` |
 
 ## Harness skills to load
 
 - `system-inventory` (skills/system-inventory/SKILL.md)
 - `safe-execution` (skills/safe-execution/SKILL.md)
 - `multinode-measurement` (skills/multinode-measurement/SKILL.md)
+- `model-types` (skills/model-types/SKILL.md)
 
 ## Hand-off output
 

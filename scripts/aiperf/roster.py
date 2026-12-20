@@ -55,13 +55,26 @@ def facts(m: Mission) -> dict:
     for extra in wl.get("has") or []:  # e.g. the workload runs on a remote Kubernetes cluster this machine only submits to
         present.add(str(extra))
     task = task_kind((m.mission() if m.exists() else {}).get("task_type")) or task_kind(wl.get("task"))
+    from . import modeltypes
+    mt = modeltypes.effective(m)
     return {"gpus": max(gpus, int(wl.get("gpus") or 0)), "nodes": int(wl.get("nodes") or 1), "has": sorted(present), "task": task,
-            "inventory": bool(hw)}
+            "inventory": bool(hw), "model_type": mt["type"], "model_type_source": mt["source"]}
 
 
 def why_not(agent: dict, f: dict) -> str | None:
     """Why this agent does not apply here, or None when it does. Unknown facts never exclude."""
     w = agent.get("applies_when") or {}
+    # Model type: comes from workload.json or the detected type (flag model_types), not from the hardware, so it is
+    # checked even before an inventory exists. An agent built for other model types (model_types_strict, the default)
+    # waits for a known type; an LLM agent that has always been offered (model_types_strict false) is dropped only when
+    # the type is known and is not one it serves, so an unknown type leaves today's roster as it is.
+    if w.get("model_types"):
+        mt = f.get("model_type")
+        if mt is None and w.get("model_types_strict", True):
+            return (f"is for {' or '.join(w['model_types'])} models; the model type is unknown "
+                    "(declare model_type in workload.json, or `perfctl model detect` with the model_types flag on)")
+        if mt is not None and mt not in w["model_types"]:
+            return f"is for {' or '.join(w['model_types'])} models; this mission's model is {mt}"
     if not f.get("inventory"):
         return None
     if w.get("min_gpus") and f["gpus"] < w["min_gpus"]:

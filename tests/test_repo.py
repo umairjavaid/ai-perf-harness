@@ -27,16 +27,16 @@ class TestRepo(unittest.TestCase):
 
     def test_team_size_and_levels(self):
         agents = self.roster["agents"]
-        self.assertEqual(len(agents), 36)
+        self.assertEqual(len(agents), 39)
         counts = {}
         for a in agents:
             counts[a["level"]] = counts.get(a["level"], 0) + 1
-        self.assertEqual(counts, {"L0": 2, "L1": 1, "L2": 7, "L3": 19, "L4": 3, "L5": 4})
+        self.assertEqual(counts, {"L0": 2, "L1": 1, "L2": 7, "L3": 22, "L4": 3, "L5": 4})
         div = {}
         for a in agents:
             if a["division"]:
                 div[a["division"]] = div.get(a["division"], 0) + 1
-        self.assertEqual(div, {"3.1": 2, "3.2": 3, "3.3": 1, "3.4": 1, "3.5": 3, "3.6": 4, "3.7": 5})
+        self.assertEqual(div, {"3.1": 2, "3.2": 3, "3.3": 1, "3.4": 1, "3.5": 3, "3.6": 4, "3.7": 8})
         leads = [d["id"] for d in self.roster["divisions"].values() if d.get("lead")]
         self.assertEqual(len(leads), 4)
         for k, d in self.roster["divisions"].items():

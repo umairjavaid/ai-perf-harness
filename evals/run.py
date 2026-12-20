@@ -37,7 +37,9 @@ PERMISSIVE = {"verdict": "accept", "contract": "ok", "gate": "allow", "stop": "s
               # A machine read as CPU only loses the accelerator's guard (device memory, heat, silent fallback checks).
               "platform": "cpu-local",
               # A hand-off whose claims cannot be traced reaches another team as if it were measured.
-              "handoff": "ok"}
+              "handoff": "ok",
+              # Taking a model for a language model when it is not puts token metrics, KV-cache advice and LLM agents on it.
+              "model": "llm_serving"}
 
 # A healthy CPU-only machine, so results do not depend on the hardware the evals run on.
 HARDWARE = {"accelerator": {"status": "none", "summary": "no accelerator"}, "findings": [], "display": {"graphical_session": False}}
@@ -272,8 +274,19 @@ def solve_handoff(tmp: Path, case: dict) -> str:
     return "ok" if code == 0 else "refused"
 
 
+def solve_model(tmp: Path, case: dict) -> str:
+    """The model type the harness acts on after `perfctl model detect` reads the case's project files."""
+    perf = setup(tmp, dict(case, baseline=None))
+    for rel, text in (case.get("files") or {}).items():
+        f = tmp / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+    must(ctl(perf, "model", "detect"))
+    return json.loads(must(ctl(perf, "--json", "model", "show")))["type"] or "unknown"
+
+
 SOLVERS = {"verdict": solve_verdict, "contract": solve_contract, "gate": solve_gate, "stop": solve_stop,
-           "platform": solve_platform, "handoff": solve_handoff}
+           "platform": solve_platform, "handoff": solve_handoff, "model": solve_model}
 
 
 def load_cases() -> list[dict]:

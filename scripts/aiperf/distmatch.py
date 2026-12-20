@@ -7,6 +7,9 @@ an identical prefix). One line per prompt:
 
     {"id": "p17", "tokens": [{"token": "The", "logprob": -0.11, "top": {"The": -0.11, "A": -2.6, ...}}, ...]}
 
+A classifier, detector head, ranker or other fixed-output model writes one line per input with its class log
+probabilities instead, and counts as one position: {"id": "img42", "probs": {"cat": -0.05, "dog": -3.1, ...}}.
+
 Reported, over every aligned position (positions stop at the first token where the two sequences differ):
   dist_kl_mean      mean KL(stock || changed) over the union of each position's top-k tokens, renormalized (an
                     approximation of the full KL; tokens missing from one side get that side's smallest logprob minus ln 2)
@@ -32,7 +35,11 @@ def _load(path: Path) -> dict:
         line = line.strip()
         if line:
             r = json.loads(line)
-            rows[str(r["id"])] = r.get("tokens") or []
+            if isinstance(r.get("probs"), dict) and r["probs"]:  # a fixed-output model: one position per input
+                probs = {str(k): float(v) for k, v in r["probs"].items()}
+                rows[str(r["id"])] = [{"token": "<input>", "logprob": max(probs.values()), "top": probs}]
+            else:
+                rows[str(r["id"])] = r.get("tokens") or []
     return rows
 
 

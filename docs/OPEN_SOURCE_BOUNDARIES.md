@@ -41,7 +41,7 @@ A dashboard that only shows local mission history is NOT NECESSARY as a paid fea
 
 | Component | Class | Note |
 | --- | --- | --- |
-| 36 agents and 4 leads (`spec/roster.json`, `agents/`) | Open source core | all have a caller |
+| 39 agents and 4 leads (`spec/roster.json`, `agents/`) | Open source core | all have a caller |
 | 33 skills, 7 rule files, 3 contexts | Open source core | |
 | 10 commands, `/perf` front door | Open source core | |
 | 6 hooks (`scripts/hooks/`, `hooks/hooks.json`) | Open source core | safety gates stay free |

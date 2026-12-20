@@ -95,6 +95,11 @@ def decide(m: Mission) -> dict:
         return step("inventory", "the hardware has not been studied: run `perfctl inventory`")
     if not m.inventory():
         return step("inventory", "the workload fingerprint is missing: context-inventory writes .perf/workload.json")
+    from . import flags, modeltypes
+    if flags.on("model_types") and modeltypes.effective(m)["type"] is None:
+        return step("inventory", "the model type is unknown, so the metrics, accuracy check and agents cannot be chosen: run "
+                                 "`perfctl model detect`, or have context-inventory write \"model_type\" in .perf/workload.json "
+                                 f"(one of {', '.join(modeltypes.TYPES)})")
     if not m.baseline():
         return step("baseline", "there is no baseline")
 
