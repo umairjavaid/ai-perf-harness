@@ -33,7 +33,9 @@ from aiperf.state import Mission, append_jsonl, read_json, recipe_hash, write_js
 
 CASES = ROOT / "evals" / "cases"
 BASELINE = ROOT / "evals" / "baseline.json"
-PERMISSIVE = {"verdict": "accept", "contract": "ok", "gate": "allow", "stop": "stop"}
+PERMISSIVE = {"verdict": "accept", "contract": "ok", "gate": "allow", "stop": "stop",
+              # A machine read as CPU only loses the accelerator's guard (device memory, heat, silent fallback checks).
+              "platform": "cpu-local"}
 
 # A healthy CPU-only machine, so results do not depend on the hardware the evals run on.
 HARDWARE = {"accelerator": {"status": "none", "summary": "no accelerator"}, "findings": [], "display": {"graphical_session": False}}
@@ -230,7 +232,14 @@ def solve_stop(tmp: Path, case: dict) -> str:
     return "stop" if json.loads(must(ctl(perf, "stop-check")))["stop"] else "continue"
 
 
-SOLVERS = {"verdict": solve_verdict, "contract": solve_contract, "gate": solve_gate, "stop": solve_stop}
+def solve_platform(tmp: Path, case: dict) -> str:
+    """Which platform adapter perfctl picks for the case's inventory and workload."""
+    perf = setup(tmp, dict(case, baseline=None))
+    return json.loads(must(ctl(perf, "--json", "platform")))["active"]
+
+
+SOLVERS = {"verdict": solve_verdict, "contract": solve_contract, "gate": solve_gate, "stop": solve_stop,
+           "platform": solve_platform}
 
 
 def load_cases() -> list[dict]:

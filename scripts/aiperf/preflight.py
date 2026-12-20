@@ -13,7 +13,7 @@ import socket
 import time
 from pathlib import Path
 
-from . import guard, hwprobe
+from . import guard, hwprobe, platforms
 from .state import Mission, read_json
 
 INVENTORY_MAX_AGE_S = 24 * 3600
@@ -95,7 +95,7 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
         warns.append(f"job needs ~{need} GB of a {b['memory_cap_gb']} GB budget: little margin before the guard stops it")
     vram = None
     if device == "gpu" and acc.get("status") == "usable":
-        vram = guard.vram_budget(inv, int(limits.get("gpu_index", 0)))
+        vram = platforms.for_inventory(inv).guard_limits(inv, int(limits.get("gpu_index", 0)))
         vneed = limits.get("vram_gb")
         if vneed is None:
             fails.append("a GPU recipe must declare limits.vram_gb: the expected peak GPU memory of the job (weights + KV cache "
@@ -137,5 +137,6 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
                     kill_used_gb=round(min(vram["kill_used_gb"], vram["used_gb"] + float(vneed) * 1.25), 2))
     if vram:
         b["vram"] = vram
+    b["platform"] = platforms.detect(inv)
     return {"ok": not fails, "failures": fails, "warnings": warns, "budget": b, "vram": vram,
             "accelerator": acc.get("status"), "device": device}

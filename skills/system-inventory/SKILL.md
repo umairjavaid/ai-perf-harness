@@ -16,6 +16,10 @@ perfctl inventory          # human-readable summary + findings; writes .perf/inv
 perfctl --json inventory   # full facts
 ```
 
+Then `perfctl platform` names the platform adapter the mission runs on (for example `nvidia-local` or
+`cpu-local`), the profilers that apply there and what has been shown on real hardware. Plan only with those
+profilers; a platform listed as planned has no adapter yet, so say so instead of improvising one.
+
 Exit code 4 means a blocking finding: stop and report it with its fix. What it captures and why
 (Fregly, *AI Systems Performance Engineering*, ch. 2-3):
 

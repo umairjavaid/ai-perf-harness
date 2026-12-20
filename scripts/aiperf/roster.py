@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from . import platforms
 from .preflight import inventory_path
 from .state import Mission, read_json
 
@@ -41,8 +42,10 @@ def facts(m: Mission) -> dict:
     acc = hw.get("accelerator") or {}
     gpus = int(acc.get("count") or 0) if acc.get("status") == "usable" else 0
     present = set()
-    if gpus and acc.get("kind") == "nvidia":
-        present.add("nvidia_gpu")
+    if gpus:  # each platform adapter that fits the inventory names its facts (nvidia-local: nvidia_gpu)
+        for cls in platforms.ORDER:
+            if cls.detect(hw):
+                present.update(cls.roster_facts)
     if tools.get("kubectl"):
         present.add("kubernetes")
     if tools.get("kubectl") or tools.get("docker") or tools.get("podman"):

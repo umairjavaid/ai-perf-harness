@@ -273,11 +273,13 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
         sys.exit("perfctl: preflight refused to run this recipe:\n  - " + "\n  - ".join(pf["failures"]))
     env.update(_budget_env(pf))
     env.update({k: str(v) for k, v in (extra_env or {}).items()})
+    from aiperf import platforms
+    plat = platforms.get(pf["budget"].get("platform"))  # where the command runs: this machine, inside the guard
     values, guards, mech, lines, reports = [], {}, {}, 0, []
     t0 = time.time()
     for _ in range(int(repeat or recipe.get("repeat", 1))):
         try:
-            g = guard.run(cmd, pf["budget"], cwd=cwd, env=env, timeout=recipe.get("timeout_s"))
+            g = plat.run(cmd, pf["budget"], cwd=cwd, env=env, timeout=recipe.get("timeout_s"))
         except guard.GuardRefused as e:
             sys.exit(f"perfctl: the resource guard refused this command: {e}")
         reports.append(g["guard"])
@@ -785,6 +787,30 @@ def cmd_roster(a, m: Mission):
         print(f"not here: {x['id']} ({x['why_not']})")
 
 
+def cmd_platform(a, m: Mission):
+    """Which platform adapter this mission uses, and every adapter the harness has or plans."""
+    from aiperf import platforms
+    inv = read_json(preflight.inventory_path(m)) if m.exists() else None
+    declared = (m.inventory() if m.exists() else {}).get("platform")
+    cat = platforms.catalog(inv)
+    if inv is not None:
+        cat["active"] = platforms.detect(inv, declared)
+    if declared and declared not in platforms.REGISTRY:
+        cat["declared_unavailable"] = declared
+    if a.json:
+        out(cat, True)
+        return
+    lines = [f"active: {cat['active']}" if cat["active"] else "active: unknown (run `perfctl inventory` first)"]
+    if cat.get("declared_unavailable"):
+        lines.append(f"workload.json declares platform '{declared}', which is not built; using {cat['active'] or 'none'}")
+    for d in cat["registered"]:
+        lines.append(f"  {d['name']:<14} {d['status']}: {d['summary']}; profilers {', '.join(d['profilers']) or 'none'}")
+        lines.append(f"  {'':<14} evidence: {d['evidence']}")
+    for d in cat["planned"]:
+        lines.append(f"  {d['name']:<14} planned: {d['summary']}")
+    out("\n".join(lines), False)
+
+
 def cmd_approve(a, m: Mission):
     if a.last:
         # The newest request an agent wrote. The human reads it here and answers on the keyboard; a pipe cannot answer.
@@ -1117,6 +1143,8 @@ def main(argv=None):
     s.add_argument("--recipe", required=True); s.add_argument("--out"); s.set_defaults(f=cmd_regress)
     s = sub.add_parser("roster", help="the agent roster; --applicable filters it by the hardware inventory and the task")
     s.add_argument("--applicable", action="store_true"); s.set_defaults(f=cmd_roster)
+    s = sub.add_parser("platform", help="the platform adapter this mission uses (inventory, telemetry, run, profilers, guard) and every adapter built or planned")
+    s.set_defaults(f=cmd_platform)
     s = sub.add_parser("inventory", help="probe hardware/OS/drivers and write .perf/inventory/hardware.json (exit 4 on a blocking finding)")
     s.set_defaults(f=cmd_inventory)
     s = sub.add_parser("preflight", help="list failure points for a recipe before it runs (exit 4 if refused)")
@@ -1172,7 +1200,7 @@ def main(argv=None):
 
     a = p.parse_args(argv)
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools") and not m.exists():
+    if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     a.f(a, m)
 
