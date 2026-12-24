@@ -6,6 +6,7 @@ model: sonnet
 skills:
   - torch-compile-debugging
   - tpu-xla-performance
+  - cloud-fabrics-and-accelerators
 ---
 
 # Compiler
@@ -76,6 +77,7 @@ Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUG
 
 - `torch-compile-debugging`
 - `tpu-xla-performance`
+- `cloud-fabrics-and-accelerators`
 
 ## Hand-off output
 

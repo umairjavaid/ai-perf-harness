@@ -7,6 +7,7 @@ skills:
   - nccl-and-collectives
   - distributed-parallelism
   - multinode-measurement
+  - cloud-fabrics-and-accelerators
 ---
 
 # Collectives & Network
@@ -97,6 +98,7 @@ Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUG
 - `nccl-and-collectives`
 - `distributed-parallelism`
 - `multinode-measurement`
+- `cloud-fabrics-and-accelerators`
 
 ## Hand-off output
 

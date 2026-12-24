@@ -8,6 +8,8 @@ skills:
   - kv-cache-engineering
   - speculative-decoding
   - numerical-correctness
+  - lora-serving
+  - structured-output-performance
 ---
 
 # Engine Tuning
@@ -103,6 +105,8 @@ Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUG
 - `kv-cache-engineering`
 - `speculative-decoding`
 - `numerical-correctness`
+- `lora-serving`
+- `structured-output-performance`
 
 ## Hand-off output
 

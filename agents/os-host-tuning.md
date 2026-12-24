@@ -5,6 +5,7 @@ tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:
   - host-numa-tuning
+  - cpu-inference
 ---
 
 # OS & Host Tuning
@@ -72,6 +73,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
 
 - `host-numa-tuning`
+- `cpu-inference`
 
 ## Hand-off output
 

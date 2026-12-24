@@ -16,6 +16,7 @@ The difference from a coding agent is method, not cleverness. Agents reason and 
 | Problem | "make this job faster, with proof" | "keep all our workloads optimized, continuously, without collisions" |
 | Scope | one workload, including one distributed workload across many GPUs or nodes | many independent workloads across clusters and teams |
 | Runs | locally, on the user's machines, with the user's own model access, no account with us | a separate service that drives the open engine through its CLI and JSON contracts |
+| License | MIT | proprietary, separate repository |
 | Status | exists (see [ARCHITECTURE.md](ARCHITECTURE.md), [VALIDATION.md](VALIDATION.md)) | not started; built only after customer validation (see [COMMERCIAL_PLATFORM.md](COMMERCIAL_PLATFORM.md)) |
 
 The open-source engine is a complete product, not a trial edition. The paid platform is an operations layer on top of it, never a better optimizer. Boundaries: [OPEN_SOURCE_BOUNDARIES.md](OPEN_SOURCE_BOUNDARIES.md).

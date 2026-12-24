@@ -2,7 +2,7 @@
 
 aiperf turns Claude Code into an AI performance engineering team. It is built in the style of [ECC](https://github.com/affaan-m/ecc) (agents, skills, commands, hooks, rules), but for one job: making AI training and inference faster, cheaper and more efficient, with proof.
 
-The team started as the 66-agent design in the project's [agent specifications](https://claude.ai/artifact/MUuiE7dF3RnrLyTDdPsbMv) and [design doc](https://claude.ai/artifact/Sjpx4595NiCas3gbktCoTg), based on *AI Systems Performance Engineering* (Fregly). After a [review against the book](https://claude.ai/artifact/XXiEFJ7Yfb8Dk6khyQza2Q) it was merged to 36 agents that each have a caller; three specialists for non-LLM model types (fixed-output serving, recommenders, generative media) later brought it to 39. The method is a strict before/after loop. Agents do the reasoning. A small deterministic tool, `perfctl`, keeps score, and hooks make the rules hard to skip.
+The team of 39 agents follows the method and the stack layers of *AI Systems Performance Engineering* (Chris Fregly). This is an independent project, not affiliated with the book's author or publisher. Advice from other sources is marked "outside the book". The method is a strict before/after loop. Agents do the reasoning. A small deterministic tool, `perfctl`, keeps score, and hooks make the rules hard to skip.
 
 ## Start here
 
@@ -23,7 +23,7 @@ perfctl session -- claude
 | Part | Count | Where |
 | --- | --- | --- |
 | Agents (6 levels, 7 stack divisions) | 39 agents + 4 division leads | `agents/`, generated from `spec/roster.json` |
-| Skills (method loop + domain playbooks) | 39 skills | `skills/` |
+| Skills (method loop + domain playbooks) | 45 skills | `skills/` |
 | Slash commands | 10 commands | `commands/` |
 | Hooks | 6 hook scripts on 4 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules (always-follow) | 7 rule files | `rules/aiperf/` |
@@ -39,7 +39,7 @@ The product charter and the plan live in `docs/`: [charter](docs/CHARTER.md), [p
 ## How a mission runs
 
 ```
-/perf "cut Llama-8B training step time by 25% on our 16 H100s"
+/perf "my training job is slow, find what is worst and fix it"
 
 perfctl doctor (machine check; `perfctl tools --install` sets up missing profilers) -> intake (one question at most) -> you run perfctl confirm-slo
    -> perfctl recipe init -> preflight -> baseline (in the resource guard)
@@ -58,7 +58,7 @@ On one GPU (or none) on one machine, `perfctl init` picks **quick mode**: three 
 
 ## The team, and who calls whom
 
-Claude Code subagents cannot call each other and nothing runs in the background. So every agent has a named caller, and a repo test fails if one does not:
+The main session starts every agent, so each delegation is logged and gated in one place. Every agent has a named caller, and a repo test fails if one does not:
 
 - The method agents (inventory, baseline, profiling, diagnosis, planner, verification, recorder) are the steps of the loop.
 - Divisions with three or more specialists have a lead (platform, GPU kernel, framework, inference). The others are called directly; `perfctl next` returns the route.
@@ -69,12 +69,15 @@ Claude Code subagents cannot call each other and nothing runs in the background.
 
 | Rule from the design | Enforced by |
 | --- | --- |
-| No change without a confirmed SLO and an open contract | `pre_edit` hook blocks edits in an active mission. Only the user confirms (`perfctl confirm-slo`), and editing the SLO, guards, budget, thresholds or mode afterwards withdraws it |
+| No change without a confirmed SLO and an open contract | `pre_edit` blocks edits and `pre_bash` blocks shell writes (`sed -i`, redirects, `patch`, inline Python and similar) in an active mission. Only the user confirms (`perfctl confirm-slo`), and editing the SLO, guards, budget, thresholds or mode afterwards withdraws it |
 | The agent cannot switch its own gates off | the SLO confirmation, sandbox marks and pause live in `.perf/approvals/`, written only by human-only commands the hook refuses from Claude |
 | Contract has every field: regime, one change, outcome + mechanism prediction, guards, recipe, rollback | `post_write` hook runs `perfctl contract check` on every contract write |
 | Before and after use the identical recipe | `perfctl verdict` voids runs whose recipe hash differs |
 | Verdict logic (accept, suspicious then rerun, reject on mechanism-only, neither, or any broken guard) | `scripts/aiperf/verdict.py`, unit-tested |
 | An unmeasured guard counts as broken | `verdict.py` |
+| A rejected change is undone | perfctl copies the project's files when a contract opens and puts them back on a reject; later edits are reported, not overwritten. Changes outside the project's files still need the contract's rollback step |
+| A faster wrong answer is rejected | the recipe's `outputs` names the result file and tolerance; `verdict` compares before and after. Without it the verdict warns |
+| Slow drift cannot pass for a gain | `perfctl capture-pair` alternates before and after runs, and every round must show the gain. Used when the recipe starts from the project's files |
 | Every guard the user confirmed is in the contract, no looser | `perfctl contract check` and `verdict` |
 | The bar is fixed before the result is known; captured timings are not edited | `perfctl capture` log, checked by `verdict` |
 | A before run that drifted from the baseline proves nothing | `verdict.py` |
@@ -86,8 +89,8 @@ Claude Code subagents cannot call each other and nothing runs in the background.
 | Only agents that fit the machine are used | `perfctl roster --applicable`; `pre_agent` hook and `contract check` refuse the rest |
 | Oscillation block, attempt limit per bottleneck | `perfctl contract check` |
 | Seven stop rules (target met, speed of light, diminishing returns, budget, ideas exhausted, guard conflict, void loop) | `perfctl stop-check`; GPU-hours count every capture, also voided ones |
-| No live change without Guardrails + human yes | `pre_bash` hook classifies live commands; only a human-written approval unblocks them; Claude cannot write approvals |
-| The harness cannot be edited while it is judging a mission | `pre_edit` hook |
+| No live change without Guardrails + human yes | `pre_bash` hook classifies live commands (Kubernetes, containers, cloud CLIs, services, `git push`); only a human-written approval unblocks them; Claude cannot write approvals |
+| The harness cannot be edited while it is judging a mission | `pre_edit` and `pre_bash` hooks |
 | Ledgers and verdicts cannot be edited by hand | `pre_edit` and `pre_bash` hooks |
 | Study the hardware before anything runs; GPU vs CPU decided from it | `perfctl inventory` (CPU/ISA, NUMA, memory/swap/THP, PCI accelerators with bound driver and PCIe link, NVIDIA state, desktop session, storage, network, cgroups); `baseline set` and `preflight` refuse without a fresh one |
 | A GPU that is present but unusable (e.g. on `nouveau`) stops the mission | `preflight` refuses until the driver works or a human runs `perfctl approve-fallback` |
@@ -104,8 +107,6 @@ Claude Code subagents cannot call each other and nothing runs in the background.
 /plugin marketplace add umairjavaid/ai-perf-harness
 /plugin install aiperf@aiperf
 ```
-
-The repo is private, so your GitHub credentials must be able to read it.
 
 **Manual install** into a project (or `--target user` for `~/.claude`):
 
@@ -154,6 +155,8 @@ Single stages (inventory, baseline, profile, diagnose, plan, verify, one kernel)
 | `perfctl init`, `confirm-slo` (human), `status`, `next` | mission state; `next` names the step, the effort tier, the route and extra agents to call |
 | `perfctl inventory`, `preflight`, `recipe init --kind vllm\|sglang\|train\|script` | study the machine; check a recipe; write a recipe sized from the inventory |
 | `perfctl capture`, `guard`, `baseline`, `confirm` | run under the guard; set and confirm the baseline. `parse.file` reads a tool's own result file (json, jsonl, csv, regex) |
+| `perfctl capture-pair --contract C --recipe R` | alternate before and after runs by swapping the changed files |
+| `perfctl snapshot list\|diff\|restore --iteration N` | the file copies behind the automatic undo |
 | `perfctl checklist [--set id=met\|unmet\|na]` | quick wins for this machine and task |
 | `perfctl roster --applicable` | the agents that fit this machine and task |
 | `perfctl contract check`, `sweep`, `verdict [--before baseline --check-run F]`, `stop-check` | the experiment: one change, an optional one-parameter sweep, the verdict, the stop rules |
@@ -167,6 +170,7 @@ Hooks recognise commands; they cannot see inside every program. Known gaps, kept
 
 - A script with a new name that loads a model (`python my_tool.py`) when it is not a recipe's command. The classifier knows model servers, training launchers, profilers and recipe scripts, not arbitrary code.
 - A heavy job started by a program the agent wrote and then ran, or hidden behind `make`, `bash -c "$(cat file)"` or a notebook kernel that is already running.
+- A write or a live change made by a program: `python fix.py` or `./deploy.sh` may edit files or call an API, and the hook sees only the file name. The gate reads redirects, common writing tools and inline Python, not every possible program.
 - Anything you type yourself with `!`: hooks apply to Claude's tool calls, not to your shell.
 
 What still protects the machine in those cases: start the session with `perfctl session -- claude`, so everything Claude launches shares one memory cap; keep Claude Code's permission prompts on for Bash; and read `perfctl doctor` before a heavy session. Hooks are a seat belt for an honest agent, not a sandbox for a hostile one.
@@ -181,7 +185,7 @@ What still protects the machine in those cases: start the session with `perfctl 
 
 ## Mission state
 
-Everything lives in `.perf/` in the project being optimized: `mission.json`, `workload.json`, `checklist.json`, `baseline.json`, `recipes/`, `runs/`, `breakdowns/`, `work-orders/`, `proposals/`, `contracts/`, `sweeps/`, `verdicts/`, `approval-requests/`, `approvals/` (human-only switches and approvals), `ledger.jsonl`, `tried.jsonl`, `voids.jsonl`, `reports/`. See `rules/aiperf/handoffs.md` and `schemas/`.
+Everything lives in `.perf/` in the project being optimized: `mission.json`, `workload.json`, `checklist.json`, `baseline.json`, `recipes/`, `runs/`, `breakdowns/`, `work-orders/`, `proposals/`, `contracts/`, `sweeps/`, `verdicts/`, `approval-requests/`, `approvals/` (human-only switches and approvals), `snapshots/` and `outputs/` (file copies and results, git-ignored), `ledger.jsonl`, `tried.jsonl`, `voids.jsonl`, `reports/`. See `rules/aiperf/handoffs.md` and `schemas/`.
 
 ## Try it without a GPU
 
@@ -209,7 +213,7 @@ Edit `spec/roster.json` (role prompt, skills, tools with O/S/L tags and a real `
 - One domain, so one roster file generates every agent instead of hand-maintained agent files.
 - Scorekeeping is code (`perfctl`), so verdicts and stop rules are deterministic and testable.
 - Hooks enforce the method loop and the live-change gate rather than code-style checks.
-- Subagents cannot start subagents in Claude Code, so division leads work in two calls (route, then merge), the main session runs the specialists, and every cross-cutting agent has a named step that calls it.
+- Agents do not start other agents: division leads work in two calls (route, then merge), the main session runs the specialists, and every cross-cutting agent has a named step that calls it.
 
 ## Running a mission unattended
 
@@ -224,3 +228,11 @@ perfctl session --memory-gb 6 -- claude -p "/perf <goal>" --plugin-dir /path/to/
 - If you start it from a clean environment (`env -i ...`), keep `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, or `perfctl session` cannot create its memory-capped scope.
 - Confirm the SLO yourself first (`perfctl confirm-slo --by <you>`): an unattended session cannot do it for you.
 - Every GPU job still runs only under the guard, and the stop rules end the run.
+
+## Project status
+
+Pre-release. The engine is covered by unit tests and labelled cases, and has been used on CPU workloads and one laptop GPU. Datacenter GPUs, multi-GPU jobs, TPUs, AMD GPUs and edge devices are implemented but not validated on real hardware. [VALIDATION.md](docs/VALIDATION.md) says exactly what has been shown.
+
+## License and contributing
+
+MIT, see [LICENSE](LICENSE). Every agent, skill, profiler, check and safety feature is in this repo and stays free. A paid product for teams with many workloads may come later in a separate repo; nothing here depends on it ([boundaries](docs/OPEN_SOURCE_BOUNDARIES.md)). See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md).

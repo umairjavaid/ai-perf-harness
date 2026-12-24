@@ -9,6 +9,7 @@ skills:
   - storage-and-dataloader
   - tpu-xla-performance
   - multinode-measurement
+  - rl-post-training
 ---
 
 # Distributed Training
@@ -87,6 +88,7 @@ Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUG
 - `storage-and-dataloader`
 - `tpu-xla-performance`
 - `multinode-measurement`
+- `rl-post-training`
 
 ## Hand-off output
 

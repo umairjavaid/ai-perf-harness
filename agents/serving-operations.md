@@ -6,6 +6,7 @@ model: sonnet
 skills:
   - inference-serving-tuning
   - autotuning-cache
+  - agent-and-retrieval-workloads
 ---
 
 # Serving Operations
@@ -88,6 +89,7 @@ Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUG
 
 - `inference-serving-tuning`
 - `autotuning-cache`
+- `agent-and-retrieval-workloads`
 
 ## Hand-off output
 

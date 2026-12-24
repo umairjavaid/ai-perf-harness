@@ -46,7 +46,7 @@ Use a three-digit iteration number everywhere: `contracts/003.json`, `runs/003-b
 
 ## Dispatching agents
 
-Subagents cannot start subagents. The main session plays the Chief Performance Engineer: it calls each Level 2 agent in turn, calls the division lead twice (route, then merge) and runs the specialists the lead names, in parallel when they are independent. Divisions with one or two specialists have no lead; `perfctl next` returns `route` with the specialists to call directly. An agent that needs another agent's help writes the question under `needs` in its hand-off, and the main session routes it.
+Agents do not start other agents. The main session plays the Chief Performance Engineer: it calls each Level 2 agent in turn, calls the division lead twice (route, then merge) and runs the specialists the lead names, in parallel when they are independent. Divisions with one or two specialists have no lead; `perfctl next` returns `route` with the specialists to call directly. An agent that needs another agent's help writes the question under `needs` in its hand-off, and the main session routes it.
 
 ## Where the cross-cutting agents come in
 

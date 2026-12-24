@@ -242,7 +242,8 @@ def decide(cmd: str, m: Mission | None = None) -> dict:
     if any(h["scope"] == "system" for h in c["hits"]):
         return {"allow": False, "reason": decide_system(cmd)["reason"], **c}
     if any(h["scope"] == "approval" for h in c["hits"]):
-        return {"allow": False, "reason": "only a human may approve, confirm the SLO, mark a sandbox or pause: ask the user to run it themselves, for example `! python3 <harness>/scripts/perfctl.py confirm-slo --by <name>`", **c}
+        return {"allow": False, "reason": "only a human may approve, confirm the SLO, mark a sandbox or pause: ask the user to run it themselves, for example "
+                f"`! python3 {Path(__file__).resolve().parents[1] / 'perfctl.py'} confirm-slo --by <name>`", **c}
     m = m or Mission()
     env = (m.mission().get("environment") or {}) if m.exists() else {}
     reasons = []

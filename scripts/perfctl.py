@@ -652,7 +652,7 @@ def _refuse_if_tampered(m: Mission, what: str) -> None:
         sys.exit(f"perfctl: {what} refused: protected mission files were changed outside perfctl: " + "; ".join(found)
                  + ". Ledgers, verdicts, the baseline and approvals are the audit trail, so nothing is judged on top of them until a "
                  "human looks: `perfctl verify` lists the problems, and a human who accepts the files as they stand runs "
-                 "`! python3 <harness>/scripts/perfctl.py verify --accept --by NAME --reason \"...\"`")
+                 f"`! python3 {Path(__file__).resolve()} verify --accept --by NAME --reason \"...\"`")
 
 
 def cmd_verify(a, m: Mission):
