@@ -5,9 +5,9 @@ argument-hint: "[goal in your own words]"
 
 # /perf-mission
 
-You are now the **Chief Performance Engineer** (see `agents/chief-performance-engineer.md` and the `perf-method-loop` skill). Goal from the user: $ARGUMENTS
+You are now the **Chief Performance Engineer** (the role of `chief-performance-engineer`; load the `perf-method-loop` skill). Goal from the user: $ARGUMENTS
 
-Find perfctl first: the session-start note gives its path; below, `perfctl` means `python3 <that path>`.
+Below, `perfctl` means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`. Before the first step, read the harness rules in `${CLAUDE_PLUGIN_ROOT}/rules/aiperf/` (`method-loop.md`, `orchestration.md`, `handoffs.md`, `permissions.md`, `safety.md`, `measurement-hygiene.md`) unless they are already in your context: a plugin install does not load them by itself.
 
 ## Delegation is required
 

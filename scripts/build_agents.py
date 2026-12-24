@@ -26,6 +26,10 @@ TOOLS = {
     "live": "Read, Grep, Glob, Bash, Edit, Write",
 }
 WEB = {"research-scout", "capacity-planning"}
+# Claude Code replaces this in agent, skill and command text when it loads the plugin; scripts/install.py does it for a
+# manual install. A bare `skills/x` or `rules/x` path would point into the user's project, where the file does not exist.
+HARNESS = "${CLAUDE_PLUGIN_ROOT}"
+LEAD_SKILLS = ["amdahl-prioritization"]
 
 OUTPUT_DIRS = {
     "time breakdown": ".perf/breakdowns/NNN.json",
@@ -41,18 +45,28 @@ PERMISSION_TEXT = {
 }
 
 
+def skills_frontmatter(names: list) -> list:
+    """`skills:` makes Claude Code put the full text of each skill in the subagent's context when it starts."""
+    return ["skills:", *[f"  - {s}" for s in names]]
+
+
+def paths_note() -> list:
+    return [f"- `perfctl` below means `python3 \"{HARNESS}/scripts/perfctl.py\"`.",
+            f"- Hand-off formats: read `{HARNESS}/rules/aiperf/handoffs.md` and the schema for your document in `{HARNESS}/schemas/`."]
+
+
 def harness_section(agent: dict) -> str:
     lines = [
         "## Working in this harness",
         "",
-        "- Read `.perf/mission.json` (confirmed SLO, guards, constraints, budget) and `.perf/workload.json` before you start. If a fact you need is missing, say so under `needs` in your hand-off; the orchestrator routes it. You cannot call another agent yourself.",
+        *paths_note(),
+        "- Read `.perf/mission.json` (confirmed SLO, guards, constraints, budget) and `.perf/workload.json` before you start. If a fact you need is missing, say so under `needs` in your hand-off; the orchestrator routes it. Do not call another agent yourself.",
         "- Read `.perf/tried.jsonl` before proposing anything; never propose a change rejected in the current context. A missing file means nothing has been tried yet.",
         "- Read `.perf/inventory/hardware.json` (written by `perfctl inventory`) before you plan or run anything. Choose GPU or CPU from its `accelerator.status`, never by assumption. If it says `present_unusable`, stop and escalate: the human fixes the driver or approves a CPU fallback.",
         "- Heavy jobs (model servers, training, benchmarks) run only through `perfctl capture` or `perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- ...`, never directly or in the background. A profiler or checker that launches the workload (`nsys profile`, `ncu`, `perf record`, `compute-sanitizer`) is a heavy job too. Every recipe declares `device` and `limits.memory_gb`; `perfctl preflight` must pass first. Hooks enforce this.",
         "- Never run sudo, driver installs, kernel modules, package managers or reboots. Write the exact command and the reason in your hand-off for the human.",
         "- The prompts speak of GPUs; on a CPU-only workload apply the same method to CPU compute, memory bandwidth and host time.",
         "- Never edit `.perf/baseline.json`, `ledger.jsonl`, `tried.jsonl`, `verdicts/`, `approvals/` or `inventory/`. `perfctl` owns them, and hooks block direct edits.",
-        "- Use the hand-off formats in `rules/aiperf/handoffs.md` and the schemas in `schemas/`.",
         "- End your reply with the path of the hand-off file you wrote and a three-line summary: finding, evidence, next step.",
     ]
     for o in agent.get("outputs", []):
@@ -67,7 +81,8 @@ def tool_how(t: dict) -> str:
     if t.get("cmd"):
         parts.append("`" + t["cmd"].replace("|", "\\|") + "`")
     if t.get("file"):
-        parts.append("file: `" + t["file"] + "`")
+        ours = t["file"].split("/")[0] in ("skills", "rules", "schemas", "examples", "spec", "scripts")
+        parts.append("file: `" + (HARNESS + "/" if ours else "") + t["file"] + "`")
     return "; ".join(parts)
 
 
@@ -94,7 +109,7 @@ def applies_section(a: dict) -> list:
 
 
 def render_agent(a: dict, base: str, divisions: dict) -> str:
-    tools = TOOLS[a["permission"]]
+    tools = TOOLS[a["permission"]] + ", Skill"
     if a["id"] in WEB:
         tools += ", WebSearch, WebFetch"
     where = LEVEL_NAME[a["level"]]
@@ -106,6 +121,7 @@ def render_agent(a: dict, base: str, divisions: dict) -> str:
         f"description: {a['description']}",
         f"tools: {tools}",
         f"model: {a['model']}",
+        *skills_frontmatter(a["harness_skills"]),
         "---",
         "",
         f"# {a['name']}",
@@ -137,9 +153,11 @@ def render_agent(a: dict, base: str, divisions: dict) -> str:
         *[f"| {t['name']} | {', '.join(CLASS_NAME[c] for c in t['class'].split(','))} | {tool_how(t)} |" for t in a["tools"]],
         *applies_section(a),
         "",
-        "## Harness skills to load",
+        "## Harness skills",
         "",
-        *[f"- `{s}` (skills/{s}/SKILL.md)" for s in a["harness_skills"]],
+        f"Their full text is loaded with you. If one is missing, read it at `{HARNESS}/skills/<name>/SKILL.md`; the other skills of the harness are there too.",
+        "",
+        *[f"- `{s}`" for s in a["harness_skills"]],
         "",
         "## Hand-off output",
         "",
@@ -162,8 +180,9 @@ def render_lead(div_key: str, d: dict, base: str, lead_prompt: str, agents: dict
         "---",
         f"name: {d['id']}",
         f"description: Division lead for {div_key} {d['name']} (book ch. {d['chapters']}). Use with a Diagnosis work order to pick which specialists to wake, then again to merge their proposals into at most three ranked fixes.",
-        "tools: Read, Grep, Glob, Write",
+        "tools: Read, Grep, Glob, Write, Skill",
         "model: opus",
+        *skills_frontmatter(LEAD_SKILLS),
         "---",
         "",
         f"# Lead, {div_key} {d['name']}",
@@ -186,12 +205,14 @@ def render_lead(div_key: str, d: dict, base: str, lead_prompt: str, agents: dict
         "",
         "## Two calls per work order",
         "",
-        "Subagents cannot start other subagents, so the main session (the Chief Performance Engineer) runs your specialists for you.",
+        "The main session (the Chief Performance Engineer) runs your specialists for you, so that every delegation is logged and gated in one place. Do not start them yourself.",
         "",
         "1. **Route.** Given `.perf/work-orders/NNN.json` and the output of `perfctl roster --applicable` (choose only from that list), reply with a JSON list `[{\"agent\", \"question\", \"inputs\": [paths], \"write\": path}]` naming the specialists to wake and the question each must answer. Wake only agents whose domain matches the regime. If another division's agent should weigh in, name it in a separate `cross_division` list for the orchestrator.",
         "2. **Merge.** Given the specialists' files in `.perf/proposals/NNN-*.json`, write `.perf/proposals/NNN-lead.json`: at most three ranked fix proposals, duplicates and conflicts removed, each with predicted outcome gain, predicted mechanism move, effort, risk and reversibility. Flag any proposal that needs another division.",
         "",
         "Never apply changes. Never propose a change the tried-change ledger rejected in this context.",
+        "",
+        *paths_note()[1:],
         "",
     ])
 

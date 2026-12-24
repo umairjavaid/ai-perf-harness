@@ -26,16 +26,25 @@ def claude_dir(target: str, project: Path) -> Path:
     return Path.home() / ".claude" if target == "user" else project / ".claude"
 
 
-def copy_tree(src: Path, dst: Path, force: bool, report: list):
+def rendered(f: Path, runtime: Path | None) -> bytes:
+    """File content to install. Claude Code fills in ${CLAUDE_PLUGIN_ROOT} for a plugin; a manual install does it here."""
+    data = f.read_bytes()
+    if runtime is not None and f.suffix == ".md":
+        data = data.replace(b"${CLAUDE_PLUGIN_ROOT}", str(runtime).encode())
+    return data
+
+
+def copy_tree(src: Path, dst: Path, force: bool, report: list, runtime: Path | None = None):
     for f in sorted(src.rglob("*")):
         if f.is_dir() or "__pycache__" in f.parts:
             continue
         out = dst / f.relative_to(src)
-        if out.exists() and not force and out.read_bytes() != f.read_bytes():
+        if out.exists() and not force and out.read_bytes() != rendered(f, runtime):
             report.append(f"skipped (exists, use --force): {out}")
             continue
         out.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(f, out)
+        out.write_bytes(rendered(f, runtime))
 
 
 def hook_entries(runtime: Path, profile: str) -> dict:
@@ -125,13 +134,15 @@ def main():
         return
 
     report: list[str] = []
-    copy_tree(ROOT / "agents", cdir / "agents", a.force, report)
-    copy_tree(ROOT / "skills", cdir / "skills", a.force, report)
-    copy_tree(ROOT / "commands", cdir / "commands", a.force, report)
-    copy_tree(ROOT / "rules", cdir / "rules", a.force, report)
+    copy_tree(ROOT / "agents", cdir / "agents", a.force, report, runtime)
+    copy_tree(ROOT / "skills", cdir / "skills", a.force, report, runtime)
+    copy_tree(ROOT / "commands", cdir / "commands", a.force, report, runtime)
+    copy_tree(ROOT / "rules", cdir / "rules", a.force, report, runtime)
     copy_tree(ROOT / "scripts", runtime / "scripts", True, report)
     copy_tree(ROOT / "schemas", runtime / "schemas", True, report)
     copy_tree(ROOT / "spec", runtime / "spec", True, report)  # the roster and the checklist that perfctl reads
+    for d in ("rules", "skills", "examples", "config"):  # what agents and perfctl read by path
+        copy_tree(ROOT / d, runtime / d, True, report, runtime)
     remove_retired(cdir, report)
 
     if not a.no_hooks:
