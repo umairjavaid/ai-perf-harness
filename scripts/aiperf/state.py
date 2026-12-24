@@ -139,6 +139,10 @@ def run_digest(run: dict) -> str:
     d = {"recipe_hash": run.get("recipe_hash"), "values": (run.get("outcome") or {}).get("values")}
     if run.get("telemetry"):  # what the guard saw the GPU do is part of the measurement, not something to edit later
         d.update(telemetry=run["telemetry"], device=run.get("device"))
+    if run.get("outputs"):
+        d["outputs"] = run["outputs"]
+    if run.get("rounds"):
+        d["rounds"] = run["rounds"]
     return stable_hash(d)
 
 
@@ -331,7 +335,7 @@ class Mission:
             })
         gi = self.root / ".gitignore"
         if not gi.exists():
-            gi.write_text("profiles/\n*.nsys-rep\n*.ncu-rep\n")
+            gi.write_text("profiles/\nsnapshots/\noutputs/\n*.nsys-rep\n*.ncu-rep\n")
 
 
 def iter_numbers(values: Iterable) -> list[float]:

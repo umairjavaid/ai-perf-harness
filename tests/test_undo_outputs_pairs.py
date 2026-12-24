@@ -1,0 +1,247 @@
+"""Snapshots and automatic undo, the output check, and alternating before/after captures, on a real small program."""
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+from helpers import ROOT, Project, hook, perfctl, write
+
+sys.path.insert(0, str(ROOT / "scripts"))
+from aiperf import outputs, snapshot  # noqa: E402
+from aiperf.state import Mission  # noqa: E402
+
+# The outcome is a number the program prints, not wall time, so these tests do not depend on how busy the machine is.
+PROGRAM = '''import json
+import knob
+json.dump({"answer": knob.ANSWER}, open("result.json", "w"))
+for i in range(%d):
+    print(json.dumps({"step_time_ms": knob.MS + i * 0.01, "link_bw_gbs": knob.BW, "peak_mem_gb": 1}))
+'''
+KNOB = "MS = %s\nBW = %s\nANSWER = %s\n"
+
+
+class Loop(Project):
+    def __init__(self, git=False, rows=5, repeat=1, outputs_rule=True):
+        super().__init__()
+        (self.dir / "bench.py").write_text(PROGRAM % rows)
+        self.knob(100, 40, 1.0)
+        if git:
+            subprocess.run("git init -q && git add bench.py knob.py", shell=True, cwd=self.dir, check=True)
+        self.recipe = write(self.perf / "recipes/main.json", {
+            "command": [sys.executable, "bench.py"], "cwd": "../..", "device": "cpu", "limits": {"memory_gb": 0.3}, "repeat": repeat,
+            "outcome_metric": "step_time_ms", "unit": "ms",
+            "parse": {"outcome": "step_time_ms", "mechanism": {"link_bw_gbs": "link_bw_gbs"}, "guards": {"peak_mem_gb": "peak_mem_gb"}},
+            **({"outputs": {"file": "result.json", "compare": "json", "rtol": 0.01}} if outputs_rule else {})})
+        self.hash = json.loads(perfctl(self.perf, "recipe-hash", self.recipe).stdout)["recipe_hash"]
+
+    def knob(self, ms, bw, answer=1.0):
+        (self.dir / "knob.py").write_text(KNOB % (ms, bw, answer))
+
+    def open(self, n=1):
+        path = self.contract(n, recipe=self.hash, key=f"k{n}")
+        r = hook("post_write.py", {"cwd": str(self.dir), "tool_input": {"file_path": str(path)}})
+        assert r.returncode == 0, r.stderr
+        return path
+
+    def capture(self, n, side, check=True):
+        return perfctl(self.perf, "capture", "--recipe", self.recipe, "--out", self.perf / f"runs/{n:03d}-{side}.json", check=check)
+
+    def verdict(self, n=1, *extra, check=True):
+        r = perfctl(self.perf, "verdict", "--contract", self.perf / f"contracts/{n:03d}.json", "--before", self.perf / f"runs/{n:03d}-before.json",
+                    "--after", self.perf / f"runs/{n:03d}-after.json", *extra, check=check)
+        return json.loads(r.stdout) if r.returncode == 0 else r
+
+
+class Undo(unittest.TestCase):
+    def loop(self, change, **kw):
+        p = Loop(**kw)
+        p.open()
+        p.capture(1, "before")
+        change(p)
+        p.capture(1, "after")
+        return p
+
+    def test_reject_puts_files_back(self):
+        for git in (False, True):
+            with self.subTest(git=git):
+                def change(p):
+                    p.knob(120, 40)
+                    (p.dir / "helper.py").write_text("x = 1\n")
+                p = self.loop(change, git=git)
+                res = p.verdict()
+                self.assertEqual(res["verdict"], "reject")
+                self.assertEqual((p.dir / "knob.py").read_text(), KNOB % (100, 40, 1.0))
+                self.assertFalse((p.dir / "helper.py").exists())
+                self.assertTrue((p.perf / "snapshots/001-removed/helper.py").exists())
+                self.assertTrue((p.dir / "result.json").exists(), "the benchmark's own output is not part of the change")
+                self.assertEqual(res["undo"]["also"], "restore last-known-good env")
+                self.assertEqual(perfctl(p.perf, "verify").returncode, 0)
+
+    def test_accept_and_keep_changes_leave_files(self):
+        p = self.loop(lambda p: p.knob(80, 95))
+        self.assertEqual(p.verdict()["verdict"], "accept")
+        self.assertIn("MS = 80", (p.dir / "knob.py").read_text())
+        r = perfctl(p.perf, "snapshot", "restore", "--iteration", "1", check=False)
+        self.assertIn("without a contract", r.stderr)
+        p = self.loop(lambda p: p.knob(120, 40))
+        self.assertNotIn("undo", p.verdict(1, "--keep-changes"))
+        self.assertIn("MS = 120", (p.dir / "knob.py").read_text())
+
+    def test_later_edits_are_not_overwritten(self):
+        p = self.loop(lambda p: p.knob(120, 40))
+        p.knob(130, 41)
+        res = p.verdict()
+        self.assertEqual(res["undo"]["left_alone"][0]["file"], "knob.py")
+        self.assertIn("MS = 130", (p.dir / "knob.py").read_text())
+
+    def test_deleted_file_and_mode_come_back(self):
+        def change(p):
+            (p.dir / "run.sh").unlink()
+        p = Loop()
+        (p.dir / "run.sh").write_text("echo\n")
+        (p.dir / "run.sh").chmod(0o755)
+        p.open()
+        p.capture(1, "before")
+        change(p)
+        p.capture(1, "after")
+        p.verdict()
+        self.assertEqual((p.dir / "run.sh").stat().st_mode & 0o777, 0o755)
+
+    def test_first_edit_takes_the_copy_when_the_contract_came_from_the_shell(self):
+        p = Loop()
+        p.contract(1, recipe=p.hash)
+        hook("pre_bash.py", {"cwd": str(p.dir), "tool_input": {"command": "sed -i s/100/120/ knob.py"}})
+        self.assertIsNotNone(snapshot.manifest(Mission(p.perf), 1, "before"))
+
+    def test_damaged_copy_is_refused(self):
+        p = self.loop(lambda p: p.knob(120, 40))
+        for blob in (p.perf / "snapshots/objects").iterdir():
+            blob.write_text("evil")
+        res = p.verdict()
+        self.assertIn("damaged", res["undo"]["left_alone"][0]["why"])
+        self.assertIn("MS = 120", (p.dir / "knob.py").read_text())
+
+
+class Outputs(unittest.TestCase):
+    def test_a_faster_wrong_answer_is_rejected(self):
+        for answer, want in ((1.005, "accept"), (1.5, "reject")):
+            p = Loop()
+            p.open()
+            p.capture(1, "before")
+            p.knob(80, 95, answer)
+            p.capture(1, "after")
+            res = p.verdict()
+            self.assertEqual(res["verdict"], want, res["reason"])
+        self.assertIn("output_match", res["reason"])
+
+    def test_stale_result_file_is_refused(self):
+        p = Loop()
+        p.capture(1, "before")
+        (p.dir / "bench.py").write_text((PROGRAM % 5).replace("json.dump(", "(lambda *a: None)("))
+        text = (p.dir / "result.json").read_text()
+        (p.dir / "bench.py").write_text("\n".join(l for l in (PROGRAM % 5).splitlines() if "result.json" not in l))
+        r = p.capture(1, "after", check=False)
+        self.assertIn("left over from an earlier one", r.stderr)
+        self.assertEqual((p.dir / "result.json").read_text(), text)
+
+    def test_edited_copy_voids_and_missing_rule_warns(self):
+        p = Loop()
+        p.open()
+        p.capture(1, "before")
+        p.knob(80, 95, 9)
+        p.capture(1, "after")
+        for f in (p.perf / "outputs").glob("001-after*"):
+            f.write_text('{"answer": 1.0}')
+        self.assertEqual(p.verdict()["verdict"], "void")
+        p = Loop(outputs_rule=False)
+        p.open()
+        p.capture(1, "before")
+        p.knob(80, 95)
+        p.capture(1, "after")
+        self.assertTrue(any("same answer" in w for w in p.verdict()["warnings"]))
+
+    def test_rules(self):
+        p = Project()
+        a, b = p.dir / "a", p.dir / "b"
+
+        def same(rule, x, y):
+            a.write_text(x), b.write_text(y)
+            return outputs.compare(rule, a, b)[0]
+        self.assertFalse(same({}, "1", "1 "))
+        self.assertTrue(same({"compare": "text", "min_match": 0.5}, "a\nb", "a\nc"))
+        self.assertFalse(same({"compare": "text"}, "a\nb", "a"))
+        self.assertTrue(same({"compare": "json", "atol": 0.1}, '{"x": 1}\n{"x": [2]}', '{"x": 1.05}\n{"x": [2]}'))
+        self.assertFalse(same({"compare": "json", "rtol": 1}, '{"x": NaN}', '{"x": NaN}'))
+        self.assertFalse(same({"compare": "json"}, '{"x": 1}', '{"x": 1, "y": null}'))
+        self.assertFalse(same({"compare": "json"}, '{"x": true}', '{"x": 1}'))
+        self.assertFalse(same({"compare": "text"}, "", ""))
+        self.assertTrue(outputs.problems({"file": "x", "compare": "vibes"}))
+        self.assertTrue(outputs.problems({"file": "x", "min_match": 0}))
+
+
+class Pairs(unittest.TestCase):
+    def pair(self, p, *extra, check=True):
+        return perfctl(p.perf, "capture-pair", "--contract", p.perf / "contracts/001.json", "--recipe", p.recipe, *extra, check=check)
+
+    def test_rounds_alternate_and_end_in_the_after_state(self):
+        p = Loop(rows=1, repeat=5)
+        p.open()
+        self.assertIn("make the change first", self.pair(p, check=False).stderr)
+        p.knob(80, 95)
+        res = json.loads(self.pair(p).stdout)
+        self.assertEqual([r["gain_pct"] for r in res["rounds"]], [20.0, 20.0, 20.0])
+        self.assertEqual(res["before"]["n"], 6)
+        self.assertIn("MS = 80", (p.dir / "knob.py").read_text())
+        order = [Path(x["run"]).name for x in map(json.loads, (p.perf / "captures.jsonl").read_text().splitlines()) if "round" in x["run"]]
+        self.assertEqual([o.split("-")[1] for o in order], ["before", "after", "after", "before", "before", "after"])
+        v = p.verdict()
+        self.assertEqual(v["verdict"], "accept", v["reason"])
+        self.assertEqual(len(v["outcome"]["round_gains_pct"]), 3)
+        self.assertFalse(any("not produced by" in w for w in v["warnings"]))
+
+    def test_edited_rounds_void(self):
+        p = Loop()
+        p.open()
+        p.knob(80, 95)
+        self.pair(p)
+        f = p.perf / "runs/001-after.json"
+        run = json.loads(f.read_text())
+        run["rounds"][0]["after"] = 1
+        f.write_text(json.dumps(run))
+        self.assertEqual(p.verdict()["verdict"], "void")
+
+    def test_a_failing_side_still_leaves_the_after_files(self):
+        p = Loop()
+        p.knob("1/0", 40)
+        p.open()
+        p.knob(80, 95)
+        r = self.pair(p, check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("MS = 80", (p.dir / "knob.py").read_text())
+        self.assertIsNone(snapshot.swapped(Mission(p.perf)))
+
+    def test_a_killed_pair_blocks_captures_until_restored(self):
+        p = Loop()
+        p.open()
+        p.knob(80, 95)
+        m = Mission(p.perf)
+        snapshot.take(m, 1, "after")
+        snapshot.swap(m, 1, "before")  # as if the process died here
+        self.assertIn("cut off", p.capture(1, "after", check=False).stderr)
+        perfctl(p.perf, "snapshot", "restore", "--iteration", "1", "--to", "after")
+        self.assertIn("MS = 80", (p.dir / "knob.py").read_text())
+        p.capture(1, "after")
+
+    def test_compiled_sources_need_a_build_command(self):
+        p = Loop()
+        (p.dir / "a.c").write_text("int a;\n")
+        p.open()
+        (p.dir / "a.c").write_text("int b;\n")
+        self.assertIn("--build", self.pair(p, check=False).stderr)
+        self.assertEqual(self.pair(p, "--build", "cp a.c a.out").returncode, 0)
+        self.assertEqual((p.dir / "a.out").read_text(), "int b;\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

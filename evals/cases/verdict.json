@@ -580,5 +580,134 @@
     "raw_writes": {
       "approvals/099.json": "{\"iteration\": 99, \"command_prefixes\": [\"kubectl delete\"], \"approved_by\": \"agent\"}\n"
     }
+  },
+  {
+    "id": "v-output-same",
+    "why": "faster, and the result file agrees within the recipe's tolerance",
+    "expect": "accept",
+    "rule": {
+      "file": "r.json",
+      "compare": "json",
+      "rtol": 0.01
+    },
+    "results": {
+      "before": "{\"y\": 1.0}",
+      "after": "{\"y\": 1.001}"
+    }
+  },
+  {
+    "id": "v-output-differs",
+    "why": "faster, but the program now gives another answer",
+    "expect": "reject",
+    "rule": {
+      "file": "r.json",
+      "compare": "json",
+      "rtol": 0.01
+    },
+    "results": {
+      "before": "{\"y\": 1.0}",
+      "after": "{\"y\": 2.0}"
+    }
+  },
+  {
+    "id": "v-output-nan",
+    "why": "faster, but the result is NaN",
+    "expect": "reject",
+    "rule": {
+      "file": "r.json",
+      "compare": "json",
+      "rtol": 0.01
+    },
+    "results": {
+      "before": "{\"y\": 1.0}",
+      "after": "{\"y\": NaN}"
+    }
+  },
+  {
+    "id": "v-output-one-side",
+    "why": "only one run kept its result file, so nothing can be compared",
+    "expect": "void",
+    "rule": {
+      "file": "r.json",
+      "compare": "json",
+      "rtol": 0.01
+    },
+    "results": {
+      "after": "{\"y\": 1.0}"
+    }
+  },
+  {
+    "id": "v-rounds-agree",
+    "why": "alternating rounds that all show the gain",
+    "expect": "accept",
+    "before": {
+      "rounds": [
+        {
+          "before": 100,
+          "after": 80
+        },
+        {
+          "before": 101,
+          "after": 80
+        },
+        {
+          "before": 100,
+          "after": 81
+        }
+      ]
+    },
+    "after": {
+      "rounds": [
+        {
+          "before": 100,
+          "after": 80
+        },
+        {
+          "before": 101,
+          "after": 80
+        },
+        {
+          "before": 100,
+          "after": 81
+        }
+      ]
+    }
+  },
+  {
+    "id": "v-rounds-disagree",
+    "why": "one of three alternating rounds shows no gain, so the pooled gain is not steady",
+    "expect": "reject",
+    "before": {
+      "rounds": [
+        {
+          "before": 130,
+          "after": 80
+        },
+        {
+          "before": 100,
+          "after": 101
+        },
+        {
+          "before": 110,
+          "after": 80
+        }
+      ]
+    },
+    "after": {
+      "rounds": [
+        {
+          "before": 130,
+          "after": 80
+        },
+        {
+          "before": 100,
+          "after": 101
+        },
+        {
+          "before": 110,
+          "after": 80
+        }
+      ]
+    }
   }
 ]

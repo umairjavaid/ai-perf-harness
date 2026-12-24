@@ -5,7 +5,7 @@ from pathlib import Path
 
 from _common import at_least, block, disabled, mission_for, read_input, rel_to_perf
 
-from aiperf import shellwrite
+from aiperf import shellwrite, snapshot
 
 
 def main():
@@ -40,6 +40,7 @@ def main():
         block("aiperf method gate: this mission is active and no experiment contract is open, so no change may be made yet. "
               "Run the loop: baseline -> profile -> diagnose -> plan (write .perf/contracts/NNN.json) -> then change one thing. "
               "To edit outside the loop, ask the user to run `perfctl pause` (a human-only switch).")
+    snapshot.ensure_before(m, deadline_s=5)  # a contract written from the shell has no copy yet; take it before the first edit
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ import sys
 
 from _common import at_least, block, disabled, mission_for, read_input
 
-from aiperf import heavycheck, livecheck, shellwrite
+from aiperf import heavycheck, livecheck, shellwrite, snapshot
 
 
 def main():
@@ -32,6 +32,8 @@ def main():
     if not d["allow"]:
         what = ", ".join(h["what"] for h in d.get("hits", []))
         block(f"aiperf live-change gate: blocked ({what}). {d['reason']}.")
+    if at_least("standard") and m.exists() and m.mission().get("status") == "active" and shellwrite.changes_project(cmd, m, data.get("cwd") or os.getcwd()):
+        snapshot.ensure_before(m, deadline_s=5)
 
 
 if __name__ == "__main__":

@@ -73,5 +73,5 @@ On one GPU (or none) and one node, `perfctl init` sets quick mode: `diagnosis` p
 - **Profile**: `profiling-triage` starts with counters and a timeline and zooms only where the level above points. Under 90% attributed, it says what is unexplained.
 - **Diagnose**: `diagnosis` runs the cheapest discriminating experiment and never hands on an unconfirmed guess.
 - **Plan**: show the user the contract in five lines: change, hypothesis, predicted gain, guards, rollback.
-- **Verify**: on `suspicious`, capture the after run once more and judge it with `--rerun` (perfctl refuses an after run it already judged or one captured before that verdict); on `reject`, roll back and confirm.
+- **Verify**: on `suspicious`, capture the after run once more and judge it with `--rerun` (perfctl refuses an after run it already judged or one captured before that verdict); on `reject`, perfctl puts the project's files back; undo anything else with the contract's rollback step and confirm.
 - **One kernel**: confirm from the breakdown that the kernel matters (under 5% of step time, stop). `kernel-analyst` places it on the roofline and names the regime; `kernel-optimizer` fixes it in that regime; `kernel-author` writes a new kernel only when libraries and the compiler cannot reach the target, and proves it with Compute Sanitizer first.

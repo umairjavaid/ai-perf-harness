@@ -113,8 +113,9 @@ def decide(m: Mission) -> dict:
         v = read_json(m.verdict_path(n))
         tag = f"{n:03d}"
         if not v:
-            for name, action, why in (("before", "capture_before", "the contract is open and nothing has been measured"),
-                                      ("after", "change_and_capture_after", "the before run exists")):
+            for name, action, why in (("before", "capture_before", "the contract is open and nothing has been measured. If the recipe starts "
+                                       "the program from the project's files, make the change and run `perfctl capture-pair` instead: it alternates before and after"),
+                                      ("after", "change_and_capture_after", "the before run exists. Each file is copied before the change, so a reject is undone by perfctl")):
                 if not (m.root / "runs" / f"{tag}-{name}.json").exists():
                     return step(action, why, iteration=n)
             return step("verdict", "both runs exist", iteration=n)

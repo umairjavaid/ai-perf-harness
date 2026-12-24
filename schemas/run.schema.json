@@ -65,6 +65,37 @@
     },
     "captured_at": {
       "type": "string"
+    },
+    "outputs": {
+      "type": "object",
+      "description": "the result file this run wrote, kept for the output_match guard",
+      "required": [
+        "sha256",
+        "copy",
+        "rule"
+      ]
+    },
+    "interleaved": {
+      "type": "boolean"
+    },
+    "rounds": {
+      "type": "array",
+      "description": "median per alternating round, written by capture-pair",
+      "items": {
+        "type": "object",
+        "required": [
+          "before",
+          "after"
+        ],
+        "properties": {
+          "before": {
+            "type": "number"
+          },
+          "after": {
+            "type": "number"
+          }
+        }
+      }
     }
   }
 }

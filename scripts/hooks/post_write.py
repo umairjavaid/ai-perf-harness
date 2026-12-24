@@ -7,7 +7,7 @@ from pathlib import Path
 from _common import at_least, block, disabled, mission_for, read_input, rel_to_perf
 
 from aiperf import contract as C
-from aiperf import stoprules
+from aiperf import snapshot, stoprules
 from aiperf.preflight import inventory_path
 from aiperf.state import read_json
 
@@ -32,6 +32,9 @@ def main():
             errs.append(f"iteration field ({doc.get('iteration')}) must match the file number ({Path(path).stem})")
         if errs:
             block("aiperf: experiment contract rejected:\n- " + "\n- ".join(errs))
+        why = snapshot.ensure_before(m, doc["iteration"], deadline_s=5) if doc["iteration"] in m.open_contracts() else None
+        if why:
+            sys.stderr.write(f"aiperf: {why}\n")
     elif rel.startswith("runs/"):
         errs = []
         if not doc.get("recipe_hash"):

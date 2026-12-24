@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import copy
+import hashlib
 import io
 import json
 import os
@@ -91,7 +92,7 @@ def ctl(perf: Path, *args) -> tuple[int, str]:
 def run_doc(r: dict) -> dict:
     return {"recipe_hash": r.get("recipe_hash", "r1"), "outcome": {"metric": r.get("metric", "step_time_ms"), "values": r["values"]},
             "mechanism": r["mechanism"], "guards": r["guards"], "gpu_hours": 0.5,
-            **{k: r[k] for k in ("device", "telemetry", "cluster_fingerprint", "ranks") if k in r}}
+            **{k: r[k] for k in ("device", "telemetry", "cluster_fingerprint", "ranks", "rounds") if k in r}}
 
 
 def must(result: tuple[int, str]) -> str:
@@ -189,8 +190,13 @@ def solve_verdict(tmp: Path, case: dict) -> str:
         write_json(apath, override(read_json(apath), then.get("after")))
     else:
         write_json(cpath, contract)
-        write_json(bpath, run_doc(before))
-        write_json(apath, run_doc(after))
+        docs = {"before": run_doc(before), "after": run_doc(after)}
+        for side, text in (case.get("results") or {}).items():  # the result file each run kept, as capture stores it
+            (perf / "outputs").mkdir(exist_ok=True)
+            (perf / f"outputs/{side}.json").write_text(text)
+            docs[side]["outputs"] = {"sha256": hashlib.sha256(text.encode()).hexdigest(), "copy": f"outputs/{side}.json", "rule": case["rule"]}
+        write_json(bpath, docs["before"])
+        write_json(apath, docs["after"])
     args = ["verdict", "--contract", cpath, "--before", bpath, "--after", apath]
     code, text = ctl(perf, *args)
     if code == 0 and case.get("rerun"):

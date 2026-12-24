@@ -5,6 +5,8 @@ contract and the mission thresholds, which were fixed before the change ran.
 """
 from __future__ import annotations
 
+import statistics
+
 from . import hwprobe, stats
 from .state import Mission, append_jsonl, now_iso, write_json
 
@@ -19,7 +21,15 @@ def _outcome(contract: dict, before: dict, after: dict, th: dict) -> dict:
     asked = contract.get("acceptance_bar") or {}
     mult = max(float(asked.get("noise_multiple", 0)), float(th["noise_multiple"]))
     bar = max(mult * noise, float(asked.get("min_effect_pct", 0)), float(th["min_effect_pct"]))
-    return {"before": bs, "after": as_, "gain_pct": gain, "noise_pct": noise, "bar_pct": bar, "moved": gain > bar}
+    res = {"before": bs, "after": as_, "gain_pct": gain, "noise_pct": noise, "bar_pct": bar, "moved": gain > bar}
+    rounds = after.get("rounds")
+    if rounds and rounds == before.get("rounds"):
+        # Alternating rounds: every round must agree, and the mean gain must stand clear of the spread between rounds.
+        gains = [stats.gain_pct(r["before"], r["after"], direction) for r in rounds]
+        spread = float(th["noise_multiple"]) * statistics.stdev(gains) / len(gains) ** 0.5 if len(gains) > 1 else float("inf")
+        steady = min(gains) > 0 and statistics.mean(gains) > spread
+        res.update(round_gains_pct=[round(g, 3) for g in gains], round_bar_pct=round(spread, 3), moved=res["moved"] and steady)
+    return res
 
 
 def _mechanism(contract: dict, before: dict, after: dict, th: dict) -> dict:
@@ -80,7 +90,8 @@ def _drift(contract: dict, before: dict, baseline: dict | None, th: dict) -> str
             "drifted, so a gain against it is not real. Find the drift and capture again, or re-baseline with a reason")
 
 
-def judge(contract: dict, before: dict, after: dict, th: dict, rerun: bool = False, baseline: dict | None = None) -> dict:
+def judge(contract: dict, before: dict, after: dict, th: dict, rerun: bool = False, baseline: dict | None = None,
+          output: dict | None = None) -> dict:
     rh = contract["recipe"]["hash"]
     if before.get("recipe_hash") != rh or after.get("recipe_hash") != rh:
         return {"verdict": "void", "reason": "recipe hash mismatch: before, after and contract must share the identical recipe",
@@ -93,7 +104,7 @@ def judge(contract: dict, before: dict, after: dict, th: dict, rerun: bool = Fal
         return {"verdict": "void", "reason": drift}
     o = _outcome(contract, before, after, th)
     mech = _mechanism(contract, before, after, th)
-    guards = _guards(contract, before, after)
+    guards = _guards(contract, before, after) + ([output] if output else [])
     broken = [g["name"] for g in guards if not g["held"]]
     flags: list[str] = []
 

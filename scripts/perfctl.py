@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import contract as C  # noqa: E402
-from aiperf import failures, guard, hwprobe, integrity, livecheck, memory, metrics, nextstep, preflight, stats, stoprules  # noqa: E402
+from aiperf import failures, guard, hwprobe, integrity, livecheck, memory, metrics, nextstep, outputs, preflight, snapshot, stats, stoprules  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import confirmed_hash, Mission, append_jsonl, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, write_json  # noqa: E402
 
@@ -263,7 +263,7 @@ def _budget_env(pf: dict) -> dict:
 
 
 def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = None, extra_env: dict | None = None,
-               repeat: int | None = None) -> dict:
+               repeat: int | None = None, snap: bool = True) -> dict:
     """Run a recipe under preflight and the guard and write a run capture. Returns the summary perfctl prints."""
     import os
     import shlex
@@ -280,6 +280,13 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
     cmd = recipe["command"]
     cmd = cmd if isinstance(cmd, list) else shlex.split(cmd)
     cwd = (recipe_path.parent / recipe.get("cwd", ".")).resolve() if not os.path.isabs(recipe.get("cwd", ".")) else Path(recipe["cwd"])
+    keeps = recipe.get("outputs")
+    if keeps is not None and outputs.problems(keeps):
+        sys.exit("perfctl: recipe: " + "; ".join(outputs.problems(keeps)))
+    if snap and snapshot.swapped(m):
+        n = snapshot.swapped(m)
+        sys.exit(f"perfctl: an earlier `capture-pair` was cut off, so the files of iteration {n} are in their before state. "
+                 f"Run `perfctl snapshot restore --iteration {n} --to after` first")
     env = dict(os.environ, **{k: str(v) for k, v in (recipe.get("env") or {}).items()})
     pf = preflight.check(m, recipe, recipe_path)
     for w in pf["warnings"]:
@@ -291,6 +298,8 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
     from aiperf import platforms
     plat = platforms.get(pf["budget"].get("platform"))  # where the command runs: this machine, inside the guard
     values, guards, mech, lines, reports, allrows = [], {}, {}, 0, [], []
+    started = _snapshot_at_capture(m, out_file) if snap else None
+    out_was = outputs.stamp(outputs.path_of(keeps, cwd)) if keeps else None
     t0 = time.time()
     for _ in range(int(repeat or recipe.get("repeat", 1))):
         try:
@@ -360,18 +369,170 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
         sys.exit(f"perfctl: no rows with key '{okey}' in {where}")
     if extra_env:
         run["sweep_env"] = {k: str(v) for k, v in extra_env.items()}
+    if keeps:
+        try:
+            run["outputs"] = outputs.keep(m.root, keeps, cwd, out_was, Path(out_file).stem)
+        except ValueError as e:
+            sys.exit(f"perfctl: {e}")
+    if started:
+        snapshot.note_generated(m, *started)
+    _log_run(m, out_file, run)
+    return {"out": out_file, "recipe_hash": rh, "guard": run["guard"], **stats.summarize(values), "guards": run["guards"],
+            "mechanism": run["mechanism"], "telemetry": run["telemetry"]}
+
+
+def _snapshot_at_capture(m: Mission, out_file: str) -> tuple[int, dict] | None:
+    """Copy the project's files when a contract's before or after run starts."""
+    got = re.match(r"(\d+)-(before|after)", Path(out_file).name)
+    n = int(got.group(1)) if got else None
+    if n is None or n not in m.open_contracts():
+        return None
+    why = snapshot.ensure_before(m, n)
+    if why:
+        print(f"perfctl: warning: {why}", file=sys.stderr)
+        return None
+    try:
+        if got.group(2) == "after":
+            return n, snapshot.take(m, n, "after")["files"]
+        return n, snapshot.scan(m, n)
+    except (snapshot.Incomplete, OSError) as e:
+        print(f"perfctl: warning: no after snapshot for iteration {n}: {e}", file=sys.stderr)
+        return None
+
+
+def _log_run(m: Mission, out_file: str, run: dict) -> None:
     write_json(Path(out_file), run)
     n = _after_iteration(out_file)
     contract = read_json(m.contract_path(n)) if n is not None else None
     append_jsonl(m.captures_path, {"run": str(Path(out_file).resolve()), "digest": run_digest(run), "iteration": n, "gpu_hours": run["gpu_hours"],
                                    "judging_hash": C.judging_hash(contract) if contract else None, "at": now_iso()})
-    return {"out": out_file, "recipe_hash": rh, "guard": run["guard"], **stats.summarize(values), "guards": run["guards"],
-            "mechanism": run["mechanism"], "telemetry": run["telemetry"]}
 
 
 def cmd_capture(a, m: Mission):
     """Run a recipe and write a run capture, so before and after runs are produced identically."""
     out(do_capture(m, a.recipe, a.out, a.label), True)
+
+
+def cmd_capture_pair(a, m: Mission):
+    """Alternate before and after runs, so slow drift (heat, clocks, other tenants) hits both sides alike.
+
+    Rounds run before, after, after, before, ... with perfctl swapping the change's files. The working tree always ends
+    in the after state. The pooled runs are written as NNN-before.json and NNN-after.json with one row per round.
+    """
+    import math
+    import signal
+    import statistics as st
+    c, recipe = load(a.contract), load(a.recipe)
+    errs = C.validate(c)
+    n = c.get("iteration")
+    if errs:
+        sys.exit("perfctl: contract invalid: " + "; ".join(errs))
+    if n not in m.open_contracts():
+        sys.exit(f"perfctl: capture-pair needs an open contract; iteration {n} is not open")
+    rh = recipe_hash(recipe, Path(a.recipe))
+    if rh != c["recipe"]["hash"]:
+        sys.exit(f"perfctl: the recipe's hash {rh} is not the contract's {c['recipe']['hash']}")
+    if a.rounds < 3:
+        sys.exit("perfctl: --rounds must be at least 3: fewer cannot tell a gain from drift")
+    if not snapshot.manifest(m, n, "before"):
+        sys.exit(f"perfctl: iteration {n} has no before snapshot (it is taken when the contract is written), so the files cannot be "
+                 "swapped. Capture before and after separately")
+    if snapshot.swapped(m):
+        sys.exit(f"perfctl: an earlier capture-pair was cut off. Run `perfctl snapshot restore --iteration {snapshot.swapped(m)} --to after` first")
+    try:
+        snapshot.take(m, n, "after")
+    except (snapshot.Incomplete, OSError) as e:
+        sys.exit(f"perfctl: cannot copy the project: {e}. Capture before and after separately")
+    diff = snapshot.changed(m, n)
+    if not diff:
+        sys.exit("perfctl: no project file differs from the before snapshot. capture-pair swaps files, so make the change first; "
+                 "a change outside the project's files (kernel setting, container, driver) needs separate before and after captures")
+    if any(Path(f).suffix in snapshot.BUILT_FROM for f in diff) and not a.build:
+        sys.exit("perfctl: the change touches source of a compiled program, so each swap needs a rebuild: pass --build \"<build command>\"")
+    per = min(int(recipe.get("repeat", 1)), math.ceil(int(m.mission()["thresholds"]["min_trials"]) / a.rounds))
+    rows: dict = {"before": [], "after": []}
+    old = signal.signal(signal.SIGTERM, lambda *_: sys.exit("perfctl: stopped"))
+    side = "after"
+
+    def go(to: str) -> None:
+        nonlocal side
+        if to == side:
+            return
+        side = to  # set first: a half-done swap must be swapped back
+        left = snapshot.swap(m, n, to)["left_alone"]
+        if left:
+            sys.exit(f"perfctl: could not put {left[0]['file']} into its {to} state: {left[0]['why']}")
+        if a.build:
+            _build(m, a.build, a.recipe)
+
+    try:
+        for r in range(a.rounds):
+            for to in (("before", "after") if r % 2 == 0 else ("after", "before")):
+                go(to)
+                f = m.root / "runs" / f"{n:03d}-{to}-round{r + 1}.json"
+                do_capture(m, a.recipe, str(f), f"round {r + 1}", repeat=per, snap=False)
+                rows[to].append(load(str(f)))
+    finally:
+        go("after")
+        signal.signal(signal.SIGTERM, old)
+    med = {k: [stats.median(x["outcome"]["values"]) for x in v] for k, v in rows.items()}
+    rounds = [{"before": b, "after": x} for b, x in zip(med["before"], med["after"])]
+    res = {}
+    for k, rs in rows.items():
+        run = dict(rs[-1], outcome=dict(rs[-1]["outcome"], values=[v for x in rs for v in x["outcome"]["values"]]), rounds=rounds,
+                   interleaved=True, label=f"{a.rounds} alternating rounds", telemetry=_merge_telemetry([x.get("telemetry") for x in rs]),
+                   gpu_hours=round(sum(x["gpu_hours"] for x in rs), 4), wall_seconds=round(sum(x["wall_seconds"] for x in rs), 1))
+        for part in ("mechanism", "guards"):
+            names = {name for x in rs for name in x[part]}
+            run[part] = {name: st.median([x[part][name] for x in rs if name in x[part]]) for name in names}
+        path = m.root / "runs" / f"{n:03d}-{k}.json"
+        _log_run(m, str(path), run)
+        res[k] = {"out": str(path), **stats.summarize(run["outcome"]["values"])}
+    d = c["outcome_metric"]["direction"]
+    out(dict(res, rounds=[dict(x, gain_pct=round(stats.gain_pct(x["before"], x["after"], d), 2)) for x in rounds], swapped=list(diff)), True)
+
+
+def _build(m: Mission, command: str, recipe_file: str) -> None:
+    import os
+    import shlex
+    from aiperf import platforms
+    recipe = load(recipe_file)
+    pf = preflight.check(m, recipe, Path(recipe_file))
+    g = platforms.get(pf["budget"].get("platform")).run(shlex.split(command), pf["budget"], cwd=snapshot.project(m), env=dict(os.environ), timeout=3600)
+    if g["guard"]["killed"] or g["returncode"] != 0:
+        sys.exit(f"perfctl: --build failed: {g['guard'].get('reason') or g['stderr'][-1500:]}")
+
+
+def cmd_snapshot(a, m: Mission):
+    n = a.iteration
+    if a.action == "list":
+        out(snapshot.render(m, n), True)
+        return
+    if n is None:
+        sys.exit("perfctl: snapshot needs --iteration N")
+    if a.action == "diff":
+        if not snapshot.manifest(m, n, "before"):
+            sys.exit(f"perfctl: iteration {n} has no before snapshot")
+        out(snapshot.changed(m, n, snapshot.scan(m, n, keep=False)), True)
+    elif a.action == "take":
+        if n not in m.open_contracts():
+            sys.exit(f"perfctl: iteration {n} has no open contract")
+        why = snapshot.ensure_before(m, n)
+        if why:
+            sys.exit(f"perfctl: {why}")
+        out(snapshot.render(m, n), True)
+    else:
+        is_open = n in m.open_contracts()
+        kept = (read_json(m.verdict_path(n)) or {}).get("verdict") == "accept"
+        if m.mission().get("status") == "active" and not is_open and (a.to == "after" or kept):
+            sys.exit(f"perfctl: refused: {'iteration ' + str(n) + ' was accepted' if kept else 'the contract is closed'}, so moving its files now "
+                     "would be a change without a contract. Open a new contract (change.reverts names the change it undoes)")
+        if not snapshot.manifest(m, n, "after"):  # never captured: what is there now is the after state
+            snapshot.take(m, n, "after")
+        res = snapshot.swap(m, n, "after") if snapshot.swapped(m) == n and a.to == "after" else snapshot.restore(m, n, a.to)
+        out(res, True)
+        if res["left_alone"] or res.get("note"):
+            sys.exit(3)
 
 
 def _result_rows(stdout: str, parse: dict, cwd: Path) -> list:
@@ -441,6 +602,10 @@ def cmd_contract(a, m: Mission):
     warns = C.warnings(c, m)
     if warns:
         res["warnings"] = warns
+    if Path(a.file).resolve() == m.contract_path(int(c["iteration"])).resolve() and not m.verdict_path(int(c["iteration"])).exists():
+        why = snapshot.ensure_before(m, int(c["iteration"]))
+        if why:
+            res.setdefault("warnings", []).append(why)
     out(res, True)
 
 
@@ -509,6 +674,9 @@ def cmd_verify(a, m: Mission):
         sys.exit(5)
 
 
+SMALL_GAIN_PCT = 5.0
+
+
 def cmd_verdict(a, m: Mission):
     _refuse_if_tampered(m, "verdict")
     c = load(a.contract)
@@ -554,13 +722,24 @@ def cmd_verdict(a, m: Mission):
     runs = {"before": (a.before, before), "after": (a.after, after)}
     void, warnings = _integrity(m, c, runs)
     tvoid, twarn = _telemetry_void(runs)
-    void, warnings = void or tvoid, warnings + twarn
-    res = {"verdict": "void", "reason": void} if void else V.judge(c, before, after, th, rerun=a.rerun, baseline=m.baseline())
+    match, ovoid = outputs.guard(m.root, before, after)
+    void, warnings = void or tvoid or ovoid, warnings + twarn
+    res = {"verdict": "void", "reason": void} if void else V.judge(c, before, after, th, rerun=a.rerun, baseline=m.baseline(), output=match)
+    if after.get("recipe_file") and not match and not void:
+        warnings.append("the recipe has no `outputs`, so perfctl cannot tell whether the program still gives the same answer: only the guards "
+                        "speak for correctness")
+    if res["verdict"] == "accept" and not after.get("rounds") and res["outcome"]["gain_pct"] < SMALL_GAIN_PCT:
+        warnings.append(f"a gain under {SMALL_GAIN_PCT:g}% from runs taken one after the other can be drift: `perfctl capture-pair` alternates them")
     if loosened(th):
         warnings.append("mission thresholds are looser than the defaults: " + "; ".join(loosened(th)))
     res["warnings"] = (res.get("warnings") or []) + warnings
     res["traced"] = not void and not any("not produced by" in w for w in warnings)
     res = V.record(m, c, before, after, res, a.before, a.after)
+    if res["verdict"] == "reject" and not a.keep_changes and snapshot.manifest(m, int(c["iteration"]), "before"):
+        undone = snapshot.restore(m, int(c["iteration"]))
+        res["undo"] = dict(undone, also=c["rollback"], note=undone.get("note") or "project files only: anything else the change touched "
+                           "(services, kernel settings, containers) needs the contract's rollback step in `also`")
+        write_json(m.verdict_path(int(c["iteration"])), res)
     out(res, True)
 
 
@@ -1450,6 +1629,12 @@ def main(argv=None):
     s = sub.add_parser("capture", help="run a recipe and write a run capture (identical before/after)")
     s.add_argument("--recipe", required=True); s.add_argument("--out", required=True); s.add_argument("--label", default=None)
     s.set_defaults(f=cmd_capture)
+    s = sub.add_parser("capture-pair", help="alternate before and after runs of an open contract by swapping the changed files, so drift hits both alike")
+    s.add_argument("--contract", required=True); s.add_argument("--recipe", required=True); s.add_argument("--rounds", type=int, default=3)
+    s.add_argument("--build", help="command that rebuilds the program after each swap (needed for compiled sources)"); s.set_defaults(f=cmd_capture_pair)
+    s = sub.add_parser("snapshot", help="the before and after copies of the project's files for a contract: list, diff, take, restore")
+    s.add_argument("action", choices=["list", "diff", "take", "restore"]); s.add_argument("--iteration", type=int)
+    s.add_argument("--to", choices=["before", "after"], default="before"); s.set_defaults(f=cmd_snapshot)
     s = sub.add_parser("rank", help="Amdahl ranking of a time breakdown"); s.add_argument("breakdown"); s.set_defaults(f=cmd_rank)
     s = sub.add_parser("contract", help="validate a contract or get the next iteration number")
     s.add_argument("action", choices=["check", "next"]); s.add_argument("file", nargs="?"); s.set_defaults(f=cmd_contract)
@@ -1457,6 +1642,7 @@ def main(argv=None):
     s.add_argument("--contract", required=True); s.add_argument("--before", required=True); s.add_argument("--after", required=True)
     s.add_argument("--rerun", action="store_true", help="second judgment after a 'suspicious' verdict, on an after run captured after it")
     s.add_argument("--check-run", help="with --before baseline: a short fresh capture of the same recipe that rules out drift")
+    s.add_argument("--keep-changes", action="store_true", help="on a reject, do not put the project's files back to the before snapshot")
     s.set_defaults(f=cmd_verdict)
     s = sub.add_parser("stop-check", help="evaluate the seven stop rules (exit 3 with --exit-code when the mission should stop)")
     s.add_argument("--exit-code", action="store_true"); s.set_defaults(f=cmd_stop_check)
