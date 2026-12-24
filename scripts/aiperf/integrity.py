@@ -19,7 +19,7 @@ import json
 from pathlib import Path
 
 LOG = "integrity.jsonl"
-# Kept in step with the hooks' protected lists (scripts/hooks/pre_edit.py, pre_bash.py).
+# Kept in step with the hooks' protected list (aiperf/shellwrite.py).
 FILES = {"baseline.json", "baselines.jsonl", "ledger.jsonl", "tried.jsonl", "delegations.jsonl", "confirmations.jsonl",
          "captures.jsonl", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "audit.jsonl"}
 DIRS = ("approvals", "verdicts", "inventory")

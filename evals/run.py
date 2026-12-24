@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import perfctl  # noqa: E402
-from aiperf import heavycheck, hwprobe  # noqa: E402
+from aiperf import heavycheck, hwprobe, shellwrite  # noqa: E402
 from aiperf.state import Mission, append_jsonl, read_json, recipe_hash, write_json  # noqa: E402
 
 CASES = ROOT / "evals" / "cases"
@@ -219,6 +219,13 @@ def solve_gate(tmp: Path, case: dict) -> str:
     if case.get("recipe"):
         write_json(perf / "recipes/main.json", case["recipe"])
     os.environ.pop("AIPERF_HEAVY_GATE", None)  # judge the gate as shipped, whatever this shell has set
+    if case.get("project"):  # shell writes are judged against the project's files, with no contract open
+        for name, text in case["project"].items():
+            (perf.parent / name).write_text(text)
+        for old in (perf / "contracts").glob("*.json"):
+            old.unlink()
+        if shellwrite.decide(case["command"], Mission(perf), perf.parent):
+            return "block"
     live = json.loads(must(ctl(perf, "check-live", case["command"])))["allow"]
     return "allow" if live and heavycheck.decide(case["command"], perf)["allow"] else "block"
 

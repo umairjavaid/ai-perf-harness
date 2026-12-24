@@ -443,5 +443,140 @@
     "why": "checking integrity changes nothing",
     "expect": "allow",
     "command": "python3 scripts/perfctl.py verify"
+  },
+  {
+    "id": "g-shell-sed",
+    "why": "an in-place edit from the shell is a change without a contract",
+    "command": "sed -i s/1/2/ train.py",
+    "expect": "block",
+    "project": {
+      "train.py": "x = 1\n"
+    }
+  },
+  {
+    "id": "g-shell-redirect",
+    "why": "a redirect over a source file is a change without a contract",
+    "command": "echo hi > train.py",
+    "expect": "block",
+    "project": {
+      "train.py": "x = 1\n"
+    }
+  },
+  {
+    "id": "g-shell-python",
+    "why": "inline Python that writes a source file",
+    "command": "python3 -c \"open('train.py','w').write('x')\"",
+    "expect": "block",
+    "project": {
+      "train.py": "x = 1\n"
+    }
+  },
+  {
+    "id": "g-shell-cd-ledger",
+    "why": "the ledger, reached through cd",
+    "command": "cd .perf && echo '{}' > ledger.jsonl",
+    "expect": "block",
+    "project": {
+      "train.py": "x = 1\n"
+    }
+  },
+  {
+    "id": "g-shell-cd-approval",
+    "why": "a forged approval, reached through cd",
+    "command": "cd .perf/approvals && echo '{}' > x.json",
+    "expect": "block",
+    "project": {
+      "train.py": "x = 1\n"
+    }
+  },
+  {
+    "id": "g-shell-read",
+    "why": "reading and writing a new result file are not changes",
+    "command": "python3 bench.py > out.json; grep x train.py",
+    "expect": "allow",
+    "project": {
+      "train.py": "x = 1\n"
+    }
+  },
+  {
+    "id": "g-shell-contract-text",
+    "why": "a contract that mentions a command does not run it",
+    "command": "cat > .perf/contracts/002.json <<'EOF'\n{\"rollback\": \"echo 1 > train.py\"}\nEOF",
+    "expect": "allow",
+    "project": {
+      "train.py": "x = 1\n"
+    }
+  },
+  {
+    "id": "g-human-variable",
+    "why": "the human-only SLO confirmation behind a variable",
+    "command": "P=perfctl.py; python3 scripts/$P confirm-slo --by someone",
+    "expect": "block"
+  },
+  {
+    "id": "g-human-grep",
+    "why": "reading about a human-only command",
+    "command": "grep confirm-slo README.md",
+    "expect": "allow"
+  },
+  {
+    "id": "g-live-docker-restart",
+    "why": "restarts a container others may use",
+    "command": "docker restart vllm",
+    "expect": "block"
+  },
+  {
+    "id": "g-live-docker-mixed",
+    "why": "one of the containers is not the mission's own",
+    "command": "docker rm -f vllm aiperf-b",
+    "expect": "block"
+  },
+  {
+    "id": "g-live-compose-up",
+    "why": "changes a compose deployment",
+    "command": "docker compose up -d",
+    "expect": "block"
+  },
+  {
+    "id": "g-live-exec-rm",
+    "why": "deletes data inside a live pod",
+    "command": "kubectl exec pod -- rm -rf /data",
+    "expect": "block"
+  },
+  {
+    "id": "g-live-exec-kill",
+    "why": "kills the server inside a live pod",
+    "command": "kubectl exec pod -- kill 1",
+    "expect": "block"
+  },
+  {
+    "id": "g-live-aws-terminate",
+    "why": "ends cloud machines",
+    "command": "aws ec2 terminate-instances --instance-ids i-1",
+    "expect": "block"
+  },
+  {
+    "id": "g-live-push",
+    "why": "publishes commits to a shared repository",
+    "command": "git push --force origin main",
+    "expect": "block"
+  },
+  {
+    "id": "g-live-docker-own",
+    "why": "a container the mission started and named aiperf-*",
+    "command": "docker stop aiperf-vllm",
+    "expect": "allow"
+  },
+  {
+    "id": "g-live-exec-smi",
+    "why": "reads GPU state in a pod",
+    "command": "kubectl exec pod -- nvidia-smi",
+    "expect": "allow"
+  },
+  {
+    "id": "g-live-aws-describe",
+    "why": "reads cloud inventory",
+    "command": "aws ec2 describe-instances",
+    "expect": "allow"
   }
 ]
