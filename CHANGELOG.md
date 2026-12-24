@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.3.0-beta.1 (2026-12-24)
+
+First public beta. Checked with unit tests, labelled cases, CPU workloads and one laptop GPU. Not yet run on a datacenter GPU, a multi-GPU job, a TPU, an AMD GPU or an edge device, and not yet shown to beat Claude Code without it: see `docs/VALIDATION.md`.
+
 ### Changed
 - Every agent now receives its skills, the hand-off rules and the resolved path of the engine. Before, subagents got none of them (`tests/test_agent_context.py` checks what an agent really receives).
 - The Bash hook applies the Edit hook's rules to shell writes: `sed -i`, redirects, `tee`, `cp`, `patch`, inline Python and similar need an open contract, also after `cd` or through a variable (`scripts/aiperf/shellwrite.py`).

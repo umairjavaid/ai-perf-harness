@@ -7,7 +7,7 @@
       "name": "aiperf",
       "source": "./",
       "description": "39-agent AI performance engineering team with an enforced before/after experiment loop",
-      "version": "0.2.0",
+      "version": "0.3.0-beta.1",
       "category": "performance",
       "tags": ["gpu", "cuda", "pytorch", "inference", "training", "profiling"]
     }

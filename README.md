@@ -4,6 +4,8 @@ aiperf turns Claude Code into an AI performance engineering team. It is built in
 
 The team of 39 agents follows the method and the stack layers of *AI Systems Performance Engineering* (Chris Fregly). This is an independent project, not affiliated with the book's author or publisher. Advice from other sources is marked "outside the book". The method is a strict before/after loop. Agents do the reasoning. A small deterministic tool, `perfctl`, keeps score, and hooks make the rules hard to skip.
 
+> **Beta (0.3.0-beta.1).** Tested with unit tests, CPU workloads and one laptop GPU. Not yet run on datacenter or multi-GPU systems, and not yet shown to beat Claude Code without it. Use it on a test machine, not in production. Details: [validation](docs/VALIDATION.md).
+
 ## Start here
 
 ```
@@ -231,7 +233,7 @@ perfctl session --memory-gb 6 -- claude -p "/perf <goal>" --plugin-dir /path/to/
 
 ## Project status
 
-Pre-release. The engine is covered by unit tests and labelled cases, and has been used on CPU workloads and one laptop GPU. Datacenter GPUs, multi-GPU jobs, TPUs, AMD GPUs and edge devices are implemented but not validated on real hardware. [VALIDATION.md](docs/VALIDATION.md) says exactly what has been shown.
+Beta. The engine is covered by unit tests and labelled cases, and has been used on CPU workloads and one laptop GPU. Datacenter GPUs, multi-GPU jobs, TPUs, AMD GPUs and edge devices are implemented but not validated on real hardware. [VALIDATION.md](docs/VALIDATION.md) says exactly what has been shown.
 
 ## License and contributing
 

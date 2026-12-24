@@ -2,9 +2,13 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-012 Public beta before the datacenter missions (accepted, 2026-12-24)
+
+The owner asked for the minimum needed to release. The first public version is a beta, 0.3.0-beta.1, from this repository and its existing history. It states what is not validated. The datacenter missions (P0-7 to P0-10) now gate v1.0, not the beta. The owner makes the repository public.
+
 ## D-011 MIT core with a separate proprietary layer (accepted, 2026-12-24)
 
-The owner chose open core: this repository is released under the MIT license, and any paid product is a proprietary layer in its own repository. This settles D-008. It does not change the boundaries: everything that makes one mission correct, safe or fast stays here. MIT lets anyone, competitors included, reuse the core; the owner accepts that. Making the repository public is a separate decision and still open.
+The owner chose open core: this repository is released under the MIT license, and any paid product is a proprietary layer in its own repository. This settles D-008. It does not change the boundaries: everything that makes one mission correct, safe or fast stays here. MIT lets anyone, competitors included, reuse the core; the owner accepts that. Making the repository public is a separate decision (D-012).
 
 ## D-010 Stop gate on by default; tamper evidence for mission state (accepted, 2026-12-19)
 
