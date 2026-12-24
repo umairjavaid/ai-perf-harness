@@ -5,7 +5,7 @@
 ### Changed
 - Every agent now receives its skills, the hand-off rules and the resolved path of the engine. Before, subagents got none of them (`tests/test_agent_context.py` checks what an agent really receives).
 - The Bash hook applies the Edit hook's rules to shell writes: `sed -i`, redirects, `tee`, `cp`, `patch`, inline Python and similar need an open contract, also after `cd` or through a variable (`scripts/aiperf/shellwrite.py`).
-- The live-change gate also stops `docker restart|stop|rm -f`, compose changes, `kubectl exec` of anything but a read, AWS, Google Cloud and Azure changes, and `git push`. Containers the mission starts are exempt when named `aiperf-*`.
+- The live-change gate also stops `docker restart|stop|rm -f`, compose changes, `kubectl exec` of anything but a read, AWS, Google Cloud and Azure changes, and `git push`. Containers the mission starts are exempt when named `aiperf-*`. Quoted text that only mentions such a command (a note, a commit message) is not refused.
 - Notebook edits go through the same gate as other edits.
 - The Stop hook is on in the default `standard` profile: in an active mission a turn cannot end while a contract waits for its verdict. Set `AIPERF_HOOK_PROFILE=minimal` to turn it off. `strict` now equals `standard`. (D-010)
 

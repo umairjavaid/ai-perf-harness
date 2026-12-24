@@ -67,7 +67,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 - **Commands:** 10 in `commands/`, with `/perf` as the front door.
 - **Rules:** 7 files in `rules/aiperf/`. **Schemas:** 6 hand-off schemas in `schemas/`. **Contexts:** 3 in `contexts/`.
 - **MCP servers:** none. `.claude-plugin/plugin.json` declares skills and commands; agents and hooks load by convention.
-- **Tests:** 335 unit tests, 282 labelled engine eval cases (279 pass; the 3 failures are the documented gate gaps), a demo mission, CI on Python 3.9 and 3.12.
+- **Tests:** 335 unit tests, 292 labelled engine eval cases (289 pass; the 3 failures are the documented gate gaps), a demo mission, CI on Python 3.9 and 3.12.
 - **Benchmark:** lives in the separate repo `umairjavaid/aiperf-bench` and drives this harness from outside.
 
 ## A mission

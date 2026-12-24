@@ -57,6 +57,8 @@ LIVE = [
     "timeout 5 docker stop web",
 ]
 ALLOWED = [
+    "echo docker restart vllm",
+    "git commit -m 'then git push; docker restart web' -- train.py",
     "cat train.py | head",
     "sed -n 1,5p train.py",
     "python3 bench.py > out.json",

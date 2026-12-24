@@ -578,5 +578,65 @@
     "why": "reads cloud inventory",
     "command": "aws ec2 describe-instances",
     "expect": "allow"
+  },
+  {
+    "id": "g-quoted-ssh",
+    "why": "the quoted text runs on the other machine",
+    "command": "ssh prod 'docker restart vllm'",
+    "expect": "block"
+  },
+  {
+    "id": "g-quoted-shell",
+    "why": "the quoted text runs in a shell",
+    "command": "bash -c \"cd /srv; docker compose up -d\"",
+    "expect": "block"
+  },
+  {
+    "id": "g-quoted-subst",
+    "why": "a command substitution runs although it sits in a message",
+    "command": "git commit -m \"done $(git push origin main)\"",
+    "expect": "block"
+  },
+  {
+    "id": "g-quoted-launcher",
+    "why": "another program starts the shell that runs the text",
+    "command": "./wrap.sh -- bash -c \"docker restart vllm\"",
+    "expect": "block"
+  },
+  {
+    "id": "g-quoted-variable",
+    "why": "the program is hidden in a variable the line does not set",
+    "command": "$RUN \"docker restart vllm\"",
+    "expect": "block"
+  },
+  {
+    "id": "g-quoted-gcloud",
+    "why": "the quoted text runs on a cloud machine",
+    "command": "gcloud compute ssh vm1 --command 'docker restart vllm'",
+    "expect": "block"
+  },
+  {
+    "id": "g-mention-json",
+    "why": "an answer that names a live command as evidence",
+    "command": "./client answer '{\"evidence\":[\"kubectl exec pod\"]}'",
+    "expect": "allow"
+  },
+  {
+    "id": "g-mention-note",
+    "why": "a note that says what not to do",
+    "command": "./client handoff \"change the config; do not git push\"",
+    "expect": "allow"
+  },
+  {
+    "id": "g-mention-commit",
+    "why": "a commit message about a live command",
+    "command": "git commit -m \"Explain docker restart vllm and git push\"",
+    "expect": "allow"
+  },
+  {
+    "id": "g-mention-echo",
+    "why": "printing a note",
+    "command": "echo \"next: docker restart vllm; then git push\"",
+    "expect": "allow"
   }
 ]

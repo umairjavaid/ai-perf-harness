@@ -143,11 +143,31 @@ def _hits(text: str) -> list[dict]:
     return [{"scope": scope, "what": desc} for pat, scope, desc in LIVE_PATTERNS + platform_patterns() if re.search(pat, flat)]
 
 
+# Programs that run a command given to them as text. For any other program a quoted argument with spaces is data.
+RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "ssh", "su", "xargs", "parallel", "watch", "tmux", "screen", "script", "flock",
+           "find", "srun", "salloc", "sbatch", "mpirun", "mpiexec", "pdsh", "clush", "ansible", "docker", "podman", "nerdctl", "kubectl", "oc",
+           "gcloud", "aws", "az", "adb", "uv", "perl", "ruby", "node", "make", "just", "crontab", "at", "batch", "trap", "source"}
+
+
+def _runs_text(tokens: list[str]) -> bool:
+    names = {t.rsplit("/", 1)[-1] for t in tokens if t and not re.search(r"\s", t)}
+    return bool(names & RUNNERS) or any(re.match(r"(python|pypy)[\d.]*$", n) for n in names)
+
+
 def _acting_hits(s: dict) -> list[dict]:
-    i = program(s["tokens"])
-    if i is None or s["tokens"][i].rsplit("/", 1)[-1] in READERS and not s["nested"]:
+    toks = s["tokens"]
+    i = program(toks)
+    if i is None and not s["nested"]:
         return []
-    flat = " ".join(s["text"].split("\n"))
+    reads = i is not None and toks[i].rsplit("/", 1)[-1] in READERS
+    if reads and not s["nested"]:
+        return []
+    if not _runs_text(toks) and not (i is not None and UNKNOWN.search(toks[i])):
+        # A note, a JSON answer or a commit message may name a live command. Only $(...) and backticks inside it would run.
+        toks = [t for t in toks if not re.search(r"\s", t) or "$(" in t or "`" in t]
+        if reads and not any("$(" in t or "`" in t for t in toks):
+            return []
+    flat = " ".join(" ".join(toks).split("\n"))
     return [{"scope": scope, "what": desc} for pat, scope, desc in ACTING_PATTERNS if re.search(pat, flat)]
 
 
