@@ -1,6 +1,6 @@
 {
   "name": "aiperf",
-  "version": "0.3.0-beta.1",
+  "version": "0.2.0",
   "description": "AI systems performance engineering harness: 39 agents across six levels, a before/after experiment loop enforced by hooks, deterministic verdicts and stop rules (perfctl), a machine check and resource guard that keep heavy jobs from crashing the machine, 45 skills and 10 commands for training and inference speed, cost and efficiency.",
   "author": {
     "name": "umairjavaid"

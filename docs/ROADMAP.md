@@ -11,7 +11,6 @@ Last reviewed: 2026-12-24, with the release-readiness PR.
 | M0 Consolidate | `main` equals the tested version; docs and evals baseline current | P0-1, P0-2, P0-3 |
 | M1 Safe to hand to strangers | gate gaps closed or documented; automatic rollback; built-in output check | P0-4, P0-5, P0-6 |
 | M2 Datacenter evidence | three GPU missions published in [VALIDATION.md](VALIDATION.md) | P0-7, P0-8, P0-9, P0-10 |
-| Beta 0.3.0-beta.1 | repository public, unproven parts stated (D-012) | P0-11a |
 | M3 v1.0 public release | owner approves license, going public and release notes | P0-11, P0-12 |
 | M4 Engine depth | multi-node, telemetry, stable JSON contracts | P1 items |
 | M5 Adoption | install in minutes, examples, contribution workflow | P2 items |
@@ -21,7 +20,7 @@ Last reviewed: 2026-12-24, with the release-readiness PR.
 
 Each item: purpose; dependencies; acceptance; tests; class; blocks release.
 
-### P0: stabilize and prove (blocks v1.0; the beta ships before P0-7 to P0-10)
+### P0: stabilize and prove (blocks the January release)
 
 - **P0-1 Merge PR 10, close PR 8 as included.** Done.
 - **P0-2 Refresh `evals/baseline.json`.** Done: the ratchet records every case, with the 3 gate gaps named.
@@ -39,7 +38,8 @@ Each item: purpose; dependencies; acceptance; tests; class; blocks release.
 - **P0-9 Datacenter mission: data-pipeline-bound training.** Deps: as P0-8. Accept: as P0-7, showing the bottleneck shift (loader then compute) in the ledger. Blocks: yes.
 - **P0-10 Publish reproducible records.** Purpose: claims anyone can check. Deps: P0-7 to P0-9. Accept: records in aiperf-bench (or a release asset) with inventory, recipe hash, verdicts, profiles; rerun instructions. Class: open source core. Blocks: yes.
 - **P0-11 License.** Done: MIT, open core (D-011).
-- **P0-11a Public beta.** 0.3.0-beta.1, released from the existing history (owner's decision, D-012). Class: decision.
+- **P0-11a Repository history before going public.** Older commits on `main` still hold early benchmark files with solutions. The owner decides whether to publish with a clean history. Class: decision. Blocks: yes.
+- **P0-11b Harness against no harness.** Purpose: show whether the harness helps before anyone is asked to use it (D-012). Deps: a way to run the models. Accept: results from aiperf-bench reviewed by the owner. Class: open source core (validation). Blocks: yes.
 - **P0-12 v1.0 release.** Deps: all above, owner approval to make the repo public. Accept: tag, release notes listing what is validated and the known gaps, plugin version 1.0.0. Blocks: is the release.
 
 ### P1: engine depth (open source, after or alongside M2)

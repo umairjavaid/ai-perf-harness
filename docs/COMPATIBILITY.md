@@ -25,7 +25,7 @@ Status labels: **Exists** (works today), **Unstable** (works, no compatibility p
 2. Document exit codes for every command (today `regress` and `stop-check --exit-code` use 3; others are undocumented).
 3. Make every read command honour `--json`, with a test per command.
 4. Add a JSON form of `perfctl report`, and contract tests: a fixture `.perf/` directory and the expected JSON for `status`, `next`, `stop-check`, `report`, `metrics`.
-5. Semantic versioning for the plugin (`.claude-plugin/plugin.json` is at 0.3.0-beta.1). A breaking change to a stable interface needs a major version and a note in [DECISIONS.md](DECISIONS.md).
+5. Semantic versioning for the plugin (`.claude-plugin/plugin.json` is at 0.2.0). A breaking change to a stable interface needs a major version and a note in [DECISIONS.md](DECISIONS.md).
 
 ## Rules
 

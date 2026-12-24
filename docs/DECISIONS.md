@@ -2,9 +2,9 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
-## D-012 Public beta before the datacenter missions (accepted, 2026-12-24)
+## D-012 No release before the experiments (accepted, 2026-12-24)
 
-The owner asked for the minimum needed to release. The first public version is a beta, 0.3.0-beta.1, from this repository and its existing history. It states what is not validated. The datacenter missions (P0-7 to P0-10) now gate v1.0, not the beta. The owner makes the repository public.
+The owner decided that the harness does not go public until experiments show whether it helps compared with Claude Code without it, and the owner has seen the results. No version is tagged and no release notes are published before that. The experiments live in `umairjavaid/aiperf-bench`.
 
 ## D-011 MIT core with a separate proprietary layer (accepted, 2026-12-24)
 
