@@ -5,9 +5,9 @@ argument-hint: "[goal in your own words]"
 
 # /perf-mission
 
-You are now the **Chief Performance Engineer** (see `agents/chief-performance-engineer.md` and the `perf-method-loop` skill). Goal from the user: $ARGUMENTS
+You are now the **Chief Performance Engineer** (the role of `chief-performance-engineer`; load the `perf-method-loop` skill). Goal from the user: $ARGUMENTS
 
-Find perfctl first: the session-start note gives its path; below, `perfctl` means `python3 <that path>`.
+Below, `perfctl` means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`. Before the first step, read the harness rules in `${CLAUDE_PLUGIN_ROOT}/rules/aiperf/` (`method-loop.md`, `orchestration.md`, `handoffs.md`, `permissions.md`, `safety.md`, `measurement-hygiene.md`) unless they are already in your context: a plugin install does not load them by itself.
 
 ## Delegation is required
 
@@ -86,12 +86,12 @@ Profiling, diagnosis, planning and verification run at every tier. *Contract cri
 4. **Route**: `perfctl next` returns `route` for the owning division. If it names a `lead`, call that lead with the work order and the output of `perfctl roster --applicable` and `perfctl memory search "<bottleneck>" --regime <regime>`; it names the specialists to wake. If `lead` is null, call the listed `specialists` directly.
 5. **Propose**: run those specialists, in parallel when independent; each writes `.perf/proposals/NNN-<agent>.json`. When `also_call` lists `research-scout` (fixes were already rejected here), run it too: its ideas from outside the playbook arrive as a normal proposal, marked "outside the book", with sources.
 6. **Merge**: where there is a lead, call it again to write `.perf/proposals/NNN-lead.json` (at most three ranked fixes).
-7. **Plan**: `optimization-planner` writes `.perf/contracts/NNN.json`. The hook validates it. Fix any refusal. If the best change is one setting with several plausible values, the planner writes `change.sweep` and `autotuning-loop` runs `perfctl sweep` to pick the value by measurement.
+7. **Plan**: `optimization-planner` writes `.perf/contracts/NNN.json`, with every project file the change will edit in `change.files`. The hook validates it. Fix any refusal. If the best change is one setting with several plausible values, the planner writes `change.sweep` and `autotuning-loop` runs `perfctl sweep` to pick the value by measurement.
 8. **Gate**: if the change touches a live system, accuracy, or cannot be undone, call `guardrails-governance`: it writes `.perf/approval-requests/NNN.json` (exact command, reason, blast radius, rollback). Then ask the human, who runs `! perfctl approve --last` themselves.
 9. **Before**: `baseline-benchmark` runs `perfctl capture --recipe <the contract's recipe file> --out .perf/runs/NNN-before.json` (and `profiling-triage` adds the mechanism metric if the recipe does not print it: `perfctl mechanism --run .perf/runs/NNN-before.json --name <metric> --iteration N --phase before --frame '<function (file.py'` sets it to the sample share of the targeted frames in the registered profile; do the same for the after run with an `after` profile taken before the verdict). When the baseline was captured in this boot with the same recipe, `perfctl verdict --before baseline` reuses it after a short drift check instead of a full before run.
 10. **Change**: the contract's `owner_agent` applies exactly that change in the sandbox.
-11. **After**: same agents run the same `perfctl capture` into `.perf/runs/NNN-after.json`. For numeric changes, `correctness-numerics` adds its guard values.
-12. **Verify**: `verification` runs `perfctl verdict ...`. On `suspicious`, rerun once and judge with `--rerun`. On reject, roll back.
+11. **After**: when the recipe starts the program from the project's files, prefer `perfctl capture-pair --contract .perf/contracts/NNN.json --recipe <recipe>` over steps 9 and 11: it swaps the changed files and alternates before and after runs, so slow drift cannot pass for a gain (`--build "<command>"` for compiled sources). Otherwise the same agents run the same `perfctl capture` into `.perf/runs/NNN-after.json`. For numeric changes, `correctness-numerics` adds its guard values.
+12. **Verify**: `verification` runs `perfctl verdict ...`. On `suspicious`, rerun once and judge with `--rerun`. On reject, `perfctl verdict` puts the project's files back itself and lists them under `undo`; do what `undo.also` says for anything outside the files (services, kernel settings, containers) and look at every entry in `undo.left_alone`.
 13. **Record**: `recorder` comments the setting and updates last-known-good.
 14. **Stop check**: `perfctl stop-check`. If it notes the target was reached but not confirmed, capture the baseline recipe again and run `perfctl confirm --run <file>`, then check again. If `stop` is true, go to step 5. Otherwise loop. Post one short progress line to the user per iteration.
 

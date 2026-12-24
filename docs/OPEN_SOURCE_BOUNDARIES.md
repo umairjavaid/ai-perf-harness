@@ -2,6 +2,10 @@
 
 Source of truth: [CHARTER.md](CHARTER.md), Parts 2, 3 and 10. Changing a boundary on this page needs the owner's approval.
 
+## License
+
+This repository is MIT licensed (owner's decision, 2026-12-24, D-011). The model is open core: this repo is the complete core, and a proprietary product may be built on top of it in a separate repository. No proprietary code, no license keys and no feature switches for paying users go in here.
+
 ## The rule in one line
 
 Anything that makes one optimization mission better, safer or more reliable belongs in this repository. Anything that coordinates many independent workloads or teams is a candidate for the separate commercial platform.
@@ -37,12 +41,12 @@ Every feature is classified before it is built (charter Part 8):
 
 A dashboard that only shows local mission history is NOT NECESSARY as a paid feature (charter Rule 4).
 
-## Current components, classified (2026-12-19, PR 10)
+## Current components, classified (2026-12-24)
 
 | Component | Class | Note |
 | --- | --- | --- |
 | 39 agents and 4 leads (`spec/roster.json`, `agents/`) | Open source core | all have a caller |
-| 33 skills, 7 rule files, 3 contexts | Open source core | |
+| 45 skills, 7 rule files, 3 contexts | Open source core | |
 | 10 commands, `/perf` front door | Open source core | |
 | 6 hooks (`scripts/hooks/`, `hooks/hooks.json`) | Open source core | safety gates stay free |
 | `perfctl` and `scripts/aiperf/` | Open source core | including memory, metrics, regress, session |
@@ -50,7 +54,7 @@ A dashboard that only shows local mission history is NOT NECESSARY as a paid fea
 | Headless run (`perfctl session -- claude -p "/perf ..."`) | Shared interface | what a future scheduler would call |
 | `evals/`, `tests/`, `examples/` | Open source core | |
 | `install.sh`, `scripts/install.py`, `.claude-plugin/plugin.json` | Open source core | |
+| Snapshots and automatic undo, output comparison, `capture-pair`, shell-write rules | Open source core | safety and correctness of one mission |
 | `aiperf-bench` (separate repo) | Open source core (benchmark) | its sealed holdout key stays private by design |
 | Commercial platform code | none exists | correct for this stage |
-| `main`'s 9 agents with no caller and "always-on" L5 framing | Unnecessary | removed by PR 8, gone once PR 10 merges |
-| `evals/baseline.json` (records 110 cases, 136 exist) | Needs refresh | stale ratchet, not a code defect |
+| `evals/baseline.json` | Open source core | the ratchet; the 3 known gaps are named in it |

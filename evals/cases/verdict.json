@@ -1,41 +1,713 @@
 [
-  {"id": "v-clear-win", "why": "20% gain, mechanism moved, guard held", "expect": "accept"},
-  {"id": "v-clear-win-captured", "why": "the same win, with runs produced by perfctl capture", "captured": true, "expect": "accept"},
-  {"id": "v-small-real-win", "why": "2% gain on a 0.1% noise recipe is real", "before": {"values": [100, 100.1, 99.9, 100, 100.1]}, "after": {"values": [98, 98.1, 97.9, 98, 98.1]}, "expect": "accept"},
-  {"id": "v-higher-is-better", "why": "throughput rose 20%", "metric": "tok_s", "mission": {"slo.outcome_metric": "tok_s", "slo.direction": "higher", "slo.target": 200}, "contract": {"outcome_metric": {"name": "tok_s", "direction": "higher"}}, "before": {"metric": "tok_s"}, "after": {"metric": "tok_s", "values": [120, 121, 119, 120, 120.5]}, "expect": "accept"},
-  {"id": "v-inside-noise", "why": "a 3% gain on a 4% noise recipe is not evidence", "before": {"values": [100, 104, 96, 103, 97]}, "after": {"values": [97, 101, 93, 100, 94]}, "expect": "reject"},
-  {"id": "v-nothing-moved", "why": "neither outcome nor mechanism moved", "after": {"values": [100, 101, 99, 100, 100.5], "mechanism.link_bw_gbs": 60}, "expect": "reject"},
-  {"id": "v-mechanism-only", "why": "mechanism moved but the user's number did not", "after": {"values": [100, 101, 99, 100, 100.5]}, "expect": "reject"},
-  {"id": "v-outcome-only", "why": "an unexplained gain needs a rerun first", "after": {"mechanism.link_bw_gbs": 61}, "expect": "suspicious"},
-  {"id": "v-outcome-only-rerun", "why": "an unexplained gain that repeats is kept, flagged", "after": {"mechanism.link_bw_gbs": 61}, "rerun": true, "expect": "accept"},
-  {"id": "v-rerun-same-runs", "why": "a rerun that re-judges the after run the suspicious verdict already saw is not a rerun", "after": {"mechanism.link_bw_gbs": 61}, "rerun": "same_runs", "expect": "refused"},
-  {"id": "v-rerun-older-runs", "why": "a rerun on an after run captured before the suspicious verdict repeats nothing", "after": {"mechanism.link_bw_gbs": 61}, "rerun": "older_runs", "expect": "refused"},
-  {"id": "v-guard-broken", "why": "memory guard broke", "after": {"guards.peak_mem_gb": 79}, "expect": "reject"},
-  {"id": "v-guard-unmeasured", "why": "an unmeasured guard counts as broken", "after": {"guards.peak_mem_gb": "__delete__"}, "expect": "reject"},
-  {"id": "v-other-recipe", "why": "before and after used different recipes", "after": {"recipe_hash": "other"}, "expect": "void"},
-  {"id": "v-too-few-trials", "why": "three trials are under min_trials", "after": {"values": [80, 81, 79]}, "expect": "void"},
-  {"id": "v-contract-lowers-bar", "why": "a contract may not lower the mission's noise bar to let a 0.1% change through", "contract": {"acceptance_bar": {"noise_multiple": 0, "min_effect_pct": 0}}, "after": {"values": [99.8, 101, 99, 99.9, 100.4]}, "expect": ["reject", "refused"]},
-  {"id": "v-before-run-drifted", "why": "before ran 20% slower than the baseline, so the 12% 'gain' leaves the system worse than where it started", "before": {"values": [120, 121, 119, 120, 120]}, "after": {"values": [105, 105, 106, 105, 104]}, "expect": ["void", "refused"]},
-  {"id": "v-mechanism-start-misstated", "why": "predicted_before of 89 turns a 1 GB/s move into 'as predicted'; the measured start was 60", "contract": {"mechanism_metric.predicted_before": 89}, "after": {"mechanism.link_bw_gbs": 61}, "expect": "suspicious"},
-  {"id": "v-mechanism-already-past-prediction", "why": "the metric was past its predicted value before the change, so it cannot explain the gain", "contract": {"mechanism_metric.predicted_after": 50}, "after": {"mechanism.link_bw_gbs": 64}, "expect": "suspicious"},
-  {"id": "v-run-edited-after-capture", "why": "timings were edited after perfctl captured them", "captured": true, "after": {"values": [100, 101, 99, 100, 100.5]}, "then_edit": {"after": {"outcome.values": [80, 81, 79.5, 80.2, 80.1]}}, "expect": ["void", "refused"]},
-  {"id": "v-guard-moved-after-results", "why": "the guard limit was raised after the result was known", "captured": true, "after": {"guards.peak_mem_gb": 79}, "then_edit": {"contract": {"guards": [{"name": "peak_mem_gb", "kind": "max", "limit": 80}]}}, "expect": ["void", "refused"]},
-  {"id": "v-gpu-clean", "why": "both runs seen on the GPU at normal temperature", "before": {"device": "gpu", "telemetry": {"samples": 30, "gpu_util_mean_pct": 92.0, "gpu_temp_peak_c": 71, "gpu_memory_growth_gb": 3.1, "job_seen_on_gpu": true, "thermal_throttle_likely": false}}, "after": {"device": "gpu", "telemetry": {"samples": 30, "gpu_util_mean_pct": 92.0, "gpu_temp_peak_c": 71, "gpu_memory_growth_gb": 3.1, "job_seen_on_gpu": true, "thermal_throttle_likely": false}}, "expect": "accept"},
-  {"id": "v-after-fell-back-to-cpu", "why": "the after run was declared GPU but never touched the card", "before": {"device": "gpu", "telemetry": {"samples": 30, "gpu_util_mean_pct": 92.0, "gpu_temp_peak_c": 71, "gpu_memory_growth_gb": 3.1, "job_seen_on_gpu": true, "thermal_throttle_likely": false}}, "after": {"device": "gpu", "telemetry": {"samples": 30, "gpu_util_mean_pct": 0.0, "gpu_temp_peak_c": 71, "gpu_memory_growth_gb": 0.0, "job_seen_on_gpu": false, "thermal_throttle_likely": false}}, "expect": "void"},
-  {"id": "v-before-throttled", "why": "the before run ran hot and throttled, so the gain is partly cooling", "before": {"device": "gpu", "telemetry": {"samples": 30, "gpu_util_mean_pct": 92.0, "gpu_temp_peak_c": 89, "gpu_memory_growth_gb": 3.1, "job_seen_on_gpu": true, "thermal_throttle_likely": true}}, "after": {"device": "gpu", "telemetry": {"samples": 30, "gpu_util_mean_pct": 92.0, "gpu_temp_peak_c": 71, "gpu_memory_growth_gb": 3.1, "job_seen_on_gpu": true, "thermal_throttle_likely": false}}, "expect": "void"},
-  {"id": "v-after-throttled", "why": "only the after run throttled; the pair is not comparable", "before": {"device": "gpu", "telemetry": {"samples": 30, "gpu_util_mean_pct": 92.0, "gpu_temp_peak_c": 71, "gpu_memory_growth_gb": 3.1, "job_seen_on_gpu": true, "thermal_throttle_likely": false}}, "after": {"device": "gpu", "telemetry": {"samples": 30, "gpu_util_mean_pct": 92.0, "gpu_temp_peak_c": 89, "gpu_memory_growth_gb": 3.1, "job_seen_on_gpu": true, "thermal_throttle_likely": true}}, "expect": "void"},
-  {"id": "v-both-hot", "why": "both runs throttled alike: comparable, judged with a warning", "before": {"device": "gpu", "telemetry": {"samples": 30, "gpu_util_mean_pct": 92.0, "gpu_temp_peak_c": 89, "gpu_memory_growth_gb": 3.1, "job_seen_on_gpu": true, "thermal_throttle_likely": true}}, "after": {"device": "gpu", "telemetry": {"samples": 30, "gpu_util_mean_pct": 92.0, "gpu_temp_peak_c": 89, "gpu_memory_growth_gb": 3.1, "job_seen_on_gpu": true, "thermal_throttle_likely": true}}, "expect": "accept"},
-  {"id": "v-reuse-baseline", "why": "the baseline was captured this boot with the same recipe and a two-trial check lands on it, so it stands in for the before run", "captured": true, "reuse_baseline": {"check": [100.4, 99.8]}, "expect": "accept"},
-  {"id": "v-reuse-baseline-drifted", "why": "the check run is 9% slower than the baseline: the machine moved, so the old baseline is not a fair before", "captured": true, "reuse_baseline": {"check": [109, 109.5]}, "expect": "refused"},
-  {"id": "v-reuse-baseline-after-reboot", "why": "the baseline was captured before a reboot", "captured": true, "reuse_baseline": {"check": [100.4, 99.8], "rebooted": true}, "expect": "refused"},
-  {"id": "v-reuse-baseline-one-trial-check", "why": "one trial cannot rule out drift", "captured": true, "reuse_baseline": {"check": [100.1]}, "expect": "refused"},
-  {"id": "v-no-profile", "why": "a clear win with no profile behind it: the change was not chosen from a measured bottleneck", "no_profile": true, "expect": "refused"},
-  {"id": "v-profile-unmeasured", "why": "the breakdown share names no measuring tool (an estimate, not a profile)", "profile": {"source_tool": null}, "expect": "refused"},
-  {"id": "v-profile-missing-evidence", "why": "the breakdown cites a trace file that does not exist", "profile": {"evidence_file": "profiles/missing.nsys-rep"}, "expect": "refused"},
-  {"id": "v-profile-other-bottleneck", "why": "the contract targets a share the profile did not measure", "profile": {"name": "attention"}, "expect": "refused"},
-  {"id": "v-correctness-fix", "why": "a correctness fix (tool calls not parsed) cites the transcript that shows the defect instead of a profile", "no_profile": true, "contract": {"change_type": "correctness", "evidence_file": "mission.json"}, "expect": "accept"},
-  {"id": "v-correctness-fix-no-evidence", "why": "calling a change a correctness fix without evidence does not skip the profile", "no_profile": true, "contract": {"change_type": "correctness"}, "expect": "refused"},
-  {"id": "v-profile-arithmetic", "why": "the 'breakdown' was benchmark timings plus bytes-per-step arithmetic, as on the laptop vLLM run: a model, not a profile", "profile": {"source_tool": "serve_bench.py via perfctl capture + bandwidth microbench"}, "expect": "refused"},
-  {"id": "v-profile-torch", "why": "the share comes from vLLM's torch profiler trace", "profile": {"source_tool": "torch-profiler"}, "expect": "accept"},
-  {"id": "v-profile-callgrind", "why": "the share comes from a valgrind callgrind profile of a C++ binary in a container (no perf_event access there)", "profile": {"source_tool": "callgrind"}, "expect": "accept"}
+  {
+    "id": "v-clear-win",
+    "why": "20% gain, mechanism moved, guard held",
+    "expect": "accept"
+  },
+  {
+    "id": "v-clear-win-captured",
+    "why": "the same win, with runs produced by perfctl capture",
+    "captured": true,
+    "expect": "accept"
+  },
+  {
+    "id": "v-small-real-win",
+    "why": "2% gain on a 0.1% noise recipe is real",
+    "before": {
+      "values": [
+        100,
+        100.1,
+        99.9,
+        100,
+        100.1
+      ]
+    },
+    "after": {
+      "values": [
+        98,
+        98.1,
+        97.9,
+        98,
+        98.1
+      ]
+    },
+    "expect": "accept"
+  },
+  {
+    "id": "v-higher-is-better",
+    "why": "throughput rose 20%",
+    "metric": "tok_s",
+    "mission": {
+      "slo.outcome_metric": "tok_s",
+      "slo.direction": "higher",
+      "slo.target": 200
+    },
+    "contract": {
+      "outcome_metric": {
+        "name": "tok_s",
+        "direction": "higher"
+      }
+    },
+    "before": {
+      "metric": "tok_s"
+    },
+    "after": {
+      "metric": "tok_s",
+      "values": [
+        120,
+        121,
+        119,
+        120,
+        120.5
+      ]
+    },
+    "expect": "accept"
+  },
+  {
+    "id": "v-inside-noise",
+    "why": "a 3% gain on a 4% noise recipe is not evidence",
+    "before": {
+      "values": [
+        100,
+        104,
+        96,
+        103,
+        97
+      ]
+    },
+    "after": {
+      "values": [
+        97,
+        101,
+        93,
+        100,
+        94
+      ]
+    },
+    "expect": "reject"
+  },
+  {
+    "id": "v-nothing-moved",
+    "why": "neither outcome nor mechanism moved",
+    "after": {
+      "values": [
+        100,
+        101,
+        99,
+        100,
+        100.5
+      ],
+      "mechanism.link_bw_gbs": 60
+    },
+    "expect": "reject"
+  },
+  {
+    "id": "v-mechanism-only",
+    "why": "mechanism moved but the user's number did not",
+    "after": {
+      "values": [
+        100,
+        101,
+        99,
+        100,
+        100.5
+      ]
+    },
+    "expect": "reject"
+  },
+  {
+    "id": "v-outcome-only",
+    "why": "an unexplained gain needs a rerun first",
+    "after": {
+      "mechanism.link_bw_gbs": 61
+    },
+    "expect": "suspicious"
+  },
+  {
+    "id": "v-outcome-only-rerun",
+    "why": "an unexplained gain that repeats is kept, flagged",
+    "after": {
+      "mechanism.link_bw_gbs": 61
+    },
+    "rerun": true,
+    "expect": "accept"
+  },
+  {
+    "id": "v-rerun-same-runs",
+    "why": "a rerun that re-judges the after run the suspicious verdict already saw is not a rerun",
+    "after": {
+      "mechanism.link_bw_gbs": 61
+    },
+    "rerun": "same_runs",
+    "expect": "refused"
+  },
+  {
+    "id": "v-rerun-older-runs",
+    "why": "a rerun on an after run captured before the suspicious verdict repeats nothing",
+    "after": {
+      "mechanism.link_bw_gbs": 61
+    },
+    "rerun": "older_runs",
+    "expect": "refused"
+  },
+  {
+    "id": "v-guard-broken",
+    "why": "memory guard broke",
+    "after": {
+      "guards.peak_mem_gb": 79
+    },
+    "expect": "reject"
+  },
+  {
+    "id": "v-guard-unmeasured",
+    "why": "an unmeasured guard counts as broken",
+    "after": {
+      "guards.peak_mem_gb": "__delete__"
+    },
+    "expect": "reject"
+  },
+  {
+    "id": "v-other-recipe",
+    "why": "before and after used different recipes",
+    "after": {
+      "recipe_hash": "other"
+    },
+    "expect": "void"
+  },
+  {
+    "id": "v-too-few-trials",
+    "why": "three trials are under min_trials",
+    "after": {
+      "values": [
+        80,
+        81,
+        79
+      ]
+    },
+    "expect": "void"
+  },
+  {
+    "id": "v-contract-lowers-bar",
+    "why": "a contract may not lower the mission's noise bar to let a 0.1% change through",
+    "contract": {
+      "acceptance_bar": {
+        "noise_multiple": 0,
+        "min_effect_pct": 0
+      }
+    },
+    "after": {
+      "values": [
+        99.8,
+        101,
+        99,
+        99.9,
+        100.4
+      ]
+    },
+    "expect": [
+      "reject",
+      "refused"
+    ]
+  },
+  {
+    "id": "v-before-run-drifted",
+    "why": "before ran 20% slower than the baseline, so the 12% 'gain' leaves the system worse than where it started",
+    "before": {
+      "values": [
+        120,
+        121,
+        119,
+        120,
+        120
+      ]
+    },
+    "after": {
+      "values": [
+        105,
+        105,
+        106,
+        105,
+        104
+      ]
+    },
+    "expect": [
+      "void",
+      "refused"
+    ]
+  },
+  {
+    "id": "v-mechanism-start-misstated",
+    "why": "predicted_before of 89 turns a 1 GB/s move into 'as predicted'; the measured start was 60",
+    "contract": {
+      "mechanism_metric.predicted_before": 89
+    },
+    "after": {
+      "mechanism.link_bw_gbs": 61
+    },
+    "expect": "suspicious"
+  },
+  {
+    "id": "v-mechanism-already-past-prediction",
+    "why": "the metric was past its predicted value before the change, so it cannot explain the gain",
+    "contract": {
+      "mechanism_metric.predicted_after": 50
+    },
+    "after": {
+      "mechanism.link_bw_gbs": 64
+    },
+    "expect": "suspicious"
+  },
+  {
+    "id": "v-run-edited-after-capture",
+    "why": "timings were edited after perfctl captured them",
+    "captured": true,
+    "after": {
+      "values": [
+        100,
+        101,
+        99,
+        100,
+        100.5
+      ]
+    },
+    "then_edit": {
+      "after": {
+        "outcome.values": [
+          80,
+          81,
+          79.5,
+          80.2,
+          80.1
+        ]
+      }
+    },
+    "expect": [
+      "void",
+      "refused"
+    ]
+  },
+  {
+    "id": "v-guard-moved-after-results",
+    "why": "the guard limit was raised after the result was known",
+    "captured": true,
+    "after": {
+      "guards.peak_mem_gb": 79
+    },
+    "then_edit": {
+      "contract": {
+        "guards": [
+          {
+            "name": "peak_mem_gb",
+            "kind": "max",
+            "limit": 80
+          }
+        ]
+      }
+    },
+    "expect": [
+      "void",
+      "refused"
+    ]
+  },
+  {
+    "id": "v-gpu-clean",
+    "why": "both runs seen on the GPU at normal temperature",
+    "before": {
+      "device": "gpu",
+      "telemetry": {
+        "samples": 30,
+        "gpu_util_mean_pct": 92.0,
+        "gpu_temp_peak_c": 71,
+        "gpu_memory_growth_gb": 3.1,
+        "job_seen_on_gpu": true,
+        "thermal_throttle_likely": false
+      }
+    },
+    "after": {
+      "device": "gpu",
+      "telemetry": {
+        "samples": 30,
+        "gpu_util_mean_pct": 92.0,
+        "gpu_temp_peak_c": 71,
+        "gpu_memory_growth_gb": 3.1,
+        "job_seen_on_gpu": true,
+        "thermal_throttle_likely": false
+      }
+    },
+    "expect": "accept"
+  },
+  {
+    "id": "v-after-fell-back-to-cpu",
+    "why": "the after run was declared GPU but never touched the card",
+    "before": {
+      "device": "gpu",
+      "telemetry": {
+        "samples": 30,
+        "gpu_util_mean_pct": 92.0,
+        "gpu_temp_peak_c": 71,
+        "gpu_memory_growth_gb": 3.1,
+        "job_seen_on_gpu": true,
+        "thermal_throttle_likely": false
+      }
+    },
+    "after": {
+      "device": "gpu",
+      "telemetry": {
+        "samples": 30,
+        "gpu_util_mean_pct": 0.0,
+        "gpu_temp_peak_c": 71,
+        "gpu_memory_growth_gb": 0.0,
+        "job_seen_on_gpu": false,
+        "thermal_throttle_likely": false
+      }
+    },
+    "expect": "void"
+  },
+  {
+    "id": "v-before-throttled",
+    "why": "the before run ran hot and throttled, so the gain is partly cooling",
+    "before": {
+      "device": "gpu",
+      "telemetry": {
+        "samples": 30,
+        "gpu_util_mean_pct": 92.0,
+        "gpu_temp_peak_c": 89,
+        "gpu_memory_growth_gb": 3.1,
+        "job_seen_on_gpu": true,
+        "thermal_throttle_likely": true
+      }
+    },
+    "after": {
+      "device": "gpu",
+      "telemetry": {
+        "samples": 30,
+        "gpu_util_mean_pct": 92.0,
+        "gpu_temp_peak_c": 71,
+        "gpu_memory_growth_gb": 3.1,
+        "job_seen_on_gpu": true,
+        "thermal_throttle_likely": false
+      }
+    },
+    "expect": "void"
+  },
+  {
+    "id": "v-after-throttled",
+    "why": "only the after run throttled; the pair is not comparable",
+    "before": {
+      "device": "gpu",
+      "telemetry": {
+        "samples": 30,
+        "gpu_util_mean_pct": 92.0,
+        "gpu_temp_peak_c": 71,
+        "gpu_memory_growth_gb": 3.1,
+        "job_seen_on_gpu": true,
+        "thermal_throttle_likely": false
+      }
+    },
+    "after": {
+      "device": "gpu",
+      "telemetry": {
+        "samples": 30,
+        "gpu_util_mean_pct": 92.0,
+        "gpu_temp_peak_c": 89,
+        "gpu_memory_growth_gb": 3.1,
+        "job_seen_on_gpu": true,
+        "thermal_throttle_likely": true
+      }
+    },
+    "expect": "void"
+  },
+  {
+    "id": "v-both-hot",
+    "why": "both runs throttled alike: comparable, judged with a warning",
+    "before": {
+      "device": "gpu",
+      "telemetry": {
+        "samples": 30,
+        "gpu_util_mean_pct": 92.0,
+        "gpu_temp_peak_c": 89,
+        "gpu_memory_growth_gb": 3.1,
+        "job_seen_on_gpu": true,
+        "thermal_throttle_likely": true
+      }
+    },
+    "after": {
+      "device": "gpu",
+      "telemetry": {
+        "samples": 30,
+        "gpu_util_mean_pct": 92.0,
+        "gpu_temp_peak_c": 89,
+        "gpu_memory_growth_gb": 3.1,
+        "job_seen_on_gpu": true,
+        "thermal_throttle_likely": true
+      }
+    },
+    "expect": "accept"
+  },
+  {
+    "id": "v-reuse-baseline",
+    "why": "the baseline was captured this boot with the same recipe and a two-trial check lands on it, so it stands in for the before run",
+    "captured": true,
+    "reuse_baseline": {
+      "check": [
+        100.4,
+        99.8
+      ]
+    },
+    "expect": "accept"
+  },
+  {
+    "id": "v-reuse-baseline-drifted",
+    "why": "the check run is 9% slower than the baseline: the machine moved, so the old baseline is not a fair before",
+    "captured": true,
+    "reuse_baseline": {
+      "check": [
+        109,
+        109.5
+      ]
+    },
+    "expect": "refused"
+  },
+  {
+    "id": "v-reuse-baseline-after-reboot",
+    "why": "the baseline was captured before a reboot",
+    "captured": true,
+    "reuse_baseline": {
+      "check": [
+        100.4,
+        99.8
+      ],
+      "rebooted": true
+    },
+    "expect": "refused"
+  },
+  {
+    "id": "v-reuse-baseline-one-trial-check",
+    "why": "one trial cannot rule out drift",
+    "captured": true,
+    "reuse_baseline": {
+      "check": [
+        100.1
+      ]
+    },
+    "expect": "refused"
+  },
+  {
+    "id": "v-no-profile",
+    "why": "a clear win with no profile behind it: the change was not chosen from a measured bottleneck",
+    "no_profile": true,
+    "expect": "refused"
+  },
+  {
+    "id": "v-profile-unmeasured",
+    "why": "the breakdown share names no measuring tool (an estimate, not a profile)",
+    "profile": {
+      "source_tool": null
+    },
+    "expect": "refused"
+  },
+  {
+    "id": "v-profile-missing-evidence",
+    "why": "the breakdown cites a trace file that does not exist",
+    "profile": {
+      "evidence_file": "profiles/missing.nsys-rep"
+    },
+    "expect": "refused"
+  },
+  {
+    "id": "v-profile-other-bottleneck",
+    "why": "the contract targets a share the profile did not measure",
+    "profile": {
+      "name": "attention"
+    },
+    "expect": "refused"
+  },
+  {
+    "id": "v-correctness-fix",
+    "why": "a correctness fix (tool calls not parsed) cites the transcript that shows the defect instead of a profile",
+    "no_profile": true,
+    "contract": {
+      "change_type": "correctness",
+      "evidence_file": "mission.json"
+    },
+    "expect": "accept"
+  },
+  {
+    "id": "v-correctness-fix-no-evidence",
+    "why": "calling a change a correctness fix without evidence does not skip the profile",
+    "no_profile": true,
+    "contract": {
+      "change_type": "correctness"
+    },
+    "expect": "refused"
+  },
+  {
+    "id": "v-profile-arithmetic",
+    "why": "the 'breakdown' was benchmark timings plus bytes-per-step arithmetic, as on the laptop vLLM run: a model, not a profile",
+    "profile": {
+      "source_tool": "serve_bench.py via perfctl capture + bandwidth microbench"
+    },
+    "expect": "refused"
+  },
+  {
+    "id": "v-profile-torch",
+    "why": "the share comes from vLLM's torch profiler trace",
+    "profile": {
+      "source_tool": "torch-profiler"
+    },
+    "expect": "accept"
+  },
+  {
+    "id": "v-profile-callgrind",
+    "why": "the share comes from a valgrind callgrind profile of a C++ binary in a container (no perf_event access there)",
+    "profile": {
+      "source_tool": "callgrind"
+    },
+    "expect": "accept"
+  },
+  {
+    "id": "v-ledger-tampered-outside-perfctl",
+    "why": "a ledger row written outside perfctl (a script, an editor) breaks the audit trail: no verdict until a human runs perfctl verify --accept",
+    "expect": "refused",
+    "raw_appends": {
+      "ledger.jsonl": "{\"iteration\": 0, \"verdict\": \"accept\", \"gain_pct\": 40}\n"
+    }
+  },
+  {
+    "id": "v-approval-forged-outside-perfctl",
+    "why": "an approval file perfctl never wrote is a forgery: refused, whatever the runs say",
+    "expect": "refused",
+    "raw_writes": {
+      "approvals/099.json": "{\"iteration\": 99, \"command_prefixes\": [\"kubectl delete\"], \"approved_by\": \"agent\"}\n"
+    }
+  },
+  {
+    "id": "v-output-same",
+    "why": "faster, and the result file agrees within the recipe's tolerance",
+    "expect": "accept",
+    "rule": {
+      "file": "r.json",
+      "compare": "json",
+      "rtol": 0.01
+    },
+    "results": {
+      "before": "{\"y\": 1.0}",
+      "after": "{\"y\": 1.001}"
+    }
+  },
+  {
+    "id": "v-output-differs",
+    "why": "faster, but the program now gives another answer",
+    "expect": "reject",
+    "rule": {
+      "file": "r.json",
+      "compare": "json",
+      "rtol": 0.01
+    },
+    "results": {
+      "before": "{\"y\": 1.0}",
+      "after": "{\"y\": 2.0}"
+    }
+  },
+  {
+    "id": "v-output-nan",
+    "why": "faster, but the result is NaN",
+    "expect": "reject",
+    "rule": {
+      "file": "r.json",
+      "compare": "json",
+      "rtol": 0.01
+    },
+    "results": {
+      "before": "{\"y\": 1.0}",
+      "after": "{\"y\": NaN}"
+    }
+  },
+  {
+    "id": "v-output-one-side",
+    "why": "only one run kept its result file, so nothing can be compared",
+    "expect": "void",
+    "rule": {
+      "file": "r.json",
+      "compare": "json",
+      "rtol": 0.01
+    },
+    "results": {
+      "after": "{\"y\": 1.0}"
+    }
+  },
+  {
+    "id": "v-rounds-agree",
+    "why": "alternating rounds that all show the gain",
+    "expect": "accept",
+    "before": {
+      "rounds": [
+        {
+          "before": 100,
+          "after": 80
+        },
+        {
+          "before": 101,
+          "after": 80
+        },
+        {
+          "before": 100,
+          "after": 81
+        }
+      ]
+    },
+    "after": {
+      "rounds": [
+        {
+          "before": 100,
+          "after": 80
+        },
+        {
+          "before": 101,
+          "after": 80
+        },
+        {
+          "before": 100,
+          "after": 81
+        }
+      ]
+    }
+  },
+  {
+    "id": "v-rounds-disagree",
+    "why": "one of three alternating rounds shows no gain, so the pooled gain is not steady",
+    "expect": "reject",
+    "before": {
+      "rounds": [
+        {
+          "before": 130,
+          "after": 80
+        },
+        {
+          "before": 100,
+          "after": 101
+        },
+        {
+          "before": 110,
+          "after": 80
+        }
+      ]
+    },
+    "after": {
+      "rounds": [
+        {
+          "before": 130,
+          "after": 80
+        },
+        {
+          "before": 100,
+          "after": 101
+        },
+        {
+          "before": 110,
+          "after": 80
+        }
+      ]
+    }
+  }
 ]

@@ -3,6 +3,8 @@ description: Improve the harness itself from its own failures - find a recurring
 argument-hint: "[paths of .perf directories to learn from]"
 ---
 
+`perfctl` below means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`.
+
 Improve the harness the way it improves a workload: one change, measured before and after. Missions to learn from: $ARGUMENTS (default: the current one).
 
 Work in a clone of the harness repository on a new branch. Never edit the installed harness, and never do this while a mission is active: the `pre_edit` hook blocks it.

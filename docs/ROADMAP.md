@@ -2,7 +2,7 @@
 
 Goal: release the standalone open-source optimizer in January 2027. Commercial work is customer discovery only until P0 is done. Order rule (charter Part 5): prove the single-workload engine on real hardware before building anything that runs it at scale.
 
-Last reviewed: 2026-12-19, against PR 10 (b21d2b4).
+Last reviewed: 2026-12-24, with the release-readiness PR.
 
 ## Milestones
 
@@ -22,17 +22,24 @@ Each item: purpose; dependencies; acceptance; tests; class; blocks release.
 
 ### P0: stabilize and prove (blocks the January release)
 
-- **P0-1 Merge PR 10, close PR 8 as included.** Purpose: one tested version on `main`. Deps: owner approval. Accept: `main` at PR 10's tree, CI green. Tests: existing suite. Class: open source core. Blocks: yes.
-- **P0-2 Refresh `evals/baseline.json`.** Purpose: the ratchet records 110 cases while 136 exist, so new cases are not protected. Deps: P0-1. Accept: baseline lists all 136 ids, 133 passing, the 3 gaps named. Tests: `evals/run.py`. Class: open source core. Blocks: yes.
-- **P0-3 Release hygiene in README.** Purpose: README links to private claude.ai documents and shows a "16 H100s" example that has never been run. Deps: none. Accept: no private links; examples match [VALIDATION.md](VALIDATION.md); counts test passes. Tests: `tests/test_repo.py`. Class: open source core. Blocks: yes.
+- **P0-1 Merge PR 10, close PR 8 as included.** Done.
+- **P0-2 Refresh `evals/baseline.json`.** Done: the ratchet records every case, with the 3 gate gaps named.
+- **P0-2a Log every hook refusal.** Done: `.perf/audit.jsonl`, integrity-tracked, counted in `perfctl status`. Class: open source core (audit).
+- **P0-2b Stop gate on by default.** Done (owner approved 2026-12-19, D-010): the `standard` profile refuses to end a turn while a contract waits for its verdict; `minimal` skips it. Class: open source core (method loop).
+- **P0-2c Tamper-evident mission state.** Done: `aiperf/integrity.py`, `perfctl verify`; verdicts refused after an outside change until a human runs `perfctl verify --accept`. Limit: evidence, not a lock. Class: open source core (safety).
+- **P0-3 Release hygiene.** Done: no private links, the untested cluster example is gone, counts are tested; CONTRIBUTING, SECURITY and CHANGELOG added.
 - **P0-4 Close or contain the 3 known gate gaps** (new script name, make target, shell file). Purpose: they are false permits by the harness's own metric. Deps: P0-1. Accept: each case passes, or the release notes state the gap and `perfctl session` is the documented default for heavy work. Tests: the 3 labelled cases in `evals/cases/gate.json`; false permit rate 0% or documented. Class: open source core (safety). Blocks: yes.
-- **P0-5 Version-control snapshot and automatic rollback per contract.** Purpose: rollback is a text field the agent must follow. Deps: P0-1. Accept: `perfctl` takes a git snapshot (worktree or stash) when a contract opens; a reject or void restores it; a dirty or non-git project is refused or snapshotted by copy. Tests: unit tests for accept, reject, void, dirty tree, non-git dir; eval cases for restore. Class: open source core (safety). Blocks: yes.
-- **P0-6 Built-in output comparison guard.** Purpose: correctness today depends on whatever the recipe prints. Deps: P0-1. Accept: a recipe can declare reference outputs and tolerance; `perfctl verdict` computes the comparison itself and rejects on mismatch. Tests: verdict eval cases for pass, fail, missing reference. Class: open source core (correctness). Blocks: yes.
+- **P0-5 Snapshot and automatic rollback per contract.** Done: `aiperf/snapshot.py` copies the project's files when a contract opens; a reject puts them back, a later edit is reported instead of overwritten. Works with a dirty tree and without git. A void keeps the change, because a void only means the runs must be repeated. Files only. Class: open source core (safety).
+- **P0-6 Built-in output comparison guard.** Done: `outputs` in the recipe, `output_match` in the verdict, eval cases for match, mismatch, NaN and a missing result. Class: open source core (correctness).
+- **P0-6a Alternating before and after runs.** Done: `perfctl capture-pair`. In simulation (`evals/ab_pairs.py`: no true gain, 0.3% to 0.5% drift per trial) runs taken one after the other showed a false gain in 51% to 87% of cases and alternating runs in none. Not yet measured on a real machine. Class: open source core (correctness).
+- **P0-6b Agents receive their skills; shell writes follow the edit rules.** Done, with tests.
 - **P0-7 Datacenter mission: multi-GPU training** (2 or more GPUs, one node). Deps: P0-1, P0-5, access to a multi-GPU node. Accept: full ledger published; at least one accepted change with profiler evidence, or an honest stop. Tests: none new; record in VALIDATION. Class: open source core (validation). Blocks: yes.
 - **P0-8 Datacenter mission: vLLM or SGLang.** Deps: as P0-7, one datacenter GPU is enough. Accept: as P0-7, with TTFT, TPOT and throughput from `examples/vllm/serve_bench.py`. Blocks: yes.
 - **P0-9 Datacenter mission: data-pipeline-bound training.** Deps: as P0-8. Accept: as P0-7, showing the bottleneck shift (loader then compute) in the ledger. Blocks: yes.
 - **P0-10 Publish reproducible records.** Purpose: claims anyone can check. Deps: P0-7 to P0-9. Accept: records in aiperf-bench (or a release asset) with inventory, recipe hash, verdicts, profiles; rerun instructions. Class: open source core. Blocks: yes.
-- **P0-11 License.** Deps: owner decision (D-008). Accept: LICENSE file, headers if chosen. Class: decision. Blocks: yes.
+- **P0-11 License.** Done: MIT, open core (D-011).
+- **P0-11a Repository history before going public.** Older commits on `main` still hold early benchmark files with solutions. The owner decides whether to publish with a clean history. Class: decision. Blocks: yes.
+- **P0-11b Harness against no harness.** Purpose: show whether the harness helps before anyone is asked to use it (D-012). Deps: a way to run the models. Accept: results from aiperf-bench reviewed by the owner. Class: open source core (validation). Blocks: yes.
 - **P0-12 v1.0 release.** Deps: all above, owner approval to make the repo public. Accept: tag, release notes listing what is validated and the known gaps, plugin version 1.0.0. Blocks: is the release.
 
 ### P1: engine depth (open source, after or alongside M2)
@@ -57,7 +64,7 @@ Each item: purpose; dependencies; acceptance; tests; class; blocks release.
 - Install in one command with a quick start that works on a laptop GPU and on CPU.
 - Example workloads per path (train, vLLM, SGLang, dataloader) with expected outcomes.
 - Public subset of the benchmark and its scorer.
-- CONTRIBUTING, issue templates, release checklist, changelog.
+- Issue templates and a release checklist.
 - Architecture docs kept current with every PR that changes a subsystem.
 
 ### P3: commercial validation (no platform code)
@@ -79,10 +86,10 @@ In order, smallest first: workload registry, telemetry watcher, scheduler and he
 | The model alone decides where to profile; a narrow breakdown can pass | correctness | breakdowns must cite profiler files (exists); P1-2 telemetry; benchmark cases that punish narrow profiling |
 | Hooks see only Claude's tool calls; 3 known gate gaps | security | P0-4; `perfctl session` memory cap as default; permission prompts on |
 | Unattended runs need `--permission-mode auto` | security | document as staging-only; P1-4 isolation; human-only SLO and approvals stay |
-| No automatic rollback; correctness from recipe only | correctness | P0-5, P0-6 |
+| Undo covers files only; the output check is opt-in per recipe | correctness | rollback step stays required in the contract; the verdict warns when no output is declared |
 | JSON outputs and `.perf/` files are not versioned | architecture | P1-3 before any external caller depends on them |
 | Depends on Claude Code's subagent and hook behavior | architecture | pin a tested Claude Code version in release notes; CI test of hook contracts |
 | Free vendor agents (PyTorch KernelAgent, AMD GEAK) cover the kernel layer | commercial | compete on breadth and verdict discipline; publish evidence |
 | Open code is easy to copy; consulting does not scale | commercial | revenue from engagements now; platform only for validated multi-workload operations |
 | Release date slips because GPU access is not arranged | schedule | arrange a multi-GPU node now; one datacenter GPU covers P0-8 and P0-9 |
-| No license yet | legal | P0-11, owner decision |
+| MIT allows a competitor to reuse the core | commercial | accepted by the owner (D-011); the paid layer is a separate product |

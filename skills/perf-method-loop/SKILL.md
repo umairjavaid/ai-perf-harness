@@ -46,7 +46,7 @@ Use a three-digit iteration number everywhere: `contracts/003.json`, `runs/003-b
 
 ## Dispatching agents
 
-Subagents cannot start subagents. The main session plays the Chief Performance Engineer: it calls each Level 2 agent in turn, calls the division lead twice (route, then merge) and runs the specialists the lead names, in parallel when they are independent. Divisions with one or two specialists have no lead; `perfctl next` returns `route` with the specialists to call directly. An agent that needs another agent's help writes the question under `needs` in its hand-off, and the main session routes it.
+Agents do not start other agents. The main session plays the Chief Performance Engineer: it calls each Level 2 agent in turn, calls the division lead twice (route, then merge) and runs the specialists the lead names, in parallel when they are independent. Divisions with one or two specialists have no lead; `perfctl next` returns `route` with the specialists to call directly. An agent that needs another agent's help writes the question under `needs` in its hand-off, and the main session routes it.
 
 ## Where the cross-cutting agents come in
 
@@ -73,5 +73,5 @@ On one GPU (or none) and one node, `perfctl init` sets quick mode: `diagnosis` p
 - **Profile**: `profiling-triage` starts with counters and a timeline and zooms only where the level above points. Under 90% attributed, it says what is unexplained.
 - **Diagnose**: `diagnosis` runs the cheapest discriminating experiment and never hands on an unconfirmed guess.
 - **Plan**: show the user the contract in five lines: change, hypothesis, predicted gain, guards, rollback.
-- **Verify**: on `suspicious`, capture the after run once more and judge it with `--rerun` (perfctl refuses an after run it already judged or one captured before that verdict); on `reject`, roll back and confirm.
+- **Verify**: on `suspicious`, capture the after run once more and judge it with `--rerun` (perfctl refuses an after run it already judged or one captured before that verdict); on `reject`, perfctl puts the project's files back; undo anything else with the contract's rollback step and confirm.
 - **One kernel**: confirm from the breakdown that the kernel matters (under 5% of step time, stop). `kernel-analyst` places it on the roofline and names the regime; `kernel-optimizer` fixes it in that regime; `kernel-author` writes a new kernel only when libraries and the compiler cannot reach the target, and proves it with Compute Sanitizer first.

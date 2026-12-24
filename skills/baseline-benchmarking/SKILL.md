@@ -51,6 +51,20 @@ perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/003-before.jso
 
 If the workload writes its own result file, name it in `parse.file` with `parse.format` `json` (an object or a list of objects), `jsonl`, `csv` (header row) or `regex` (`parse.pattern` with named groups, one row per match); the keys in `parse` are then looked up in those rows. Only if neither fits, write a thin wrapper script that prints JSON lines.
 
+### Is the answer still right?
+
+Speed says nothing about correctness. When the program writes a result (predictions, token ids, a loss curve, a checksum), name it in the recipe:
+
+```json
+"outputs": {"file": "out/preds.jsonl", "compare": "json", "rtol": 0.001, "min_match": 1.0}
+```
+
+`compare` is `exact` (same bytes), `text` (`min_match` is the share of equal lines) or `json` (numbers within `rtol`/`atol`, everything else equal). perfctl keeps each run's file, refuses one left over from an earlier run, and adds an `output_match` guard to the verdict: a faster program with another answer is rejected. The rule is part of the recipe hash, so it cannot be relaxed after the change. Fix the seed and the inputs, and use a tolerance that two unchanged runs meet. Without `outputs` the verdict warns that only the guards speak for correctness.
+
+### Small gains: alternate the runs
+
+Heat, clocks and other tenants drift. Five before runs followed by five after runs turn that drift into a gain. `perfctl capture-pair --contract .perf/contracts/003.json --recipe .perf/recipes/main.json` swaps the changed files between their before and after copies and runs before, after, after, before, ... (three rounds by default). It writes `003-before.json` and `003-after.json`, and the verdict then also asks that every round shows the gain. Use it whenever the recipe starts the program from the project's files; it cannot alternate a kernel setting, a container or a server that is already running. Add `--build "<command>"` for compiled sources.
+
 Every GPU capture also records `telemetry` (mean GPU utilization, peak temperature, whether the job was seen on the card). A run declared `gpu` that never touched the GPU, or a pair where only one side was thermally throttled, is voided at the verdict: let the machine cool between runs and keep the laptop on mains power.
 
 ## Run capture format (`.perf/runs/*.json`)

@@ -1,0 +1,141 @@
+"""Does the changed program still give the same answer? A recipe names its result file; before and after are compared.
+
+Recipe: "outputs": {"file": "out/preds.jsonl", "compare": "exact" | "text" | "json", "rtol": 1e-3, "atol": 0, "min_match": 1.0}
+  exact  the same bytes
+  text   min_match is the share of lines that must be equal (1.0 = all)
+  json   JSON or JSON lines: numbers within rtol/atol, everything else equal; min_match is the share of values that agree
+The rule is part of the recipe, so it is fixed by the recipe hash before the change runs.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import shutil
+from pathlib import Path
+
+KINDS = ("exact", "text", "json")
+MAX_COMPARE = 200 * 2**20
+
+
+def problems(cfg) -> list[str]:
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("file"), str) or not cfg["file"]:
+        return ["outputs needs file: the result file the command writes"]
+    errs = []
+    if cfg.get("compare", "exact") not in KINDS:
+        errs.append(f"outputs.compare must be one of {', '.join(KINDS)}")
+    for k in ("rtol", "atol", "min_match"):
+        v = cfg.get(k, 0)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 or not math.isfinite(v):
+            errs.append(f"outputs.{k} must be a number, zero or more")
+    if not errs and not 0 < cfg.get("min_match", 1) <= 1:
+        errs.append("outputs.min_match must be above 0 and at most 1")
+    unknown = set(cfg) - {"file", "compare", "rtol", "atol", "min_match"}
+    if unknown:
+        errs.append(f"outputs has unknown keys: {', '.join(sorted(unknown))}")
+    return errs
+
+
+def path_of(cfg: dict, cwd: Path) -> Path:
+    p = Path(cfg["file"])
+    return p if p.is_absolute() else cwd / p
+
+
+def stamp(p: Path) -> tuple | None:
+    try:
+        st = p.stat()
+        return st.st_mtime_ns, st.st_ctime_ns, st.st_ino
+    except FileNotFoundError:
+        return None
+
+
+def keep(root: Path, cfg: dict, cwd: Path, was: tuple | None, name: str) -> dict:
+    """Copy the result file this run wrote into .perf/outputs/. Raises ValueError when the run did not write it."""
+    p = path_of(cfg, cwd)
+    if not p.is_file():
+        raise ValueError(f"outputs.file {p} was not written by the command")
+    if stamp(p) == was:
+        raise ValueError(f"outputs.file {p} was not written by this run: it is left over from an earlier one")
+    sha = hashlib.sha256(p.read_bytes()).hexdigest()
+    dest = root / "outputs" / f"{name}-{sha[:12]}{p.suffix}"
+    dest.parent.mkdir(mode=0o700, exist_ok=True)
+    shutil.copyfile(p, dest)
+    return {"sha256": sha, "copy": f"outputs/{dest.name}", "bytes": p.stat().st_size, "rule": cfg}
+
+
+def _values(text: str) -> list:
+    try:
+        return [json.loads(text)]
+    except ValueError:
+        return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
+def _leaves(x, at=""):
+    if isinstance(x, dict):
+        yield at + "{}", len(x)
+        for k in sorted(x):
+            yield from _leaves(x[k], f"{at}.{k}")
+    elif isinstance(x, list):
+        yield at + "[]", len(x)
+        for i, v in enumerate(x):
+            yield from _leaves(v, f"{at}[{i}]")
+    else:
+        yield at, x
+
+
+def _same(x, y, rtol: float, atol: float) -> bool:
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
+    if num(x) and num(y):
+        if math.isnan(x) or math.isnan(y):
+            return False  # a NaN is a broken result, also when both runs give one
+        return x == y or abs(x - y) <= max(rtol * max(abs(x), abs(y)), atol)
+    return type(x) is type(y) and x == y
+
+
+def compare(rule: dict, before: Path, after: Path) -> tuple[bool, float, str]:
+    """(holds, share that agrees, what was seen)."""
+    kind, need = rule.get("compare", "exact"), float(rule.get("min_match", 1.0))
+    a, b = before.read_bytes(), after.read_bytes()
+    if kind == "exact":
+        return a == b, float(a == b), "identical bytes" if a == b else "the bytes differ"
+    if max(len(a), len(b)) > MAX_COMPARE:
+        return False, 0.0, f"larger than {MAX_COMPARE // 2**20} MB: use compare exact or write a summary file"
+    ta, tb = a.decode(errors="replace"), b.decode(errors="replace")
+    if kind == "text":
+        la, lb = ta.splitlines(), tb.splitlines()
+        pairs = {i: (la[i] if i < len(la) else None, lb[i] if i < len(lb) else None) for i in range(max(len(la), len(lb)))}
+        same = {k: x == y for k, (x, y) in pairs.items()}
+        label = "line"
+    else:
+        try:
+            x, y = dict(_leaves(_values(ta))), dict(_leaves(_values(tb)))
+        except ValueError as e:
+            return False, 0.0, f"not valid JSON: {e}"
+        gone = object()
+        same = {k: _same(x.get(k, gone), y.get(k, gone), float(rule.get("rtol", 0)), float(rule.get("atol", 0))) for k in {**x, **y}}
+        label = "value"
+    if not same:
+        return False, 0.0, "both results are empty"
+    share = sum(same.values()) / len(same)
+    first = next((k for k, ok in same.items() if not ok), None)
+    where = "" if first is None else f"; first difference at {label} {first + 1 if label == 'line' else first}"
+    return share >= need, share, f"{share:.2%} of {len(same)} {label}s agree, {need:.2%} needed{where}"
+
+
+def guard(root: Path, before: dict, after: dict) -> tuple[dict | None, str | None]:
+    """The output_match guard for a verdict, or a reason the pair cannot be judged."""
+    b, a = before.get("outputs"), after.get("outputs")
+    if not b and not a:
+        return None, None
+    if not b or not a or b.get("rule") != a.get("rule"):
+        return None, "only one run kept its result file, or the two used different rules: capture both with the same recipe"
+    paths = []
+    for name, o in (("before", b), ("after", a)):
+        p = root / str(o.get("copy"))
+        if (root / "outputs").resolve() not in p.resolve().parents or not p.is_file() \
+                or hashlib.sha256(p.read_bytes()).hexdigest() != o.get("sha256"):
+            return None, f"the {name} run's kept result file is missing or was changed: capture it again"
+        paths.append(p)
+    ok, share, why = compare(a["rule"], *paths)
+    return {"name": "output_match", "value": round(share, 6), "before": None, "limit": a["rule"].get("min_match", 1.0),
+            "kind": "min", "held": ok, "check": why}, None

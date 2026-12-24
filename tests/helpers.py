@@ -23,6 +23,14 @@ def hook(name, payload, env=None):
     return subprocess.run([sys.executable, str(HOOKS / name)], input=json.dumps(payload), capture_output=True, text=True, env=e)
 
 
+def write_as_perfctl(path, obj):
+    """Write a protected file the way perfctl does (integrity-tracked), for fixtures that stand in for a perfctl step."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from aiperf.state import write_json
+    write_json(Path(path), obj)
+    return Path(path)
+
+
 def write(path, obj):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

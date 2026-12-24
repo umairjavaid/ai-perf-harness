@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import copy
+import hashlib
 import io
 import json
 import os
@@ -28,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import perfctl  # noqa: E402
-from aiperf import heavycheck, hwprobe  # noqa: E402
+from aiperf import heavycheck, hwprobe, shellwrite  # noqa: E402
 from aiperf.state import Mission, append_jsonl, read_json, recipe_hash, write_json  # noqa: E402
 
 CASES = ROOT / "evals" / "cases"
@@ -91,7 +92,7 @@ def ctl(perf: Path, *args) -> tuple[int, str]:
 def run_doc(r: dict) -> dict:
     return {"recipe_hash": r.get("recipe_hash", "r1"), "outcome": {"metric": r.get("metric", "step_time_ms"), "values": r["values"]},
             "mechanism": r["mechanism"], "guards": r["guards"], "gpu_hours": 0.5,
-            **{k: r[k] for k in ("device", "telemetry", "cluster_fingerprint", "ranks") if k in r}}
+            **{k: r[k] for k in ("device", "telemetry", "cluster_fingerprint", "ranks", "rounds") if k in r}}
 
 
 def must(result: tuple[int, str]) -> str:
@@ -140,6 +141,13 @@ def setup(tmp: Path, case: dict) -> Path:
     m = Mission(perf)
     for i, h in enumerate(case.get("history") or [], start=1):
         append_jsonl(m.tried_path, dict({"iteration": i, "bottleneck": "allreduce", "context_hash": m.context_hash()}, **h))
+    # Writes that bypass perfctl (an editor, a redirect, a script the agent wrote), for the integrity cases.
+    for path, text in (case.get("raw_appends") or {}).items():
+        with open(perf / path, "a", encoding="utf-8") as f:
+            f.write(text)
+    for path, text in (case.get("raw_writes") or {}).items():
+        (perf / path).parent.mkdir(parents=True, exist_ok=True)
+        (perf / path).write_text(text)
     return perf
 
 
@@ -182,8 +190,13 @@ def solve_verdict(tmp: Path, case: dict) -> str:
         write_json(apath, override(read_json(apath), then.get("after")))
     else:
         write_json(cpath, contract)
-        write_json(bpath, run_doc(before))
-        write_json(apath, run_doc(after))
+        docs = {"before": run_doc(before), "after": run_doc(after)}
+        for side, text in (case.get("results") or {}).items():  # the result file each run kept, as capture stores it
+            (perf / "outputs").mkdir(exist_ok=True)
+            (perf / f"outputs/{side}.json").write_text(text)
+            docs[side]["outputs"] = {"sha256": hashlib.sha256(text.encode()).hexdigest(), "copy": f"outputs/{side}.json", "rule": case["rule"]}
+        write_json(bpath, docs["before"])
+        write_json(apath, docs["after"])
     args = ["verdict", "--contract", cpath, "--before", bpath, "--after", apath]
     code, text = ctl(perf, *args)
     if code == 0 and case.get("rerun"):
@@ -212,6 +225,13 @@ def solve_gate(tmp: Path, case: dict) -> str:
     if case.get("recipe"):
         write_json(perf / "recipes/main.json", case["recipe"])
     os.environ.pop("AIPERF_HEAVY_GATE", None)  # judge the gate as shipped, whatever this shell has set
+    if case.get("project"):  # shell writes are judged against the project's files, with no contract open
+        for name, text in case["project"].items():
+            (perf.parent / name).write_text(text)
+        for old in (perf / "contracts").glob("*.json"):
+            old.unlink()
+        if shellwrite.decide(case["command"], Mission(perf), perf.parent):
+            return "block"
     live = json.loads(must(ctl(perf, "check-live", case["command"])))["allow"]
     return "allow" if live and heavycheck.decide(case["command"], perf)["allow"] else "block"
 

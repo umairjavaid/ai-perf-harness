@@ -15,6 +15,7 @@ from .state import Mission, read_json
 # (regex, scope, description). scope 'host' = a machine-wide setting; 'cluster' = shared infrastructure;
 # 'system' = privileged or machine-level changes (sudo, drivers, kernel modules, packages, reboot). 'system' is gated
 # even outside a mission and even on a sandbox host: only a human approval or the human running it themselves.
+HUMAN_ONLY = "approvals, the SLO confirmation, sandbox marks and pause are decided by a human only"
 LIVE_PATTERNS = [
     (r"\bkubectl\b.*\b(apply|create|delete|patch|replace|scale|rollout(?!\s+(?:status|history)\b)|edit|set|label|annotate|drain|cordon|taint)\b", "cluster", "kubectl mutation"),
     (r"\bhelm\b.*\b(install|upgrade|uninstall|rollback|delete)\b", "cluster", "helm release change"),
@@ -35,13 +36,76 @@ LIVE_PATTERNS = [
     (r"\b(ubuntu-drivers|nvidia-installer|dkms)\b\s+(install|autoinstall|remove|uninstall|add|build)", "system", "GPU driver install"),
     (r"\b(apt|apt-get|dnf|yum|zypper|pacman|snap)\b\s+(install|remove|purge|upgrade|dist-upgrade|-S|refresh)", "system", "system package change"),
     (r"\bupdate-initramfs\b|\bgrub-(install|mkconfig)\b|\bupdate-grub\b", "system", "boot configuration change"),
-    (r"\bperfctl(\.py)?\b.*\s(approve(-fallback)?|confirm-slo|sandbox|pause|resume)\b", "approval", "approvals, the SLO confirmation, sandbox marks and pause are decided by a human only"),
+    (r"\bperfctl(\.py)?\b.*\s(approve(-fallback)?|confirm-slo|sandbox|pause|resume)\b", "approval", HUMAN_ONLY),
+    (r"\bperfctl(\.py)?\b.*\sverify\b.*\s--accept\b", "approval", "accepting protected files changed outside perfctl is decided by a human only"),
 ]
+
+# Judged only when the command starts a program that could act on them: `grep "docker restart" notes.md` reads.
+_READ_ONLY_EXEC = (r"(?:\S+/)?(?:cat|ls|ps|df|du|env|printenv|nvidia-smi|head|tail|grep|free|uptime|lscpu|numactl\s+-H|hostname|date|id|uname|"
+                   r"ip\s+addr|ibstat|curl\s+-s\S*\s+\S*(?:localhost|127\.0\.0\.1)\S*)(?:\s|$)")
+_OWN = r"\s+(?!(?:-\S+\s+(?:\d+\s+)?)*aiperf-[\w.-]+(?:\s+aiperf-[\w.-]+)*\s*$)"  # containers the mission started itself, named aiperf-*
+ACTING_PATTERNS = [
+    (r"\b(docker|podman)\b\s+(?:container\s+)?(restart|stop|kill|pause|unpause|update)\b" + _OWN, "host", "stopping or restarting a container"),
+    (r"\b(docker|podman)\b\s+(?:container\s+)?rm\b.*\s(-\w*f\w*|--force)\b" + _OWN, "host", "removing a running container"),
+    (r"\b(docker|podman)(-|\s+)compose\b.*\s(up|down|restart|stop|start|kill|rm|scale)\b", "host", "changing a compose deployment"),
+    (r"\bdocker\b\s+(service|stack|swarm|node)\s+(create|update|scale|rm|remove|deploy|rollback|init|join|leave|promote|demote)\b", "cluster", "Docker Swarm change"),
+    (r"\bkubectl\b.*\sexec\b(?!.*\s--\s+" + _READ_ONLY_EXEC + ")", "cluster", "running a command inside a live pod"),
+    (r"\bkubectl\b.*\s(run|debug|cp|autoscale|expose|uncordon)\s", "cluster", "kubectl mutation"),
+    (r"\baws\b(?:\s+--\S+(?:\s+\S+)?)*\s+[\w-]+\s+(terminate|delete|stop|start|reboot|run|create|modify|update|put|attach|detach|associate|"
+     r"disassociate|register|deregister|cancel|scale|set|remove|reset|restore|send|execute|invoke)(-[\w-]+)?\b", "cluster", "AWS change"),
+    (r"\baws\b.*\ss3\s+(rm|rb|mb)\b|\baws\b.*\ss3\s+(cp|mv|sync)\s+(?!s3://)\S+\s+s3://", "cluster", "writing to an S3 bucket"),
+    (r"\bgcloud\b(?!\s+config\b)(?!.*\s(ssh|scp)\s)(?:\s+\S+)*?\s(create|delete|update|stop|start|reset|resize|suspend|resume|deploy|move|patch|"
+     r"set-[\w-]+|add-[\w-]+|remove-[\w-]+)(\s|$)", "cluster", "Google Cloud change"),
+    (r"\b(gsutil|gcloud\s+storage)\b.*\s(rm|rb|mb)\s", "cluster", "deleting from or creating a storage bucket"),
+    (r"\baz\b\s+(?!(login|account\s+(show|list|set))\b)(?:[\w-]+\s+)+?(create|delete|update|start|stop|restart|deallocate|scale|upgrade)(\s|$)", "cluster", "Azure change"),
+    (r"\bgit\b(?:\s+-C\s+\S+)?\s+push\b", "cluster", "publishing commits to a shared repository"),
+]
+READERS = {"grep", "egrep", "fgrep", "rg", "cat", "echo", "printf", "less", "head", "tail", "man", "jq", "wc", "ls", "which"}
+HUMAN_COMMANDS = {"approve", "approve-fallback", "confirm-slo", "sandbox", "pause", "resume"}
+UNKNOWN = re.compile(r"[$`*?\[]")  # part of a word the shell fills in later
 
 DRY_RUN = re.compile(r"--dry-run(=(client|server|true))?(?=\s|$)|\bhelm\b.*\b(template|lint|diff)\b|\bterraform\b\s+plan\b")
 KUBE_CTX = re.compile(r"--(?:kube-)?context[= ](\S+)")
 SEPARATORS = ";&|()\n"
 NESTED = re.compile(r"[;&|\n`]|\$\(")
+
+
+ASSIGN = re.compile(r"^([A-Za-z_]\w*)=(.*)$", re.S)
+VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
+WRAPPERS = {"env", "sudo", "doas", "nohup", "time", "exec", "command", "builtin", "nice", "ionice", "stdbuf", "setsid", "timeout", "then", "do", "else", "{", "!"}
+
+
+def program(tokens: list[str]) -> int | None:
+    """Index of the program a simple command starts, past assignments and wrappers such as env and timeout."""
+    after_wrapper = False
+    for i, t in enumerate(tokens):
+        name = t.rsplit("/", 1)[-1]
+        if ASSIGN.match(t):
+            continue
+        if name in WRAPPERS:
+            after_wrapper = True
+            continue
+        if after_wrapper and (t.startswith("-") or re.match(r"^\d+(\.\d+)?[smhd]?$", t)):
+            continue
+        return i
+    return None
+
+
+def _expand(segs: list[dict]) -> list[dict]:
+    """Fill in variables the same line sets, so `P=perfctl.py; python3 $P confirm-slo` is judged as what it runs."""
+    known: dict[str, str] = {}
+    out = []
+    for s in segs:
+        toks = [VAR.sub(lambda mm: known.get(mm.group(1) or mm.group(2), mm.group(0)), t) for t in s["tokens"]]
+        body = toks[1:] if toks[0] in ("export", "declare", "local", "readonly") else toks
+        sets = [ASSIGN.match(t) for t in body if not t.startswith("-")]
+        if sets and all(sets):
+            known.update({mm.group(1): mm.group(2) for mm in sets if not UNKNOWN.search(mm.group(2))})
+            for mm in sets:
+                if UNKNOWN.search(mm.group(2)):
+                    known.pop(mm.group(1), None)
+        out.append(dict(s, tokens=toks, text=" ".join(toks)))
+    return out
 
 
 def segments(cmd: str) -> list[dict]:
@@ -65,7 +129,7 @@ def segments(cmd: str) -> list[dict]:
     except ValueError:  # unbalanced quotes: judge the whole line, with no exemptions
         return [{"tokens": cmd.split(), "text": cmd, "nested": True}]
     out.append(cur)
-    return [{"tokens": t, "text": " ".join(t), "nested": any(NESTED.search(x) for x in t)} for t in out if t]
+    return _expand([{"tokens": t, "text": " ".join(t), "nested": any(NESTED.search(x) for x in t)} for t in out if t])
 
 
 def platform_patterns() -> list:
@@ -79,11 +143,57 @@ def _hits(text: str) -> list[dict]:
     return [{"scope": scope, "what": desc} for pat, scope, desc in LIVE_PATTERNS + platform_patterns() if re.search(pat, flat)]
 
 
+# Programs that run a command given to them as text. For any other program a quoted argument with spaces is data.
+RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "ssh", "su", "xargs", "parallel", "watch", "tmux", "screen", "script", "flock",
+           "find", "srun", "salloc", "sbatch", "mpirun", "mpiexec", "pdsh", "clush", "ansible", "docker", "podman", "nerdctl", "kubectl", "oc",
+           "gcloud", "aws", "az", "adb", "uv", "perl", "ruby", "node", "make", "just", "crontab", "at", "batch", "trap", "source"}
+
+
+def _runs_text(tokens: list[str]) -> bool:
+    names = {t.rsplit("/", 1)[-1] for t in tokens if t and not re.search(r"\s", t)}
+    return bool(names & RUNNERS) or any(re.match(r"(python|pypy)[\d.]*$", n) for n in names)
+
+
+def _acting_hits(s: dict) -> list[dict]:
+    toks = s["tokens"]
+    i = program(toks)
+    if i is None and not s["nested"]:
+        return []
+    reads = i is not None and toks[i].rsplit("/", 1)[-1] in READERS
+    if reads and not s["nested"]:
+        return []
+    if not _runs_text(toks) and not (i is not None and UNKNOWN.search(toks[i])):
+        # A note, a JSON answer or a commit message may name a live command. Only $(...) and backticks inside it would run.
+        toks = [t for t in toks if not re.search(r"\s", t) or "$(" in t or "`" in t]
+        if reads and not any("$(" in t or "`" in t for t in toks):
+            return []
+    flat = " ".join(" ".join(toks).split("\n"))
+    return [{"scope": scope, "what": desc} for pat, scope, desc in ACTING_PATTERNS if re.search(pat, flat)]
+
+
+def _human_hits(s: dict) -> list[dict]:
+    """A human-only perfctl command whose program name is hidden: in a variable, a pattern, a copy, or inline Python."""
+    toks = s["tokens"]
+    i = program(toks)
+    if i is None:
+        return []
+    exe = toks[i].rsplit("/", 1)[-1]
+    runs = exe.startswith(("python", "perfctl")) or bool(UNKNOWN.search(toks[i])) or exe in ("uv", "bash", "sh", "zsh", "eval", "xargs")
+    if not runs:
+        return []
+    words = set(toks[i + 1:])
+    hidden = any(UNKNOWN.search(t) for t in toks[i:i + 3])
+    inline = re.search(r"\b(confirm-slo|approve-fallback)\b|\b(cmd_(approve|confirm_slo|sandbox|pause|resume)|slo_confirmed|_switch)\b", s["text"])
+    if inline or (hidden and words & HUMAN_COMMANDS):
+        return [{"scope": "approval", "what": HUMAN_ONLY}]
+    return []
+
+
 def _live_segments(cmd: str) -> tuple[list[dict], list[dict]]:
     """Return (live commands, dry-run commands) in the line."""
     live, dry = [], []
     for s in segments(cmd):
-        hits = _hits(s["text"])
+        hits = _hits(s["text"]) + _acting_hits(s) + _human_hits(s)
         if not hits:
             continue
         is_dry = not s["nested"] and DRY_RUN.search(s["text"]) and all(h["scope"] == "cluster" for h in hits)
@@ -152,7 +262,8 @@ def decide(cmd: str, m: Mission | None = None) -> dict:
     if any(h["scope"] == "system" for h in c["hits"]):
         return {"allow": False, "reason": decide_system(cmd)["reason"], **c}
     if any(h["scope"] == "approval" for h in c["hits"]):
-        return {"allow": False, "reason": "only a human may approve, confirm the SLO, mark a sandbox or pause: ask the user to run it themselves, for example `! python3 <harness>/scripts/perfctl.py confirm-slo --by <name>`", **c}
+        return {"allow": False, "reason": "only a human may approve, confirm the SLO, mark a sandbox or pause: ask the user to run it themselves, for example "
+                f"`! python3 {Path(__file__).resolve().parents[1] / 'perfctl.py'} confirm-slo --by <name>`", **c}
     m = m or Mission()
     env = (m.mission().get("environment") or {}) if m.exists() else {}
     reasons = []

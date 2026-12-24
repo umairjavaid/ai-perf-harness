@@ -3,6 +3,8 @@ description: Get a model serving with sensible defaults (engine choice, memory f
 argument-hint: "[model and where it should run]"
 ---
 
+`perfctl` below means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`.
+
 Request: $ARGUMENTS
 
 1. If no confirmed mission exists, call `intake` once; for non-AI users it proposes SLO defaults in one sentence. The user confirms with `! perfctl confirm-slo --by <name>`.

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT, Project, hook, perfctl, write
+from helpers import ROOT, Project, hook, perfctl, write, write_as_perfctl
 
 sys.path.insert(0, str(ROOT / "scripts"))
 from aiperf import checklist, doctor, hwprobe, nextstep, preflight, recipes, roster  # noqa: E402
@@ -276,7 +276,7 @@ class LoopCommandsTest(unittest.TestCase):
         chk = self.cap("001-check")
         aft = self.cap("001-after")
         b = json.loads((self.p.perf / "baseline.json").read_text())
-        write(self.p.perf / "baseline.json", dict(b, boot_id="earlier"))
+        write_as_perfctl(self.p.perf / "baseline.json", dict(b, boot_id="earlier"))  # as set before a reboot
         r = perfctl(self.p.perf, "verdict", "--contract", str(cp), "--before", "baseline", "--after", str(aft), "--check-run", str(chk), check=False)
         self.assertIn("reboot", r.stderr)
 

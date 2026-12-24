@@ -1,16 +1,16 @@
 # Architecture
 
-State described: branch `claude/project-thread-wjy1p3` (PR 10, commit b21d2b4), which contains PR 8 and `main`. Checked on 2026-12-19 by reading the code and running the test suite. Labels: **Implemented** (code and tests), **Partial** (some code, gaps named), **Planned** (no code).
+State described: `main` with the release-readiness PR of 2026-12-24, checked by reading the code and running the test suite. Labels: **Implemented** (code and tests), **Partial** (some code, gaps named), **Planned** (no code).
 
 ## The three parts
 
-1. **Agents (reasoning).** 39 agents plus 4 division leads, each a Markdown subagent generated from `spec/roster.json` by `scripts/build_agents.py`. They profile, diagnose, plan and change code, and write hand-offs into `.perf/`. They are granted Claude Code's built-in tools only; specialised tools are shell commands listed in the roster. Agents cannot call each other and nothing runs in the background, so every agent has a named caller (a repo test enforces it).
+1. **Agents (reasoning).** 39 agents plus 4 division leads, each a Markdown subagent generated from `spec/roster.json` by `scripts/build_agents.py`. They profile, diagnose, plan and change code, and write hand-offs into `.perf/`. They are granted Claude Code's built-in tools only; specialised tools are shell commands listed in the roster. Each agent file preloads its skills and carries the resolved path of the engine and the hand-off rules (`tests/test_agent_context.py`). The main session starts every agent, so delegations are logged and gated in one place, and every agent has a named caller (a repo test enforces it).
 2. **perfctl (deterministic engine).** `scripts/perfctl.py` plus `scripts/aiperf/*.py`, standard library Python 3.9+, about 4,800 lines. It never picks a fix. It keeps mission state, checks contracts, judges runs, ratchets the baseline, applies stop rules and names the next step.
-3. **Hooks (enforcement).** `hooks/hooks.json` registers 6 hook scripts on 4 events (`PreToolUse` Bash, Write/Edit and Agent; `PostToolUse` Write/Edit; `SessionStart`; `Stop`). They refuse what the rules forbid.
+3. **Hooks (enforcement).** `hooks/hooks.json` registers 6 hook scripts on 4 events (`PreToolUse` Bash, Write/Edit and Agent; `PostToolUse` Write/Edit; `SessionStart`; `Stop`). They refuse what the rules forbid, and log each refusal to `.perf/audit.jsonl`. The Stop hook (no turn ends while a contract waits for its verdict) is on in the default `standard` profile.
 
 The orchestrator is the engineer's own Claude Code session playing the Chief Performance Engineer through `/perf` or `/perf-mission`. There is no running service.
 
-## Agent roster (PR 10)
+## Agent roster
 
 | Level | Count | Agents | Caller |
 | --- | --- | --- | --- |
@@ -20,8 +20,6 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | L3 Specialists | 19 in 7 divisions | capacity, power, OS/host, GPU driver, container/cluster, collectives, data pipeline, 3 kernel, 4 framework, 5 inference | division leads or `perfctl next` |
 | L4 Cross-cutting | 3 | guardrails-governance, correctness-numerics, code-intelligence | named loop steps |
 | L5 On demand | 4 | regression-sentinel, incident-troubleshooter, autotuning-loop, research-scout | commands or loop conditions |
-
-`main` still ships the older 66 + 7 roster, including always-on agents that nothing invokes. PR 8 removed them.
 
 ## perfctl subsystems
 
@@ -33,7 +31,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | Hand-offs to other teams and approval requests: exact ask, owner, risk, rollback, deadline; every claim must quote a registered profile, captured run, recorded verdict or perfctl record | `aiperf/handoff.py`, `perfctl handoff check|write`, `schemas/handoff.schema.json` | Implemented; writes `.perf/handoffs/` for a human to send, never sends. The inventory is accepted as evidence although the hooks do not protect it |
 | Preflight and machine check | `aiperf/preflight.py`, `aiperf/doctor.py` | Implemented |
 | Resource guard (memory cap via systemd scope, watchdog, GPU memory caps) | `aiperf/guard.py` | Implemented, one job on one host |
-| Heavy-job and live-change gates | `aiperf/heavycheck.py`, `aiperf/livecheck.py` | Implemented; 3 known gaps |
+| Heavy-job and live-change gates | `aiperf/heavycheck.py`, `aiperf/livecheck.py` | Implemented; 3 known gaps in the heavy-job gate |
 | Capture with identical recipe hash | `perfctl capture` | Implemented |
 | Profiling under the guard (nsys, ncu, torch profiler, py-spy, perf, callgrind, rocprof, JAX profiler / XProf traces, PyTorch/XLA metrics reports) with SHA-256 records | `aiperf/profiler.py`, `perfctl profile`, `perfctl mechanism` | Implemented |
 | Amdahl ranking | `aiperf/stoprules.py: rank` | Implemented |
@@ -52,20 +50,24 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | Kernel correctness beyond the benchmark's shapes | `aiperf/contract.py: flagged` (flag `shape_coverage`) | Implemented, off by default; checks that the contract names the shapes, not that they ran |
 | One-shot regression check (exit 3) | `perfctl regress` | Implemented, must be called by a person or an outside scheduler |
 | Memory-capped Claude session | `perfctl session` | Implemented |
+| Tamper evidence for ledgers, verdicts, baseline, approvals, inventory (SHA-256 per write in a hash-chained `integrity.jsonl`; verdicts refused until a human accepts) | `aiperf/integrity.py`, `perfctl verify` | Implemented; evidence, not a lock: a process that recomputes the chain can still forge it |
+| Audit log of every hook refusal | `scripts/hooks/_common.py: log_refusal` (`.perf/audit.jsonl`) | Implemented |
 | Cross-mission memory | `aiperf/memory.py` (`~/.aiperf/experience.jsonl` or `AIPERF_MEMORY_DIR`) | Partial: flat file, one user, no locking |
 | Scorecard and recurring failures | `aiperf/metrics.py`, `aiperf/failures.py` | Implemented |
-| Version-control snapshot and automatic rollback | none | Planned (rollback is a required text field today) |
-| Built-in output comparison for correctness | none | Planned (correctness comes from guards the recipe prints) |
+| File snapshots per contract and automatic undo on a reject | `aiperf/snapshot.py`, `perfctl snapshot` | Implemented for project files (git or not; files over 10 MB are not copied). Moves only `change.files` when the contract names them, lists the rest, and keeps a copy of whatever it replaces. Services, kernel settings and containers still need the contract's rollback step |
+| Output comparison: the recipe's result file, before against after (exact, text, JSON with tolerance) | `aiperf/outputs.py`, `output_match` guard in `perfctl verdict` | Implemented; opt-in per recipe, the verdict warns without it |
+| Alternating before and after runs (ABBA order, every round must agree) | `perfctl capture-pair` | Implemented; for recipes that start from the project's files |
+| Shell writes held to the edit rules | `aiperf/shellwrite.py`, `pre_bash` hook | Implemented, including git commands that change the working tree, downloads and archives; cannot see writes made inside a program |
 | Prometheus and DCGM readers | none in perfctl | Planned (agents can run `dcgmi dmon` or `curl` through Bash) |
 | Multi-node inventory and launch: per-node probe and merge (odd node out), srun inside your allocation, Kubernetes Job manifest, fake local nodes; slowest-rank outcome, rank spread, node-set fingerprint in the verdict; NCCL transport per host | `aiperf/platforms/cluster.py`, `aiperf/fakelaunch.py`, `perfctl inventory --cluster`, `perfctl cluster` | Implemented; tested on fake local nodes, not validated on a cluster |
 
 ## Other parts
 
-- **Skills:** 38 playbooks in `skills/` (method loop plus domain playbooks such as NCCL, KV cache, storage and dataloader).
+- **Skills:** 45 playbooks in `skills/` (method loop plus domain playbooks such as NCCL, KV cache, storage and dataloader).
 - **Commands:** 10 in `commands/`, with `/perf` as the front door.
 - **Rules:** 7 files in `rules/aiperf/`. **Schemas:** 6 hand-off schemas in `schemas/`. **Contexts:** 3 in `contexts/`.
 - **MCP servers:** none. `.claude-plugin/plugin.json` declares skills and commands; agents and hooks load by convention.
-- **Tests:** 177 unit tests, 136 labelled engine eval cases (133 pass; the 3 failures are the documented gate gaps), a demo mission, CI on Python 3.9 and 3.12.
+- **Tests:** 340 unit tests, 303 labelled engine eval cases (300 pass; the 3 failures are the documented gate gaps), a demo mission, CI on Python 3.9 and 3.12.
 - **Benchmark:** lives in the separate repo `umairjavaid/aiperf-bench` and drives this harness from outside.
 
 ## A mission

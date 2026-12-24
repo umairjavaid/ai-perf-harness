@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 from typing import Any, Iterable
 
+from . import integrity
+
 DEFAULT_THRESHOLDS = {
     "max_noise_pct": 3.0,          # refuse a baseline noisier than this (design: noise under ~2-3%)
     "noise_multiple": 2.0,         # accept bar: median gain > noise_multiple x noise
@@ -61,12 +63,14 @@ def read_json(path: Path, default: Any = None) -> Any:
 
 
 def write_json(path: Path, data: Any) -> None:
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, sort_keys=False)
-        f.write("\n")
-    os.replace(tmp, path)
+    with integrity.guarded(path):
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, sort_keys=False)
+            f.write("\n")
+        os.replace(tmp, path)
 
 
 def read_jsonl(path: Path) -> list[dict]:
@@ -83,9 +87,11 @@ def read_jsonl(path: Path) -> list[dict]:
 
 
 def append_jsonl(path: Path, row: dict) -> None:
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(row, sort_keys=False) + "\n")
+    with integrity.guarded(path):
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, sort_keys=False) + "\n")
 
 
 def stable_hash(obj: Any) -> str:
@@ -133,6 +139,10 @@ def run_digest(run: dict) -> str:
     d = {"recipe_hash": run.get("recipe_hash"), "values": (run.get("outcome") or {}).get("values")}
     if run.get("telemetry"):  # what the guard saw the GPU do is part of the measurement, not something to edit later
         d.update(telemetry=run["telemetry"], device=run.get("device"))
+    if run.get("outputs"):
+        d["outputs"] = run["outputs"]
+    if run.get("rounds"):
+        d["rounds"] = run["rounds"]
     return stable_hash(d)
 
 
@@ -325,7 +335,7 @@ class Mission:
             })
         gi = self.root / ".gitignore"
         if not gi.exists():
-            gi.write_text("profiles/\n*.nsys-rep\n*.ncu-rep\n")
+            gi.write_text("profiles/\nsnapshots/\noutputs/\n*.nsys-rep\n*.ncu-rep\n")
 
 
 def iter_numbers(values: Iterable) -> list[float]:

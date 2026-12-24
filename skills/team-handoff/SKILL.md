@@ -11,7 +11,7 @@ person reads quickly and acts on. A good request is short, exact and provable.
 
 ## The request
 
-Write it as JSON (schema: `schemas/handoff.schema.json`) and check it:
+Write it as JSON (schema: `${CLAUDE_PLUGIN_ROOT}/schemas/handoff.schema.json`) and check it:
 
 ```bash
 perfctl handoff check .perf/handoffs/draft-network.json   # refuses, with the reasons, until it is sound

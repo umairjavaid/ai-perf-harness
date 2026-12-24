@@ -14,6 +14,7 @@ The Optimization Planner writes the contract before anything is touched. Verific
 | `bottleneck` | name, regime, share of total time | `{"name": "allreduce", "regime": "communication_bound", "share": 0.38}` |
 | `hypothesis` | cause and mechanism | Traffic crosses nodes on the slow path |
 | `change` | one change (or two coupled), with a stable `key` | `{"key": "nccl.NCCL_IB_HCA=mlx5_0,mlx5_1", "summary": "...", "parts": [...], "coupled_reason": "..."}` |
+| `files` (in `change`) | the project files, folders or patterns the change edits. A reject and `capture-pair` move only these, so nobody else's edits are touched | `["train.py", "configs/"]` |
 | `outcome_metric` | the number the user cares about | `{"name": "step_time_ms", "direction": "lower"}` |
 | `mechanism_metric` | the profiler number that proves why | `{"name": "busbw_gbs", "direction": "increase", "predicted_after": 90}` |
 | `predicted_effect` | size of the outcome move | `{"outcome_gain_pct_low": 15, "outcome_gain_pct_high": 25}` |
@@ -26,7 +27,7 @@ The Optimization Planner writes the contract before anything is touched. Verific
 
 Guard kinds: `max` and `min` are absolute limits on the after value; `max_increase`, `max_decrease` limit the change from the before run in the metric's units; `max_increase_pct`, `max_decrease_pct` limit it as a percentage of the before value. Prefer relative guards for quality metrics (loss, accuracy) so the limit means the same thing at any scale.
 
-The full schema is in `schemas/contract.schema.json`. Regimes: `io_bound`, `communication_bound`, `host_or_launch_bound`, `load_imbalance`, `underutilized`, `latency_bound`, `memory_bound`, `compute_bound`, `slo_bound`.
+The full schema is in `${CLAUDE_PLUGIN_ROOT}/schemas/contract.schema.json`. Regimes: `io_bound`, `communication_bound`, `host_or_launch_bound`, `load_imbalance`, `underutilized`, `latency_bound`, `memory_bound`, `compute_bound`, `slo_bound`.
 
 ## A sweep inside a contract (optional)
 

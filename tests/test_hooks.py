@@ -1,5 +1,6 @@
 import json
 import unittest
+from pathlib import Path
 
 from helpers import ROOT, Project, hook, perfctl, write
 
@@ -186,13 +187,40 @@ class TestHooks(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("AI-perf mission", r.stdout)
 
-    def test_strict_stop_gate(self):
+    def test_stop_gate_on_by_default(self):
         self.p.contract(1)
-        self.assertEqual(hook("stop_gate.py", {"cwd": str(self.p.dir)}).returncode, 0)
-        r = hook("stop_gate.py", {"cwd": str(self.p.dir)}, {"AIPERF_HOOK_PROFILE": "strict"})
-        self.assertEqual(r.returncode, 2)
-        r = hook("stop_gate.py", {"cwd": str(self.p.dir), "stop_hook_active": True}, {"AIPERF_HOOK_PROFILE": "strict"})
+        for profile in (None, "standard", "strict"):
+            env = {"AIPERF_HOOK_PROFILE": profile} if profile else {"AIPERF_HOOK_PROFILE": ""}
+            r = hook("stop_gate.py", {"cwd": str(self.p.dir)}, env)
+            self.assertEqual(r.returncode, 2, profile)
+        self.assertEqual(hook("stop_gate.py", {"cwd": str(self.p.dir)}, {"AIPERF_HOOK_PROFILE": "minimal"}).returncode, 0)
+        r = hook("stop_gate.py", {"cwd": str(self.p.dir), "stop_hook_active": True})
         self.assertEqual(r.returncode, 0)
+
+    def test_every_refusal_is_logged(self):
+        self.assertEqual(self.bash("kubectl apply -f deploy.yaml").returncode, 2)
+        rows = [json.loads(x) for x in (self.p.perf / "audit.jsonl").read_text().splitlines()]
+        self.assertEqual((rows[-1]["hook"], rows[-1]["input"]), ("pre_bash", "kubectl apply -f deploy.yaml"))
+        self.assertIn("live-change gate", rows[-1]["reason"])
+        self.assertEqual(self.bash("nvidia-smi topo -m").returncode, 0)  # allowed calls are not logged
+        self.assertEqual(len((self.p.perf / "audit.jsonl").read_text().splitlines()), len(rows))
+        self.assertEqual(perfctl(self.p.perf, "verify").returncode, 0)  # the log itself is integrity-tracked
+        self.assertIn("Blocked actions logged: 1", perfctl(self.p.perf, "status").stdout)
+
+    def test_no_audit_log_without_a_mission(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            r = hook("pre_bash.py", {"cwd": t, "tool_input": {"command": "sudo reboot"}})
+            self.assertEqual(r.returncode, 2)
+            self.assertFalse((Path(t) / ".perf").exists())
+
+    def test_audit_and_integrity_logs_are_protected(self):
+        for f in ("audit.jsonl", "integrity.jsonl", "profiles.jsonl"):
+            self.assertEqual(self.bash(f"echo '{{}}' >> .perf/{f}").returncode, 2, f)
+            r = hook("pre_edit.py", {"cwd": str(self.p.dir), "tool_input": {"file_path": str(self.p.perf / f)}})
+            self.assertEqual(r.returncode, 2, f)
+        self.assertEqual(self.bash("python3 scripts/perfctl.py verify --accept --by me --reason x").returncode, 2)
+        self.assertEqual(self.bash("python3 scripts/perfctl.py verify").returncode, 0)
 
     def test_verdict_requires_delegated_roles(self):
         m = json.loads((self.p.perf / "mission.json").read_text())

@@ -39,7 +39,7 @@ guards, memory model and agents. `perfctl model types` lists them all.
   guard on token probabilities (LLM) or class probabilities (classifier, recommender), and not for image generation or
   training, where the type's own accuracy guard applies. With the type unknown it behaves as before.
 - **Recipes**: `perfctl recipe init --kind triton|torchserve|onnxruntime` for fixed-output servers;
-  `examples/serving/bench_http.py` and `bench_ort.py` print latency percentiles per trial.
+  `${CLAUDE_PLUGIN_ROOT}/examples/serving/bench_http.py` and `bench_ort.py` print latency percentiles per trial.
 
 ## Not yet validated
 

@@ -56,6 +56,9 @@ def validate(c: dict) -> list[str]:
         errs.append("change.key is required: a stable, normalized identifier such as 'nccl.NCCL_ALGO=Tree' used by the tried-change ledger")
     if not ch.get("summary"):
         errs.append("change.summary is required")
+    files = ch.get("files")
+    if files is not None and not (isinstance(files, list) and files and all(isinstance(f, str) and f.strip() for f in files)):
+        errs.append("change.files must list the project files the change edits, such as [\"train.py\"]")
     parts = ch.get("parts") or [ch.get("key")]
     if len(parts) > 2:
         errs.append("one change per iteration: change.parts may hold at most two items")

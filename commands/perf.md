@@ -7,7 +7,7 @@ argument-hint: "[goal in your own words]"
 
 Goal from the user: $ARGUMENTS
 
-Find perfctl first: the session-start note gives its path; below, `perfctl` means `python3 <that path>`.
+Below, `perfctl` means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`. Before the first step, read the harness rules in `${CLAUDE_PLUGIN_ROOT}/rules/aiperf/` (`method-loop.md`, `orchestration.md`, `handoffs.md`, `permissions.md`, `safety.md`, `measurement-hygiene.md`) unless they are already in your context: a plugin install does not load them by itself.
 
 ## 1. Check the machine (always, before anything else)
 
@@ -39,7 +39,7 @@ Both modes follow `/perf-mission` for the steps and obey the same gates: confirm
 Call `intake` once. If the goal already states a metric and a number ("p95 under 2 s", "40% faster"), it drafts `.perf/mission.json` without asking. Otherwise it proposes the target, the guards and the budget in one plain sentence. Show that sentence and ask the user to confirm by running:
 
 ```
-! python3 <harness>/scripts/perfctl.py confirm-slo --by <name>
+! python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" confirm-slo --by <name>
 ```
 
 You cannot run this for them.

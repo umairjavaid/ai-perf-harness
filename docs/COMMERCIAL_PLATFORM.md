@@ -24,7 +24,7 @@ Items 3 and part of 2 are thin glue around existing CLI commands. Items 1, 4, 5,
 
 ## Rules for building it
 
-- Separate repository. It calls the open engine only through the interfaces in [COMPATIBILITY.md](COMPATIBILITY.md).
+- Separate repository under a proprietary license; this repo stays MIT (D-011). It calls the open engine only through the interfaces in [COMPATIBILITY.md](COMPATIBILITY.md).
 - It never forks or replaces optimization logic. A local multi-GPU mission must stay possible without it.
 - Build the smallest piece that a paying customer has asked for, one at a time.
 - Pricing on managed workloads, clusters or GPU spend; not per seat. No prices before discovery and unit economics.

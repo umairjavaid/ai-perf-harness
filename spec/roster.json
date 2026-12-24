@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "source": "AI performance engineer agent system: agent specifications (https://claude.ai/artifact/MUuiE7dF3RnrLyTDdPsbMv)",
+  "source": "AI performance engineer agent system: agent specifications",
   "divisions": {
     "3.1": {
       "id": "lead-hardware-capacity",
@@ -697,7 +697,7 @@
         {
           "name": "version control and rollback",
           "class": "S",
-          "cmd": "git diff; git stash; git checkout -- <file>"
+          "cmd": "git diff; perfctl snapshot restore --iteration N"
         },
         {
           "name": "token distribution against the stock model",
@@ -746,7 +746,7 @@
         {
           "name": "version control and rollback",
           "class": "S",
-          "cmd": "git diff; git stash; git checkout -- <file>"
+          "cmd": "git diff; perfctl snapshot restore --iteration N"
         },
         {
           "name": "code and config edits under an open contract",
@@ -952,7 +952,8 @@
         "fix proposal"
       ],
       "harness_skills": [
-        "host-numa-tuning"
+        "host-numa-tuning",
+        "cpu-inference"
       ]
     },
     {
@@ -1204,7 +1205,8 @@
       "harness_skills": [
         "nccl-and-collectives",
         "distributed-parallelism",
-        "multinode-measurement"
+        "multinode-measurement",
+        "cloud-fabrics-and-accelerators"
       ],
       "merged_from": [
         "topology",
@@ -1690,7 +1692,8 @@
       ],
       "harness_skills": [
         "torch-compile-debugging",
-        "tpu-xla-performance"
+        "tpu-xla-performance",
+        "cloud-fabrics-and-accelerators"
       ]
     },
     {
@@ -1826,7 +1829,8 @@
         "incident-triage",
         "storage-and-dataloader",
         "tpu-xla-performance",
-        "multinode-measurement"
+        "multinode-measurement",
+        "rl-post-training"
       ],
       "merged_from": [
         "distributed-training",
@@ -2094,7 +2098,9 @@
         "inference-serving-tuning",
         "kv-cache-engineering",
         "speculative-decoding",
-        "numerical-correctness"
+        "numerical-correctness",
+        "lora-serving",
+        "structured-output-performance"
       ],
       "merged_from": [
         "batching-scheduling",
@@ -2284,7 +2290,8 @@
       ],
       "harness_skills": [
         "inference-serving-tuning",
-        "autotuning-cache"
+        "autotuning-cache",
+        "agent-and-retrieval-workloads"
       ],
       "merged_from": [
         "slo-admission-resilience",
@@ -2691,7 +2698,7 @@
         {
           "name": "version control and rollback",
           "class": "S",
-          "cmd": "git diff; git stash; git checkout -- <file>"
+          "cmd": "git diff; perfctl snapshot restore --iteration N"
         }
       ],
       "success_metric": "Share of requested hot regions traced to an exact source line and generated code",

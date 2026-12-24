@@ -2,13 +2,13 @@
 
 What has been shown on real systems, and what has not. Every performance claim the project makes must point to a row here with its before and after evidence. Nothing is "production validated" without a row.
 
-Last reviewed: 2026-12-19.
+Last reviewed: 2026-12-24.
 
 ## Summary
 
 | Area | Status | Evidence |
 | --- | --- | --- |
-| Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 177 unit tests and 136 labelled eval cases on PR 10 (133 pass, 3 documented gate gaps, false permits 3%, false refusals 0%); CI on Python 3.9 and 3.12 |
+| Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 340 unit tests and 303 labelled eval cases (300 pass, 3 documented gate gaps, false permits 2%, false refusals 0%); CI on Python 3.9 and 3.12 |
 | End-to-end mission on CPU workloads in Docker | Shown | 5 real-problem cases, independently re-measured (below) |
 | Laptop GPU | Shown, small | vLLM before and after on an RTX 3050 6 GB; GPU case drafts with reference speedups (for example 1.12x for dataloader defaults on the RTX 3050) |
 | Colab T4 | Cases built | 5 GPU cases (PyTorch, Triton, CUDA C++) with reference speedups; harness missions not yet recorded on them |
@@ -24,6 +24,8 @@ Last reviewed: 2026-12-19.
 | Hybrid candidate search, do-not-try list, Nsight Compute labels, shape coverage (flags, off by default) | **Not validated** | unit tests on fakes and recorded `ncu` CSV, simulated A/B with pre-registered rules (search: 57% fewer timed runs, best found 97% vs 92% (seed 0, after the predict arm was added; 58% and 99% vs 93% before); do-not-try warn: 97% fewer repeated dead ends for 0.7 points of gain, block lost 3.9 points); no GPU run |
 | Token-distribution guard and policy-code search (flags, off by default) | **Not validated** | unit tests on synthetic log probabilities and a fake replay; simulated A/B: the benchmark alone missed 89% of damaged changes, the guard caught 84% of those with no false rejects; no real model run |
 | Model-type layer (detection, per-type agents and checks, Triton/TorchServe/ONNX Runtime recipes; flag `model_types` off by default) | **Not validated** | unit tests and 22 eval cases on fixture projects; `bench_http.py` run only against a local stand-in server; no real Triton, TorchServe or ONNX Runtime deployment, no real classifier, recommender or diffusion mission |
+| Automatic undo, output comparison, `capture-pair` | Tested, not used in a real mission yet | unit tests on a small real program and eval cases; `capture-pair` against drift only in simulation (`evals/ab_pairs.py`) |
+| LoRA, structured output, RL post-training, EFA, Trainium, Gaudi, agents and retrieval, CPU LLM serving (skills only) | **Not validated** | written from public documentation; no platform adapter for Trainium or Gaudi |
 | TPU (JAX, PyTorch/XLA) through the `tpu-vm` platform | **Not validated** | implemented and tested on recorded `tpu-info`, JAX device list, XProf trace and metrics-report samples; `examples/tpu/` is ready for a free Colab TPU check |
 
 ## CPU real-problem tier (aiperf-bench `v1/bench/real`, 2026-12-18 re-check)
