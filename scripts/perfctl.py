@@ -447,19 +447,25 @@ def cmd_capture_pair(a, m: Mission):
     if not diff:
         sys.exit("perfctl: no project file differs from the before snapshot. capture-pair swaps files, so make the change first; "
                  "a change outside the project's files (kernel setting, container, driver) needs separate before and after captures")
-    if any(Path(f).suffix in snapshot.BUILT_FROM for f in diff) and not a.build:
+    mine, others = snapshot.ours(m, n)
+    if not mine:
+        sys.exit(f"perfctl: only files that change.files does not name have changed ({', '.join(others[:5])}), so there is nothing to swap")
+    if any(Path(f).suffix in snapshot.BUILT_FROM for f in mine) and not a.build:
         sys.exit("perfctl: the change touches source of a compiled program, so each swap needs a rebuild: pass --build \"<build command>\"")
     per = min(int(recipe.get("repeat", 1)), math.ceil(int(m.mission()["thresholds"]["min_trials"]) / a.rounds))
     rows: dict = {"before": [], "after": []}
     old = signal.signal(signal.SIGTERM, lambda *_: sys.exit("perfctl: stopped"))
-    side = "after"
+    side, kept = "after", {}
+    named = set(mine) if snapshot.declared(m, n) else set()
 
     def go(to: str) -> None:
         nonlocal side
         if to == side:
             return
         side = to  # set first: a half-done swap must be swapped back
-        left = snapshot.swap(m, n, to)["left_alone"]
+        res = snapshot.swap(m, n, to)
+        kept.update(res.get("edits_kept") or {})
+        left = res["left_alone"]
         if left:
             sys.exit(f"perfctl: could not put {left[0]['file']} into its {to} state: {left[0]['why']}")
         if a.build:
@@ -472,9 +478,18 @@ def cmd_capture_pair(a, m: Mission):
                 f = m.root / "runs" / f"{n:03d}-{to}-round{r + 1}.json"
                 do_capture(m, a.recipe, str(f), f"round {r + 1}", repeat=per, snap=False)
                 rows[to].append(load(str(f)))
+                touched = named & set(snapshot.edited(m, n, to))
+                if touched:
+                    sys.exit(f"perfctl: {', '.join(sorted(touched))} was edited while capture-pair ran, so the rounds measured different "
+                             "versions and are not used. Leave the change's files alone during a capture, then run it again")
     finally:
-        go("after")
-        signal.signal(signal.SIGTERM, old)
+        try:
+            go("after")
+        finally:
+            for f, copy in kept.items():
+                print(f"perfctl: {f} was edited while capture-pair ran. The files are back in the after state; the edited version is "
+                      f"kept in {copy}", file=sys.stderr)
+            signal.signal(signal.SIGTERM, old)
     med = {k: [stats.median(x["outcome"]["values"]) for x in v] for k, v in rows.items()}
     rounds = [{"before": b, "after": x} for b, x in zip(med["before"], med["after"])]
     res = {}
@@ -489,7 +504,9 @@ def cmd_capture_pair(a, m: Mission):
         _log_run(m, str(path), run)
         res[k] = {"out": str(path), **stats.summarize(run["outcome"]["values"])}
     d = c["outcome_metric"]["direction"]
-    out(dict(res, rounds=[dict(x, gain_pct=round(stats.gain_pct(x["before"], x["after"], d), 2)) for x in rounds], swapped=list(diff)), True)
+    out(dict(res, rounds=[dict(x, gain_pct=round(stats.gain_pct(x["before"], x["after"], d), 2)) for x in rounds], swapped=mine,
+             **({"edits_kept": kept} if kept else {}), **({"not_swapped": {"files": others, "why": "change.files does not name them, so both sides "
+             "ran with them as they are"}} if others else {})), True)
 
 
 def _build(m: Mission, command: str, recipe_file: str) -> None:
@@ -529,7 +546,7 @@ def cmd_snapshot(a, m: Mission):
                      "would be a change without a contract. Open a new contract (change.reverts names the change it undoes)")
         if not snapshot.manifest(m, n, "after"):  # never captured: what is there now is the after state
             snapshot.take(m, n, "after")
-        res = snapshot.swap(m, n, "after") if snapshot.swapped(m) == n and a.to == "after" else snapshot.restore(m, n, a.to)
+        res = snapshot.swap(m, n, "after") if snapshot.swapped(m) == n and a.to == "after" else snapshot.restore(m, n, a.to, everything=a.all)
         out(res, True)
         if res["left_alone"] or res.get("note"):
             sys.exit(3)
@@ -600,6 +617,9 @@ def cmd_contract(a, m: Mission):
         sys.exit(2)
     res = {"ok": True, "iteration": c["iteration"], "change_key": c["change"]["key"]}
     warns = C.warnings(c, m)
+    if not c["change"].get("files"):
+        warns.append("change.files is missing: name the project files the change edits. Without it a reject also "
+                     "puts back files someone else edits meanwhile")
     if warns:
         res["warnings"] = warns
     if Path(a.file).resolve() == m.contract_path(int(c["iteration"])).resolve() and not m.verdict_path(int(c["iteration"])).exists():
@@ -739,6 +759,9 @@ def cmd_verdict(a, m: Mission):
         undone = snapshot.restore(m, int(c["iteration"]))
         res["undo"] = dict(undone, also=c["rollback"], note=undone.get("note") or "project files only: anything else the change touched "
                            "(services, kernel settings, containers) needs the contract's rollback step in `also`")
+        if undone.get("copies") and not c["change"].get("files"):
+            res["undo"]["note"] += (f". The contract has no change.files, so every project file changed since it opened was put back, also "
+                                    f"any that someone else edited: the replaced versions are in {undone['copies']}")
         write_json(m.verdict_path(int(c["iteration"])), res)
     out(res, True)
 
@@ -1634,7 +1657,9 @@ def main(argv=None):
     s.add_argument("--build", help="command that rebuilds the program after each swap (needed for compiled sources)"); s.set_defaults(f=cmd_capture_pair)
     s = sub.add_parser("snapshot", help="the before and after copies of the project's files for a contract: list, diff, take, restore")
     s.add_argument("action", choices=["list", "diff", "take", "restore"]); s.add_argument("--iteration", type=int)
-    s.add_argument("--to", choices=["before", "after"], default="before"); s.set_defaults(f=cmd_snapshot)
+    s.add_argument("--to", choices=["before", "after"], default="before")
+    s.add_argument("--all", action="store_true", help="restore: also files that changed meanwhile but that change.files does not name")
+    s.set_defaults(f=cmd_snapshot)
     s = sub.add_parser("rank", help="Amdahl ranking of a time breakdown"); s.add_argument("breakdown"); s.set_defaults(f=cmd_rank)
     s = sub.add_parser("contract", help="validate a contract or get the next iteration number")
     s.add_argument("action", choices=["check", "next"]); s.add_argument("file", nargs="?"); s.set_defaults(f=cmd_contract)

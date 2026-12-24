@@ -38,8 +38,12 @@ class Loop(Project):
     def knob(self, ms, bw, answer=1.0):
         (self.dir / "knob.py").write_text(KNOB % (ms, bw, answer))
 
-    def open(self, n=1):
+    def open(self, n=1, files=None):
         path = self.contract(n, recipe=self.hash, key=f"k{n}")
+        if files:
+            c = json.loads(path.read_text())
+            c["change"]["files"] = files
+            write(path, c)
         r = hook("post_write.py", {"cwd": str(self.dir), "tool_input": {"file_path": str(path)}})
         assert r.returncode == 0, r.stderr
         return path
@@ -94,6 +98,32 @@ class Undo(unittest.TestCase):
         res = p.verdict()
         self.assertEqual(res["undo"]["left_alone"][0]["file"], "knob.py")
         self.assertIn("MS = 130", (p.dir / "knob.py").read_text())
+
+    def test_files_the_contract_does_not_name_are_left_and_listed(self):
+        p = Loop()
+        (p.dir / "other.py").write_text("a = 1\n")
+        p.open(files=["./knob.py", "lib/"])
+        p.capture(1, "before")
+        p.knob(120, 40)
+        (p.dir / "lib").mkdir()
+        (p.dir / "lib/new.py").write_text("x = 1\n")
+        (p.dir / "notes.py").write_text("mine = 1\n")
+        (p.dir / "other.py").write_text("a = 2\n")
+        p.capture(1, "after")
+        undo = p.verdict()["undo"]
+        self.assertEqual((undo["restored"], undo["moved_aside"]), (["knob.py"], ["lib/new.py"]))
+        self.assertEqual(undo["not_declared"]["files"], ["notes.py", "other.py"])
+        self.assertEqual((p.dir / "notes.py").read_text(), "mine = 1\n")
+        self.assertEqual((p.dir / "other.py").read_text(), "a = 2\n")
+        perfctl(p.perf, "snapshot", "restore", "--iteration", "1", "--all")
+        self.assertEqual((p.dir / "other.py").read_text(), "a = 1\n")
+        self.assertEqual((p.perf / "snapshots/001-removed/other.py").read_text(), "a = 2\n")
+
+    def test_everything_an_undo_replaces_is_kept(self):
+        p = self.loop(lambda p: p.knob(120, 40))
+        undo = p.verdict()["undo"]
+        self.assertIn("MS = 120", (p.dir / undo["copies"] / "knob.py").read_text())
+        self.assertIn("change.files", undo["note"])
 
     def test_deleted_file_and_mode_come_back(self):
         def change(p):
@@ -210,6 +240,38 @@ class Pairs(unittest.TestCase):
         run["rounds"][0]["after"] = 1
         f.write_text(json.dumps(run))
         self.assertEqual(p.verdict()["verdict"], "void")
+
+    def test_an_edit_during_a_pair_is_kept_and_reported(self):
+        # The program edits a file itself, once, while a chosen side is in place: the same as a person saving it then.
+        for named in (True, False):
+            for side, ms in (("before", 100), ("after", 80)):
+                with self.subTest(named=named, side=side):
+                    p = Loop(rows=1, repeat=5)
+                    (p.dir / "bench.py").write_text((PROGRAM % 1) + f"""
+import os
+if knob.MS == {ms} and not os.path.exists("/{p.dir}/.perf/once"):
+    open("/{p.dir}/.perf/once", "w").close()
+    open("knob.py", "a").write("MINE = 1\\n")
+""")
+                    p.open(files=["knob.py"] if named else None)
+                    p.knob(80, 95)
+                    r = self.pair(p, check=False)
+                    copies = [f.read_text() for f in (p.perf / "snapshots/001-removed").glob("knob.py*")]
+                    now = (p.dir / "knob.py").read_text()
+                    self.assertIn("MS = 80", now)
+                    self.assertTrue(any("MINE" in x for x in [*copies, now]), r.stderr)
+                    self.assertEqual(r.returncode != 0, named, r.stderr)
+                    if copies:
+                        self.assertIn("001-removed/knob.py", r.stderr)
+
+    def test_a_pair_leaves_files_the_contract_does_not_name(self):
+        p = Loop(rows=1, repeat=5)
+        p.open(files=["knob.py"])
+        (p.dir / "notes.py").write_text("mine = 1\n")
+        self.assertIn("nothing to swap", self.pair(p, check=False).stderr)
+        p.knob(80, 95)
+        res = json.loads(self.pair(p).stdout)
+        self.assertEqual((res["swapped"], res["not_swapped"]["files"]), (["knob.py"], ["notes.py"]))
 
     def test_a_failing_side_still_leaves_the_after_files(self):
         p = Loop()

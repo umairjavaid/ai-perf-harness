@@ -145,8 +145,20 @@ def _last(rows: list[dict]) -> dict:
 
 
 def verify(root: Path) -> dict:
-    """Compare every protected file with its last record. Returns {"tracked", "problems": [...]}."""
+    """Compare every protected file with its last record. Returns {"tracked", "problems": [...]}.
+
+    Takes the writers' lock: a hook halfway through a write would otherwise look like tampering."""
     root = Path(root)
+    if not (root / LOG).exists():
+        return _verify(root)
+    try:
+        with lock(root):
+            return _verify(root)
+    except PermissionError:  # a mission this user may only read
+        return _verify(root)
+
+
+def _verify(root: Path) -> dict:
     rows = _rows(root)
     files = protected_files(root)
     if not rows:
@@ -183,7 +195,7 @@ def accept(root: Path, by: str, reason: str) -> dict:
     root = Path(root)
     with lock(root):
         rows = _rows(root)
-        found = verify(root)["problems"]
+        found = _verify(root)["problems"]
         if not rows or "integrity.jsonl" in " ".join(found):
             # A broken or emptied log cannot be extended: start a new chain and keep the old log beside it.
             if (root / LOG).exists():

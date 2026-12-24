@@ -56,7 +56,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | --- | --- | --- |
 | iteration and tried-change ledgers | observe | `perfctl status`; file: `.perf/ledger.jsonl, .perf/tried.jsonl, .perf/verdicts/` |
 | experience store write | sandbox | `perfctl memory promote` |
-| version control and rollback | sandbox | `git diff; git stash; git checkout -- <file>` |
+| version control and rollback | sandbox | `git diff; perfctl snapshot restore --iteration N` |
 | code and config edits under an open contract | sandbox | `Edit on the file the contract names` |
 
 ## Harness skills

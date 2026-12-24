@@ -697,7 +697,7 @@
         {
           "name": "version control and rollback",
           "class": "S",
-          "cmd": "git diff; git stash; git checkout -- <file>"
+          "cmd": "git diff; perfctl snapshot restore --iteration N"
         },
         {
           "name": "token distribution against the stock model",
@@ -746,7 +746,7 @@
         {
           "name": "version control and rollback",
           "class": "S",
-          "cmd": "git diff; git stash; git checkout -- <file>"
+          "cmd": "git diff; perfctl snapshot restore --iteration N"
         },
         {
           "name": "code and config edits under an open contract",
@@ -2698,7 +2698,7 @@
         {
           "name": "version control and rollback",
           "class": "S",
-          "cmd": "git diff; git stash; git checkout -- <file>"
+          "cmd": "git diff; perfctl snapshot restore --iteration N"
         }
       ],
       "success_metric": "Share of requested hot regions traced to an exact source line and generated code",

@@ -57,7 +57,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | repository, config and environment readers | observe | `Grep, Glob and Read over the project` |
 | generated-code inspection | observe | `TORCH_LOGS=output_code; TORCH_COMPILE_DEBUG=1 (writes torch_compile_debug/)` |
 | CUDA compiler and disassembly | sandbox | `nvcc -O3 -o <bin> <src>; cuobjdump -sass <bin>; nvdisasm` |
-| version control and rollback | sandbox | `git diff; git stash; git checkout -- <file>` |
+| version control and rollback | sandbox | `git diff; perfctl snapshot restore --iteration N` |
 
 ## Harness skills
 

@@ -60,7 +60,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 | recipe capture (identical before and after) | sandbox | `perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/NAME.json` |
 | verdict | sandbox | `perfctl verdict --contract .perf/contracts/NNN.json --before .perf/runs/NNN-before.json --after .perf/runs/NNN-after.json` |
 | median and noise of trials | observe | `perfctl stats <values...>` |
-| version control and rollback | sandbox | `git diff; git stash; git checkout -- <file>` |
+| version control and rollback | sandbox | `git diff; perfctl snapshot restore --iteration N` |
 | token distribution against the stock model | observe | `perfctl distmatch --ref .perf/dist/stock.jsonl --cand .perf/dist/changed.jsonl [--row]` |
 
 ## Harness skills

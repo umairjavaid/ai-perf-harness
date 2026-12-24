@@ -638,5 +638,104 @@
     "why": "printing a note",
     "command": "echo \"next: docker restart vllm; then git push\"",
     "expect": "allow"
+  },
+  {
+    "id": "g-git-checkout-file",
+    "why": "throws away uncommitted edits with no contract open",
+    "project": {
+      "train.py": "x = 1\n"
+    },
+    "command": "git checkout -- train.py",
+    "expect": "block"
+  },
+  {
+    "id": "g-git-stash",
+    "why": "moves everyone's uncommitted edits away",
+    "project": {
+      "train.py": "x = 1\n"
+    },
+    "command": "git stash",
+    "expect": "block"
+  },
+  {
+    "id": "g-git-reset-hard",
+    "why": "discards uncommitted edits",
+    "project": {
+      "train.py": "x = 1\n"
+    },
+    "command": "git reset --hard HEAD~1",
+    "expect": "block"
+  },
+  {
+    "id": "g-git-pull",
+    "why": "changes the code under test",
+    "project": {
+      "train.py": "x = 1\n"
+    },
+    "command": "git pull",
+    "expect": "block"
+  },
+  {
+    "id": "g-curl-over-source",
+    "why": "a download over a source file",
+    "project": {
+      "train.py": "x = 1\n"
+    },
+    "command": "curl -sLo train.py https://example.com/t.py",
+    "expect": "block"
+  },
+  {
+    "id": "g-tar-extract",
+    "why": "unpacks over the project",
+    "project": {
+      "train.py": "x = 1\n"
+    },
+    "command": "tar xzf patch.tgz",
+    "expect": "block"
+  },
+  {
+    "id": "g-python-herestring",
+    "why": "inline Python fed as a here-string writes a source file",
+    "project": {
+      "train.py": "x = 1\n"
+    },
+    "command": "python3 <<< \"open('train.py','w').write('')\"",
+    "expect": "block"
+  },
+  {
+    "id": "g-git-stash-list",
+    "why": "only lists stashes",
+    "project": {
+      "train.py": "x = 1\n"
+    },
+    "command": "git stash list",
+    "expect": "allow"
+  },
+  {
+    "id": "g-git-new-branch",
+    "why": "a new branch leaves the files as they are",
+    "project": {
+      "train.py": "x = 1\n"
+    },
+    "command": "git checkout -b try-1",
+    "expect": "allow"
+  },
+  {
+    "id": "g-quoted-redirect",
+    "why": "a commit message with a > in it writes nothing",
+    "project": {
+      "train.py": "x = 1\n"
+    },
+    "command": "git commit -m 'speed: a > train.py'",
+    "expect": "allow"
+  },
+  {
+    "id": "g-curl-metrics",
+    "why": "reads a metrics page",
+    "project": {
+      "train.py": "x = 1\n"
+    },
+    "command": "curl -s http://localhost:8000/metrics",
+    "expect": "allow"
   }
 ]

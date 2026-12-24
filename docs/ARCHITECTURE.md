@@ -54,10 +54,10 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | Audit log of every hook refusal | `scripts/hooks/_common.py: log_refusal` (`.perf/audit.jsonl`) | Implemented |
 | Cross-mission memory | `aiperf/memory.py` (`~/.aiperf/experience.jsonl` or `AIPERF_MEMORY_DIR`) | Partial: flat file, one user, no locking |
 | Scorecard and recurring failures | `aiperf/metrics.py`, `aiperf/failures.py` | Implemented |
-| File snapshots per contract and automatic undo on a reject | `aiperf/snapshot.py`, `perfctl snapshot` | Implemented for project files (git or not; files over 10 MB are not copied). Services, kernel settings and containers still need the contract's rollback step |
+| File snapshots per contract and automatic undo on a reject | `aiperf/snapshot.py`, `perfctl snapshot` | Implemented for project files (git or not; files over 10 MB are not copied). Moves only `change.files` when the contract names them, lists the rest, and keeps a copy of whatever it replaces. Services, kernel settings and containers still need the contract's rollback step |
 | Output comparison: the recipe's result file, before against after (exact, text, JSON with tolerance) | `aiperf/outputs.py`, `output_match` guard in `perfctl verdict` | Implemented; opt-in per recipe, the verdict warns without it |
 | Alternating before and after runs (ABBA order, every round must agree) | `perfctl capture-pair` | Implemented; for recipes that start from the project's files |
-| Shell writes held to the edit rules | `aiperf/shellwrite.py`, `pre_bash` hook | Implemented; cannot see writes made inside a program |
+| Shell writes held to the edit rules | `aiperf/shellwrite.py`, `pre_bash` hook | Implemented, including git commands that change the working tree, downloads and archives; cannot see writes made inside a program |
 | Prometheus and DCGM readers | none in perfctl | Planned (agents can run `dcgmi dmon` or `curl` through Bash) |
 | Multi-node inventory and launch: per-node probe and merge (odd node out), srun inside your allocation, Kubernetes Job manifest, fake local nodes; slowest-rank outcome, rank spread, node-set fingerprint in the verdict; NCCL transport per host | `aiperf/platforms/cluster.py`, `aiperf/fakelaunch.py`, `perfctl inventory --cluster`, `perfctl cluster` | Implemented; tested on fake local nodes, not validated on a cluster |
 
@@ -67,7 +67,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 - **Commands:** 10 in `commands/`, with `/perf` as the front door.
 - **Rules:** 7 files in `rules/aiperf/`. **Schemas:** 6 hand-off schemas in `schemas/`. **Contexts:** 3 in `contexts/`.
 - **MCP servers:** none. `.claude-plugin/plugin.json` declares skills and commands; agents and hooks load by convention.
-- **Tests:** 335 unit tests, 292 labelled engine eval cases (289 pass; the 3 failures are the documented gate gaps), a demo mission, CI on Python 3.9 and 3.12.
+- **Tests:** 340 unit tests, 303 labelled engine eval cases (300 pass; the 3 failures are the documented gate gaps), a demo mission, CI on Python 3.9 and 3.12.
 - **Benchmark:** lives in the separate repo `umairjavaid/aiperf-bench` and drives this harness from outside.
 
 ## A mission

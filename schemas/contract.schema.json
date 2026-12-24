@@ -80,6 +80,14 @@
             "type": "string"
           }
         },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "Project files, folders or patterns the change edits. A reject and capture-pair touch only these; without it, every file changed since the contract opened."
+        },
         "coupled_reason": {
           "type": "string"
         },

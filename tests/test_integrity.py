@@ -91,6 +91,29 @@ class TestIntegrity(unittest.TestCase):
         self.assertEqual((rows[-1]["event"], rows[-1]["by"]), ("accepted", "human"))
         self.assertIn("ledger.jsonl was created outside perfctl", rows[-1]["problems"])
 
+    def test_verify_waits_for_a_write_in_progress(self):
+        import sys
+        import threading
+        import time
+        from helpers import ROOT
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from aiperf import integrity
+        from aiperf.state import append_jsonl
+        append_jsonl(self.p.perf / "audit.jsonl", {"x": 1})
+        inside = threading.Event()
+
+        def slow_write():
+            with integrity.guarded(self.p.perf / "audit.jsonl"):
+                with open(self.p.perf / "audit.jsonl", "a") as f:
+                    f.write('{"x": 2}\n')
+                inside.set()
+                time.sleep(0.5)
+        t = threading.Thread(target=slow_write)
+        t.start()
+        inside.wait()
+        self.assertEqual(integrity.verify(self.p.perf)["problems"], [])
+        t.join()
+
     def test_accept_after_a_broken_log_starts_a_new_chain(self):
         (self.p.perf / "integrity.jsonl").write_text("not json at all\n")
         with self.assertRaises(Exception):

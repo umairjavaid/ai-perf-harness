@@ -47,7 +47,7 @@ When the baseline was captured in this boot with the contract's recipe, skip the
 
 ## After the verdict
 
-- Reject: perfctl puts the project's files back to the copy it took when the contract opened (`undo` in the verdict). Files edited since are listed in `undo.left_alone` and not touched; new files move to `.perf/snapshots/NNN-removed/`. Do the contract's rollback step for everything that is not a project file, rebuild when `undo.rebuild` says so, and confirm with a quick rerun. `perfctl snapshot list|diff|restore --iteration N` does it by hand.
+- Reject: perfctl puts the project's files back to the copy it took when the contract opened (`undo` in the verdict). Files edited since are listed in `undo.left_alone` and not touched. Files that `change.files` does not name are listed in `undo.not_declared` and stay: tell the user, and put one back only if it was part of the change. A copy of whatever was replaced or removed is in `.perf/snapshots/NNN-removed/`. Do the contract's rollback step for everything that is not a project file, rebuild when `undo.rebuild` says so, and confirm with a quick rerun. `perfctl snapshot list|diff|restore --iteration N` does it by hand.
 - Never answer a broken `output_match` guard by loosening the recipe: the change altered the result.
 - Accept: the Recorder documents the change beside the setting.
 - Always: `perfctl stop-check`.

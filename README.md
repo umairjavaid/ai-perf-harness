@@ -75,7 +75,7 @@ The main session starts every agent, so each delegation is logged and gated in o
 | Before and after use the identical recipe | `perfctl verdict` voids runs whose recipe hash differs |
 | Verdict logic (accept, suspicious then rerun, reject on mechanism-only, neither, or any broken guard) | `scripts/aiperf/verdict.py`, unit-tested |
 | An unmeasured guard counts as broken | `verdict.py` |
-| A rejected change is undone | perfctl copies the project's files when a contract opens and puts them back on a reject; later edits are reported, not overwritten. Changes outside the project's files still need the contract's rollback step |
+| A rejected change is undone | perfctl copies the project's files when a contract opens and puts them back on a reject. Only the files the contract names (`change.files`) move; other changes and later edits are reported, and a copy of whatever is replaced stays in `.perf/snapshots/`. Changes outside the project's files still need the contract's rollback step |
 | A faster wrong answer is rejected | the recipe's `outputs` names the result file and tolerance; `verdict` compares before and after. Without it the verdict warns |
 | Slow drift cannot pass for a gain | `perfctl capture-pair` alternates before and after runs, and every round must show the gain. Used when the recipe starts from the project's files |
 | Every guard the user confirmed is in the contract, no looser | `perfctl contract check` and `verdict` |
@@ -170,7 +170,7 @@ Hooks recognise commands; they cannot see inside every program. Known gaps, kept
 
 - A script with a new name that loads a model (`python my_tool.py`) when it is not a recipe's command. The classifier knows model servers, training launchers, profilers and recipe scripts, not arbitrary code.
 - A heavy job started by a program the agent wrote and then ran, or hidden behind `make`, `bash -c "$(cat file)"` or a notebook kernel that is already running.
-- A write or a live change made by a program: `python fix.py` or `./deploy.sh` may edit files or call an API, and the hook sees only the file name. The gate reads redirects, common writing tools and inline Python, not every possible program.
+- A write or a live change made by a program: `python fix.py` or `./deploy.sh` may edit files or call an API, and the hook sees only the file name. The gate reads redirects, common writing tools, git commands that change the working tree, downloads, archives and inline Python, not every possible program.
 - Anything you type yourself with `!`: hooks apply to Claude's tool calls, not to your shell.
 
 What still protects the machine in those cases: start the session with `perfctl session -- claude`, so everything Claude launches shares one memory cap; keep Claude Code's permission prompts on for Bash; and read `perfctl doctor` before a heavy session. Hooks are a seat belt for an honest agent, not a sandbox for a hostile one.

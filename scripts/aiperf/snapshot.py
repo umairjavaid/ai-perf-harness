@@ -3,12 +3,14 @@
 `.perf/snapshots/objects/<sha256>` holds file contents once each; `NNN-before.json` and `NNN-after.json` list path, hash
 and mode. The before copy is taken when a contract is accepted (or at the first edit after it), the after copy when the
 after run starts. A reject puts back only the paths that differ between the two and still look as the after copy left
-them; anything edited since is reported, not overwritten, and new files are moved aside, never deleted.
+them; anything edited since is reported, not overwritten. When the contract names its files (`change.files`), only those
+move, and other files that changed meanwhile are listed. Whatever is replaced or removed is kept in `NNN-removed/`.
 
 Files only. Kernel settings, containers, drivers and services are undone with the contract's `rollback` text.
 """
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import os
 import shutil
@@ -161,6 +163,43 @@ def changed(m: Mission, n: int, new: dict | None = None) -> dict:
     return out
 
 
+def declared(m: Mission, n: int) -> list[str] | None:
+    """The files, folders or patterns the contract says its change edits, relative to the project. None if it does not say."""
+    files = ((read_json(m.contract_path(n)) or {}).get("change") or {}).get("files")
+    if not isinstance(files, list) or not files:
+        return None
+    root = project(m)
+    return [os.path.relpath(root / f, root) for f in files if isinstance(f, str) and f.strip()]
+
+
+def ours(m: Mission, n: int) -> tuple[list[str], list[str]]:
+    """The changed paths that belong to the contract's change, and those it never named (someone else's work, or a forgotten file)."""
+    names, diff = declared(m, n), list(changed(m, n))
+    if names is None:
+        return diff, []
+    mine = [f for f in diff if any(d == "." or f == d or f.startswith(d + "/") or fnmatch.fnmatch(f, d) for d in names)]
+    return mine, [f for f in diff if f not in mine]
+
+
+def edited(m: Mission, n: int, side: str) -> list[str]:
+    """Files of the change that no longer look as the `side` copy has them."""
+    files = (manifest(m, n, side) or {}).get("files") or {}
+    return [f for f in ours(m, n)[0] if _current(project(m) / f) != (files.get(f) or {}).get("sha")]
+
+
+def _keep(m: Mission, n: int, f: str, p: Path) -> str:
+    """Copy a file that is about to be replaced or removed; an earlier, different copy is never overwritten."""
+    first = aside = store(m) / f"{n:03d}-removed" / f
+    k = 1
+    while aside.exists() and (not aside.is_file() or aside.read_bytes() != p.read_bytes()):
+        k += 1
+        aside = first.with_name(f"{first.name}.{k}")
+    if not aside.exists():
+        aside.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p, aside)
+    return os.path.relpath(aside, project(m))
+
+
 def _current(p: Path) -> str | None:
     if p.is_symlink() or not p.is_file():
         return None
@@ -185,42 +224,60 @@ def _forget_bytecode(p: Path) -> None:
             pyc.unlink(missing_ok=True)
 
 
-def restore(m: Mission, n: int, to: str = "before", force: bool = False) -> dict:
-    """Put the change's files into the `to` state. Without force, a file edited since the other state is left alone."""
+def restore(m: Mission, n: int, to: str = "before", force: bool = False, everything: bool = False) -> dict:
+    """Put the change's files into the `to` state. A file edited since the other state is left alone, or with force
+    replaced after a copy of it is kept (`edits_kept`)."""
     b, a = manifest(m, n, "before"), manifest(m, n, "after")
-    res: dict = {"restored": [], "moved_aside": [], "left_alone": []}
+    res: dict = {"restored": [], "moved_aside": [], "left_alone": [], "edits_kept": {}}
     if not b or not a:
         return dict(res, note=f"iteration {n} has no {'before' if not b else 'after'} snapshot")
     root = project(m)
     if b.get("project") != str(root):
         return dict(res, note=f"the snapshot was taken in {b.get('project')}, not here")
     target, other = (b, a) if to == "before" else (a, b)
-    for f in changed(m, n):
+    mine, others = ours(m, n)
+    if others:
+        res["not_declared"] = {"files": others, "why": "these changed while the contract was open, but change.files does not name them, so they "
+                               "stay as they are. If one belongs to the change, put it back by hand: `perfctl snapshot restore --iteration "
+                               f"{n} --all`"}
+    for f in mine + (others if everything else []):
         p, want, had = root / f, target["files"].get(f), other["files"].get(f)
         if root not in p.parent.resolve().parents and p.parent.resolve() != root:
             res["left_alone"].append({"file": f, "why": "its folder now points outside the project"})
             continue
+        if p.is_symlink() or p.is_dir():
+            res["left_alone"].append({"file": f, "why": "it is now a link or a folder"})
+            continue
         now = _current(p)
         if now == (want or {}).get("sha") and (not want or p.stat().st_mode & 0o777 == want["mode"]):
             continue
-        if not force and now not in ((had or {}).get("sha"), (want or {}).get("sha")):
+        edit = now not in ((had or {}).get("sha"), (want or {}).get("sha"))
+        if edit and not force:
             res["left_alone"].append({"file": f, "why": "it was edited after the snapshot"})
             continue
         if want and want["sha"].startswith("unstored:"):
             res["left_alone"].append({"file": f, "why": f"larger than {MAX_FILE // 2**20} MB, so no copy was kept"})
             continue
         try:
+            if now is not None and (edit or not force or now.startswith("unstored:")):  # a swap may replace a file it stored itself without another copy
+                kept = _keep(m, n, f, p)
+                if edit:
+                    res["edits_kept"][f] = kept
             if want:
                 _put(m, p, want)
                 res["restored"].append(f)
             else:
-                aside = store(m) / f"{n:03d}-removed" / f
-                aside.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(p), str(aside))
+                p.unlink()
                 res["moved_aside"].append(f)
             _forget_bytecode(p)
         except OSError as e:
             res["left_alone"].append({"file": f, "why": str(e)})
+    if everything:
+        res.pop("not_declared", None)
+    if not res["edits_kept"]:
+        del res["edits_kept"]
+    if not force and res["restored"] + res["moved_aside"]:
+        res["copies"] = os.path.relpath(store(m) / f"{n:03d}-removed", root)
     if any(Path(f).suffix in BUILT_FROM for f in res["restored"] + res["moved_aside"]):
         res["rebuild"] = "source of a compiled program was put back: rebuild it before the next run"
     return res
