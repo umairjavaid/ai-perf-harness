@@ -274,6 +274,29 @@ class Pairs(unittest.TestCase):
         self.assertEqual(len(res["rounds"]), 3)
         self.assertEqual(p.verdict()["verdict"], "accept")
 
+    def test_rounds_so_far_are_kept_when_another_measurement_holds_the_machine(self):
+        import perfctl as engine
+        p = Loop(rows=5)
+        p.open()
+        p.knob(80, 95)
+        real, calls = engine.do_capture, []
+
+        def busy(*args, **kw):  # the machine is taken in the middle of the second round
+            calls.append(1)
+            if len(calls) == 4:
+                raise engine.window.Busy("perfctl: not measured: another run is measuring")
+            return real(*args, **kw)
+        argv = ["--perf-dir", str(p.perf), "capture-pair", "--contract", str(p.perf / "contracts/001.json"), "--recipe", str(p.recipe)]
+        with mock.patch.object(engine, "do_capture", busy), mock.patch("builtins.print") as said:
+            engine.main(argv)
+        res = json.loads(said.call_args_list[-1].args[0])
+        self.assertEqual((res["open"]["rounds_done"], len(res["rounds"])), (1, 1))
+        self.assertIn("another run", res["open"]["waits_for"])
+        self.assertIn("MS = 80", (p.dir / "knob.py").read_text())
+        res = json.loads(self.pair(p).stdout)  # goes on with the second round
+        self.assertEqual(len(res["rounds"]), 3)
+        self.assertEqual(p.verdict()["verdict"], "accept")
+
     def test_a_verdict_on_undecided_rounds_gives_the_change_up(self):
         p = Loop(rows=3)
         p.open()

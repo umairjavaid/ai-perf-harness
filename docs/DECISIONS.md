@@ -2,7 +2,19 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
-## D-021 Nothing is accepted without a check of the answer (accepted, 2026-12-25)
+## D-024 One measurement at a time on the same hardware (accepted, 2026-12-25)
+
+**Problem.** Two timings that ran at once made each other slower, and nothing said so (F9). In one case a program took 0.34 s alone, and 0.49 s and 0.75 s when two missions measured together.
+
+**Decision.** `capture`, `time`, `profile` and every command that runs them take a lock before they start a job (`aiperf/window.py`). A CPU measurement takes the whole machine. A GPU or TPU measurement shares the machine with other device measurements and takes its own GPUs, named by numbers in `CUDA_VISIBLE_DEVICES`, or all of them. A cluster or edge target has its own lock. A second measurement waits up to two minutes, says for whom, and is then refused with the name of the holder. Rounds that were already done are kept. The lock is held for one run at a time, so two missions can alternate. Each run records whether it was alone, and how many CPUs other programs kept busy. Above one CPU (or a tenth of a large machine) it warns, and so does the verdict.
+
+**Not serialized.** Measurements on different GPUs, work on a remote target, builds, edits, checks, and `perfctl guard`, which runs servers and downloads.
+
+**Alternatives.** A lock per mission does not see other projects. A lock file with a process number needs cleaning up after a crash; the system drops this lock by itself. Voiding a run because of other load would stop work on every desktop, so it is a warning.
+
+**Limits.** It is an agreement between perfctl commands. Another program is seen only as load, and load on a GPU by another program is not counted. Load cannot tell a container or server that belongs to the measurement from a stranger. There is no lock on Windows; the run says so. The locks are in `/tmp/aiperf-locks`; containers and sandboxes with their own `/tmp` do not see them, unless that folder is shared (`AIPERF_LOCK_DIR` names another one). A job whose perfctl was killed with SIGKILL can go on running without a lock.
+
+## D-023 Nothing is accepted without a check of the answer (accepted, 2026-12-25)
 
 **Problem.** In the team route a recipe without `outputs` got only a warning, so a faster program with a wrong answer could be accepted (F14).
 

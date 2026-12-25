@@ -1,0 +1,133 @@
+"""Two measurements at once make each other slower: perfctl lets one run at a time per machine or device, across projects."""
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from helpers import PERFCTL, ROOT, Project, perfctl, write
+
+sys.path.insert(0, str(ROOT / "scripts"))
+from aiperf import window  # noqa: E402
+
+# Notes when it starts and ends, so a test can see whether two runs overlapped.
+JOB = "import json, sys, time\nwith open(sys.argv[1], 'a') as f:\n    f.write(f'start {time.time()}\\n')\ntime.sleep(float(sys.argv[2]))\n" \
+      "with open(sys.argv[1], 'a') as f:\n    f.write(f'end {time.time()}\\n')\nprint(json.dumps({'step_time_ms': 1.0}))\n"
+
+
+class Locks(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = Path(d.name)
+        env = mock.patch.dict(os.environ, AIPERF_LOCK_DIR=d.name)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def together(self, a, b) -> bool:
+        with window.alone(a, "first", 0):
+            try:
+                with window.alone(b, "second", 0):
+                    return True
+            except window.Busy as e:
+                self.assertIn("first (process", str(e))
+                return False
+
+    def test_who_may_run_together(self):
+        cpu = window.needs("cpu", None, {})
+        gpu0, gpu1 = (window.needs("gpu", None, {"CUDA_VISIBLE_DEVICES": x}) for x in ("0", "1"))
+        both, every = window.needs("gpu", None, {"CUDA_VISIBLE_DEVICES": "0,1"}), window.needs("gpu", None, {})
+        named = window.needs("gpu", None, {"CUDA_VISIBLE_DEVICES": "GPU-6f2a"})  # a name cannot be matched with a number
+        far, farther = window.needs("gpu", "cluster", {}, "a"), window.needs("gpu", "cluster", {}, "b")
+        for a, b, fine in ((cpu, cpu, False), (cpu, gpu0, False), (gpu0, cpu, False), (gpu0, gpu0, False), (gpu0, gpu1, True), (gpu0, both, False),
+                           (gpu1, every, False), (every, gpu1, False), (named, gpu0, False), (far, cpu, True), (far, far, False), (far, farther, True),
+                           (window.needs(None, None, {}), gpu0, False), (window.needs("tpu", None, {}), window.needs("tpu", None, {}), False)):
+            self.assertEqual(self.together(a, b), fine, (a, b))
+        with window.alone(cpu, "after", 0) as note:  # every lock was given back
+            self.assertTrue(note["exclusive"])
+
+    def test_no_lock_is_said_and_links_are_not_followed(self):
+        victim = write(self.dir / "victim", {"keep": 1})
+        (self.dir / "machine.lock").symlink_to(victim)
+        with mock.patch("sys.stderr"), window.alone(window.needs("cpu", None, {}), "x", 0) as note:
+            self.assertFalse(note["exclusive"])
+        self.assertEqual(json.loads(victim.read_text()), {"keep": 1})
+
+    def test_the_folder_is_shared_and_never_a_link(self):
+        with mock.patch.dict(os.environ), mock.patch.object(window, "Path", lambda x: self.dir if x == "/tmp" else Path(x)):
+            del os.environ["AIPERF_LOCK_DIR"]
+            d = window.folder()
+            self.assertEqual((d, d.stat().st_mode & 0o7777, window.folder()), (self.dir / "aiperf-locks", 0o1777, d))
+            d.rmdir()
+            d.symlink_to(self.dir)
+            self.assertRaises(OSError, window.folder)
+
+    def test_load_of_others(self):
+        since = window.load()
+        other = subprocess.Popen([sys.executable, "-c", "while True: pass"])
+        try:
+            time.sleep(1)
+            seen = window.others(since)
+            if seen is None:
+                self.skipTest("this system does not count the work of its CPUs")
+            self.assertGreater(seen, 0.5)
+        finally:
+            other.kill()
+            other.wait()
+        self.assertIsNone(window.crowded({"other_cpus": 0.4}))
+        self.assertIn("other programs", window.crowded({"other_cpus": 10_000}))
+        self.assertIsNone(window.crowded(None))
+
+
+@unittest.skipIf(os.name == "nt", "no file locks")
+class Captures(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.log = Path(d.name) / "log"
+        self.env = dict(os.environ, AIPERF_LOCK_DIR=d.name)
+
+    def project(self, seconds):
+        p = Project()
+        self.addCleanup(p.cleanup)
+        (p.dir / "job.py").write_text(JOB)
+        write(p.perf / "recipes/main.json", {"command": [sys.executable, "job.py", str(self.log), str(seconds)], "cwd": str(p.dir), "device": "cpu",
+                                             "limits": {"memory_gb": 0.2}, "outcome_metric": "step_time_ms", "parse": {"outcome": "step_time_ms"}})
+        return p
+
+    def start(self, p):
+        return subprocess.Popen([sys.executable, str(PERFCTL), "--perf-dir", str(p.perf), "capture", "--recipe", str(p.perf / "recipes/main.json"),
+                                 "--out", str(p.perf / "runs/x.json")], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def test_two_projects_take_turns(self):
+        a, b = self.project(2), self.project(2)
+        runs = [self.start(a), self.start(b)]
+        said = [r.communicate(timeout=60)[1] for r in runs]
+        self.assertEqual([r.returncode for r in runs], [0, 0], said)
+        self.assertEqual([x.split()[0] for x in self.log.read_text().splitlines()], ["start", "end", "start", "end"])
+        self.assertTrue(any("waiting for `perfctl capture` in" in s for s in said))
+        notes = [json.loads((p.perf / "runs/x.json").read_text())["machine"] for p in (a, b)]
+        self.assertTrue(all(n["exclusive"] for n in notes))
+        self.assertTrue(any(n.get("waited_s", 0) > 0 for n in notes))
+
+    def test_a_killed_run_leaves_no_lock(self):
+        p = self.project(30)
+        r = self.start(p)
+        for _ in range(200):
+            if self.log.exists():
+                break
+            time.sleep(0.1)
+        r.send_signal(signal.SIGKILL)
+        r.communicate()
+        subprocess.run(["pkill", "-f", str(self.log)], check=False)  # this test's own job, by its log file
+        with mock.patch.dict(os.environ, AIPERF_LOCK_DIR=self.env["AIPERF_LOCK_DIR"]), window.alone(window.needs("cpu", None, {}), "next", 0) as note:
+            self.assertTrue(note["exclusive"])
+
+
+if __name__ == "__main__":
+    unittest.main()

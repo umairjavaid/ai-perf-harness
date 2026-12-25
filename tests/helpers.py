@@ -9,6 +9,10 @@ ROOT = Path(__file__).resolve().parent.parent
 PERFCTL = ROOT / "scripts" / "perfctl.py"
 HOOKS = ROOT / "scripts" / "hooks"
 
+# The lock on the machine's timing is for real runs. Test processes run side by side and measure nothing real, so each has its own.
+_LOCKS = tempfile.TemporaryDirectory()
+os.environ.setdefault("AIPERF_LOCK_DIR", _LOCKS.name)
+
 
 def perfctl(perf_dir, *args, check=True):
     r = subprocess.run([sys.executable, str(PERFCTL), "--perf-dir", str(perf_dir), *args], capture_output=True, text=True)

@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import contract as C  # noqa: E402
-from aiperf import failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, outputs, preflight, redact, snapshot, stats, stoprules, tools  # noqa: E402
+from aiperf import failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, outputs, preflight, redact, snapshot, stats, stoprules, tools, window  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, keep_out_of_git, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, stable_hash, write_json  # noqa: E402
 
@@ -269,6 +269,10 @@ def _telemetry_void(runs: dict) -> tuple[str | None, list[str]]:
                 "have the same clocks. Let the machine cool and capture both again"), warnings
     if all(hot.values()) and hot:
         warnings.append("both runs ran hot enough to throttle; the result holds for a throttled machine only")
+    for name, (_, run) in runs.items():
+        crowded = window.crowded(run.get("machine"))
+        if crowded:
+            warnings.append(f"{name} run: {crowded}")
     return None, warnings
 
 
@@ -288,8 +292,26 @@ def _said(g: dict) -> str:
     return "\n".join(["", *tails]) if tails else "it printed nothing. Run it by hand to see why"
 
 
+def _window(m: Mission, device: str | None, env: dict):
+    """The machine, or the devices, for one measurement alone. Waits a while for another one to end, also one of another project."""
+    inv = m.inventory() if m.exists() else {}
+    platform = inv.get("platform")
+    left = _call_seconds() - (time.monotonic() - STARTED)
+    return window.alone(window.needs(device, platform, env, json.dumps(inv.get("edge" if platform == "edge-remote" else "cluster"), sort_keys=True)),
+                        f"`perfctl {COMMAND}` in {m.root.resolve().parent.name}", min(window.LONGEST_WAIT_S, max(30, left)))
+
+
 def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = None, extra_env: dict | None = None, each=None,
                repeat: int | None = None, snap: bool = True, retry: bool = False) -> dict:
+    """Run a recipe while nothing else is measured on the same hardware, and write a run capture. Returns the summary perfctl prints."""
+    recipe = load(recipe_file)
+    env = dict(jobenv.build(recipe), **{k: str(v) for k, v in (extra_env or {}).items()})
+    with _window(m, recipe.get("device"), env) as alone:
+        return _capture(m, recipe_file, out_file, label, extra_env, each, repeat, snap, retry, alone)
+
+
+def _capture(m: Mission, recipe_file: str, out_file: str, label: str | None, extra_env: dict | None, each, repeat: int | None, snap: bool,
+             retry: bool, alone: dict) -> dict:
     """Run a recipe under preflight and the guard and write a run capture. Returns the summary perfctl prints."""
     import os
     import shlex
@@ -342,7 +364,7 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
     started = _snapshot_at_capture(m, out_file) if snap else None
     printed = m.root / "outputs" / "printed.txt" if keeps and keeps["file"] == outputs.PRINTED else None  # the program prints its answer
     out_was = outputs.stamp(outputs.path_of(keeps, cwd)) if keeps and not printed else None
-    t0 = time.time()
+    t0, before = time.time(), window.load()
     for _ in range(int(repeat or recipe.get("repeat", 1))):
         try:
             g = plat.run(cmd, pf["budget"], cwd=cwd, env=env, timeout=recipe.get("timeout_s"))
@@ -380,7 +402,10 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
                     mech.setdefault(name, []).append(float(mv))
         if each and each(values):
             break
-    wall = time.time() - t0
+    wall, busy = time.time() - t0, window.others(before)
+    machine = dict(alone, **({} if busy is None else {"other_cpus": busy}))
+    if window.crowded(machine):
+        print(f"perfctl: warning: {window.crowded(machine)}", file=sys.stderr)
     agg = parse.get("aggregate", "median")
 
     def picker(name):
@@ -390,7 +415,7 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
            "outcome": {"metric": recipe.get("outcome_metric", okey), "unit": recipe.get("unit"), "values": values},
            "mechanism": {k: picker(k)(v) for k, v in mech.items()}, "guards": {k: picker(k)(v) for k, v in guards.items()},
            "gpu_hours": round(wall * float(recipe.get("gpus", 0)) / 3600, 4), "wall_seconds": round(wall, 1), "starts": len(reports),
-           "label": label, "captured_at": now_iso(), "device": pf["device"], "accelerator": pf["accelerator"],
+           "label": label, "captured_at": now_iso(), "device": pf["device"], "accelerator": pf["accelerator"], "machine": machine,
            "guard": {"peak_rss_gb": max(r["peak_rss_gb"] for r in reports), "memory_cap_gb": reports[0]["memory_cap_gb"],
                      "peak_gpu_used_gb": max((r.get("peak_gpu_used_gb") or 0) for r in reports) or None,
                      "cpus": reports[0]["cpus"], "cgroup": reports[0]["cgroup"]},
@@ -467,6 +492,7 @@ def cmd_capture(a, m: Mission):
 
 
 STARTED = time.monotonic()  # when this command began
+COMMAND = ""  # its name; main() sets it
 
 
 def _call_seconds() -> float:
@@ -513,6 +539,10 @@ def _pool(m: Mission, n: int, rows: dict, looks: str | None) -> tuple[dict, list
                    interleaved=True, label=f"{len(rounds)} alternating rounds", telemetry=_merge_telemetry([x.get("telemetry") for x in rs]),
                    gpu_hours=round(sum(x["gpu_hours"] for x in rs), 4), wall_seconds=round(sum(x["wall_seconds"] for x in rs), 1),
                    **({"looks": looks} if looks else {}))
+        seen = [x.get("machine") or {} for x in rs]
+        run["machine"] = dict(seen[-1], exclusive=all(s.get("exclusive") for s in seen))
+        if any(s.get("other_cpus") is not None for s in seen):
+            run["machine"]["other_cpus"] = st.median([s["other_cpus"] for s in seen if s.get("other_cpus") is not None])
         for part in ("mechanism", "guards"):
             names = {name for x in rs for name in x[part]}
             run[part] = {name: st.median([x[part][name] for x in rs if name in x[part]]) for name in names}
@@ -561,12 +591,21 @@ def _in_turn(m: Mission, n: int, recipe_file: str, count: int, per: int, build: 
                 for to in (("before", "after") if r % 2 == 0 else ("after", "before")):
                     go(to)
                     f = _round_file(m, n, to, r)
-                    do_capture(m, recipe_file, str(f), f"round {r + 1}", repeat=per, snap=False, retry=True)
+                    try:
+                        do_capture(m, recipe_file, str(f), f"round {r + 1}", repeat=per, snap=False, retry=True)
+                    except window.Busy as e:
+                        if not (enough and r):
+                            raise
+                        going = {"rounds_done": r, "rounds_at_most": count, "waits_for": str(e)}  # the rounds so far count when the command is run again
+                        break
                     rows[to].append(load(str(f)))
                     touched = named & set(snapshot.edited(m, n, to))
                     if touched:
                         sys.exit(f"perfctl: {', '.join(sorted(touched))} was edited while capture-pair ran, so the rounds measured different "
                                  "versions and are not used. Leave the change's files alone during a capture, then run it again")
+                if going:
+                    rows = {k: v[:r] for k, v in rows.items()}
+                    break
                 if enough:
                     if decided():
                         break
@@ -1791,9 +1830,10 @@ def cmd_profile(a, m):
         with open(log if quiet else os.devnull, "w") as f:
             go = lambda c: guard.run(c, pf["budget"], cwd=(Path(a.recipe).parent / where["cwd"]).resolve() if recipe else None, env=env, timeout=a.timeout,  # noqa: E731
                                      stdout=f if quiet else None, stderr=f if quiet else None)
-            g = go(full)
-            if quiet and a.tool == "py-spy" and a.rate < FAST_RATE and g["returncode"] == 0 and out.is_file() and not out.stat().st_size:
-                g = go(profiler.WRAPPED[a.tool][1](out, FAST_RATE) + cmd)  # over before the first sample, as a fixed program can be
+            with _window(m, a.device, env):
+                g = go(full)
+                if quiet and a.tool == "py-spy" and a.rate < FAST_RATE and g["returncode"] == 0 and out.is_file() and not out.stat().st_size:
+                    g = go(profiler.WRAPPED[a.tool][1](out, FAST_RATE) + cmd)  # over before the first sample, as a fixed program can be
     except guard.GuardRefused as e:
         sys.exit(f"perfctl profile: refused: {e}")
     if quiet and log.is_file():
@@ -2469,7 +2509,8 @@ def cmd_time(a, m: Mission):
     n = m.next_iteration()
     was = snapshot.scan(m, n, keep=False) if snapshot.manifest(m, n, "before") else None
     try:
-        g = platforms.get(pf["budget"].get("platform")).run(cmd, pf["budget"], cwd=Path.cwd(), env=env, timeout=main_recipe.get("timeout_s"))
+        with _window(m, main_recipe.get("device"), env):
+            g = platforms.get(pf["budget"].get("platform")).run(cmd, pf["budget"], cwd=Path.cwd(), env=env, timeout=main_recipe.get("timeout_s"))
     except guard.GuardRefused as e:
         sys.exit(f"perfctl: the resource guard refused this command: {e}")
     if g["guard"]["killed"]:
@@ -2661,6 +2702,7 @@ ONE_AT_A_TIME = {"baseline", "capture-pair", "check", "close", "confirm", "measu
 
 
 def main(argv=None):
+    global COMMAND
     from aiperf import recipes
     p = argparse.ArgumentParser(prog="perfctl", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--perf-dir", help="path to the .perf directory (default: nearest .perf upward, or $PERF_DIR)")
@@ -2886,6 +2928,7 @@ def main(argv=None):
     if "--json" in argv and not {"guard", "profile", "session", "cluster"} & set(argv):  # accept it after the subcommand too
         argv = ["--json", *[x for x in argv if x != "--json"]]
     a = p.parse_args(argv)
+    COMMAND = COMMAND or a.cmd  # the command that was typed, not the steps it runs
     tools.add_to_path()
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
     if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario") and not m.exists():
