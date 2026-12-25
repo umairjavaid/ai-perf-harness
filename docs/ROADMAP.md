@@ -136,10 +136,10 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Open:** the probability check exists behind a flag (`distribution_guard`).
 
 ### COR-3 Delegation gate based on evidence (F10)
-- **Priority:** P1. **Status:** Not started. **Depends on:** the owner's yes, since it changes D-003. **Design:** DP-3.
+- **Priority:** P1. **Status:** Not started. **Depends on:** nothing. **Design:** DP-3.
 - **Accept:** a valid breakdown is reused after a reject; correctness contracts and first quick wins need no profile; no verdict depends on which agent was started.
 - **Tests:** labelled cases for each of these, and for a missing or outdated breakdown.
-- **Open:** VAL-1 should measure the team route before and after.
+- **Open:** direction chosen by the project's coordinator on 2026-12-25, from the owner's messages that day ("profile only when profiling is needed") and the brief; the owner has not confirmed it and can change it. It narrows D-003, so record a decision when it is built. VAL-1 should measure the team route before and after.
 
 ### COR-4 Alternating runs measured on a real machine
 - **Priority:** P1. **Status:** Tested. **Depends on:** COR-0.

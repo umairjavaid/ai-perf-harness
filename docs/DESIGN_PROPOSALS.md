@@ -1,6 +1,6 @@
 # Design proposals
 
-Larger changes that follow from the [audit](AUDIT.md). All are **proposed**; none is built. When one is accepted, record it in [DECISIONS.md](DECISIONS.md) and track it in [ROADMAP.md](ROADMAP.md). All are OPEN SOURCE CORE: each improves the safety, correctness or reliability of one mission.
+Larger changes that follow from the [audit](AUDIT.md). All are **proposed**; none is built. DP-3 has a chosen direction. When one is accepted, record it in [DECISIONS.md](DECISIONS.md) and track it in [ROADMAP.md](ROADMAP.md). All are OPEN SOURCE CORE: each improves the safety, correctness or reliability of one mission.
 
 ## DP-1 Isolation for unattended runs (SAFE-6)
 
@@ -89,7 +89,7 @@ Controls at level 1:
 
 **Benefits.** Fewer tokens, and no refusal of a correct result.
 
-**Trade-offs.** One agent may both propose and argue for a change. The judge is still code, which it cannot influence. This changes D-003 for some contracts, so it needs the owner's yes.
+**Trade-offs.** One agent may both propose and argue for a change. The judge is still code, which it cannot influence. This narrows D-003 for some contracts. The coordinator chose this direction from the owner's messages of 2026-12-25; the owner has not confirmed it and can change it.
 
 **Success.** Labelled cases for reuse after a reject, quick wins, a missing breakdown and an outdated one. No increase in false accepts in the evals. Tokens per team mission go down in Phase 2.
 
