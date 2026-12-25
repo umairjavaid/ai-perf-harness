@@ -4,9 +4,13 @@ import subprocess
 import sys
 import time
 
-began = time.perf_counter()
-subprocess.run([sys.executable, "-c", "import json, re"], check=True)  # what starting Python costs, once
-start_up = time.perf_counter() - began
+if sys.argv[1:] != ["inside"]:  # time the whole run from outside: what no part explains is Python starting and ending
+    began = time.perf_counter()
+    out = subprocess.run([sys.executable, __file__, "inside"], check=True, stdout=subprocess.PIPE, text=True).stdout
+    whole = time.perf_counter() - began
+    print(out, end="")
+    print(f"start-up={whole - sum(float(line.split('=')[1]) for line in out.splitlines()):.4f}")
+    sys.exit()
 
 sys.path.insert(0, ".")
 import report  # noqa: E402
@@ -30,7 +34,6 @@ for part in spent:
     timed(part)
 began = time.perf_counter()
 report.main()
-rest = time.perf_counter() - began - sum(spent.values())  # counting errors and hours, and writing the report
-print(f"start-up={start_up:.4f}")
-for part, seconds in {**spent, "rest": rest}.items():
+spent["rest"] = time.perf_counter() - began - sum(spent.values())  # counting errors and hours, and writing the report
+for part, seconds in spent.items():
     print(f"{part}={seconds:.4f}")

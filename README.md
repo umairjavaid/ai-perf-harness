@@ -39,17 +39,17 @@ The option matters: Claude Code now starts in auto mode, which runs commands wit
 
 ## What a result looks like
 
-A real run of the sample program on a 4-core cloud machine. Its waste was planted and the changes were written beforehand, so this shows how AIPERF measures and decides, not what Claude finds. [Repeat it](examples/first_run/README.md) in under a minute, without a model.
+A real run of the sample program on a 4-core cloud machine. Its waste was planted and the changes were written beforehand, so this shows how AIPERF measures and decides, not what Claude finds. [Repeat it](examples/first_run/README.md) in about two minutes, without a model.
 
 | Change | Before | After | Decision |
 | --- | --- | --- | --- |
-| Look visitors up in a set | 2.99 s | 0.82 s | kept: same report |
-| Take percentiles from every tenth request | 0.82 s | 0.58 s | dropped: faster, but the answer changed |
-| Group the response times once | 0.82 s | 0.54 s | kept: same report |
-| Cut the hour out of the time stamp | 0.54 s | 0.15 s | kept: same report |
-| Read the file in one go | 0.15 s | 0.16 s | dropped: not faster |
+| Look visitors up in a set | 5.57 s | 3.40 s | kept: same report |
+| Take percentiles from every tenth request | 3.40 s | 1.83 s | dropped: faster, but the answer changed |
+| Group the response times once | 3.40 s | 1.99 s | kept: same report |
+| Cut the hour out of the time stamp | 1.99 s | 0.52 s | kept: same report |
+| Read the file in one go | 0.55 s | 0.58 s | dropped: not shown to be faster |
 
-Timed again without AIPERF, 8 runs each in turn: 3.11 s before, 0.15 s after, with identical output. [Full report](examples/first_run/RESULT.md).
+Timed again without AIPERF, 8 runs each in turn: 5.66 s before, 0.51 s after, with identical output. [Full report](examples/first_run/RESULT.md).
 
 **Compared with plain Claude Code: not shown to be better.** In the last finished round, an earlier version ran five small CPU programs once each with Claude Haiku. Every session of both gave a faster program with the right answer. AIPERF's program was faster on one, level on one and slower on three. In total it used 4.1 times the tokens, and the typical session took 3.4 times as long. AIPERF had been tuned on these programs, and one session each is too few to conclude anything. What you get today is the measuring, the answer check and the record. [VALIDATION.md](docs/VALIDATION.md) has all the evidence.
 

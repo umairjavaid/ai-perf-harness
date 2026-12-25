@@ -1,6 +1,6 @@
 # First run: a log report in plain Python
 
-`report.py` reads 100,000 lines of a web server log and writes a summary per page to `report.json`. It takes about three seconds, and much of that is waste **that was put there on purpose**. The same input always gives the same file, so a correct speedup changes nothing in it.
+`report.py` reads 300,000 lines of a web server log and writes a summary per page to `report.json`. It takes about six seconds, and much of that is waste **that was put there on purpose**. The same input always gives the same file, so a correct speedup changes nothing in it.
 
 You need Python 3.9 or later and nothing else.
 
@@ -27,7 +27,7 @@ git clone --branch v0.3.0-beta.1 https://github.com/umairjavaid/ai-perf-harness
 python3 ai-perf-harness/examples/first_run/demo.py
 ```
 
-Under a minute. It works in a new temporary folder and prints where that is.
+About two minutes. It works in a new temporary folder and prints where that is.
 
 **Real:** the program, every run and timing, the comparison of the output, and each decision. **Scripted:** the five changes in `versions/`, which Claude would have to find itself, and the confirmation of the goal, which a person gives in a real mission. One change is wrong on purpose: it is faster and gives another answer, so AIPERF drops it and puts the best version back.
 

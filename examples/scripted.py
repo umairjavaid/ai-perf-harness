@@ -27,15 +27,17 @@ def mission(here, a, program, files, prepare, goal, output, keep, memory_gb, cha
     for name in files:
         shutil.copy(here / name, project)
 
-    def run(title, *cmd):
+    def run(title, *cmd, may_fail=False):
         print(f"\n== {title}", flush=True)
         r = subprocess.run([str(c) for c in cmd], cwd=project, text=True, stdout=subprocess.PIPE)
+        if r.returncode and may_fail:
+            return ""
         if r.returncode:
             sys.exit(f"{r.stdout}\nfailed: {' '.join(map(str, cmd))}\nproject folder: {project}")
         return r.stdout
 
-    def perfctl(title, *args):
-        out = run(f"{title}: perfctl {args[0]}", sys.executable, PERFCTL, "--perf-dir", project / ".perf", "--json", *args)
+    def perfctl(title, *args, may_fail=False):
+        out = run(f"{title}: perfctl {args[0]}", sys.executable, PERFCTL, "--perf-dir", project / ".perf", "--json", *args, may_fail=may_fail)
         try:
             return json.loads(out)
         except ValueError:
@@ -66,6 +68,10 @@ def mission(here, a, program, files, prepare, goal, output, keep, memory_gb, cha
         print(f"   {part} {before:.2f} s, with the attempt {after:.2f} s")
     # After a kept change perfctl wants another attempt at that part, or a reason. Claude would go on; this script has no more ideas.
     perfctl("list what is left", "left", *left)
-    end = perfctl("time the original and the best version once more in turn", "close")
+    end = perfctl("time the original and the best version once more in turn", "close", may_fail=True)
+    if not end:  # on a busy machine the parts may not add up to the whole run: time them again, once
+        parts("where the time goes, again")
+        perfctl("list what is left", "left", *left)
+        end = perfctl("time the original and the best version once more in turn", "close")
     print(f"   {end['original_and_best_in_turn']}")
     print(f"\nreport: {project / '.perf/reports/report.md'}")

@@ -10,7 +10,7 @@ Last reviewed: 2026-12-25.
 | --- | --- | --- |
 | Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 536 unit tests and 574 labelled eval cases (569 pass, 5 documented gaps, false permits 1%, false refusals 0%); CI on Python 3.9 and 3.12 |
 | End-to-end mission on CPU workloads in Docker | Shown | 5 real-problem cases, independently re-measured (below) |
-| Scripted mission on a small Python program, CPU | Shown | `examples/first_run/RESULT.md`: 3.11 s to 0.15 s with identical output, timed again without perfctl. The waste was planted and the changes written beforehand |
+| Scripted mission on a small Python program, CPU | Shown | `examples/first_run/RESULT.md`: 5.66 s to 0.51 s with identical output, timed again without perfctl. The waste was planted and the changes written beforehand |
 | Scripted mission on a small PyTorch text generator, CPU | Shown | `examples/pytorch_text/RESULT.md`: 7.05 s to 1.88 s with identical output, timed again without perfctl. The changes were written beforehand, so it says nothing about what Claude finds |
 | Install and uninstall in an empty home folder | Tested | `tests/test_release.py` for the manual install; the plugin by hand with Claude Code 2.1.358 and a stand-in model: hooks load, `sudo` is refused, nothing is loaded after the uninstall |
 | Laptop GPU | Shown, small | vLLM before and after on an RTX 3050 6 GB; GPU case drafts with reference speedups (for example 1.12x for dataloader defaults on the RTX 3050) |
