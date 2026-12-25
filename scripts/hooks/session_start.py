@@ -5,9 +5,10 @@ import sys
 from pathlib import Path
 from contextlib import redirect_stdout
 
-from _common import disabled, mission_for, read_input
+from _common import ROOT, disabled, mission_for, read_input
 
 import perfctl
+from aiperf import intent
 
 
 def scope_tip() -> str:
@@ -27,7 +28,8 @@ def main():
     m = mission_for(data)
     perfctl_path = Path(__file__).resolve().parent.parent / "perfctl.py"
     if not m.exists():
-        print(f"[aiperf] perfctl = python3 {perfctl_path}  (start with /perf \"<goal>\")" + scope_tip())
+        print(f"[aiperf] perfctl = python3 {perfctl_path}. No performance mission is open. When the user asks to make something faster, leaner "
+              f"or cheaper, start with the Skill tool, skill \"{intent.front_door(ROOT)[0]}\" (/perf), before any edit." + scope_tip())
         return
     buf = io.StringIO()
     with redirect_stdout(buf):

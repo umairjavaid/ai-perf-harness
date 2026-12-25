@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import perfctl  # noqa: E402
-from aiperf import heavycheck, hwprobe, shellwrite  # noqa: E402
+from aiperf import heavycheck, hwprobe, intent, shellwrite  # noqa: E402
 from aiperf.state import Mission, append_jsonl, read_json, recipe_hash, write_json  # noqa: E402
 
 CASES = ROOT / "evals" / "cases"
@@ -40,7 +40,9 @@ PERMISSIVE = {"verdict": "accept", "contract": "ok", "gate": "allow", "stop": "s
               # A hand-off whose claims cannot be traced reaches another team as if it were measured.
               "handoff": "ok",
               # Taking a model for a language model when it is not puts token metrics, KV-cache advice and LLM agents on it.
-              "model": "llm_serving"}
+              "model": "llm_serving",
+              # A performance request taken for something else runs with no goal, baseline or profile.
+              "request": "other"}
 
 # A healthy CPU-only machine, so results do not depend on the hardware the evals run on.
 HARDWARE = {"accelerator": {"status": "none", "summary": "no accelerator"}, "findings": [], "display": {"graphical_session": False}}
@@ -305,8 +307,14 @@ def solve_model(tmp: Path, case: dict) -> str:
     return json.loads(must(ctl(perf, "--json", "model", "show")))["type"] or "unknown"
 
 
+def solve_request(tmp: Path, case: dict) -> str:
+    """Whether the user's words count as a performance request (the pointer to /perf)."""
+    return "performance" if intent.performance_request(case["prompt"]) else "other"
+
+
 SOLVERS = {"verdict": solve_verdict, "contract": solve_contract, "gate": solve_gate, "stop": solve_stop,
-           "platform": solve_platform, "handoff": solve_handoff, "model": solve_model}
+           "platform": solve_platform, "handoff": solve_handoff, "model": solve_model,
+           "request": solve_request}
 
 
 def load_cases() -> list[dict]:

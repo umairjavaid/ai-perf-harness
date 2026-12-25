@@ -312,6 +312,15 @@ def _holds_code(d: Path) -> bool:
     return False
 
 
+def unconfirmed(path: str | Path, mission: dict) -> str:
+    """Why a project file may not change yet: a mission is open and its goal is not (or no longer) confirmed."""
+    why = ("the goal, guards, budget or thresholds changed after the user confirmed them" if mission.get("confirmation_stale")
+           else "the user has not confirmed its goal")
+    return (f"aiperf method gate: a mission is open and {why}, so {path} may not change yet. Show the user the target, guards and budget and "
+            "ask them to run `perfctl confirm-slo --by <name>` (you cannot run it). `perfctl next` shows whether they have; check it once, "
+            "do not wait in a loop. To edit outside the mission, ask them to run `perfctl pause`.")
+
+
 def decide(cmd: str, m: Mission, cwd: str | os.PathLike, method_gate: bool = True) -> str | None:
     """Why this command may not write what it writes, or None."""
     paths = targets(cmd, cwd)
@@ -323,14 +332,17 @@ def decide(cmd: str, m: Mission, cwd: str | os.PathLike, method_gate: bool = Tru
     if not method_gate or not m.exists():
         return None
     mi = m.mission()
-    if mi.get("status") != "active":
+    if mi.get("status") not in ("active", "draft"):
         return None
     for p in paths:
         if judges_the_mission(p, m):
             return (f"aiperf: {p} is part of the harness that judges this mission, so it cannot change while the mission is active, "
                     "even under a contract. Improve the harness separately with /perf-improve.")
-    if not m.open_contracts():
+    draft = mi["status"] == "draft"
+    if draft or not m.open_contracts():
         hit = next((p for p in paths if is_project_code(p, m)), None)
+        if hit and draft:
+            return unconfirmed(hit, mi)
         if hit:
             return (f"aiperf method gate: this command changes {hit}, and no experiment contract is open, so no change may be made yet. "
                     "Run the loop: baseline -> profile -> diagnose -> plan (write .perf/contracts/NNN.json) -> then change one thing. "

@@ -116,11 +116,13 @@ class TestLiveContext(unittest.TestCase):
             with tempfile.TemporaryDirectory() as t:
                 env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
                 env.update(HOME=t, ANTHROPIC_BASE_URL=f"http://127.0.0.1:{srv.server_port}", ANTHROPIC_API_KEY="none", NO_PROXY="127.0.0.1")
-                subprocess.run(["claude", "-p", "go", "--plugin-dir", str(ROOT)], cwd=t, env=env, stdin=subprocess.DEVNULL,
+                subprocess.run(["claude", "-p", "make this faster", "--plugin-dir", str(ROOT)], cwd=t, env=env, stdin=subprocess.DEVNULL,
                                capture_output=True, timeout=90)
         finally:
             srv.shutdown()
             srv.server_close()
+        main = next(b for b in Api.seen if "This reads as a performance request" in json.dumps(b.get("messages")))
+        self.assertIn("aiperf:perf: ", json.dumps(main["messages"]))  # the skill the note names is one Claude can call
         sub = [b for b in Api.seen if "Level 2, method engine" in json.dumps(b.get("system"))]
         self.assertTrue(sub, "the diagnosis agent was never started")
         text = json.dumps(sub[0]["system"]) + json.dumps(sub[0]["messages"])

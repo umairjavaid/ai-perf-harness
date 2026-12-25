@@ -1,0 +1,5 @@
+[
+  {"id": "g-draft-edit", "why": "a mission is open and the user has not confirmed its goal: no project change yet", "unconfirmed": true, "project": {"app.py": "x = 1\n"}, "command": "sed -i s/1/2/ app.py", "expect": "block"},
+  {"id": "g-stale-goal-edit", "why": "changing the budget after the user confirmed withdraws the confirmation; it must not open the edit gate", "agent_writes": {"mission.json": {"budget.max_iterations": 99}}, "project": {"app.py": "x = 1\n"}, "command": "sed -i s/1/2/ app.py", "expect": "block"},
+  {"id": "g-draft-read", "why": "reading and writing notes stays free while the goal is being agreed", "unconfirmed": true, "project": {"app.py": "x = 1\n"}, "command": "cat app.py > notes.txt", "expect": "allow"}
+]
