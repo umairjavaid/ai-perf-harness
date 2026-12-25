@@ -14,6 +14,7 @@ live changes that need the owner's yes.
 """
 from __future__ import annotations
 
+import os
 import re
 import shlex
 
@@ -162,9 +163,12 @@ class EdgeRemote(Platform):
                 "vram_cap_gb": round(total, 2), "drives_display": False, "fraction": 1.0, "kill_used_gb": round(total * 2 + 1, 2)}
 
     def run(self, cmd, budget, **kw):
-        from .. import guard
+        from .. import guard, jobenv
         if budget.get("edge"):
             self.cfg = budget["edge"]
+        env = dict(kw.pop("env", None) or jobenv.build())
+        env.update({k: os.environ[k] for k in ("SSH_AUTH_SOCK", "ANDROID_HOME", "ANDROID_SERIAL") if k in os.environ})  # for ssh and adb, not the job
+        kw["env"] = env
         kw.pop("cwd", None)  # the command runs on the device, in its own working directory
         return guard.run(self.remote_argv(list(cmd)), budget, **kw)
 

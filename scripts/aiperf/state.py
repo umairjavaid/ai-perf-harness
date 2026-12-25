@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from typing import Any, Iterable
 
-from . import integrity
+from . import integrity, redact
 from .integrity import Damaged  # noqa: F401
 
 DEFAULT_THRESHOLDS = {
@@ -72,7 +72,7 @@ def write_json(path: Path, data: Any) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     with integrity.guarded(path):
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, sort_keys=False)
+            json.dump(redact.deep(data), f, indent=2, sort_keys=False)
             f.write("\n")
         os.replace(tmp, path)
 
@@ -100,7 +100,7 @@ def append_jsonl(path: Path, row: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with integrity.guarded(path):
         with open(path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row, sort_keys=False) + "\n")
+            f.write(json.dumps(redact.deep(row), sort_keys=False) + "\n")
 
 
 def stable_hash(obj: Any) -> str:
@@ -212,6 +212,15 @@ def goal_problems(doc: dict) -> list[str]:
     if guards is not None and not (isinstance(guards, list) and all(isinstance(g, dict) for g in guards)):
         errs.append("guards must be a list of objects with name, kind and limit")
     return errs
+
+
+def keep_out_of_git(root: Path, *names: str) -> None:
+    """Add names to .perf/.gitignore: missions made before a file existed do not list it."""
+    gi = root / ".gitignore"
+    text = gi.read_text() if gi.exists() else ""
+    new = [n for n in names if n not in text.splitlines()]
+    if new:
+        gi.write_text(text + ("" if not text or text.endswith("\n") else "\n") + "\n".join(new) + "\n")
 
 
 class Mission:
@@ -438,7 +447,7 @@ class Mission:
             }, "draft")
         gi = self.root / ".gitignore"
         if not gi.exists():
-            gi.write_text("profiles/\nsnapshots/\noutputs/\n.stop-reminder\n*.nsys-rep\n*.ncu-rep\n")
+            gi.write_text("profiles/\nsnapshots/\noutputs/\naudit.jsonl\n.audit-here\n.integrity.lock\n.stop-reminder\n*.nsys-rep\n*.ncu-rep\n")
 
 
 def iter_numbers(values: Iterable) -> list[float]:

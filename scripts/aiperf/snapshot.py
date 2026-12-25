@@ -18,7 +18,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .state import Mission, now_iso, read_json, write_json
+from .state import Mission, keep_out_of_git, now_iso, read_json, write_json
 
 MAX_FILE = 10 * 2**20     # larger files are listed but not stored
 MAX_FILES = 20000
@@ -46,11 +46,7 @@ def store(m: Mission) -> Path:
     if not d.exists():
         (d / "objects").mkdir(parents=True)
         d.chmod(0o700)
-        for name in ("snapshots/", "outputs/"):  # missions made before these folders existed
-            gi = m.root / ".gitignore"
-            text = gi.read_text() if gi.exists() else ""
-            if name not in text.splitlines():
-                gi.write_text(text + ("" if not text or text.endswith("\n") else "\n") + name + "\n")
+        keep_out_of_git(m.root, "snapshots/", "outputs/")
     return d
 
 

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from _common import at_least, block, disabled, mission_for, read_input, rel_to_perf, stop_first_edit
 
-from aiperf import contract, light, shellwrite, snapshot
+from aiperf import contract, light, redact, shellwrite, snapshot
 
 
 def new_text(path: Path, ti: dict) -> str:
@@ -39,6 +39,9 @@ def main():
         if shellwrite.protected(Path(path), m):
             block(f"aiperf: .perf/{rel} is written only by perfctl (baseline ratchet, ledgers, verdicts) or, for approvals, by a human. "
                   "Use scripts/perfctl.py.")
+        if redact.held(new_text(Path(path), ti)):
+            block(f"aiperf: this would store a password or key in .perf/{rel}. Leave it in the shell's environment and give the recipe its name: "
+                  "\"pass_env\": [\"HF_TOKEN\"].")
         if Path(rel) == Path("mission.json"):
             why = shellwrite.status_change(m, new_text(Path(path), ti))
             if why:

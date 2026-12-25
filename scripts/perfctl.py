@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import contract as C  # noqa: E402
-from aiperf import failures, guard, hwprobe, integrity, light, livecheck, memory, metrics, nextstep, outputs, preflight, snapshot, stats, stoprules, tools  # noqa: E402
+from aiperf import failures, guard, hwprobe, integrity, jobenv, light, livecheck, memory, metrics, nextstep, outputs, preflight, redact, snapshot, stats, stoprules, tools  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, write_json  # noqa: E402
 
@@ -326,7 +326,7 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
         if Path(out_file).stem.startswith("base"):
             sys.exit(f"perfctl: refused before running: {why}")
         print(f"perfctl: warning: {why}", file=sys.stderr)
-    env = dict(os.environ, **{k: str(v) for k, v in (recipe.get("env") or {}).items()})
+    env = jobenv.build(recipe)
     pf = preflight.check(m, recipe, recipe_path)
     for w in pf["warnings"]:
         print(f"perfctl: preflight warning: {w}", file=sys.stderr)
@@ -356,7 +356,7 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
                      f"Peak job memory {g['guard']['peak_rss_gb']} GB, cap {g['guard']['memory_cap_gb']} GB. "
                      "Shrink the job (model, cache, batch) or raise limits.memory_gb if the machine truly has room.")
         if g["returncode"] != 0:
-            sys.exit(f"perfctl: recipe command failed ({g['returncode']}): {_said(g)}")
+            sys.exit(f"perfctl: recipe command failed ({g['returncode']}): {_said(g)}{jobenv.note(recipe, _said(g), snapshot.project(m))}")
         if printed:
             printed.parent.mkdir(mode=0o700, exist_ok=True)
             printed.write_text(g["stdout"])
@@ -590,7 +590,7 @@ def _build(m: Mission, command: str, recipe_file: str) -> None:
     pf = preflight.check(m, recipe, Path(recipe_file))
     if not pf["ok"]:
         sys.exit("perfctl: preflight refused to build:\n  - " + "\n  - ".join(pf["failures"]))
-    g = platforms.get(pf["budget"].get("platform")).run(shlex.split(command), pf["budget"], cwd=snapshot.project(m), env=dict(os.environ), timeout=3600)
+    g = platforms.get(pf["budget"].get("platform")).run(shlex.split(command), pf["budget"], cwd=snapshot.project(m), env=jobenv.build(recipe), timeout=3600)
     if g["guard"]["killed"] or g["returncode"] != 0:
         sys.exit(f"perfctl: --build failed: {g['guard'].get('reason') or g['stderr'][-1500:]}")
 
@@ -1107,6 +1107,7 @@ def cmd_report(a, m: Mission):
     text = report.build(m)
     path = Path(a.out) if a.out else m.root / "reports" / "report.md"
     path.parent.mkdir(parents=True, exist_ok=True)
+    text = redact.clean(text)
     path.write_text(text)
     print(text if a.print else f"written: {path}")
 
@@ -1212,7 +1213,7 @@ def cmd_search(a, m: Mission):
     budget = dict(pf["budget"])
     budget["memory_cap_gb"] = round(float(budget["memory_cap_gb"]) / max(1, jobs), 3)  # parallel jobs share the safe budget
     cwd = (Path(recipe_file).parent / recipe.get("cwd", ".")).resolve() if not os.path.isabs(recipe.get("cwd", ".")) else Path(recipe["cwd"])
-    base_env = dict(os.environ, **{k: str(v) for k, v in (recipe.get("env") or {}).items()}, **_budget_env(pf))
+    base_env = jobenv.build(recipe, _budget_env(pf))
 
     def shell(cmd, cand, device):
         cmd = cmd if isinstance(cmd, list) else shlex.split(cmd)
@@ -1552,7 +1553,7 @@ def cmd_guard(a, m):
           + (f"; GPU {v['vram_cap_gb']} GB declared (memory fraction {v['fraction']}), stopped if the card passes "
              f"{v['kill_used_gb']} GB in use" if v else ""), file=sys.stderr)
     try:
-        g = guard.run(cmd, b, env=dict(os.environ, **_budget_env(pf)), timeout=a.timeout, stdout=None, stderr=None)
+        g = guard.run(cmd, b, env=jobenv.build(None, _budget_env(pf), a.pass_env), timeout=a.timeout, stdout=None, stderr=None)
     except guard.GuardRefused as e:
         sys.exit(f"perfctl guard: refused: {e}")
     print("perfctl guard: " + json.dumps(g["guard"]), file=sys.stderr)
@@ -1662,7 +1663,7 @@ def cmd_profile(a, m):
         sys.exit("perfctl profile: refused:\n  - " + "\n  - ".join(pf["failures"]))
     started = time.time()
     try:
-        env = dict(os.environ, **{k: str(v) for k, v in (recipe.get("env") or {}).items()}, **_budget_env(pf))
+        env = jobenv.build(recipe, _budget_env(pf))
         quiet = a.tool in profiler.WRAPPED and not a.out  # what the program and the profiler print is no part of the profile
         log = out.with_suffix(".log")
         with open(log if quiet else os.devnull, "w") as f:
@@ -1673,6 +1674,8 @@ def cmd_profile(a, m):
                 g = go(profiler.WRAPPED[a.tool][1](out, FAST_RATE) + cmd)  # over before the first sample, as a fixed program can be
     except guard.GuardRefused as e:
         sys.exit(f"perfctl profile: refused: {e}")
+    if quiet and log.is_file():
+        log.write_text(redact.clean(log.read_text(errors="replace")))
     if a.tool == "jax-profiler" and out.is_dir():
         # jax.profiler.trace(dir) writes plugins/profile/<run>/<host>.trace.json.gz: register the newest one
         traces = sorted((t for t in out.rglob("*.trace.json.gz") if t.stat().st_mtime >= started - 1), key=lambda t: t.stat().st_mtime)
@@ -1986,6 +1989,8 @@ def cmd_start(a, m: Mission):
     if not m.inventory():
         write_json(m.inventory_path, {"workload": a.title, "nodes": 1})
     recipe = recipes.light(a, slo, guards, inv, snapshot.project(m))
+    if jobenv.problems(recipe):
+        sys.exit("perfctl: " + "; ".join(jobenv.problems(recipe)) + " (here: --pass-env NAME)")
     path = m.root / "recipes" / "main.json"
     write_json(path, recipe)
     pf = preflight.check(m, recipe, path)
@@ -2304,7 +2309,7 @@ def cmd_time(a, m: Mission):
         print(f"perfctl: preflight warning: {w}", file=sys.stderr)
     if not pf["ok"]:
         sys.exit("perfctl: preflight refused to run this command:\n  - " + "\n  - ".join(pf["failures"]))
-    env = dict(os.environ, **{k: str(v) for k, v in (main_recipe.get("env") or {}).items()}, **_budget_env(pf))
+    env = jobenv.build(main_recipe, _budget_env(pf))
     n = m.next_iteration()
     was = snapshot.scan(m, n, keep=False) if snapshot.manifest(m, n, "before") else None
     try:
@@ -2608,7 +2613,7 @@ def main(argv=None):
     s = sub.add_parser("guard", help="run a heavy command under preflight and the resource guard: perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- cmd ...")
     s.add_argument("--memory-gb", type=float); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
     s.add_argument("--device", choices=["gpu", "tpu", "cpu"]); s.add_argument("--vram-gb", type=float); s.add_argument("--disk-gb", type=float)
-    s.add_argument("--port", type=int, action="append")
+    s.add_argument("--port", type=int, action="append"); s.add_argument("--pass-env", action="append", metavar="NAME", help="a variable of this shell the job needs, such as HF_TOKEN")
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_guard)
     s = sub.add_parser("profile", help="run a profiler under the guard and register its output: perfctl profile --iteration N --phase before|after --tool py-spy --recipe .perf/recipes/main.json")
     s.add_argument("--recipe", help="profile this recipe's command, with its cwd, env, device and limits (then nothing else is needed after --)")
@@ -2640,7 +2645,8 @@ def main(argv=None):
     s.add_argument("--target", type=float); s.add_argument("--ratio", type=float, help="target as a share of today's value (default 0.5)")
     s.add_argument("--guard", action="append", metavar="NAME=KIND:LIMIT", help="another printed field that must hold, such as errors=max:0")
     s.add_argument("--device", choices=["gpu", "tpu", "cpu"]); s.add_argument("--memory-gb", type=float); s.add_argument("--vram-gb", type=float)
-    s.add_argument("--port", type=int, action="append"); s.add_argument("--timeout", type=float, default=1800); s.add_argument("--keep", action="append", metavar="WORK", help="work the program must go on doing, in the user's words; repeat for more"); s.set_defaults(f=cmd_start)
+    s.add_argument("--port", type=int, action="append"); s.add_argument("--timeout", type=float, default=1800); s.add_argument("--keep", action="append", metavar="WORK", help="work the program must go on doing, in the user's words; repeat for more")
+    s.add_argument("--pass-env", action="append", metavar="NAME", help="a variable of this shell the program needs, such as DATABASE_URL or HF_TOKEN; its value is not stored"); s.set_defaults(f=cmd_start)
     s = sub.add_parser("check", help="light mission: time the program as it is now, compare its answer, keep it or put the best version back")
     s.add_argument("change", help="what you changed and why it should help, in one line")
     s.add_argument("--part", metavar="PART", help="the part it speeds up, as `perfctl time` or `where` recorded it; several with commas. score=1.1 or score=40%% without a recording is stored as claimed")

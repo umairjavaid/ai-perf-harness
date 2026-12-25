@@ -25,7 +25,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import hwprobe
+from . import hwprobe, jobenv
 
 GIB = 1024 ** 3
 _CGROUP_OK = None
@@ -402,6 +402,7 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
         except OSError:
             pass
 
+    env = jobenv.build() if env is None else env
     cmd, cidfile = contain_container(cmd, b)  # raises GuardRefused
     stop_container = (lambda: kill_container(str(cmd[0]), cidfile)) if cidfile else None
     full = wrap_command(cmd, b)

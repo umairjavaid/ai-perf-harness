@@ -15,7 +15,7 @@ import socket
 import time
 from pathlib import Path
 
-from . import guard, hwprobe, livecheck, platforms
+from . import guard, hwprobe, jobenv, livecheck, platforms
 from .state import Mission, read_json
 
 INVENTORY_MAX_AGE_S = 24 * 3600
@@ -111,7 +111,11 @@ def memory_ways(cap: float) -> str:
 
 
 def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
-    fails, warns = [], []
+    fails, warns = jobenv.problems(recipe), []
+    if not m.baseline_path.exists():  # once, before the first measurement
+        unseen = jobenv.used(jobenv.left_out(recipe), m.root.parent) if m.exists() else []
+        if unseen:
+            warns.append(f"the project's code names {', '.join(unseen[:12])}, which this shell sets but the job does not get. If the program needs it, add the name to the recipe's pass_env")
     if recipe.get("command"):  # the Bash gate sees only `perfctl capture --recipe ...`, not the command inside the recipe
         live = livecheck.decide_argv(recipe["command"], m)
         if not live["allow"]:

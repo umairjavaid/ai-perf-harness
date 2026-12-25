@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -43,7 +42,9 @@ if GATE:
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from aiperf.state import Mission, append_jsonl, now_iso, perf_dir  # noqa: E402
+from aiperf.redact import likely as redact  # noqa: E402
+from aiperf import integrity  # noqa: E402
+from aiperf.state import Mission, append_jsonl, keep_out_of_git, now_iso, perf_dir  # noqa: E402
 
 PROFILES = ("minimal", "standard", "strict")
 
@@ -86,25 +87,13 @@ def _what(data: dict) -> str:
     return redact(str(w))[:500]
 
 
-SECRET = re.compile(
-    r"((?:[A-Za-z0-9_-]*(?:token|secret|passw(?:or)?d|passwd|api[_-]?key|access[_-]?key|private[_-]?key|credential)[A-Za-z0-9_-]*)[\"']?\s*[=: ]\s*)"
-    r"(\"[^\"]*\"|'[^']*'|[^\s\"';&|]+)"
-    r"|(\b(?:Bearer|Basic)\s+)([^\s\"']+)"
-    r"|(://[^/\s:@]+:)([^@\s]+)(?=@)"
-    r"|()(\b(?:hf_|sk-|gh[pousr]_|github_pat_|glpat-|xox[a-z]-|AKIA|AIza)[A-Za-z0-9_-]{6,})", re.I)
-
-
-def redact(text: str) -> str:
-    """Leave out what looks like a password or key: the refusal log is kept with the mission and may be committed."""
-    return SECRET.sub(lambda mm: next(g for g in mm.groups()[::2] if g is not None) + "[removed]", text)
-
-
 def log_refusal(msg: str) -> None:
     """Append the refusal to .perf/audit.jsonl (integrity-tracked). Never let logging stop the refusal itself."""
     m, data = _SEEN.get("mission"), _SEEN.get("data") or {}
     try:
         if m is None or not m.exists():
             return
+        keep_out_of_git(m.root, "audit.jsonl", integrity.AUDIT_HERE)
         append_jsonl(m.root / "audit.jsonl", {"at": now_iso(), "hook": Path(sys.argv[0]).stem, "event": data.get("hook_event_name"),
                                               "tool": data.get("tool_name"), "input": _what(data), "reason": redact(msg.strip())[:1000],
                                               "session_id": data.get("session_id")})

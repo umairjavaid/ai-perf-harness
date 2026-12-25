@@ -227,10 +227,12 @@ class Cluster(Platform):
                                                                "resources": {"limits": {"nvidia.com/gpu": int(c["procs_per_node"])}}}]}}}}
 
     def run(self, cmd, budget, **kw):
-        from .. import guard
+        from .. import guard, jobenv
         if budget.get("cluster"):
             self.cfg = budget["cluster"]
-        env = dict(kw.pop("env", None) or os.environ)
+        env = dict(kw.pop("env", None) or jobenv.build())
+        if "SSH_AUTH_SOCK" in os.environ:  # for the launcher (ssh, mpirun), which signs in to the nodes
+            env.setdefault("SSH_AUTH_SOCK", os.environ["SSH_AUTH_SOCK"])
         env["PYTHONPATH"] = str(SCRIPTS) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         return guard.run(self.launch_argv(cmd, budget), budget, env=env, **kw)
 

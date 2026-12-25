@@ -20,7 +20,7 @@ import re
 from datetime import date
 from pathlib import Path
 
-from . import profiler
+from . import profiler, redact
 from .state import Mission, append_jsonl, now_iso, read_json, read_jsonl, run_digest, stable_hash, write_json
 
 TEAMS = ("infra", "platform", "kernel", "network", "storage", "data", "serving", "product", "security", "vendor", "other")
@@ -143,7 +143,7 @@ def write(doc: dict, m: Mission) -> dict:
     n = len(read_jsonl(m.root / "handoffs.jsonl")) + 1
     base = f"{n:03d}-{doc['to']}"
     write_json(d / f"{base}.json", doc)
-    (d / f"{base}.md").write_text(render(doc))
+    (d / f"{base}.md").write_text(redact.clean(render(doc)))
     append_jsonl(m.root / "handoffs.jsonl", {"n": n, "to": doc["to"], "kind": doc.get("kind", "handoff"), "file": f"handoffs/{base}.md",
                                              "digest": stable_hash(doc), "at": now_iso()})
     return dict(res, file=str((d / f"{base}.md").relative_to(m.root)))
