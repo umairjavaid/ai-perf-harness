@@ -1,6 +1,6 @@
 ---
 name: deployment
-description: Gets a model serving correctly with sensible defaults (vLLM, SGLang, TensorRT-LLM, Dynamo, llm-d), then hands it to the loop. Main entry point for non-AI users.
+description: Gets a model serving correctly with sensible defaults (vLLM, SGLang, TensorRT-LLM, Dynamo, llm-d), then hands it to the loop.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

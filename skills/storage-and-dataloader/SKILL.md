@@ -1,6 +1,6 @@
 ---
 name: storage-and-dataloader
-description: Feeding GPUs and checkpointing cheaply - required read bandwidth math, NVMe and parallel filesystems, GPUDirect Storage, data formats, DataLoader workers and prefetch, DALI, caching, sharding, async and sharded checkpoints, checkpoint cadence. Use when the job is I/O bound or checkpoints stall training.
+description: Feeding GPUs and checkpointing cheaply. Use when the job is I/O bound or checkpoints stall training.
 ---
 
 # Storage, data loading and checkpointing

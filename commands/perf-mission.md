@@ -46,7 +46,7 @@ Only call agents that `perfctl roster --applicable` lists. The `pre_agent` hook 
 
 ## 1. Intake (agent `intake`, one call)
 
-Delegate intake to `intake`. It writes `.perf/intake.json` and a draft `.perf/mission.json`. Show the user the targets, guards, constraints and budget in plain words and **ask them to confirm by running `! perfctl confirm-slo --by <name>`**. You cannot confirm for them: the hook refuses it, and any later change to the SLO, guards, budget or thresholds needs a new confirmation.
+Delegate intake to `intake`. It writes `.perf/intake.json` and a draft `.perf/mission.json`. Show the user the targets, guards, constraints and budget in plain words and **ask them to confirm by running `! perfctl confirm-slo --by <name>`**. You cannot confirm for them: the hook refuses it, and any later change to the SLO, guards, budget or thresholds needs a new confirmation. They may confirm while you work: run `perfctl next` once more, alone, just before you end a turn to wait for them.
 
 ## 2. Inventory and failure points (agent `context-inventory`) - before anything runs
 
@@ -58,7 +58,7 @@ Run `perfctl inventory` yourself right after init (it is fast and observe-only),
 
 ## 3. Baseline (agent `baseline-benchmark`)
 
-It writes the recipe to `.perf/recipes/main.json` (format in the `baseline-benchmarking` skill) with `device`, `limits.memory_gb` (expected peak RAM), and `ports`/`limits.disk_gb` when it serves or downloads. Run `perfctl preflight --recipe .perf/recipes/main.json` and fix every failure. Heavy jobs run only inside `perfctl capture` or `perfctl guard` (hooks block anything else, and block sudo, drivers and reboots for everyone). It captures the run with `perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/base.json`. Then run `perfctl baseline set --run .perf/runs/base.json`. If perfctl refuses for noise, fix the noise first.
+It writes the recipe to `.perf/recipes/main.json` (`perfctl recipe init` writes a first one, `perfctl capture --help` shows a whole one; `cwd` is relative to the recipe file) with `device`, `limits.memory_gb` (expected peak RAM), and `ports`/`limits.disk_gb` when it serves or downloads. Run `perfctl preflight --recipe .perf/recipes/main.json` and fix every failure. Heavy jobs run only inside `perfctl capture` or `perfctl guard` (hooks block anything else, and block sudo, drivers and reboots for everyone). It captures the run with `perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/base.json`. Then run `perfctl baseline set --run .perf/runs/base.json`. If perfctl refuses for noise, fix the noise first.
 
 ## 3b. Hygiene pass (quick wins before deep work)
 

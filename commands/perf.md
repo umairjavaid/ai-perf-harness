@@ -27,25 +27,36 @@ Decide from the goal and what `perfctl doctor` and `perfctl roster --applicable`
 
 ## 3. A mission: quick or full
 
-`perfctl init --title "<short goal>"` chooses the mode from the inventory and prints it (`--mode quick` or `--mode full` overrides).
+If `.perf/mission.json` exists, run `perfctl next` and continue from the step it names. Otherwise `perfctl init --title "<short goal>"` studies the machine, chooses the mode and prints it (`--mode quick|full` overrides).
 
-- **Quick** (one GPU or none, one node: a laptop or a single workstation). Three agent calls per iteration instead of eight: `diagnosis` profiles, confirms the cause and proposes in one call; `optimization-planner` writes the contract; `verification` judges. The first iterations come from `perfctl checklist` (the quick wins), one contract each. If a fix is rejected, `perfctl next` raises the effort for that bottleneck on its own.
-- **Full** (several GPUs or nodes). The whole team: `/perf-mission`.
+- **Quick** (one GPU or none, one machine): section 5. You do not need `/perf-mission`.
+- **Full** (several GPUs or nodes): follow `/perf-mission` instead of section 5.
 
-Both modes follow `/perf-mission` for the steps and obey the same gates: confirmed SLO, inventory, preflight, the resource guard, one change per contract, verdict by `perfctl verdict`, stop rules.
+Both obey the same gates: confirmed goal, inventory, preflight, the resource guard, a profile, one change per contract, verdict by `perfctl verdict`, stop rules.
 
-## 4. Intake in one question
+## 4. Agree the goal
 
-Call `intake` once. If the goal already states a metric and a number ("p95 under 2 s", "40% faster"), it drafts `.perf/mission.json` without asking. Otherwise it proposes the target, the guards and the budget in one plain sentence. Show that sentence and ask the user to confirm by running:
+Call the agent `aiperf:intake` once. If the goal already states a metric and a number ("p95 under 2 s", "40% faster"), it drafts `.perf/mission.json` without asking. Otherwise it proposes the target, the guards and the budget in one plain sentence. Show that sentence and ask the user to confirm by running:
 
 ```
 ! python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" confirm-slo --by <name>
 ```
 
-You cannot run this for them.
+You cannot run this for them. While you wait, do what needs no confirmation: call `aiperf:context-inventory` for `.perf/workload.json`, read the code, write the recipe. The user may confirm at any moment and nothing tells you, so **just before you end a turn to wait, run `perfctl next` once more, in a command of its own**. End the turn only if it still says `intake`; otherwise carry on. Never wait in a loop.
 
-## 5. Run and report
+## 5. The quick loop
 
-Follow `perfctl next` step by step until it says `close`. Post one short line per iteration: bottleneck, change, verdict, gain, remaining gap. At the end run `perfctl report` and give the user the summary from `explainer-report` plus the path of `.perf/reports/report.md`.
+Run `perfctl next` whenever you are unsure: it reads the files and names the step. Give each agent the iteration number and the `.perf/` paths it reads and writes. You run `perfctl` and apply the change; the agents profile, diagnose, plan and judge, and `perfctl verdict` refuses if they did not.
 
-Never skip the machine check, the inventory, preflight or verification, and never run a heavy job outside `perfctl capture` or `perfctl guard`.
+1. **Baseline** (`aiperf:baseline-benchmark`): `perfctl recipe init --kind script` (or `vllm`, `train`, ...) writes `.perf/recipes/main.json`; edit `command` and `parse`. `cwd` is relative to the recipe file, so `"../.."` is the project root. `perfctl capture --help` shows a whole recipe. Then `perfctl capture --recipe .perf/recipes/main.json --out .perf/runs/base.json` and `perfctl baseline set --run .perf/runs/base.json`.
+2. **Profile and diagnose** (`aiperf:diagnosis`, one call): writes `.perf/breakdowns/NNN.json`, `.perf/work-orders/NNN.json` and `.perf/proposals/NNN-diagnosis.json`. Check the quick wins of `perfctl checklist` against the measured shares.
+3. **Plan** (`aiperf:optimization-planner`): writes `.perf/contracts/NNN.json`, one change, with every file it edits in `change.files`. If the change touches a live system or accuracy, or cannot be undone, call `aiperf:guardrails-governance` and ask the user first.
+4. **Change and measure**: when the recipe starts the program from the project's files, make the change and run `perfctl capture-pair --contract .perf/contracts/NNN.json --recipe .perf/recipes/main.json`. Otherwise capture `.perf/runs/NNN-before.json`, make the change, capture `.perf/runs/NNN-after.json`.
+5. **Judge** (`aiperf:verification`): runs `perfctl verdict`. On `suspicious`, rerun once with `--rerun`. A reject puts the files back; do what `undo.also` says and look at `undo.left_alone`.
+6. **Go on or stop**: `perfctl stop-check`, then `perfctl next`. After an accepted change it asks for a new profile first. If it reports an effort tier other than `solo`, read "The loop" in `${CLAUDE_PLUGIN_ROOT}/commands/perf-mission.md`. Post one short line per iteration: bottleneck, change, verdict, gain, remaining gap.
+
+## 6. Report
+
+When `perfctl next` says `close`, set `status` in `.perf/mission.json` to `done` or `stopped`, run `perfctl memory promote` and `perfctl report`, and give the user the summary from `aiperf:explainer-report` plus the path of `.perf/reports/report.md`.
+
+Never skip the machine check, the inventory, preflight, a profile or verification, and never run a heavy job outside `perfctl capture` or `perfctl guard`.

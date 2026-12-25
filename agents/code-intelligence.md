@@ -1,6 +1,6 @@
 ---
 name: code-intelligence
-description: Maps a hot spot to code: traces a slow profile region to the exact source line, config or flag, and down to the generated Triton or C++, PTX and SASS that ran. Use in the Diagnose step when the breakdown names a region but not where it lives.
+description: Maps a hot spot to code. Use in the Diagnose step when the breakdown names a region but not where it lives.
 tools: Read, Grep, Glob, Bash, Write, Skill
 model: sonnet
 skills:

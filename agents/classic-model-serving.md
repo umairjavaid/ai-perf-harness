@@ -1,6 +1,6 @@
 ---
 name: classic-model-serving
-description: Tunes servers for fixed-output models (classifiers, detectors, segmenters, embeddings, speech): Triton Inference Server, TorchServe and ONNX Runtime batching, instances, execution providers and pre- and post-processing.
+description: Tunes servers for fixed-output models (classifiers, detectors, segmenters, embeddings, speech).
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

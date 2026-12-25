@@ -1,6 +1,6 @@
 ---
 name: quantization
-description: Makes the model smaller or cheaper under an accuracy floor: weight and activation quantization, FP8, pruning and distillation, and export to edge or on-device runtimes.
+description: Makes the model smaller or cheaper under an accuracy floor.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

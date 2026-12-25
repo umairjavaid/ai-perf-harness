@@ -1,6 +1,6 @@
 ---
 name: speculative-decoding
-description: Producing more tokens per decode step - draft-model speculative decoding, EAGLE, Medusa, n-gram/self-speculation - plus acceptance-rate math and optimized decode kernels. Use when decode (TPOT) dominates and outputs must stay equivalent.
+description: Producing more tokens per decode step. Use when decode (TPOT) dominates and outputs must stay equivalent.
 ---
 
 # Speculative decoding

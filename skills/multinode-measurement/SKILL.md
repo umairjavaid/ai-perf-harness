@@ -1,6 +1,6 @@
 ---
 name: multinode-measurement
-description: Measuring one distributed job fairly across nodes - declaring a cluster mission, the cluster inventory and the odd node out, capturing through srun in your own allocation (or fake local nodes), slowest-rank outcomes and rank spread, NCCL transport per host, stragglers, and what is never done to shared machines. Use when the workload runs on more than one node.
+description: Measuring one distributed job fairly across nodes. Use when the workload runs on more than one node.
 ---
 
 # Multi-node measurement

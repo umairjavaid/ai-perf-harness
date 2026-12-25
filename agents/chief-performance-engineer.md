@@ -1,6 +1,6 @@
 ---
 name: chief-performance-engineer
-description: Orchestrator that owns a performance mission from confirmed SLO to verified result. The main session takes this role through /perf-mission; use it as a subagent only for a planning or arbitration opinion.
+description: Orchestrator that owns a performance mission from confirmed SLO to verified result.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: opus
 skills:

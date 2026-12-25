@@ -1,6 +1,6 @@
 ---
 name: recorder
-description: Makes every result reproducible: writes ledger entries, updates last-known-good and the tried-change ledger, and comments every non-obvious setting with why it is there and what it gained.
+description: Makes every result reproducible.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

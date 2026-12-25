@@ -25,9 +25,10 @@ def main():
     h = heavycheck.decide(cmd, m.root if m.exists() else None)
     if not h["allow"]:
         block(f"aiperf resource gate: blocked ({h['what']}). {h['reason']}")
-    sysd = livecheck.decide_system(cmd)
+    sysd = livecheck.decide_system(cmd, m)
     if not sysd["allow"]:
-        block(f"aiperf system gate: blocked ({', '.join(h['what'] for h in sysd['hits'])}). {sysd['reason']}.")
+        gate = "human-only gate" if all(h["scope"] == "approval" for h in sysd["hits"]) else "system gate"
+        block(f"aiperf {gate}: blocked ({', '.join(h['what'] for h in sysd['hits'])}). {sysd['reason']}.")
     if not m.exists() and os.environ.get("AIPERF_LIVE_GATE", "mission").lower() != "always":
         return
     d = livecheck.decide(cmd, m)

@@ -1,6 +1,6 @@
 ---
 name: pallas-kernels
-description: Writing and tuning TPU kernels with JAX Pallas - when a custom kernel is worth it, block shapes that fit VMEM and the MXU, checking correctness with interpret mode on CPU, and measuring the kernel against the XLA baseline. Use when an XProf trace shows one fused op or attention block dominating TPU time and XLA's fusion cannot be steered further.
+description: Writing and tuning TPU kernels with JAX Pallas. Use when an XProf trace shows one fused op or attention block dominating TPU time and XLA's fusion cannot be steered further.
 ---
 
 # Pallas kernels on TPU

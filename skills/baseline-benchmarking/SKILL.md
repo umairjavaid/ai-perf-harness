@@ -1,6 +1,6 @@
 ---
 name: baseline-benchmarking
-description: Designing benchmarks that produce trustworthy numbers - fixed workload and shapes, warm-up, trial counts, noise bands, scaling studies, serving load tests - and capturing runs in the harness format. Use before any change and for every before/after run.
+description: Designing benchmarks that produce trustworthy numbers. Use before any change and for every before/after run.
 ---
 
 # Baseline and benchmarking

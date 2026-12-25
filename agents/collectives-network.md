@@ -1,6 +1,6 @@
 ---
 name: collectives-network
-description: Makes multi-GPU and multi-node communication run near link speed: finds the real data paths, tunes NCCL from measured topology, and hides communication behind computation.
+description: Makes multi-GPU and multi-node communication run near link speed.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

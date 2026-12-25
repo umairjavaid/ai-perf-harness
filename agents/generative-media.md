@@ -1,6 +1,6 @@
 ---
 name: generative-media
-description: Tunes diffusion and other generative image, video and audio models: denoising steps and schedulers, component placement, compile and attention kernels, and batching, judged by seconds per image under a quality guard.
+description: Tunes diffusion and other generative image, video and audio models.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

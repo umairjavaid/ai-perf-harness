@@ -1,6 +1,6 @@
 ---
 name: kernel-optimizer
-description: Fixes a hot GPU kernel in the regime the Kernel Analyst named: memory access, warp execution and occupancy, arithmetic intensity and precision, pipelining and streams, and launch overhead (CUDA Graphs).
+description: Fixes a hot GPU kernel in the regime the Kernel Analyst named.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

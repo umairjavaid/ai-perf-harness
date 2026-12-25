@@ -8,6 +8,7 @@ CI checks the rendered files are in sync:  python3 scripts/build_agents.py --che
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -108,6 +109,13 @@ def applies_section(a: dict) -> list:
             "delegation to you in a mission where you do not apply. If you were called anyway, say so and stop."]
 
 
+def short(text: str) -> str:
+    """The description Claude Code repeats in every request: what the agent does and when to use it, without the detail after a colon."""
+    head, _, use = text.partition(" Use ")
+    first = re.split(r": |(?<=\w)\. ", head, maxsplit=1)[0].rstrip(".")
+    return f"{first}." + (f" Use {use}" if use else "")
+
+
 def render_agent(a: dict, base: str, divisions: dict) -> str:
     tools = TOOLS[a["permission"]] + ", Skill"
     if a["id"] in WEB:
@@ -118,7 +126,7 @@ def render_agent(a: dict, base: str, divisions: dict) -> str:
     out = [
         "---",
         f"name: {a['id']}",
-        f"description: {a['description']}",
+        f"description: {short(a['description'])}",
         f"tools: {tools}",
         f"model: {a['model']}",
         *skills_frontmatter(a["harness_skills"]),

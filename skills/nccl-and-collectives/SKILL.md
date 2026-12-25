@@ -1,6 +1,6 @@
 ---
 name: nccl-and-collectives
-description: Making collectives and point-to-point transfers run near link speed - topology discovery, nccl-tests, NCCL env tuning and pitfalls, overlap and bucketing, SHARP, NIXL/NVSHMEM/GPUDirect RDMA. Use when the job is communication bound or KV transfer is slow.
+description: Making collectives and point-to-point transfers run near link speed. Use when the job is communication bound or KV transfer is slow.
 ---
 
 # NCCL and collectives

@@ -1,6 +1,6 @@
 ---
 name: verification-verdict
-description: Judging a change against its contract with the identical recipe - outcome vs noise, mechanism vs prediction, guards - and recording accept, suspicious or reject through perfctl. Use after every after-run.
+description: Judging a change against its contract with the identical recipe. Use after every after-run.
 ---
 
 # Verification and verdicts

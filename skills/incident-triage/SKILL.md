@@ -1,6 +1,6 @@
 ---
 name: incident-triage
-description: Ranking likely causes of failures in AI jobs - hangs, NCCL timeouts, NaN loss, ECC and XID errors, OOMs, stragglers, storage and network faults - from logs, metrics and DCGM health, and planning restart and recovery. Use after a failure or for training resilience.
+description: Ranking likely causes of failures in AI jobs. Use after a failure or for training resilience.
 ---
 
 # Incident triage

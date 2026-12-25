@@ -1,6 +1,6 @@
 ---
 name: tpu-xla-performance
-description: Performance on Cloud TPU and Colab TPU with JAX or PyTorch/XLA - measuring with block_until_ready, recompiles and shape padding, host callbacks and syncs, buffer donation, MXU-friendly shapes and bf16, sharding over meshes, ICI and DCN collectives, input pipelines, and reading XProf traces and the torch_xla metrics report. Use whenever `perfctl platform` says tpu-vm or the workload runs JAX or PyTorch/XLA.
+description: Performance on Cloud TPU and Colab TPU with JAX or PyTorch/XLA. Use whenever `perfctl platform` says tpu-vm or the workload runs JAX or PyTorch/XLA.
 ---
 
 # TPU and XLA performance

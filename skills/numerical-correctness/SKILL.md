@@ -1,6 +1,6 @@
 ---
 name: numerical-correctness
-description: Proving a faster system still gives the right answers - reference comparisons with precision-aware tolerances, loss-curve checks, eval harnesses, NaN/overflow tracing, compiler and kernel accuracy debugging. Use for any change touching precision, fusion, compilation, kernels or decoding.
+description: Proving a faster system still gives the right answers. Use for any change touching precision, fusion, compilation, kernels or decoding.
 ---
 
 # Numerical correctness

@@ -1,6 +1,6 @@
 ---
 name: explain-results
-description: Turning the ledger and verdicts into a report at the right level - plain-language for non-AI users, evidence for engineers, cost and risk for managers - without overstating results. Use at the end of a mission or for a status update.
+description: Turning the ledger and verdicts into a report at the right level. Use at the end of a mission or for a status update.
 ---
 
 # Explaining results

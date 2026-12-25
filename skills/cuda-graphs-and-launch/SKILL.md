@@ -1,6 +1,6 @@
 ---
 name: cuda-graphs-and-launch
-description: Removing launch and host overhead - CUDA Graph capture (raw and through PyTorch), static memory, graph update, fewer syncs, kernel fusion, device-side scheduling. Use when timelines show many tiny kernels or a saturated CPU launch thread.
+description: Removing launch and host overhead. Use when timelines show many tiny kernels or a saturated CPU launch thread.
 ---
 
 # CUDA Graphs and launch overhead

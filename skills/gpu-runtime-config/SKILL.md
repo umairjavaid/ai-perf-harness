@@ -1,6 +1,6 @@
 ---
 name: gpu-runtime-config
-description: GPU driver, runtime and platform configuration - driver/CUDA compatibility, persistence mode, clocks and power, throttling, ECC, MPS and MIG sharing, container toolkit, Kubernetes GPU operator, topology-aware scheduling. Use for platform-level stalls, jitter, sharing plans and power efficiency.
+description: GPU driver, runtime and platform configuration. Use for platform-level stalls, jitter, sharing plans and power efficiency.
 ---
 
 # GPU runtime and platform configuration

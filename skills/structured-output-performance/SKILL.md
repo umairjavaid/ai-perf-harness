@@ -1,6 +1,6 @@
 ---
 name: structured-output-performance
-description: Finding and cutting the cost of JSON-schema, regex, grammar and tool-call constrained decoding - grammar compile time in TTFT, per-token mask time in TPOT, schema design and backend choice. Use when a server is slower with structured output or tool calling than without.
+description: Finding and cutting the cost of JSON-schema, regex, grammar and tool-call constrained decoding. Use when a server is slower with structured output or tool calling than without.
 ---
 
 # Structured output

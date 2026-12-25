@@ -8,7 +8,7 @@ Last reviewed: 2026-12-24.
 
 | Area | Status | Evidence |
 | --- | --- | --- |
-| Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 346 unit tests and 355 labelled eval cases (350 pass, 5 documented gaps, false permits 2%, false refusals 0%); CI on Python 3.9 and 3.12 |
+| Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 350 unit tests and 360 labelled eval cases (355 pass, 5 documented gaps, false permits 2%, false refusals 0%); CI on Python 3.9 and 3.12 |
 | End-to-end mission on CPU workloads in Docker | Shown | 5 real-problem cases, independently re-measured (below) |
 | Laptop GPU | Shown, small | vLLM before and after on an RTX 3050 6 GB; GPU case drafts with reference speedups (for example 1.12x for dataloader defaults on the RTX 3050) |
 | Colab T4 | Cases built | 5 GPU cases (PyTorch, Triton, CUDA C++) with reference speedups; harness missions not yet recorded on them |
@@ -25,6 +25,7 @@ Last reviewed: 2026-12-24.
 | Token-distribution guard and policy-code search (flags, off by default) | **Not validated** | unit tests on synthetic log probabilities and a fake replay; simulated A/B: the benchmark alone missed 89% of damaged changes, the guard caught 84% of those with no false rejects; no real model run |
 | Model-type layer (detection, per-type agents and checks, Triton/TorchServe/ONNX Runtime recipes; flag `model_types` off by default) | **Not validated** | unit tests and 22 eval cases on fixture projects; `bench_http.py` run only against a local stand-in server; no real Triton, TorchServe or ONNX Runtime deployment, no real classifier, recommender or diffusion mission |
 | Pointer to `/perf` for plain-words requests, and the first-edit stop (flag `mission_gate`, off by default) | **Not validated** | one real session with an earlier version ignored the harness; the fix is tested with unit tests, 49 labelled requests and a check that Claude Code delivers the note to the model; no model run yet |
+| Fixes from the first real `/perf` session (help on human-only commands, refusal wording, reminder to check for the confirmation, recipe help and errors, shorter text) | **Not validated** | unit tests and labelled gate cases; text added to every request, measured on what Claude Code sends: 26,700 to 18,400 characters as a plugin, 48,200 to 28,100 with a manual install; no model run yet |
 | Automatic undo, output comparison, `capture-pair` | Tested, not used in a real mission yet | unit tests on a small real program and eval cases; `capture-pair` against drift only in simulation (`evals/ab_pairs.py`) |
 | LoRA, structured output, RL post-training, EFA, Trainium, Gaudi, agents and retrieval, CPU LLM serving (skills only) | **Not validated** | written from public documentation; no platform adapter for Trainium or Gaudi |
 | TPU (JAX, PyTorch/XLA) through the `tpu-vm` platform | **Not validated** | implemented and tested on recorded `tpu-info`, JAX device list, XProf trace and metrics-report samples; `examples/tpu/` is ready for a free Colab TPU check |

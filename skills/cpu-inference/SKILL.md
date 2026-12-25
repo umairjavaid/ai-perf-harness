@@ -1,6 +1,6 @@
 ---
 name: cpu-inference
-description: Running language models and other inference on CPUs only - the memory-bandwidth ceiling for tokens per second, thread and NUMA placement, instruction sets, quantization formats, and vLLM or llama.cpp settings. Use when there is no GPU or the CPU is the chosen target.
+description: Running language models and other inference on CPUs only. Use when there is no GPU or the CPU is the chosen target.
 ---
 
 # Inference on CPUs

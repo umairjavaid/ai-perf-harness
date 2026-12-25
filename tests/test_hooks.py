@@ -260,6 +260,34 @@ class TestHooks(unittest.TestCase):
         perfctl(self.p.perf, "pause", "--by", "human")
         self.assertEqual(edit(self.p.dir / "train.py").returncode, 0)
 
+    def test_human_only_refusal_names_its_reason_and_the_state_of_the_goal(self):
+        help_first = "perfctl next; perfctl confirm-slo --help"
+        self.assertEqual(self.bash(help_first).returncode, 0)
+        r = self.bash("perfctl next; perfctl confirm-slo --by me")
+        self.assertEqual(r.returncode, 2)
+        self.assertNotIn("sudo", r.stderr)
+        self.assertEqual(r.stderr.count("decided by a human only"), 1)
+        self.assertIn("already confirmed", r.stderr)
+        r = self.bash("perfctl approve --last --by me")  # a confirmed goal is no approval
+        self.assertNotIn("already confirmed", r.stderr)
+        self.assertIn("ask them to run it", r.stderr)
+        perfctl(self.p.perf, "confirm-slo", "--by", "human", "--revoke")
+        r = self.bash("perfctl confirm-slo --by me")
+        self.assertIn("Ask the user", r.stderr)
+        self.assertNotIn("already confirmed", r.stderr)
+        self.assertIn("sudo", self.bash("sudo reboot").stderr)
+
+    def test_stopping_right_after_the_goal_was_confirmed_is_questioned_once(self):
+        def stop(**env):
+            return hook("stop_gate.py", {"cwd": str(self.p.dir)}, env)
+        self.assertEqual(stop(AIPERF_HOOK_PROFILE="minimal").returncode, 0)
+        r = stop()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("perfctl next", r.stderr)
+        self.assertEqual(stop().returncode, 0)
+        perfctl(self.p.perf, "confirm-slo", "--by", "human", "--revoke")
+        self.assertEqual(stop().returncode, 0)  # waiting for the user is a good reason to stop
+
     def test_no_mission_no_gate(self):
         r = hook("pre_bash.py", {"cwd": "/tmp", "tool_input": {"command": "kubectl apply -f x"}})
         self.assertEqual(r.returncode, 0)

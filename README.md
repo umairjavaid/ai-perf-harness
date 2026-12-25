@@ -29,7 +29,7 @@ perfctl session -- claude
 | Rules (always-follow) | 7 rule files | `rules/aiperf/` |
 | Quick-win checklist | 32 items | `spec/checklist.json` |
 | State engine | `perfctl` | `scripts/perfctl.py`, `scripts/aiperf/` |
-| Hand-off schemas | 6 | `schemas/` |
+| Hand-off and recipe schemas | 7 | `schemas/` |
 | Tests | unit tests + labelled engine evals | `tests/`, `evals/` |
 
 ## Project documents
@@ -124,7 +124,7 @@ Requirements: Python 3.9+ on the machine where Claude Code runs. Profilers (Nsig
 Set `AIPERF_HOOK_PROFILE`:
 
 - `minimal`: live-change gate and state-file guard only.
-- `standard` (default): plus a note that points Claude to `/perf` when you ask for speed in plain words and no mission is open, the contract gate (no project change while a mission is open and its goal is unconfirmed, or without an open contract), hand-off validation, session status, and a Stop hook that will not end a turn while a contract waits for its verdict.
+- `standard` (default): plus a note that points Claude to `/perf` when you ask for speed in plain words and no mission is open, the contract gate (no project change while a mission is open and its goal is unconfirmed, or without an open contract), hand-off validation, session status, and a Stop hook that will not end a turn while a contract waits for its verdict, and asks once to check `perfctl next` when Claude stops after you confirmed the goal and before any change was judged.
 - `strict`: the same as `standard` today (the Stop hook used to be strict-only).
 
 Every refusal is logged to `.perf/audit.jsonl`. Ledgers, verdicts, the baseline, approvals and the inventory are tamper-evident: `perfctl verify` compares them with what perfctl last wrote, and verdicts are refused after an outside change until a human runs `perfctl verify --accept --by NAME --reason "..."`. This is evidence, not a lock: run untrusted agents as another user or in a container for a hard boundary.

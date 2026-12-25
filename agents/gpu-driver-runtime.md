@@ -1,6 +1,6 @@
 ---
 name: gpu-driver-runtime
-description: Configures the GPU software stack: driver/CUDA compatibility, persistence mode, MPS, MIG, clocks, ECC and OOM handling.
+description: Configures the GPU software stack.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

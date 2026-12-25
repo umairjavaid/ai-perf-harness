@@ -1,6 +1,6 @@
 ---
 name: kv-cache-engineering
-description: Treating the KV cache as a first-class resource - size estimation, paged allocation, prefix reuse, FP8 KV, offload to CPU and storage (LMCache), disaggregated KV pools and transfer. Use on KV preemptions, low cache hit rate, or long-context serving.
+description: Treating the KV cache as a first-class resource. Use on KV preemptions, low cache hit rate, or long-context serving.
 ---
 
 # KV cache engineering

@@ -113,6 +113,34 @@ class PreflightTest(unittest.TestCase):
         finally:
             s.close()
 
+    def test_a_script_outside_cwd_is_reported_with_the_folder_and_the_fix(self):
+        root = self.m.root.parent
+        (root / "measure.py").write_text("print('{\"seconds\": 1.0}')\n")
+        path = self.m.root / "recipes" / "main.json"
+        path.parent.mkdir(exist_ok=True)
+        def failures(**kw):
+            return " ".join(preflight.check(self.m, dict(self.recipe, **kw), path)["failures"])
+        for cmd in (["python3", "measure.py"], "python3 measure.py --trials 5"):
+            f = failures(command=cmd)
+            self.assertIn(str(path.parent.resolve()), f)
+            self.assertIn('"../.."', f)
+            self.assertNotIn("not found", failures(command=cmd, cwd="../.."))
+        self.assertIn("is not a folder", failures(command=["python3", "measure.py"], cwd="nowhere"))
+        for cmd in (["python3", "-m", "timeit"], ["python3", "-c", "print(1)"], ["python3"]):
+            self.assertNotIn("not found", failures(command=cmd))
+
+    def test_the_recipe_in_the_help_text_runs(self):
+        from aiperf import recipes
+        doc = json.loads(recipes.HELP[recipes.HELP.index("{\n"):recipes.HELP.index("\n  }\n") + 4])
+        self.assertIn('"cwd": "../.."', perfctl(self.m.root, "capture", "--help").stdout)
+        props = json.loads((ROOT / "schemas/recipe.schema.json").read_text())["properties"]
+        self.assertLessEqual(set(doc), set(props))
+        self.assertLessEqual(set(recipes.build("train", {})) - {"_notes", "name"}, set(props))
+        (self.m.root.parent / "measure.py").write_text("print('{\"seconds\": 1.0, \"errors\": 0}')\n")
+        write(self.m.root / "recipes/main.json", dict(doc, limits={"memory_gb": 0.2}))
+        perfctl(self.m.root, "capture", "--recipe", str(self.m.root / "recipes/main.json"), "--out", str(self.m.root / "runs/base.json"))
+        self.assertEqual(json.loads((self.m.root / "runs/base.json").read_text())["guards"], {"errors": 0.0})
+
     def test_capture_refuses_on_preflight(self):
         rp = write(self.p.perf / "recipes" / "x.json", {"command": ["python3", "-c", "print('{\"step_time_ms\": 1}')"],
                                                          "outcome_metric": "step_time_ms", "parse": {"outcome": "step_time_ms"}})

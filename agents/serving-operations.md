@@ -1,6 +1,6 @@
 ---
 name: serving-operations
-description: Keeps a served model inside its SLO under real traffic: admission control and load shedding, autoscaling and warm capacity, and runtime adaptation of batch, precision and routing.
+description: Keeps a served model inside its SLO under real traffic.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

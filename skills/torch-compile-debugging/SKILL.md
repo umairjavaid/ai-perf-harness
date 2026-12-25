@@ -1,6 +1,6 @@
 ---
 name: torch-compile-debugging
-description: Getting the most from torch.compile - choosing modes, finding graph breaks and recompilations, dynamic shapes, regional compilation, reading Inductor output, CUDA Graph trees, compile time and accuracy debugging. Use when compiling a model or when compiled code is slower or wrong.
+description: Getting the most from torch.compile. Use when compiling a model or when compiled code is slower or wrong.
 ---
 
 # torch.compile debugging

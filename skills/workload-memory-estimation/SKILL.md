@@ -1,6 +1,6 @@
 ---
 name: workload-memory-estimation
-description: Back-of-envelope memory and compute estimates for training and serving - weights, gradients, optimizer state, activations, KV cache, FLOPs per token, GPU count. Use for sizing hardware, capacity plans, deployment memory fit and SLO defaults.
+description: Back-of-envelope memory and compute estimates for training and serving. Use for sizing hardware, capacity plans, deployment memory fit and SLO defaults.
 ---
 
 # Workload memory and compute estimation

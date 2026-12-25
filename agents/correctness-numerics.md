@@ -1,6 +1,6 @@
 ---
 name: correctness-numerics
-description: Proves a faster system still gives the right answers: reference comparisons with precision-aware tolerances, loss-curve and eval checks, NaN tracing, drift after compile/fusion/quantization.
+description: Proves a faster system still gives the right answers.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: opus
 skills:

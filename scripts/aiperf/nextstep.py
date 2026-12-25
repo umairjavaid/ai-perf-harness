@@ -9,6 +9,9 @@ from . import roster, stats, stoprules
 from .preflight import inventory_path
 from .state import Mission, read_json
 
+# A real session read "not confirmed", did other work, and gave up on that old answer after the user had confirmed.
+LOOK_AGAIN = ". They may do so while you work: run `perfctl next` once more, alone, just before you end your turn"
+
 EFFORT = {
     # Quick mode (one GPU or none, one node): `diagnosis` profiles, confirms the cause and proposes in one call.
     "solo": {"specialists": 0, "lead_merge": False, "rival_causes": 1, "plan_critic": False, "one_call": "diagnosis"},
@@ -87,8 +90,8 @@ def decide(m: Mission) -> dict:
     if not mission.get("confirmed_by_user"):
         if mission.get("confirmation_stale"):
             return step("intake", "the SLO, guards, budget or thresholds changed after the user confirmed them: "
-                                  "show the change and ask the user to run `perfctl confirm-slo` again")
-        return step("intake", "the user has not confirmed the SLO: show it and ask them to run `perfctl confirm-slo --by <name>`")
+                                  "show the change and ask the user to run `perfctl confirm-slo` again" + LOOK_AGAIN)
+        return step("intake", "the user has not confirmed the SLO: show it and ask them to run `perfctl confirm-slo --by <name>`" + LOOK_AGAIN)
     if mission.get("status") in ("done", "stopped", "paused"):
         return step("none", f"the mission is {mission['status']}")
     if not inventory_path(m).exists():
