@@ -8,10 +8,13 @@ import re
 GONE = "[removed]"
 # A variable whose name says that it holds a secret. MAX_TOKENS and TOKENIZERS_PARALLELISM are settings.
 NAME = re.compile(r"TOKEN(?!S|IZER)|SECRET|PASSW|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|_AUTH$|(^|_)KEY$", re.I)
-SHAPED = r"\b(?:hf_|sk-|gh[pousr]_|github_pat_|glpat-|xox[a-z]-|AKIA|AIza|npm_|pypi-)[A-Za-z0-9_-]{12,}"
+# The real form of each kind of key. The prefix alone is not enough: `hf_generate_benchmark.py` and `sk-learn-pipeline` are names, and perfctl
+# reads names back from what it stored.
+SHAPED = (r"\b(?:hf_[A-Za-z0-9]{30,}|sk-[a-z0-9]{32,}|sk-(?=[\w-]*\d)(?=[\w-]*[A-Z])[\w-]{32,}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{36,}"
+          r"|glpat-(?=[\w-]*\d)[\w-]{20,}|xox[a-z]-\d[A-Za-z0-9-]{12,}|(?:AKIA|ASIA)[0-9A-Z]{16}\b|AIza[\w-]{35}|npm_[A-Za-z0-9]{36,}|pypi-AgE[\w-]{40,})")
 KEY_BLOCK = r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"
 URL_LOGIN = r"(?<=://)([^/\s:@\"']*):([^@/\s\"']+)(?=@)"
-CERTAIN = re.compile(rf"({SHAPED})|({KEY_BLOCK})|(?<=\bBearer )[A-Za-z0-9._~+/-]{{16,}}=*", re.S)
+CERTAIN = re.compile(rf"({SHAPED})|({KEY_BLOCK})|(?<=\bBearer )(?=\S*\d)[A-Za-z0-9._~+/-]{{16,}}=*", re.S)
 LIKELY = re.compile(
     r"((?:[A-Za-z0-9_-]*(?:token|secret|passw(?:or)?d|passwd|api[_-]?key|access[_-]?key|private[_-]?key|credential)[A-Za-z0-9_-]*)[\"']?\s*[=: ]\s*)"
     r"(\"[^\"]*\"|'[^']*'|[^\s\"';&|]+)"
@@ -27,7 +30,11 @@ def is_secret(name: str, value: str = "") -> bool:
 @functools.lru_cache(maxsize=1)
 def _known() -> re.Pattern | None:
     """The values of the secrets in this process's own environment, wherever they turn up."""
-    values = {v for k, v in os.environ.items() if NAME.search(k) and len(v) >= 12 and not v.startswith("/")}
+    try:
+        here = os.getcwd()
+    except OSError:
+        here = ""
+    values = {v for k, v in os.environ.items() if NAME.search(k) and len(v) >= 12 and not v.startswith("/") and v not in here}
     return re.compile("|".join(re.escape(v) for v in sorted(values, key=len, reverse=True))) if values else None
 
 
@@ -44,10 +51,19 @@ def likely(text: str) -> str:
     return LIKELY.sub(lambda mm: next(g for g in mm.groups()[::2] if g is not None) + GONE, clean(text))
 
 
+def _names_a_file(text: str) -> bool:
+    """A name that perfctl finds again must stay as it is, also when a secret's value happens to be part of it."""
+    try:
+        return len(text) < 4096 and "\n" not in text and os.path.lexists(text)
+    except (OSError, ValueError):
+        return False
+
+
 def deep(x):
     """A JSON value with every text in it cleaned."""
     if isinstance(x, str):
-        return clean(x)
+        new = clean(x)
+        return x if new != x and _names_a_file(x) else new
     if isinstance(x, dict):
         return {k: deep(v) for k, v in x.items()}
     return [deep(v) for v in x] if isinstance(x, (list, tuple)) else x

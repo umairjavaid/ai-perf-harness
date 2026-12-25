@@ -15,18 +15,32 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from aiperf import integrity, jobenv, redact  # noqa: E402
 
-FAKE = {"HF_TOKEN": "hf_" + "FAKEfake0123456789", "ANTHROPIC_API_KEY": "sk-" + "ant-FAKE0123456789abc", "DB_PASSWORD": "correct-horse-battery-9",
-        "AWS_SECRET_ACCESS_KEY": "wJalrFAKEKEY/0123456789", "GH_TOKEN": "ghp_" + "FAKE0123456789abcdef", "DATABASE_URL": "postgres://me:pw-in-url-77@db/x"}
+FAKE = {"HF_TOKEN": "hf_" + "FAKEfake0123456789FAKEfake01234567", "ANTHROPIC_API_KEY": "sk-" + "ant-api03-FAKE0123456789abcdef_0123456789-xyz", "DB_PASSWORD": "correct-horse-battery-9",
+        "AWS_SECRET_ACCESS_KEY": "wJalrFAKEKEY/0123456789", "GH_TOKEN": "ghp_" + "FAKE0123456789abcdef0123456789abcdef", "DATABASE_URL": "postgres://me:pw-in-url-77@db/x"}
 SHOW = "import json,os; print(json.dumps({'seconds': 1.0})); json.dump(dict(os.environ), open('env.json','w')); print(os.environ.get('HF_TOKEN'))"
 
 
 class RedactTest(unittest.TestCase):
     def test_certain_secrets_go_and_ordinary_text_stays(self):
-        for v in (FAKE["HF_TOKEN"], FAKE["GH_TOKEN"], FAKE["ANTHROPIC_API_KEY"], "AKIAFAKEFAKE12345678", "-----BEGIN RSA PRIVATE KEY-----\nabc\n"):
+        for v in (FAKE["HF_TOKEN"], FAKE["GH_TOKEN"], FAKE["ANTHROPIC_API_KEY"], "AKIAFAKEFAKE12345678", "sk-" + "0123456789abcdef" * 2, "npm_" + "aB3" * 12,
+                  "glpat-" + "FAKE0123456789abcdef", "xoxb-" + "123456789012-FAKEfake0123", "-----BEGIN RSA PRIVATE KEY-----\nabc\n"):
             self.assertNotIn(v, redact.clean(f"x {v} y"))
         self.assertEqual(redact.clean("postgres://me:pw@db/x"), "postgres://me:[removed]@db/x")
         for t in ("max_tokens=128", "task-queue sk-learn", "use a token bucket", "http://localhost:8000/v1", "Bearer of news", "a" * 64):
             self.assertEqual(redact.clean(t), t)
+
+    def test_names_that_begin_like_a_key_stay(self):
+        for t in ("python3 hf_generate_benchmark.py", "hf_quantization_config", "sk-learn-pipeline", "sk-learn-pipeline-with-a-very-long-name-v2", "npm_install_all_packages",
+                  "/srv/hf_inference_server/app.py", "pypi-mirror-server-config", "Bearer authentication-required", "glpat-documentation-page"):
+            self.assertEqual(redact.clean(t), t)
+
+    def test_a_file_keeps_its_name_whatever_it_holds(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"DB_PASSWORD": "inference-app"}):
+            redact._known.cache_clear()
+            self.addCleanup(redact._known.cache_clear)
+            f = Path(d) / "inference-app.py"
+            f.touch()
+            self.assertEqual(redact.deep({"files": [str(f)], "note": "login inference-app"}), {"files": [str(f)], "note": "login [removed]"})
 
     def test_names(self):
         for n in ("HF_TOKEN", "OPENAI_API_KEY", "DB_PASSWORD", "AWS_SECRET_ACCESS_KEY", "WANDB_API_KEY", "GITHUB_TOKEN"):
@@ -90,6 +104,14 @@ class MissionTest(unittest.TestCase):
             r = self.capture(**bad)
             self.assertNotEqual(r.returncode, 0, bad)
             self.assertIn("pass_env", r.stderr)
+
+    def test_a_mission_works_in_a_folder_named_like_a_key(self):
+        with tempfile.TemporaryDirectory() as d:
+            at = Path(d) / "hf_inference_server-sk-learn-pipeline"
+            at.mkdir()
+            r = subprocess.run([sys.executable, "-m", "unittest", "test_undo_outputs_pairs.Undo"], cwd=ROOT / "tests", env=dict(os.environ, TMPDIR=str(at)),
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr[-3000:])
 
     def test_a_failure_names_the_variable_that_was_left_out(self):
         r = self.capture(command=[sys.executable, "-c", "import os; os.environ['DATABASE_URL']"], outputs=None)

@@ -95,7 +95,7 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Priority:** P0. **Status:** Tested. **Depends on:** nothing.
 - **Accept:** tokens and keys are removed before anything is written to `.perf/`; `audit.jsonl` is git-ignored; jobs receive an environment built from an allow list, which a recipe can extend by name.
 - **Tests:** fake secrets of several kinds, searched for in every written file and in a job's environment.
-- **Open:** the allow list was checked against names, not on a GPU or a cluster. A job runs as the same user, so it can still read the parent's environment through `/proc` and the user's files; SAFE-6 covers that. What a program itself writes to its result file is copied as it is, into the git-ignored `outputs/`.
+- **Open:** the allow list was checked against names, not on a GPU or a cluster. The first version took names such as `hf_generate_benchmark.py` for keys and broke missions in such folders; only the real form of a key counts now, and the name of an existing file is never changed. A job runs as the same user, so it can still read the parent's environment through `/proc` and the user's files; SAFE-6 covers that. What a program itself writes to its result file is copied as it is, into the git-ignored `outputs/`.
 
 ### SAFE-6 Isolation for unattended runs (F4, F6)
 - **Priority:** P0. **Status:** In progress. **Depends on:** SAFE-1, SAFE-2. **Design:** DP-1.
