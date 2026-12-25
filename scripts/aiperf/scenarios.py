@@ -27,6 +27,14 @@ def card(s: dict) -> str:
                       f"Tested: {LEVELS[t['level']]} ({t['note']})."])
 
 
+def specialists() -> dict:
+    """{agent: the situations in which to ask it}, from the cards; research-scout is for when no card fits."""
+    asks: dict = {}
+    for s in load()["scenarios"]:
+        asks.setdefault(s["stuck"], []).append(s["title"])
+    return {**{k: "; ".join(v) for k, v in asks.items()}, "research-scout": "You measured where the time goes and have no idea left to try"}
+
+
 def method(doc: dict) -> str:
     m = doc["method"]
     return "\n".join([m["title"], *(f"{i}. {x}" for i, x in enumerate(m["steps"], 1))])

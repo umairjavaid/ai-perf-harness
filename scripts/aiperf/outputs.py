@@ -15,6 +15,7 @@ import shutil
 from pathlib import Path
 
 KINDS = ("exact", "text", "json")
+PRINTED = "-"  # as `file`: the answer is what the command prints
 MAX_COMPARE = 200 * 2**20
 
 
@@ -49,9 +50,9 @@ def stamp(p: Path) -> tuple | None:
         return None
 
 
-def keep(root: Path, cfg: dict, cwd: Path, was: tuple | None, name: str) -> dict:
+def keep(root: Path, cfg: dict, cwd: Path, was: tuple | None, name: str, printed: Path | None = None) -> dict:
     """Copy the result file this run wrote into .perf/outputs/. Raises ValueError when the run did not write it."""
-    p = path_of(cfg, cwd)
+    p = printed or path_of(cfg, cwd)
     if not p.is_file():
         raise ValueError(f"outputs.file {p} was not written by the command")
     if stamp(p) == was:

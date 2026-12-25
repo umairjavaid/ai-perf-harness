@@ -7,70 +7,37 @@ argument-hint: "[goal in your own words]"
 
 Goal from the user: $ARGUMENTS
 
-Below, `perfctl` means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`. Before the first step, read the harness rules in `${CLAUDE_PLUGIN_ROOT}/rules/aiperf/` (`method-loop.md`, `orchestration.md`, `handoffs.md`, `permissions.md`, `safety.md`, `measurement-hygiene.md`) unless they are already in your context: a plugin install does not load them by itself. For a quick mission (section 3) `permissions.md` and `safety.md` are enough; section 5 holds the rest.
-
-## 1. Check the machine (always, before anything else)
-
-Run `perfctl doctor`. It prints one line per check with the fix for each failure. If it exits non-zero, show the user the failing lines and their fixes and stop: nothing heavy runs on a machine that failed the check. Show warnings in one short list and go on. If it reports missing profilers, run `perfctl tools --install` now (user space, no sudo), before any baseline: every iteration needs a profile. Show the user the root-only profiler steps it lists (GPU counter access for ncu, `perf_event_paranoid`) as optional commands they may run; never run them.
-
-## 2. Pick the path
-
-Decide from the goal and what `perfctl doctor` and `perfctl roster --applicable` show. Tell the user in one line which path you picked and why.
+`perfctl` below means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`.
 
 | The user wants | Path |
 | --- | --- |
+| Something faster, leaner or cheaper on one machine | the light route below |
+| The same over several GPUs or nodes, or "use the full team" | `/perf-mission` (several GPUs or nodes), `/perf-team` (one machine) |
 | A failure explained (hang, OOM, NaN, crash, XID) | `/perf-incident` |
 | A size, cost or hardware estimate, nothing run | `/perf-estimate` |
 | A model served and nothing is serving yet | `/perf-deploy`, then come back here to tune |
 | A check that nothing got slower | `/perf-regression` |
-| Something faster, cheaper or more efficient | a mission (below) |
 
-## 3. A mission: quick or full
+If `.perf/mission.json` exists and its mission is not done or stopped, run `perfctl next` and go on from there.
 
-If `.perf/mission.json` exists, run `perfctl next` and continue from the step it names; if it says the mission is done or stopped, start a new one. To start, `perfctl init --title "<short goal>"` studies the machine, chooses the mode and prints it (`--mode quick|full` overrides).
+## The light route
 
-- **Quick** (one GPU or none, one machine): section 5. You do not need `/perf-mission`.
-- **Full** (several GPUs or nodes): follow `/perf-mission` instead of section 5.
+You do the work yourself, freely. perfctl times each version, checks that the answer is the same and keeps the best one in place. Call no agents, and read no other harness file.
 
-Both obey the same gates: confirmed goal, inventory, preflight, the resource guard, a profile, one change per contract, verdict by `perfctl verdict`, stop rules.
+1. **Start.** Read the program, then open the mission in one command:
+   `perfctl start "<goal>" --run "<command>" --output <result file>`
+   `--output -` when the answer is what it prints. perfctl times the whole command; for another number (p95, tokens/s) let a script in `.perf/bench/` print it and add `--metric`. `perfctl start --help` has examples. Use a real workload that runs for seconds, not milliseconds. `--target` or `--ratio` if the user named a number.
+2. **Confirm, once.** Tell the user the goal and what must hold in one sentence and ask them to run the `confirm-slo` line that `start` printed. You cannot. Read the code meanwhile. Run `perfctl next` once just before you end the turn: they may have confirmed already.
+3. **`perfctl measure`** times the original. It runs the program three to five times: give the Bash call a long timeout (600000 ms) here and for `check` and `close`.
+4. **Find and change.** Look for the part that takes the most time and fix it. Several changes at once are fine, and changes that only work together belong together. Quick timings and scratch copies of your own are free.
+5. **`perfctl check "<what you changed>"`** keeps the version if it is faster with the same answer. Otherwise it puts the best version back, and `perfctl use <N>` brings yours back for a repair. After an error your files stay as they are.
+6. **Go on.** Time what is left and name its largest part. Repeat 4 and 5 while a change could still cut the total by a tenth or more, also when the target is met.
+7. **`perfctl close --left "<largest part left, its time, why it stays>"`** compares the original and the best version once more and writes the report. Tell the user what changed, before and after, and what is left.
 
-## 4. Agree the goal
+**Profile only when you need to:** your timings do not show where the time goes, a change gained less than you expected, or what is left is unclear. Then `perfctl where` lists the largest parts.
 
-**Quick mission: write the two files yourself**, no agent. Read the program first. In `.perf/mission.json` (made by `init`) fill in:
+**If you are stuck** (two versions in a row not kept, after a look with `perfctl where`): `perfctl scenario` lists known situations; read the card of the one you measured and do its first test. If that does not help, ask the one agent it names, no other (`perfctl stuck` lists those that fit this machine). If much time is still unexplained after that, tell the user and go to `/perf-team`.
 
-```json
-"slo": {"outcome_metric": "seconds", "direction": "lower", "target_ratio_to_baseline": 0.5, "unit": "s"},
-"guards": [{"name": "errors", "kind": "max", "limit": 0}]
-```
+If the user is away and something is refused, do what the message says you can do yourself. End with a result, not only a question: what you measured, the cause, and the one command they need to run.
 
-`outcome_metric` is the bare name of the field the benchmark will print. Use `target` for a number the user gave ("p95 under 2 s" is `"target": 2`), or `target_ratio_to_baseline` ("40% faster" is 0.6). Guards are other fields the benchmark prints that must not get worse: a check that the answer is still the same, always. In `.perf/workload.json` write what the hardware inventory cannot know: `{"workload": "...", "framework": "...", "engine": null, "nodes": 1}`.
-
-**Full mission, or a goal you cannot turn into a number:** call the agent `aiperf:intake` once for the goal and `aiperf:context-inventory` for `.perf/workload.json`.
-
-If the user named no number, propose one. Show the target, the guards and the budget in one plain sentence and ask the user to confirm by running:
-
-```
-! python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" confirm-slo --by <name>
-```
-
-You cannot run this for them. While you wait, do what needs no confirmation: read the code, write the recipe and the benchmark script. The user may confirm at any moment and nothing tells you, so **just before you end a turn to wait, run `perfctl next` once more, in a command of its own**. End the turn only if it still says `intake`; otherwise carry on. Never wait in a loop.
-
-If the user said they are away, do not end on a question alone. When a step is refused, first do what the refusal says you can do yourself. If only the user can unblock it, end with a result: what you measured or read, the likely cause, the change you would make, and the one command they need to run.
-
-## 5. The quick loop
-
-Run `perfctl next` whenever you are unsure: it reads the files and names the step. Give each agent the iteration number and the `.perf/` paths it reads and writes. You run `perfctl` and apply the change; the agents profile, diagnose, plan and judge, and `perfctl verdict` refuses if they did not.
-
-1. **Baseline, profile and diagnosis** (`aiperf:diagnosis`, one call): `perfctl recipe init --kind script` (or `vllm`, `train`, ...) writes `.perf/recipes/main.json`. The benchmark script goes in `.perf/bench/measure.py` (project files stay closed until a contract is open) and prints one JSON line per trial with the goal's metric. `perfctl capture --help` shows a whole recipe. Then **`perfctl measure`** sets the baseline, profiles the run and writes `.perf/breakdowns/NNN.json`. The agent confirms the cause and writes `.perf/work-orders/NNN.json` and `.perf/proposals/NNN-diagnosis.json`. Check the quick wins of `perfctl checklist` against the measured shares.
-2. **Plan** (`aiperf:optimization-planner`): writes `.perf/contracts/NNN.json`, one change, with every file it edits in `change.files` and `bottleneck.name` letter for letter from the breakdown. When the benchmark does not print the mechanism metric, set `mechanism_metric.source` to `"profile"` and predict the bottleneck's share of samples after the change, from 0 to 1. If the change touches a live system or accuracy, or cannot be undone, call `aiperf:guardrails-governance` and ask the user first.
-3. **Change**: make the one change yourself. The version before it was copied when the contract was written.
-4. **Measure and judge** (`aiperf:verification`, one call): **`perfctl try --judge`** runs before and after in turn, takes the after profile, fills in the mechanism metric and gives the verdict. Run it again on `suspicious` or `void`. A reject puts the files back; do what `undo.also` says and look at `undo.left_alone`. For a change outside the project's files (a server flag, a kernel setting), capture `.perf/runs/NNN-before.json`, change, capture `.perf/runs/NNN-after.json`, then `perfctl verdict`.
-5. **Go on or stop**: `perfctl next`. Once the target is met it asks for `perfctl confirm` (one more run) and a last `perfctl measure`. If it reports an effort tier other than `solo`, read "The loop" in `${CLAUDE_PLUGIN_ROOT}/commands/perf-mission.md`. Post one short line per iteration: bottleneck, change, verdict, gain, remaining gap. Never put the old code back to measure it: `perfctl try` swaps versions itself, and `perfctl snapshot reapply` puts back an accepted change that was lost.
-
-Each of these commands does several steps, so do not run the steps one by one. If one is refused, its message names the fix; `perfctl <command> --help` lists the options.
-
-## 6. Report
-
-When `perfctl next` says `close`, run `perfctl close`: it sets the status, keeps the lessons and writes `.perf/reports/report.md`. Give the user the summary from `aiperf:explainer-report` and that path. If the user ends the mission early, `perfctl close --stopped "<reason>"`.
-
-Never skip the machine check, the inventory, preflight, a profile or verification, and never run a heavy job outside `perfctl capture` or `perfctl guard`.
+**Safety, always.** Model servers, training and other heavy jobs run only through `perfctl` (`measure`, `check`, `where`, or `perfctl guard --memory-gb N --device gpu|cpu -- <command>`), never in the background. sudo, drivers, reboots and changes to a live system are the user's: give them the command. A GPU that is present but unusable is a stop, not a reason to use the CPU. Ask before anything that changes accuracy or cannot be undone.

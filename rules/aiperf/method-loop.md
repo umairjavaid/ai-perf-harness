@@ -1,5 +1,7 @@
 # Method loop (always follow)
 
+**In a light mission** (`perfctl start`, the default of `/perf` on one machine) only this holds: the user confirms the goal once; `perfctl measure` comes before the first change; every version is timed and its answer compared with the original by `perfctl check`, which decides; a profiler runs only when timings do not show where the time goes, a change gained less than expected, or what is left is unclear. Rules 2 to 9 below are for the team routes (`/perf-team`, `/perf-mission`).
+
 These rules apply to every AI performance task in this project.
 
 1. Goodput is the goal: useful work per second, per dollar and per watt. Utilization alone is not success.

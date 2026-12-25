@@ -5,6 +5,8 @@ description: Top-down profiling from system timeline to kernel. Use when you nee
 
 # Top-down profiling
 
+In a light mission profile only when you need to: timings do not show where the time goes, a change gained less than expected, or what is left is unclear. `perfctl where` does it in one command. The team routes profile every iteration, because their verdict needs it.
+
 Start wide and cheap, zoom only where the level above points. Aim to attribute at least 90% of step time to named causes.
 
 ## Depth ladder (cheapest first)

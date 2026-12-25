@@ -56,8 +56,8 @@ class TestAgentFiles(unittest.TestCase):
             cdir = proj.resolve() / ".claude"
             self.assertFalse((cdir / "rules/aiperf/agents.md").exists())  # loaded into every request, and the agents are listed anyway
             self.assertTrue((cdir / "aiperf/rules/aiperf/agents.md").exists())
-            self.assertIn("`intake`", (cdir / "commands/perf.md").read_text())  # no plugin prefix here
-            self.assertNotIn("aiperf:", (cdir / "commands/perf.md").read_text())
+            self.assertIn("`intake`", (cdir / "commands/perf-mission.md").read_text())  # no plugin prefix here
+            self.assertNotIn("aiperf:", (cdir / "commands/perf-mission.md").read_text())
             named = set()
             for p in cdir.rglob("*.md"):
                 text = p.read_text()

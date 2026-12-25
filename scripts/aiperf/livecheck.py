@@ -202,8 +202,31 @@ def _asks_for_help(s: dict) -> bool:
             and rest[2] in ("-h", "--help"))
 
 
+DATA_FILE = re.compile(r"^\s*cat\s*>>?\s*(['\"]?)([\w./-]+\.(?:json|jsonl|md|txt|csv|log))\1\s*<<\s*(['\"])(\w+)\3\s*$")
+
+
+def without_data(cmd: str) -> str:
+    """The line without text that `cat > notes.json <<'EOF'` only stores: nothing in it runs.
+
+    Kept in, and so judged: an unquoted delimiter (the shell runs $(...) in it), any other kind of file, and a line that
+    names the file again, starts a shell or another program that runs text, or leaves a name for the shell to fill in."""
+    lines, out, i = cmd.split("\n"), [], 0
+    while i < len(lines):
+        mm = DATA_FILE.match(lines[i])
+        end = next((k for k in range(i + 1, len(lines)) if lines[k] == mm.group(4)), None) if mm else None
+        rest = "\n".join(lines[:i] + lines[end + 1:]) if end is not None else ""
+        if end is None or mm.group(2).rsplit("/", 1)[-1] in rest or UNKNOWN.search(rest) or set(re.findall(r"[\w-]+", rest)) & RUNNERS:
+            out.append(lines[i])
+            i += 1
+        else:
+            out.append(f"cat > {mm.group(2)}")
+            i = end + 1
+    return "\n".join(out)
+
+
 def _live_segments(cmd: str) -> tuple[list[dict], list[dict]]:
     """Return (live commands, dry-run commands) in the line."""
+    cmd = without_data(cmd)
     live, dry = [], []
     for s in segments(cmd):
         hits = _hits(s["text"]) + _acting_hits(s) + _human_hits(s)

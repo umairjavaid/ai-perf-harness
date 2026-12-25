@@ -15,7 +15,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 5. Test the cause before fixing it: fake, cache, halve or skip that part. The time this saves is the most a fix can win. Little saved means a wrong cause: go back to step 2.
 6. Choose the cheapest fix for the kind of cause. Work not needed: remove it. Work repeated: keep the result. Waiting: overlap it. Wrong place: move it. A shared resource: divide or limit it. A real limit: less work, lower precision or other hardware. Something broken: repair it or hand it over.
 7. Change it, compare before and after with the same command, check the answer, keep it only if it is better. Then split again: the largest part is now another one.
-8. Two fixes in a row that did nothing mean the split is wrong. Run a profiler one level deeper. Still stuck: call the one specialist whose area holds the largest part, with your measurements. No area fits: research-scout.
+8. Two fixes in a row that did nothing mean the split is wrong. Run a profiler (`perfctl where`), one level deeper. Still stuck: call the one specialist whose area holds the largest part, with your measurements. No area fits: research-scout.
 
 ## Overview
 

@@ -45,11 +45,24 @@ RUNNERS = re.compile(r"^(python[\d.]*|bash|sh|zsh|uv|env|nohup|setsid|time|nice|
 # The example workloads are heavy wherever they run, recipe or not. Running one is heavy; reading or editing it is not.
 WORKLOADS = {"serve_bench.py", "train_bench.py", "bench_http.py", "bench_ort.py"}
 CHECK_ONLY_MODULES = {"py_compile", "compileall", "pyflakes", "flake8", "pylint", "mypy", "black", "ruff", "pycodestyle", "tabnanny"}
-GUARDED = re.compile(r"\bperfctl(\.py)?\b\s+(--perf-dir\s+\S+\s+)?(capture|guard|profile)\b")
+GUARDED = re.compile(r"\bperfctl(\.py)?\b\s+(--perf-dir\s+\S+\s+)?(capture|guard|profile|start|measure|check|where|close)\b")
 
 
 def classify(cmd: str) -> list[str]:
     return [what for pat, what in HEAVY_PATTERNS if re.search(pat, cmd)]
+
+
+def _known_small(perf_dir: Path, recipe: dict) -> bool:
+    """A light mission's program that the guard measured at a small part of what is safe here: Claude may time it directly.
+
+    Before the first measurement nobody knows, so it counts as heavy like any recipe."""
+    try:
+        base = json.loads((perf_dir / "baseline.json").read_text())
+        peak, limits = base.get("peak") or {}, recipe.get("limits") or {}
+        return (recipe.get("name") == "light-main" and peak["rss_gb"] <= 0.25 * peak["cap_gb"]
+                and (peak.get("gpu_gb") or 0) <= 0.5 * float(limits.get("vram_gb") or 0))
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def recipe_scripts(perf_dir) -> set[str]:
@@ -61,6 +74,8 @@ def recipe_scripts(perf_dir) -> set[str]:
         try:
             r = json.loads(p.read_text())
         except (OSError, ValueError):
+            continue
+        if _known_small(Path(perf_dir), r):
             continue
         cmd = r.get("command") or []
         cmd = cmd if isinstance(cmd, list) else str(cmd).split()

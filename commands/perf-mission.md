@@ -72,7 +72,7 @@ For iteration N (`perfctl contract next`). When unsure where you are, run `perfc
 
 | Tier | When | Specialists | Lead merge | Rival causes to test | Contract critic |
 | --- | --- | --- | --- | --- | --- |
-| solo | quick mode (one GPU, one node), no reject yet on this bottleneck | 0: `diagnosis` profiles, confirms the cause and proposes in one call | skip | 1 | no |
+| solo | `/perf-team` (one GPU, one node), no reject yet on this bottleneck | 0: `diagnosis` profiles, confirms the cause and proposes in one call | skip | 1 | no |
 | low | small ceiling, first attempt | 1 | skip; the specialist's file goes to the planner | 1 | no |
 | medium | in between | up to 2 | yes | 2 | no |
 | high | large ceiling, or a fix was already rejected | up to 4, one from another division if the cause may lie there | yes | 3 | yes |

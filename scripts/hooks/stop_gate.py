@@ -5,7 +5,7 @@ import sys
 
 from _common import at_least, block, disabled, mission_for, read_input
 
-from aiperf import snapshot
+from aiperf import light, snapshot
 from aiperf.state import read_json
 
 
@@ -48,6 +48,15 @@ def main():
     oc = m.open_contracts()
     if not at_least("standard"):
         return
+    if light.on(m) and m.baseline():
+        step = light.advise(m)
+        if step["action"] == "check":
+            if first_time(m, f"unmeasured {m.next_iteration()}"):
+                block(f"aiperf: {step['why']}. If you are waiting for the user, say so and stop again; this reminder comes once per version.")
+            return
+        if m.ledger() and first_time(m, "open"):
+            block("aiperf: the mission is still open. Go on, or end it with `perfctl close`, which compares the original and the best version once more "
+                  f"and writes the report. Next: {step['why']}. This reminder comes once.")
     if not oc and not m.ledger() and first_time(m, "confirmed"):
         block("aiperf: the user has confirmed the goal and no change has been judged yet. Run `perfctl next`, alone, and carry on from the step "
               "it names. If you are waiting for something only the user can give, say what it is and stop again; this reminder comes once.")

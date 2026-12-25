@@ -40,6 +40,7 @@ Each item: purpose; dependencies; acceptance; tests; class; blocks release.
 - **P0-11 License.** Done: MIT, open core (D-011).
 - **P0-11a Repository history before going public.** Older commits on `main` still hold early benchmark files with solutions. The owner decides whether to publish with a clean history. Class: decision. Blocks: yes.
 - **P0-11b Harness against no harness.** Purpose: show whether the harness helps before anyone is asked to use it (D-012). Deps: a way to run the models. Accept: results from aiperf-bench reviewed by the owner. Class: open source core (validation). Blocks: yes.
+- **P0-11c Light route.** Built (D-013). Purpose: at least the speedup of plain Claude Code on small apps in at most about twice its time. Deps: P0-11b. Accept: both hold in the real-app comparison, with the right output in every kept version. Tests: `tests/test_light.py`, `evals/cases/light.json`. Class: open source core. Blocks: yes.
 - **P0-12 v1.0 release.** Deps: all above, owner approval to make the repo public. Accept: tag, release notes listing what is validated and the known gaps, plugin version 1.0.0. Blocks: is the release.
 
 ### P1: engine depth (open source, after or alongside M2)

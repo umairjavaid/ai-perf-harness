@@ -122,11 +122,11 @@ def run(inv: dict | None = None, python: str | None = None, cwd: Path | None = N
             f.get("message") or f.get("summary") or "", f.get("fix"))
 
     return {"ok": not any(c["status"] == "fail" for c in checks), "checks": checks,
-            "mode": "quick" if quick(inv) else "full"}
+            "mode": "light" if small(inv) else "full"}
 
 
-def quick(inv: dict) -> bool:
-    """One GPU or none on one machine: the small-team mode is enough."""
+def small(inv: dict) -> bool:
+    """One GPU or none on one machine: the light route is enough."""
     acc = inv.get("accelerator") or {}
     return int(acc.get("count") or 0) <= 1 or acc.get("status") != "usable"
 
