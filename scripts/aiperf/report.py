@@ -25,6 +25,16 @@ def _answer(v: dict) -> str:
     return "**not checked**"
 
 
+def _undone(v: dict) -> str:
+    """What became of the files of a rejected change."""
+    if v.get("not_undone"):
+        return f"**Not rolled back**: {v['not_undone']}"
+    undo = v.get("undo") or {}
+    if undo.get("left_alone"):
+        return "**Not fully rolled back**: " + "; ".join(f"`{x['file']}` was left alone ({x['why']})" for x in undo["left_alone"])
+    return "Rolled back"
+
+
 def _profile(bd: dict) -> str:
     items = sorted(bd.get("items") or [], key=lambda i: -float(i.get("share", 0)))[:4]
     tools = sorted({i.get("source_tool") for i in items if i.get("source_tool")})
@@ -153,7 +163,7 @@ def build(m: Mission) -> str:
         L.append("None.")
     for r in rej:
         v = read_json(m.verdict_path(int(r["iteration"])), {}) or {}
-        L.append(f"- {r['iteration']}. {r['change']} (`{r['change_key']}`): {r['gain_pct']:+.1f}%. {v.get('reason', '')}. Rolled back.")
+        L.append(f"- {r['iteration']}. {r['change']} (`{r['change_key']}`): {r['gain_pct']:+.1f}%. {v.get('reason', '')}. {_undone(v)}.")
     L.append("")
 
     voids = m.voids()

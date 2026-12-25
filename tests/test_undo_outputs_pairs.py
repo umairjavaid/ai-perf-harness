@@ -197,6 +197,38 @@ class Outputs(unittest.TestCase):
         perfctl(p.perf, "report")
         self.assertIn("Answer: **not checked**; test decided to go without: test: made-up runs", (p.perf / "reports/report.md").read_text())
 
+    def test_the_report_names_what_checked_the_answer_and_what_became_of_the_files(self):
+        def report(p):
+            perfctl(p.perf, "report")
+            return (p.perf / "reports/report.md").read_text()
+        p = Loop()
+        p.open()
+        p.capture(1, "before")
+        p.knob(80, 95)
+        p.capture(1, "after")
+        self.assertEqual(p.verdict()["answer"], {"by": "outputs"})
+        self.assertIn("Answer: the outputs before and after were compared and match", report(p))
+        p = Loop(outputs_rule=False)
+        doc = json.loads((p.perf / "mission.json").read_text())
+        doc["guards"] = [{"name": "peak_mem_gb", "kind": "max", "limit": 75, "checks_answer": True}]
+        p.put_mission(doc, waive=False)
+        p.open()
+        p.capture(1, "before")
+        p.knob(80, 95)
+        p.capture(1, "after")
+        res = p.verdict()
+        self.assertEqual((res["verdict"], res["answer"]["by"]), ("accept", "guards"))
+        self.assertIn("Answer: checked by peak_mem_gb", report(p))
+        for extra, said in (((), "Rolled back."), (("--keep-changes",), "**Not rolled back**: --keep-changes was given.")):
+            p = Loop()
+            p.open()
+            p.capture(1, "before")
+            p.knob(80, 95, 9.0)  # faster and wrong
+            p.capture(1, "after")
+            self.assertEqual(p.verdict(1, *extra)["verdict"], "reject")
+            self.assertIn(said, report(p))
+            self.assertEqual("MS = 80" in (p.dir / "knob.py").read_text(), bool(extra))
+
     def test_nothing_is_accepted_without_a_check_of_the_answer(self):
         p = Loop(outputs_rule=False)
         mission = p.perf / "mission.json"

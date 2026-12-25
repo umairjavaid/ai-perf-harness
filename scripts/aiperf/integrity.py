@@ -77,6 +77,24 @@ def protected_files(root: Path) -> list[str]:
     return sorted(out)
 
 
+def damage(root: Path) -> list[str]:
+    """Records that no command can read, such as one cut off by a power failure. Accepting them would not make them readable."""
+    out = []
+    for f in protected_files(root):
+        try:
+            text = (root / f).read_text(encoding="utf-8")
+        except (OSError, ValueError) as e:
+            out.append(str(Damaged(root / f, None, e)))
+            continue
+        for i, part in enumerate(text.splitlines() if f.endswith(".jsonl") else [text], start=1):
+            try:
+                if part.strip() or f.endswith(".json"):
+                    json.loads(part)
+            except ValueError as e:
+                out.append(str(Damaged(root / f, i if f.endswith(".jsonl") else None, e)))
+    return out
+
+
 def digest(path: Path) -> str | None:
     try:
         return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -257,6 +275,7 @@ def _verify(root: Path) -> dict:
         problems.append(f"{doc['what']} was interrupted; the next perfctl command that works on the mission, such as `perfctl next`, finishes it")
     problems += [problem] if problem else []
     problems += status_problems(root)
+    problems += damage(root)
     if not doc:
         seen = {p for row in rows if row.get("event") == "accepted" for p in row.get("problems") or []}
         problems += [p for p in record_problems(root) if p not in seen]  # a human may have taken an old record as it is

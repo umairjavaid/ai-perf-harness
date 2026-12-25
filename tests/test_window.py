@@ -141,6 +141,25 @@ class Captures(unittest.TestCase):
         self.assertTrue(all(n["exclusive"] for n in notes))
         self.assertTrue(notes[1]["waited_s"] > 0)
 
+    def test_a_wait_that_is_too_long_is_said_and_records_nothing(self):
+        import perfctl as engine
+        a, b = self.project(), self.project()
+        first = self.start(a)
+        self.started()
+        argv = ["--perf-dir", str(b.perf), "capture", "--recipe", str(b.perf / "recipes/main.json"), "--out", str(b.perf / "runs/x.json")]
+        with mock.patch.dict(os.environ, AIPERF_LOCK_DIR=self.env["AIPERF_LOCK_DIR"]), mock.patch.object(window, "LONGEST_WAIT_S", 2), \
+                mock.patch.object(engine, "COMMAND", None), mock.patch("sys.stderr"), self.assertRaises(SystemExit) as end:
+            engine.main(argv)
+        said = str(end.exception)  # a text, so the command ends with exit code 1
+        for part in ("not measured", f"`perfctl capture` in {a.dir.resolve().name} (process {first.pid}, since ", "is measuring on the same machine", "Waited 2 s",
+                     "run the same command again"):
+            self.assertIn(part, said)
+        self.assertFalse((b.perf / "runs/x.json").exists())
+        self.assertEqual(self.log.read_text().split(), ["start"])  # the second job never ran
+        Path(f"{self.log}.go").touch()
+        self.assertEqual((first.communicate(timeout=60), first.returncode)[1], 0)
+        self.assertEqual(self.start(b).wait(60), 0)
+
     def test_a_killed_run_leaves_no_lock(self):
         p = self.project()
         r = self.start(p)
