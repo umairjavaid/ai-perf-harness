@@ -1,6 +1,6 @@
 # How to publish the Early Access
 
-Status: recommendation, 2026-12-25. The owner decides. Nothing here has been done.
+Status: decided by the owner on 2026-12-25: **A, make this repository public** at the release (D-028). Nothing has been published yet.
 
 ## What the history holds
 
@@ -18,21 +18,24 @@ The current files hold no solutions, and the leak check of the benchmark reposit
 - For: one repository, one command, nothing to keep in step, the full history is open.
 - Against: anyone, and any later model trained on public code, can read the answers to cases still used to judge AIPERF. That cannot be taken back. Removing them means rewriting history or replacing ten cases. The repository was public until the evening of 2026-12-25, so some exposure has already happened; staying private stops more of it.
 
-## B. A clean public repository (recommended)
+## B. A clean public repository (was recommended, not chosen)
 
 A new public repository holds the files of the approved release as one commit, and later one commit per release. This repository stays private with its history.
 
 - For: users get exactly the tested files. The answers, the run records and the pull requests stay private. It can be undone at any time, and needs no rewriting.
 - Against: two repositories. Changes from outside are applied here first and go out with the next release. The public history starts at the release.
 
-**Why B:** its cost is a small step per release. The cost of A cannot be undone, and it falls on the one thing the project still has to prove: that AIPERF helps.
+**Why B was recommended:** its cost is a small step per release. The cost of A cannot be undone, and it falls on the one thing the project still has to prove: that AIPERF helps.
 
-## Steps for B, after the owner's yes
+## What A means for the benchmark
 
-1. The owner chooses the name. `umairjavaid/aiperf` is suggested.
-2. Replace `umairjavaid/ai-perf-harness` with that name in the documents, manifests, forms and schemas, and run every check again.
-3. Export the approved commit: `git archive <commit> | tar x -C <new folder>`, then one commit there. Run the tests and an install from that folder.
-4. Create the repository as private, push, and look through it once more. Then the owner makes it public and turns on private vulnerability reporting.
-5. Tag `v0.3.0-beta.1` there, publish it as a pre-release, and install it once from GitHub on a clean machine before inviting anyone.
+From the release on, the ten cases are public with their answers. They stay useful for finding faults, but a result on them is no evidence for a model that may have seen them. Only the unseen cases can be that.
 
-`umairjavaid/aiperf-bench` stays private in both cases.
+## Steps, after the owner's yes to the release
+
+1. Merge the release pull request and check that every test passed on that commit.
+2. The owner makes the repository public and turns on private vulnerability reporting (GitHub, Settings).
+3. Tag `v0.3.0-beta.1` on that commit and publish it as a pre-release.
+4. Install it once from GitHub in an empty home folder, before inviting anyone.
+
+`umairjavaid/aiperf-bench` stays private.

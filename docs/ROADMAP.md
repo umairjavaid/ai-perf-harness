@@ -238,10 +238,10 @@ Each mission publishes its whole ledger, rejected changes and an honest stop inc
 - **Open:** none.
 
 ### PROD-2 Repository history before going public
-- **Priority:** P0. **Status:** In progress. **Depends on:** the owner's choice.
-- **Accept:** decided and recorded in DECISIONS (D-028; the way is open again, see below).
+- **Priority:** P0. **Status:** Implemented. **Depends on:** nothing.
+- **Accept:** decided and recorded in DECISIONS (D-028: public at the Early Access release, history unchanged).
 - **Tests:** none.
-- **Open:** older commits hold the solutions of ten benchmark cases that are still in use. Recommended: a clean public repository, with this one kept private ([DISTRIBUTION.md](DISTRIBUTION.md)).
+- **Open:** from the release on, the ten benchmark cases in older commits are public with their solutions ([DISTRIBUTION.md](DISTRIBUTION.md)).
 
 ### PROD-3 Published records anyone can repeat
 - **Priority:** P0. **Status:** Not started. **Depends on:** REL-4, REAL-2 to REAL-5.
