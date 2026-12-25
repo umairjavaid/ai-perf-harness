@@ -197,6 +197,12 @@ class LightMissionTest(unittest.TestCase):
         self.assertGreater(res["original_and_best_in_turn"]["times_better"], 2)
         self.assertEqual(self.app.read_text(), app(0.05, 0.01))
         report = (s.dir / ".perf/reports/report.md").read_text()
+        to = Path(tempfile.mkdtemp(dir=s.dir.parent)) / "again"  # any version can be run again, also a dropped one
+        self.addCleanup(shutil.rmtree, to.parent, True)
+        text = perfctl(s.dir / ".perf", "reproduce", "2", "--to", to).stdout
+        self.assertIn("Decision: reject", text)
+        self.assertIn("score faster", text)
+        self.assertEqual([(to / x / "app.py").read_text() for x in ("before", "after")], [app(0.05, 0.3), wrong])
         for text in ("load once", "Closing comparison", "not ours"):
             self.assertIn(text, report)
         self.assertEqual(s.stop().returncode, 0)

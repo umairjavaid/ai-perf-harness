@@ -8,7 +8,7 @@ Last reviewed: 2026-12-25.
 
 | Area | Status | Evidence |
 | --- | --- | --- |
-| Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 465 unit tests and 543 labelled eval cases (538 pass, 5 documented gaps, false permits 1%, false refusals 0%); CI on Python 3.9 and 3.12 |
+| Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 496 unit tests and 543 labelled eval cases (538 pass, 5 documented gaps, false permits 1%, false refusals 0%); CI on Python 3.9 and 3.12 |
 | End-to-end mission on CPU workloads in Docker | Shown | 5 real-problem cases, independently re-measured (below) |
 | Laptop GPU | Shown, small | vLLM before and after on an RTX 3050 6 GB; GPU case drafts with reference speedups (for example 1.12x for dataloader defaults on the RTX 3050) |
 | Colab T4 | Cases built | 5 GPU cases (PyTorch, Triton, CUDA C++) with reference speedups; harness missions not yet recorded on them |

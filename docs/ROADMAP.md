@@ -166,10 +166,10 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Open:** tested with CPU jobs, and with the locks for GPUs without a GPU present. The load that other programs put on a GPU is not measured yet.
 
 ### REL-4 Every result can be repeated (F12)
-- **Priority:** P0. **Status:** Not started. **Depends on:** nothing.
+- **Priority:** P0. **Status:** Tested (D-025). **Depends on:** nothing.
 - **Accept:** each iteration holds the hardware, software versions, workload settings, git commit with local changes, baseline, hypothesis, change, runs, answer check, verdict and the commands to repeat it. `perfctl reproduce <n>` prints them.
 - **Tests:** a record check for each field; one iteration repeated from its record alone.
-- **Open:** must be done before the first datacenter mission.
+- **Open:** repeated on this container with small Python programs. Not yet with a GPU, a container or a real model. Versions inside containers are not read.
 
 ### REL-5 Recovery of a stopped session
 - **Priority:** P1. **Status:** Not started. **Depends on:** REL-1.

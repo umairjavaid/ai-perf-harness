@@ -80,7 +80,7 @@ The light route has no such gate.
 
 **F11.** 11 agents are labelled "observe", yet all of them have Bash and Write, and no hook looks at the label. They need Write for their hand-offs, so the label is a request in the prompt.
 
-**F12.** Runs and memory entries hold no git commit, no versions of Python, PyTorch, CUDA or the driver, and no reference to the inventory. On a machine without a GPU, `context.hardware` is whatever `workload.json` says.
+**F12.** (Closed by REL-4, D-025.) Runs and memory entries hold no git commit, no versions of Python, PyTorch, CUDA or the driver, and no reference to the inventory. On a machine without a GPU, `context.hardware` is whatever `workload.json` says.
 
 **F13.** Guard and telemetry follow one GPU index. A job on 8 GPUs is protected and measured on one.
 

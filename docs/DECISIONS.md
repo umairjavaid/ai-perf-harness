@@ -2,6 +2,18 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-025 Every experiment says what it ran on and can be run again (accepted, 2026-12-25)
+
+**Problem.** A run held its recipe's hash, but no commit, no versions and no hardware (F12). Nobody could tell later whether a gain came from the change or from another driver, or run it again.
+
+**Decision.** Each run names a file in `.perf/provenance/`. It holds the version, commit and code hash of aiperf, the project's commit and its uncommitted files, Python and the installed packages that matter (asked from the program's own Python, without importing them), OS, CPU, memory, GPUs, driver, CUDA, model and revision, the whole recipe, the benchmark's files and the settings that can change speed. The file's name is the hash of its content, so runs in the same environment share it and an edited one counts for nothing. The verdict names both environments and warns when they differ. `perfctl reproduce N` prints the result, the environment, what is not known, what is different on this machine now, and the commands. With `--to <folder>` it also writes both versions of the project there, with a README.
+
+**No secrets.** Variables that may hold one are stored by name only. Settings with a login in an address are left out. Files such as `.env` and private keys are not copied; the README names them.
+
+**Alternatives.** Everything in each run file would repeat the same text dozens of times. `pip freeze` and a container image say more but take long and fit few programs. Pointing at a commit is not enough, because experiments are rarely committed.
+
+**Limits.** Versions inside a container, a shell script, a compiled program or a remote machine are not read, and the record says so. Data and models are not copied. An experiment from before this change cannot be repeated from its record.
+
 ## D-024 One measurement at a time on the same hardware (accepted, 2026-12-25)
 
 **Problem.** Two timings that ran at once made each other slower, and nothing said so (F9). In one case a program took 0.34 s alone, and 0.49 s and 0.75 s when two missions measured together.

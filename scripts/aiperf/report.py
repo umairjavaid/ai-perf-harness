@@ -33,7 +33,7 @@ def _profile(bd: dict) -> str:
 
 def _footer(m: Mission, more: str) -> list:
     return ["## Where the numbers come from", "", "Every number above is read from `.perf/ledger.jsonl`, `.perf/verdicts/` and `.perf/baseline.json`, "
-            f"which only `perfctl` writes. {more}", ""]
+            f"which only `perfctl` writes. {more} `perfctl reproduce N` shows what experiment N ran on and how to run it again.", ""]
 
 
 def _versions(m: Mission, unit: str) -> list:

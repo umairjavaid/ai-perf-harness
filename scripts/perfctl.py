@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import contract as C  # noqa: E402
-from aiperf import failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, outputs, preflight, redact, snapshot, stats, stoprules, tools, window  # noqa: E402
+from aiperf import failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, outputs, preflight, provenance, redact, snapshot, stats, stoprules, tools, window  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, keep_out_of_git, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, stable_hash, write_json  # noqa: E402
 
@@ -240,7 +240,7 @@ def _merge_telemetry(rows: list) -> dict | None:
             "thermal_throttle_likely": any(r["thermal_throttle_likely"] for r in rows)}
 
 
-def _telemetry_void(runs: dict) -> tuple[str | None, list[str]]:
+def _telemetry_void(runs: dict, m: Mission | None = None) -> tuple[str | None, list[str]]:
     """A GPU run that never used the GPU, or a pair where only one side ran hot, is not a fair before/after."""
     warnings, tel = [], {}
     for name, (_, run) in runs.items():
@@ -269,6 +269,9 @@ def _telemetry_void(runs: dict) -> tuple[str | None, list[str]]:
                 "have the same clocks. Let the machine cool and capture both again"), warnings
     if all(hot.values()) and hot:
         warnings.append("both runs ran hot enough to throttle; the result holds for a throttled machine only")
+    apart = provenance.differences(*(provenance.read(m, run.get("provenance")) for _, run in runs.values())) if m else []
+    if apart:
+        warnings.append("the two runs did not have the same environment, so the gain may not come from the change alone: " + "; ".join(apart[:5]))
     for name, (_, run) in runs.items():
         crowded = window.crowded(run.get("machine"))
         if crowded:
@@ -364,6 +367,11 @@ def _capture(m: Mission, recipe_file: str, out_file: str, label: str | None, ext
     started = _snapshot_at_capture(m, out_file) if snap else None
     printed = m.root / "outputs" / "printed.txt" if keeps and keeps["file"] == outputs.PRINTED else None  # the program prints its answer
     out_was = outputs.stamp(outputs.path_of(keeps, cwd)) if keeps and not printed else None
+    try:
+        made_in = provenance.record(m, recipe, recipe_path.parent, cmd, cwd, env, extra_env)
+    except OSError as e:  # the measurement is still good, but it cannot be repeated from its record
+        made_in = None
+        print(f"perfctl: warning: the environment of this run was not stored: {e}", file=sys.stderr)
     t0, before = time.time(), window.load()
     for _ in range(int(repeat or recipe.get("repeat", 1))):
         try:
@@ -416,6 +424,7 @@ def _capture(m: Mission, recipe_file: str, out_file: str, label: str | None, ext
            "mechanism": {k: picker(k)(v) for k, v in mech.items()}, "guards": {k: picker(k)(v) for k, v in guards.items()},
            "gpu_hours": round(wall * float(recipe.get("gpus", 0)) / 3600, 4), "wall_seconds": round(wall, 1), "starts": len(reports),
            "label": label, "captured_at": now_iso(), "device": pf["device"], "accelerator": pf["accelerator"], "machine": machine,
+           "provenance": made_in,
            "guard": {"peak_rss_gb": max(r["peak_rss_gb"] for r in reports), "memory_cap_gb": reports[0]["memory_cap_gb"],
                      "peak_gpu_used_gb": max((r.get("peak_gpu_used_gb") or 0) for r in reports) or None,
                      "cpus": reports[0]["cpus"], "cgroup": reports[0]["cgroup"]},
@@ -982,7 +991,7 @@ def cmd_verdict(a, m: Mission):
     th = m.mission()["thresholds"]
     runs = {"before": (a.before, before), "after": (a.after, after)}
     void, warnings = _integrity(m, c, runs)
-    tvoid, twarn = _telemetry_void(runs)
+    tvoid, twarn = _telemetry_void(runs, m)
     match, ovoid = outputs.guard(m.root, before, after)
     void, warnings = void or tvoid or ovoid, warnings + twarn
     res = {"verdict": "void", "reason": void} if void else V.judge(c, before, after, th, rerun=a.rerun, baseline=m.baseline(), output=match)
@@ -1041,6 +1050,31 @@ def cmd_confirm(a, m: Mission):
            "meets_target": meets, "digest": digest, "at": now_iso()}
     append_jsonl(m.confirmations_path, row)
     out(row, True)
+
+
+def cmd_reproduce(a, m: Mission):
+    """What experiment N ran on, with what result, and the commands that run it again."""
+    try:
+        x = provenance.experiment(m, a.iteration)
+        env, now = x["environment"]["after"], None
+        left = provenance.write_copy(m, x, Path(a.to)) if a.to and env and x["environment"]["before"] else None
+        if a.to and left is None:
+            raise ValueError("the environment of this experiment was not stored, or its record was changed")
+    except (ValueError, OSError) as e:
+        sys.exit(f"perfctl: refused: {e}")
+    if env:
+        recipe, folder = env["recipe"], Path(env["recipe_folder"])
+        cmd = recipe["command"] if isinstance(recipe["command"], list) else shlex.split(recipe["command"])
+        now = provenance.describe(m, recipe, folder, cmd, (folder / recipe.get("cwd", ".")).resolve(), jobenv.build(recipe), hwprobe.probe())
+    folder = Path(a.to).resolve() if a.to else None
+    text = provenance.steps(m, x, f"python3 {shlex.quote(str(Path(__file__).resolve()))}", folder, left, now)
+    if folder:
+        (folder / "README.md").write_text(text)
+        write_json(folder / "experiment.json", {k: x[k] for k in ("iteration", "verdict", "contract", "runs", "environment")})
+    if a.json:
+        out(dict(x, files=None, missing=provenance.missing(env) if env else None, now_differs=provenance.differences(env, now), folder=str(folder) if folder else None), True)
+    else:
+        print(text)
 
 
 def cmd_stop_check(a, m):
@@ -2743,6 +2777,8 @@ def main(argv=None):
     s = sub.add_parser("confirm", help="record a confirming run of the baseline recipe (needed for target_met)")
     s.add_argument("--run", help="a run already captured; without it, perfctl captures one now"); s.add_argument("--recipe", help="default .perf/recipes/main.json")
     s.set_defaults(f=cmd_confirm)
+    s = sub.add_parser("reproduce", help="print what experiment N ran on, its result, and the commands that run it again; --to also writes both versions into a new folder")
+    s.add_argument("iteration", type=int); s.add_argument("--to", metavar="FOLDER", help="a new folder outside the project"); s.set_defaults(f=cmd_reproduce)
     s = sub.add_parser("escalate", help="record an escalation")
     s.add_argument("--type", required=True, choices=["guard_conflict", "ideas_exhausted", "budget", "other"])
     s.add_argument("--bottleneck", default=None); s.add_argument("--note", required=True); s.set_defaults(f=cmd_escalate)
