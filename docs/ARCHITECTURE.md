@@ -31,7 +31,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | Hand-offs to other teams and approval requests: exact ask, owner, risk, rollback, deadline; every claim must quote a registered profile, captured run, recorded verdict or perfctl record | `aiperf/handoff.py`, `perfctl handoff check|write`, `schemas/handoff.schema.json` | Implemented; writes `.perf/handoffs/` for a human to send, never sends. The inventory is accepted as evidence although the hooks do not protect it |
 | Preflight and machine check | `aiperf/preflight.py`, `aiperf/doctor.py` | Implemented |
 | Resource guard (memory cap via systemd scope, watchdog, GPU memory caps) | `aiperf/guard.py` | Implemented, one job on one host |
-| Heavy-job and live-change gates | `aiperf/heavycheck.py`, `aiperf/livecheck.py` | Implemented; 3 known gaps in the heavy-job gate |
+| Heavy-job and live-change gates | `aiperf/heavycheck.py`, `aiperf/livecheck.py`, `aiperf/destructive.py` | Implemented; 3 known gaps in the heavy-job gate |
 | Capture with identical recipe hash | `perfctl capture` | Implemented |
 | Profiling under the guard (nsys, ncu, torch profiler, py-spy, perf, callgrind, rocprof, JAX profiler / XProf traces, PyTorch/XLA metrics reports) with SHA-256 records | `aiperf/profiler.py`, `perfctl profile`, `perfctl mechanism` | Implemented |
 | Amdahl ranking | `aiperf/stoprules.py: rank` | Implemented |
