@@ -28,7 +28,7 @@ perfctl session -- claude
 | Hooks | 7 hook scripts on 5 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules (always-follow) | 7 rule files | `rules/aiperf/` |
 | Quick-win checklist | 32 items | `spec/checklist.json` |
-| Scenario cards | 47 scenarios and a general method | `spec/scenarios.json` |
+| Scenario cards | 56 scenarios and a general method | `spec/scenarios.json` |
 | State engine | `perfctl` | `scripts/perfctl.py`, `scripts/aiperf/` |
 | Hand-off and recipe schemas | 7 | `schemas/` |
 | Tests | unit tests + labelled engine evals | `tests/`, `evals/` |

@@ -60,10 +60,23 @@ class TestCards(unittest.TestCase):
                 seen |= set(range(int(a), int(b or a) + 1))
         self.assertEqual(seen, set(range(1, 21)))
 
+    def test_every_book_topic_leads_somewhere(self):
+        ids = {s["id"] for s in CARDS} | {scenarios.GENERAL}
+        rows = [r.split(" | ") for r in (ROOT / "docs/BOOK_COVERAGE.md").read_text().splitlines() if re.match(r"\| (\d+|App\.) \|", r)]
+        self.assertEqual({r[0].strip("| ") for r in rows}, {*map(str, range(1, 21)), "App."})
+        used = set()
+        for chapter, topic, to in rows:
+            named = re.findall(r"`([a-z-]+)`", to)
+            self.assertTrue(named or re.search(r"left out: \w+", to), topic)
+            self.assertFalse(set(named) - ids, topic)
+            used |= set(named)
+        outside = {s["id"] for s in CARDS if s["book"] == "outside"}
+        self.assertEqual(ids - used, outside)  # a card the book does not support says so
+
     def test_a_card_stays_short(self):
         for s in CARDS:
             self.assertLessEqual(len(scenarios.card(s).split()), 240, s["id"])
-        self.assertLessEqual(len(scenarios.listing(DOC).split()), 500)
+        self.assertLessEqual(len(scenarios.listing(DOC).split()), 600)
 
 
 class TestCommand(unittest.TestCase):

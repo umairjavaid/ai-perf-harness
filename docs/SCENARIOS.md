@@ -4,7 +4,7 @@ Written by `perfctl scenario --markdown > docs/SCENARIOS.md` from `spec/scenario
 
 What a user sees, the first cheap measurement, how its result separates the causes, the kind of fix, the proof, and the one agent to call when stuck. During work, `perfctl scenario` lists them and `perfctl scenario <id>` prints one card. A card lists candidates; the measurement decides.
 
-47 scenarios: 7 used in a real session, 14 with only their code tested, 26 never tested.
+56 scenarios: 7 used in a real session, 15 with only their code tested, 34 never tested.
 
 ## Any performance problem, also one that is not on the list
 
@@ -68,6 +68,15 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | [Which hardware, how many GPUs, what will it cost](#size-or-buy) | operations | `capacity-planning` | never: estimates are not checked against a real run | 1, 2, 20, Appendix |
 | [Too much power or energy for the work](#energy-use) | operations | `power-thermal-energy` | never: no run | 2, 16, Appendix |
 | [TPU, AMD, Trainium, Gaudi or another accelerator](#tpu-and-other-accelerators) | platform | `compiler` | checks: TPU and AMD: recorded output only; Trainium and Gaudi: text only | 14 |
+| [Independent GPU work runs one after the other](#gpu-work-in-series) | kernel | `kernel-optimizer` | never: no run | 10, 11, 12, 13 |
+| [Work inside the GPU is uneven or changes at run time](#uneven-work-inside-gpu) | kernel | `kernel-optimizer` | never: no run | 8, 10, 12 |
+| [Data sits in the wrong memory: offload, unified memory, superchips](#data-in-wrong-memory) | memory | `memory-manager` | never: no run | 2, 6, 13, 18, 19, Appendix |
+| [One served model spread over several GPUs is slow](#served-model-over-gpus) | inference | `scale-out-inference` | never: no run | 15, 19 |
+| [The model does work nobody needs](#unneeded-model-work) | inference | `engine-tuning` | never: no run | 16, 19 |
+| [Settings are good at one load and bad at another](#load-changes) | inference | `serving-operations` | never: no run | 17, 18, 19 |
+| [Serving slows down or breaks when one part fails](#serving-failures) | operations | `serving-operations` | never: no run | 16, 18 |
+| [The best value of a setting is not known](#best-setting-unknown) | operations | `autotuning-loop` | checks: sweep and cache tested; no session | 9, 14, 19, 20 |
+| [Nobody notices when performance drops](#early-warning) | operations | `regression-sentinel` | never: no run | 1, 13, 16, Appendix |
 
 <a id="gpu-waits-for-data"></a>
 ## GPU idle while it waits for input data
@@ -135,6 +144,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | --- | --- | --- |
 | recompiles keep growing | changing shapes or changing Python values | mark dimensions dynamic, pad to a few sizes, keep constants constant |
 | many graph breaks | data-dependent Python, prints, unsupported calls | move them out of the compiled part |
+| breaks only where GPUs communicate | expected in distributed training | leave them; look inside each shard |
 | no breaks, no gain | time is in kernels that were already fused | stop here; go to slow-kernel |
 | only start-up is slow | whole model compiled at once, or cache lost | compile the repeated block; keep the compile cache |
 
@@ -155,6 +165,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | reserved far above allocated | fragmentation | expandable segments, fewer distinct sizes, preallocated buffers |
 | allocated grows every step | something keeps tensors alive | find the holder in a memory snapshot; detach what is stored |
 | one short peak | activations or one temporary buffer | checkpoint the largest blocks, split that operation, accumulate gradients |
+| fails only while compiling | the compiler's search | compile block by block, a lower compile mode |
 | another process holds memory | shared GPU | go to shared-gpu; never kill someone else's process |
 
 **Proof.** Peak memory falls below the limit with headroom and stays flat over many steps. Guard: step time lost is stated, same loss.
@@ -172,8 +183,9 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | --- | --- | --- |
 | already slow on 1 GPU | not a scaling problem | fix the single GPU first |
 | one rank is slower than the others | imbalance | go to straggler |
-| communication not overlapped, link far below its measured ceiling | wrong path | check topology and which links the collectives use |
-| link near its ceiling | too much data sent | bigger buckets, accumulate gradients, another layout |
+| link far below its measured ceiling | wrong path or backend | check topology, the GPU backend and the switch service; keep one communicator, never one per step |
+| link fine, GPUs wait for it | not overlapped | start transfers as soon as data is ready, prefetch shards |
+| link near its ceiling | too much data sent | sync less often, smaller types, another layout |
 | input wait grows with GPU count | shared CPU or storage | go to gpu-waits-for-data |
 
 **Proof.** Efficiency rises and communication time outside compute falls. Guard: same global batch and loss band.
@@ -190,8 +202,9 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | Result | Points to | Kind of fix |
 | --- | --- | --- |
 | log shows sockets while a fast fabric exists | fallback path | network interface choice, plugin or container device access |
-| fast path in use, bandwidth low | wrong card, wrong NUMA side, no GPU-direct | pair each GPU with its nearest card |
-| bandwidth good, step still slow | too much sent across nodes | keep tight layers inside a node; sync less often |
+| fast path in use, bandwidth low | wrong card, wrong NUMA side, no GPU-direct, or several GPUs behind one card | pair each GPU with its nearest card; check that the cards can carry all GPUs |
+| retries or packet loss counted | sick or badly set network | hand the counters to its owner |
+| bandwidth good, step still slow | too much sent across nodes | keep tight layers inside a node, sync less often, compress, reduce inside the network if the switches can |
 | one node slow | bad node | go to straggler |
 
 **Proof.** Collective bandwidth and scaling efficiency rise. Guard: same node set before and after, same loss band.
@@ -245,6 +258,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | --- | --- | --- |
 | write time dominates, one file | one writer | sharded, parallel save to fast local disk, then copy away |
 | stall equals the whole save | save is synchronous | asynchronous save (needs host memory for a copy) |
+| other work stalls after the save | a burst of buffered writes | spread the writes, other disk; write-back settings with the owner's approval |
 | overhead small per save, large in total | saved too often | interval near sqrt(2 x save time x mean time between failures) |
 
 **Proof.** Stall per checkpoint and total overhead fall. Guard: a restore from the new checkpoint continues with the same loss.
@@ -281,6 +295,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | start-up large | image pull, compile, data index, weights load | cache them; go to slow-start |
 | repeated steps large | checkpoints too far apart | go to checkpoint-stalls |
 | same machine fails again | bad hardware | exclude it, hand the evidence to its owner |
+| samples repeat or teach nothing | data quality | remove duplicates and bad samples before training |
 | down time large | restart by hand | automatic restart from the last checkpoint |
 
 **Proof.** Share of wall time in useful steps rises, measured with one failure caused on purpose in a test job.
@@ -337,6 +352,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | prefill dominates, prompts differ | prompt length | shorter prompts, faster attention, more compute per request |
 | other requests' long prompts block | interference | chunked prefill, then separate prefill and decode |
 | slow when alone, little GPU time | tokenizer, network or start-up | time the client and server sides separately |
+| the user sees nothing until the end | answer sent whole | stream it |
 
 **Proof.** Time to first token (p50 and p95) falls at the same arrival rate. Guard: time per output token and answers unchanged.
 
@@ -352,7 +368,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | Result | Points to | Kind of fix |
 | --- | --- | --- |
 | alone and near the ceiling | memory bandwidth | fewer bytes: quantized weights; or speculative decoding |
-| alone and far from the ceiling | launch gaps, slow kernels, sampling on the CPU | engine's compiled or graph mode; go to many-small-operations |
+| alone and far from the ceiling | launch gaps, kernels not made for one token at a time, sampling on the CPU | engine's compiled or graph mode, fused decode attention; go to many-small-operations |
 | slow only under load, stutters with new prompts | prefill interrupts decode | chunked prefill limits |
 | slow only under load, smooth | batch too large for the target | limit concurrent sequences |
 | preemptions counted | cache too small | go to kv-cache-full |
@@ -498,7 +514,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | image pull | large image | smaller image, pull ahead of time |
 | weights read below the disk's speed | format or one reader | safetensors, parallel read, local copy |
 | weights read at the disk's speed | storage | go to slow-storage |
-| compile or warm-up | done again at every start | keep the cache, warm only the sizes used |
+| compile or warm-up | done again at every start | keep the cache, warm the sizes used before traffic, or restore a saved process |
 
 **Proof.** Time from start to first correct answer falls, with file caches in the same state before and after.
 
@@ -586,6 +602,8 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | limited by bytes read or memory size | weights | weight-only 8-bit, then 4-bit |
 | limited by compute | math | 8-bit weights and activations with native kernels |
 | quality falls below the floor | some layers are sensitive | keep those in higher precision, better calibration data |
+| many weights matter little | redundancy | prune to a pattern this GPU speeds up, or distill; both need training |
+| easy inputs cost as much as hard ones | same depth for all | early exit or skipped layers, if the model was trained for it |
 | smaller but not faster | engine converts back | a format this GPU and engine run natively |
 
 **Proof.** Speed or memory improves and quality stays above the floor on the user's own task.
@@ -619,8 +637,9 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | Result | Points to | Kind of fix |
 | --- | --- | --- |
 | both low | underused: too little parallel work, launch or tail effects | more blocks, better split, fewer launches |
-| both low, waiting on loads | latency | more loads in flight, asynchronous copies |
-| bandwidth near peak | memory | reuse data on chip, fuse, smaller types, regular access |
+| both low, waiting on loads or on earlier results | latency | more work in flight, asynchronous copies, break dependency chains, fewer registers per thread |
+| bandwidth near peak | memory | neighbouring threads read neighbouring addresses, reuse data on chip, fuse, smaller types |
+| threads of a group take different branches | divergence | go to uneven-work-inside-gpu |
 | FLOPS near peak | compute | Tensor Cores, lower precision; at 90% of the ceiling stop |
 | a library does the same work faster | own code not needed | use the library |
 
@@ -710,6 +729,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | load above the core count | too many threads or processes | threads x processes at most the cores you may use |
 | threads or memory on the far socket | placement | bind the process to the GPU's socket |
 | page faults or swapping | memory | less memory use, never swap |
+| slow after each idle moment | power saving | performance governor, driver kept loaded, with the owner's approval |
 | another job is active | sharing | run apart, or measure when quiet |
 
 **Proof.** Spread between steps falls and the median improves.
@@ -726,6 +746,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | Result | Points to | Kind of fix |
 | --- | --- | --- |
 | throttled by the quota | more threads than the quota | match threads to the quota, or raise it |
+| killed or swapping | memory limit missing or too low | set request and limit from the measured peak |
 | file access slow | layered file system or remote volume | a mounted local volume |
 | network slow | virtual network | host network or direct device, with the owner's approval |
 | different library or build in the image | not the container | use the same build |
@@ -763,6 +784,8 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | storage gives more than needed | not the disk | go to gpu-waits-for-data |
 | fast for large files, slow for these | many small or random reads | pack into larger files, read in order |
 | one reader slow, many fast | latency per request | parallel reads, read ahead |
+| one storage server busy, others idle | files on one server | stripe or spread the files |
+| slow only while others work | shared storage | limits per job, or local copies |
 | limit reached | throughput or a cloud quota | local copy or cache, compress, faster tier |
 
 **Proof.** Read speed in the job rises above what it needs and waiting falls. Guard: same data read, cache state stated.
@@ -815,6 +838,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | --- | --- | --- |
 | killed, no message from the program | host memory | read the limit and the peak; go to out-of-memory for the GPU side |
 | ranks wait in different calls | they took different paths | make every rank run the same collectives |
+| hangs at start-up, many ranks | connection set-up: versions differ, ports run out | same library versions everywhere, check limits and firewall |
 | one rank silent | its data, its GPU or its link | go to slow-or-sick-gpu |
 | GPU error in the system log | hardware or driver | hand over the evidence |
 
@@ -909,3 +933,168 @@ What a user sees, the first cheap measurement, how its result separates the caus
 **Proof.** Steady step time falls and compilations after warm-up are zero. Guard: accuracy on that device's own outputs.
 
 **More.** Skills: `tpu-xla-performance`, `cloud-fabrics-and-accelerators`, `pallas-kernels`.
+
+<a id="gpu-work-in-series"></a>
+## Independent GPU work runs one after the other
+
+**Often described as.** kernels do not overlap, cuda streams, gpu waits between stages, default stream, programmatic dependent launch, pipeline stages wait for each other.
+
+**Measure first.** Look at the GPU timeline: which kernels, copies and transfers do not need each other's results but still run in turn? Add up the time that could overlap.
+
+| Result | Points to | Kind of fix |
+| --- | --- | --- |
+| everything sits in one stream | hidden order | separate streams, joined by events only where data is really needed |
+| host waits between stages | blocking calls or allocations | events instead of a full wait; memory from a pool tied to the stream |
+| one kernel's end and the next one's start could overlap | full wait between dependent kernels | let the next kernel start early, if the hardware supports it |
+| one kernel already fills the GPU | nothing to overlap | go to slow-kernel |
+
+**Proof.** GPU idle time falls and total time falls by about the overlap found. Guard: same results over many runs, because a missing event is a race.
+
+**More.** Skills: `cuda-graphs-and-launch`, `cuda-kernel-optimization`.
+
+<a id="uneven-work-inside-gpu"></a>
+## Work inside the GPU is uneven or changes at run time
+
+**Often described as.** warp divergence, irregular workload on gpu, some blocks finish early, dynamic work on gpu, sparse or variable-length kernel, work queue on the gpu.
+
+**Measure first.** Measure how many lanes of a warp are active and how long the longest and the typical block run (Nsight Compute, or a counter per block).
+
+| Result | Points to | Kind of fix |
+| --- | --- | --- |
+| few active lanes | threads of one warp branch apart | compute without branches, sort or group similar work |
+| a few blocks run much longer | fixed split of uneven work | shared queue that hands out small batches |
+| GPU returns to the CPU to learn what is next | host decides | decide on the GPU: conditional graph, launch from the GPU, or one long-running kernel |
+| the queue itself is busy | contention | take more items at a time |
+
+**Proof.** Active lanes rise, the gap between longest and typical block shrinks, kernel time falls. Guard: same results for the most uneven input.
+
+**More.** Skills: `cuda-kernel-optimization`, `roofline-and-warp-stalls`.
+
+<a id="data-in-wrong-memory"></a>
+## Data sits in the wrong memory: offload, unified memory, superchips
+
+**Often described as.** cpu offload slow, unified memory slow, page migration, grace hopper, grace blackwell, offloading to nvme, managed memory.
+
+**Measure first.** List the largest tensors, how often each is used, where it lives, and the measured speed of the link to it. Count page migrations if memory is managed.
+
+| Result | Points to | Kind of fix |
+| --- | --- | --- |
+| often-used data is off the GPU | placement | keep it in GPU memory, move rarely used data out |
+| GPU waits for each load | moved on demand | fetch the next layer or page ahead of time |
+| pages move back and forth | both sides touch them | set a preferred place, or separate copies |
+| everything would fit on the GPU | offload not needed | turn it off |
+
+**Proof.** Waiting for transfers falls at the same peak GPU memory. Guard: host memory headroom, same results.
+
+**More.** Skills: `gpu-memory-management`, `kv-cache-engineering`.
+
+<a id="served-model-over-gpus"></a>
+## One served model spread over several GPUs is slow
+
+**Often described as.** tensor parallel inference slow, mixture of experts inference slow, moe serving, expert imbalance, multi-gpu inference, multi-node inference, sharded model latency.
+
+**Measure first.** At the same load, time compute, communication and waiting per GPU for one prefill and one decode step. For expert models, count tokens per expert as well.
+
+| Result | Points to | Kind of fix |
+| --- | --- | --- |
+| communication dominates decode | split too fine for small steps | fewer GPUs per replica, more replicas |
+| fits on fewer GPUs with smaller weights | split not needed | quantize, then fewer GPUs per replica |
+| some experts get most tokens | routing | copy or move hot experts, limit capacity |
+| one link is full, others idle | placement | put parts that talk most on the fastest link |
+| only very long prompts are slow | one prompt too long for one GPU | split along the sequence |
+
+**Proof.** Requests per GPU at the latency target rise. Guard: same answers; no expert limit may drop tokens unnoticed.
+
+**More.** Skills: `distributed-parallelism`, `inference-serving-tuning`.
+
+<a id="unneeded-model-work"></a>
+## The model does work nobody needs
+
+**Often described as.** prompts too long, reduce tokens, duplicate requests, answers too long, use a smaller model for easy questions, model cascade, html or markdown in prompts.
+
+**Measure first.** Take a sample of real requests. Count input and output tokens by kind: instructions, history, documents, markup, repeated questions, cancelled or failed requests.
+
+| Result | Points to | Kind of fix |
+| --- | --- | --- |
+| much markup, stale history or unused documents | input not needed | clean and shorten the prompt |
+| same question again, or sent twice | repeats | answer once and share it, cancel the older one |
+| long answers nobody reads | no limit | length limit, time-out, ask for short answers |
+| easy questions use the large model | one model for all | small model first, large one when needed |
+| work goes on after the user left or an error | no early stop | cancel at once |
+
+**Proof.** Tokens per finished task and cost fall. Guard: quality on the user's own task, share of cut answers.
+
+**More.** Skills: `inference-serving-tuning`, `agent-and-retrieval-workloads`.
+
+<a id="load-changes"></a>
+## Settings are good at one load and bad at another
+
+**Often described as.** traffic changes during the day, dynamic batching settings, adaptive batching, autoscaling policy, congestion aware scheduling, prefill decode ratio changes.
+
+**Measure first.** Replay two or three real load levels and find the best setting for each. Compare the best single setting with the best setting per level.
+
+| Result | Points to | Kind of fix |
+| --- | --- | --- |
+| one setting is nearly best everywhere | no adaptation needed | keep it fixed |
+| best batch or chunk size moves with the load | fixed limits | let the engine adapt them, inside tested bounds |
+| pools or replicas idle and queue in turn | fixed sizes | scale on queue length and target misses, not on GPU use alone |
+| best precision or layout moves | resource pressure | switch between a few tested configurations |
+
+**Proof.** Requests that meet the target rise over the whole replay. Guard: no swinging between settings, quality floor at every setting.
+
+**More.** Skills: `inference-serving-tuning`.
+
+<a id="serving-failures"></a>
+## Serving slows down or breaks when one part fails
+
+**Often described as.** replica crashed latency spike, error spike, retry storm, fault tolerance inference, node failure during serving, requests lost.
+
+**Measure first.** In a test system, stop one replica under normal load. Record errors, retries, latency and the time until it is normal again.
+
+| Result | Points to | Kind of fix |
+| --- | --- | --- |
+| load rises after the failure | retries without limit | limited retries with growing pauses |
+| the others overload | no spare capacity | refuse early by priority, warm spare |
+| requests wait for the dead part | late detection | shorter health checks and time-outs |
+| long answers start again | state lost | keep the cache in a shared pool if the loss costs more than the pool |
+
+**Proof.** Time to normal and lost requests fall in the same test. Never cause a failure in production without the owner's yes.
+
+**More.** Skills: `inference-serving-tuning`, `incident-triage`.
+
+<a id="best-setting-unknown"></a>
+## The best value of a setting is not known
+
+**Often described as.** autotuning, hyperparameter sweep for speed, which batch size, tile size, tune parameters, find the best configuration.
+
+**Measure first.** Check first that the setting acts on the largest part of the time. Then try a few values far apart, with the same input and the same answer check.
+
+| Result | Points to | Kind of fix |
+| --- | --- | --- |
+| no value makes a difference | the wrong setting | split the time again |
+| a clear best value inside the range | found | one finer step around it, then stop |
+| best value at the edge | range too small | extend it, inside the memory limit |
+| best value changes with input size or GPU | no single answer | one value per size class, stored with the hardware it was found on |
+| many settings act together | too many combinations | change those with the largest effect first |
+
+**Proof.** The chosen value wins again in a fresh before and after comparison, not only in the sweep.
+
+**More.** Skills: `autotuning-cache`.
+
+<a id="early-warning"></a>
+## Nobody notices when performance drops
+
+**Often described as.** monitoring gpu performance, alerts, prometheus grafana dcgm, performance dashboard, continuous benchmarking, ci performance tests.
+
+**Measure first.** Write down the few numbers that would have shown the last problem in time: result per second, tail latency, GPU activity, memory, clocks, errors, waiting.
+
+| Result | Points to | Kind of fix |
+| --- | --- | --- |
+| change made by the team | no test before release | a small fixed benchmark for each change, compared with the stored baseline |
+| change from traffic or data | no live view | record load beside latency |
+| hardware fault | error counters not read | alert on every uncorrectable memory or link error |
+| many false alarms | limits copied from elsewhere | limits from the service's own normal range |
+
+**Proof.** A slowdown caused on purpose in a test system raises the alert; a normal day does not.
+
+**More.** Skills: `ledger-and-reproducibility`, `baseline-benchmarking`.
