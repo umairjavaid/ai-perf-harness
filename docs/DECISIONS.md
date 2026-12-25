@@ -2,6 +2,16 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-027 What the guard cannot hold is refused, and production is out of scope (accepted, 2026-12-25)
+
+**Problem.** The owner asked to restrict what lacks a guarantee, not only to document it. A job could still leave the guard through Docker's API, `docker` by its full path or a service of its own; several containers each got the whole budget; a detached container stayed after the run; and a person could approve a change to a production cluster.
+
+**Decision.** A job gets no address of the container daemon and of the user's service manager (`DOCKER_HOST` points nowhere, `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` are left out). Only the guard's own `docker` command knows the real one, so every other way fails with a message that says why. The memory limits of a job's running containers must add up to its budget; Compose services without a limit share what is left. What a job leaves running is stopped with it. Options that lift the limits are refused (`--privileged`, `--cap-add ALL` or `SYS_ADMIN`, `--cgroup-parent`, mounts of the whole disk or of the daemon's socket, cores outside the budget). A job stops at 4,096 processes. `perfctl approve` refuses a change to a cluster or another shared system until the person states `--not-production`.
+
+**Alternatives.** Watching the daemon for new containers sees them only after they started, and cannot tell a stranger's. Taking the socket away for real needs a sandbox, which waits for SAFE-6.
+
+**Trade-off.** Programs that use Docker's API (testcontainers, Docker SDKs) and jobs that need the user's service manager cannot be measured in this release. Containers that need more than an equal share need their own limits. It is still no security boundary: a program that is written to open `/var/run/docker.sock`, resets its CPU cores or uses `at` can do so as the same user. Success: the tests in `tests/test_guard_tree.py`, in CI with systemd and a real Docker daemon.
+
 ## D-026 No unattended missions until isolation is demonstrated (accepted, 2026-12-25)
 
 **Problem.** The owner asked to disable unattended execution. The documents only advised against it, and Claude Code starts in `auto` mode by default, in which nobody is asked before a command runs.

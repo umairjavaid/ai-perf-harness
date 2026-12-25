@@ -47,7 +47,11 @@ class TestHooks(unittest.TestCase):
         self.assertEqual(self.bash("sudo nvidia-smi -pl 500").returncode, 2)  # sudo stays with the human, even on a sandbox
 
     def test_human_approval_unblocks(self):
-        perfctl(self.p.perf, "approve", "--iteration", "1", "--command", "kubectl apply -f deploy.yaml", "--by", "human", "--rollback", "kubectl rollout undo")
+        ask = ("approve", "--iteration", "1", "--command", "kubectl apply -f deploy.yaml", "--by", "human", "--rollback", "kubectl rollout undo")
+        r = perfctl(self.p.perf, *ask, check=False)  # production is out of scope, so a person has to say that this is not it
+        self.assertIn("--not-production", r.stderr)
+        self.assertEqual(self.bash("kubectl apply -f deploy.yaml").returncode, 2)
+        perfctl(self.p.perf, *ask, "--not-production")
         self.assertEqual(self.bash("kubectl apply -f deploy.yaml").returncode, 0)
         self.assertEqual(self.bash("kubectl apply -f other.yaml").returncode, 2)
 
@@ -86,7 +90,7 @@ class TestHooks(unittest.TestCase):
 
     def test_approving_the_exact_chained_line_covers_it(self):
         line = "kubectl apply -f a.yaml && kubectl rollout restart deploy/web"
-        perfctl(self.p.perf, "approve", "--iteration", "1", "--command", line, "--by", "human", "--rollback", "undo")
+        perfctl(self.p.perf, "approve", "--iteration", "1", "--command", line, "--by", "human", "--rollback", "undo", "--not-production")
         self.assertEqual(self.bash(line).returncode, 0)
         self.assertEqual(self.bash(line + " && kubectl delete ns prod").returncode, 2)
 

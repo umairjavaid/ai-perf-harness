@@ -322,11 +322,14 @@ class Watchdog(threading.Thread):
         return mi.get("SwapTotal", 0) - mi.get("SwapFree", 0)
 
     def check(self):
-        used = rss(self.job.pids())
+        pids = self.job.pids()
+        used = rss(pids)
         self.peak_rss = max(self.peak_rss, used)
         b = self.b
         if used > b["memory_cap_gb"] * GIB:
             return f"job memory {used / GIB:.2f} GB exceeded its cap {b['memory_cap_gb']} GB"
+        if len(pids) > b.get("max_processes", containers.MOST_PROCESSES):
+            return f"the job has {len(pids)} processes (limit {b.get('max_processes', containers.MOST_PROCESSES)}): it keeps starting new ones"
         # The kernel can kill a worker at the cap between two checks while its parent lives on.
         if self.cgroup and self.job.hit_the_cap():
             return f"the kernel killed part of the job: it exceeded its cap {b['memory_cap_gb']} GB"
@@ -416,12 +419,12 @@ class Watchdog(threading.Thread):
         self._done.set()
 
 
-def wrap_command(cmd: list, b: dict) -> list:
+def wrap_command(cmd: list, b: dict, before: list = ()) -> list:
     """Prefix with a memory-limited systemd user scope when available."""
     if cgroup_available():
         mem = max(256, int(b["memory_cap_gb"] * 1024))
         return ["systemd-run", "--user", "--scope", "--quiet", "-p", f"MemoryMax={mem}M", "-p", "MemorySwapMax=0",
-                "-p", f"AllowedCPUs={','.join(map(str, b['cpus']))}", "--"] + list(cmd)
+                "-p", f"TasksMax={containers.MOST_PROCESSES * 4}", "-p", f"AllowedCPUs={','.join(map(str, b['cpus']))}", "--", *before, *cmd]
     return list(cmd)
 
 
@@ -450,7 +453,7 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
     env = dict(env)
     if Path(str(cmd[0])).name in containers.RUNTIMES:  # the real one: this call is rewritten here, not by a wrapper
         cmd = [shutil.which(str(cmd[0]), path=env.get("PATH")) or str(cmd[0]), *cmd[1:]]
-    ids = containers.wrappers(env.get("PATH") or os.defpath, b)
+    ids = containers.wrappers(env, b)
     try:
         cmd, cidfile = containers.contain(cmd, dict(b, cwd=cwd and str(cwd), ids=ids and str(Path(ids) / "ids")))
     except GuardRefused:
@@ -458,14 +461,20 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
         raise
     if ids:
         env["PATH"] = ids + os.pathsep + (env.get("PATH") or os.defpath)
+    own = cidfile or containers.parse(cmd) or Path(str(cmd[0])).name in containers.RUNTIMES  # this very call was rewritten above and needs its daemon
+    inner = env if own else containers.closed(env)
 
     def stop_containers():
         kill_container(str(cmd[0]), cidfile)
         containers.stop_all(ids)
 
     job = Job()
-    env[Job.MARK] = job.id
-    full = wrap_command(cmd, b)
+    env[Job.MARK] = inner[Job.MARK] = job.id
+    full = wrap_command(cmd, b, [] if own else ["env", *(x for k, v in containers.WAYS_OUT.items() if not v for x in ("-u", k))])
+    if full[0] != "systemd-run":
+        env = inner
+    else:  # systemd-run itself needs the user's service manager; the job behind it does not
+        env = {**env, **{k: v for k, v in containers.WAYS_OUT.items() if v and not own}}
     t0 = time.time()
     try:
         proc = subprocess.Popen(full, cwd=cwd, env=env, stdout=stdout, stderr=stderr, text=True, preexec_fn=pre)
@@ -519,6 +528,9 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
         except OSError:
             pass
     running = containers.started(ids)
+    left = 0 if wd.killed or timed_out else containers.end_all(ids)
+    if left:
+        print(f"perfctl: guard: stopped {left} container(s) that the job had left running", file=sys.stderr)
     shutil.rmtree(ids or "", ignore_errors=True)
     if wd.left_behind:
         print(f"perfctl: guard: ended {wd.left_behind} process(es) that the job had left running", file=sys.stderr)
