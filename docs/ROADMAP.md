@@ -98,10 +98,10 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Open:** the allow list was checked against names, not on a GPU or a cluster. A job runs as the same user, so it can still read the parent's environment through `/proc` and the user's files; SAFE-6 covers that. What a program itself writes to its result file is copied as it is, into the git-ignored `outputs/`.
 
 ### SAFE-6 Isolation for unattended runs (F4, F6)
-- **Priority:** P0. **Status:** Not started. **Depends on:** SAFE-1, SAFE-2. **Design:** DP-1.
-- **Accept:** an unattended session runs unprivileged in a container with limits on files, network, credentials, processes, memory and GPU. `perfctl isolation check` proves each limit from the inside, and unattended mode refuses to start without them.
+- **Priority:** P0. **Status:** In progress. **Depends on:** SAFE-1, SAFE-2. **Design:** DP-1.
+- **Accept:** an unattended session runs unprivileged in Claude Code's sandbox runtime or a container, with limits on files, network, credentials, processes, memory and GPU. `perfctl isolation check` proves each limit from the inside, and unattended mode refuses to start without them.
 - **Tests:** escape attempts for each limit, on a CPU machine in CI and on one GPU machine.
-- **Open:** GPU access and profiler permissions inside the container are untested. The owner chooses whether Docker may be required.
+- **Open:** the options were compared and the sandbox runtime was tried by hand on a CPU machine; nothing is built yet. A GPU and profilers inside it are untested. Docker is not required.
 
 ### SAFE-7 The guard holds its whole process tree (F6)
 - **Priority:** P0. **Status:** Tested. **Depends on:** nothing.
