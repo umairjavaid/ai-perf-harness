@@ -1549,7 +1549,7 @@ def cmd_guard(a, m):
     b = pf["budget"]
     v = pf.get("vram")
     print(f"perfctl guard: RAM {a.memory_gb} GB declared, hard cap {b['memory_cap_gb']} GB (declared x1.5 at most), "
-          f"CPUs {b['cpus']}, cgroup={guard.cgroup_available()}"
+          f"CPUs {b['cpus']}, cgroup={guard.cgroup_available()}{'' if guard.cgroup_available() else ' (weaker: the cap is checked five times a second, not enforced by the kernel)'}"
           + (f"; GPU {v['vram_cap_gb']} GB declared (memory fraction {v['fraction']}), stopped if the card passes "
              f"{v['kill_used_gb']} GB in use" if v else ""), file=sys.stderr)
     try:

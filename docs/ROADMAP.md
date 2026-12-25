@@ -104,10 +104,10 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Open:** GPU access and profiler permissions inside the container are untested. The owner chooses whether Docker may be required.
 
 ### SAFE-7 The guard holds its whole process tree (F6)
-- **Priority:** P0. **Status:** Not started. **Depends on:** nothing.
+- **Priority:** P0. **Status:** Tested. **Depends on:** nothing.
 - **Accept:** detached and doubly forked children count towards the cap and end with the run. Without cgroups, the guard says that its limit is weaker, and unattended mode refuses. Container caps apply to every form of container start, or that start is refused.
-- **Tests:** the two escapes from the audit, with and without a systemd scope.
-- **Open:** behaviour with cgroups was not tested in the audit.
+- **Tests:** `tests/test_guard_tree.py`: the two escapes from the audit without cgroups and, in CI, in a systemd scope; container starts with a stub and, in CI, with a real Docker daemon.
+- **Open:** "unattended mode refuses" comes with SAFE-6, which adds that mode. A program that calls Docker by its full path or through its API is not seen, and neither is a job that asks systemd for a scope of its own. Each container gets the whole cap, so several together are held only by the watchdog's check of the machine's free memory. A container that a script starts detached keeps its cap and stays when the run ends normally. On macOS only the job's process group is held.
 
 ### SAFE-8 Agent permission labels are enforced or dropped (F11)
 - **Priority:** P1. **Status:** Not started. **Depends on:** VAL-3.

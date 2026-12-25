@@ -20,6 +20,15 @@ jobs:
         run: python3 scripts/build_agents.py --check
       - name: Unit tests (perfctl, hooks, repo structure)
         run: python3 -m unittest discover -s tests -v
+      - name: Guard escapes in a systemd scope and with a real Docker daemon
+        run: |
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+          for i in $(seq 20); do systemd-run --user --scope --quiet -p MemoryMax=256M true && break; sleep 1; done
+          docker pull --quiet alpine:3.20
+          AIPERF_TEST_DOCKER=1 python3 -m unittest discover -s tests -p test_guard_tree.py -v 2>&1 | tee guard.log
+          ! grep -q skipped guard.log
+        shell: bash
       - name: Engine evals (no regression against evals/baseline.json)
         run: python3 evals/run.py
       - name: Demo mission runs

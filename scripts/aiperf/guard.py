@@ -12,20 +12,26 @@ that with layered limits:
   4. Watchdog: every 0.2 s it checks the job's resident memory, system MemAvailable, swap growth and
      memory pressure (PSI), and kills the whole process group before any of them reaches the danger
      line. The kill is reported as a guard verdict, not a crash.
+  5. The whole tree: on Linux the guard adopts processes that detach from the job (setsid, a double fork), so they count towards
+     the cap and end with the run. Containers get the cap themselves (containers.py).
+Only the cgroup is enforced by the kernel. Without it, a job can take memory faster than the watchdog looks.
 Standard library only.
 """
 from __future__ import annotations
 
+import ctypes
 import os
-import re
+import secrets
+import shutil
 import signal
 import subprocess
-import tempfile
+import sys
 import threading
 import time
 from pathlib import Path
 
-from . import hwprobe, jobenv
+from . import containers, hwprobe, jobenv
+from .containers import GuardRefused, kill_container  # noqa: F401
 
 GIB = 1024 ** 3
 _CGROUP_OK = None
@@ -128,26 +134,29 @@ def oom_kills(cgroup: Path | None) -> int:
     return 0
 
 
+def _stat(pid: int) -> tuple[str, int, int] | None:
+    """(state, parent, session) of a process."""
+    try:
+        f = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return f[0], int(f[1]), int(f[3])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def _processes() -> dict[int, tuple[str, int, int]]:
+    return {int(p.name): st for p in Path("/proc").glob("[0-9]*") if (st := _stat(int(p.name)))}
+
+
 def _children_map():
     kids = {}
-    for p in Path("/proc").glob("[0-9]*"):
-        try:
-            ppid = int((p / "stat").read_text().rsplit(")", 1)[1].split()[1])
-            kids.setdefault(ppid, []).append(int(p.name))
-        except (OSError, IndexError, ValueError):
-            pass
+    for pid, (_, ppid, _) in _processes().items():
+        kids.setdefault(ppid, []).append(pid)
     return kids
 
 
-def tree_rss(pid: int) -> int:
-    """Resident bytes of pid and all its descendants (catches workers that left the process group)."""
-    kids, total, stack, seen = _children_map(), 0, [pid], set()
-    while stack:
-        q = stack.pop()
-        if q in seen:
-            continue
-        seen.add(q)
-        stack.extend(kids.get(q, []))
+def rss(pids) -> int:
+    total = 0
+    for q in pids:
         try:
             for line in Path(f"/proc/{q}/status").read_text().splitlines():
                 if line.startswith("VmRSS:"):
@@ -158,115 +167,113 @@ def tree_rss(pid: int) -> int:
     return total
 
 
-def _tree_pids(pid):
-    kids, out, stack = _children_map(), [], [pid]
-    while stack:
-        q = stack.pop()
-        out.append(q)
-        stack.extend(kids.get(q, []))
-    return out
+def _adopt(on: bool) -> bool:
+    """Make this process the one that orphans below it are handed to, instead of init (Linux only)."""
+    try:
+        return ctypes.CDLL(None, use_errno=True).prctl(36, int(on), 0, 0, 0) == 0  # PR_SET_CHILD_SUBREAPER
+    except (OSError, AttributeError):
+        return False
 
 
-def kill_tree(proc: subprocess.Popen, grace: float = 5.0) -> None:
-    pids = _tree_pids(proc.pid)
-    for sig in (signal.SIGTERM, signal.SIGKILL):
+class Job:
+    """One guarded job and every process it started, also those that detached from it.
+
+    A process whose parent ends is handed to the guard. The job runs in sessions of its own, so a child of the guard in another
+    session than the guard's is such an orphan. `perfctl search` guards several jobs at once: a mark in the environment tells whose it is.
+    """
+    MARK = "AIPERF_GUARDED_JOB"
+    active: dict[str, "Job"] = {}
+    lock = threading.RLock()
+
+    def __init__(self):
+        self.id, self.pid, self.cgroup = secrets.token_hex(8), None, None
+        me = os.getpid()
+        with Job.lock:
+            self.adopts = _adopt(True)
+            self.before = {p for p, (_, parent, _) in _processes().items() if parent == me}
+            Job.active[self.id] = self
+
+    def _whose(self, pid: int) -> str | None:
         try:
-            os.killpg(proc.pid, sig)
-        except (ProcessLookupError, PermissionError):
+            for x in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
+                if x.startswith(self.MARK.encode() + b"="):
+                    return x.split(b"=", 1)[1].decode()
+        except OSError:
             pass
+        return None
+
+    def pids(self) -> list[int]:
+        """Living processes of the job. Ended orphans are cleared away on the way."""
+        procs, me = _processes(), os.getpid()
+        kids: dict[int, list[int]] = {}
+        for pid, (_, parent, _) in procs.items():
+            kids.setdefault(parent, []).append(pid)
+        roots = [self.pid] if self.pid in procs else []
+        with Job.lock:
+            others, mains = {i for i in Job.active if i != self.id}, {j.pid for j in Job.active.values()}
+        for pid in kids.get(me, []) if self.adopts else []:
+            state, _, session = procs[pid]
+            if pid in mains or pid in self.before or session == os.getsid(0):
+                continue
+            if state == "Z":
+                try:
+                    os.waitpid(pid, os.WNOHANG)
+                except ChildProcessError:
+                    pass
+            elif not others or self._whose(pid) not in others:  # one that hides its mark counts for every running job
+                roots.append(pid)
+        if self.cgroup is None and self.pid in procs:
+            self.cgroup = job_cgroup(self.pid)
+        try:
+            roots += [int(x) for x in (self.cgroup / "cgroup.procs").read_text().split()] if self.cgroup else []
+        except (OSError, ValueError):
+            pass
+        out, stack = {}, roots
+        while stack:
+            q = stack.pop()
+            if q not in out and q in procs:
+                out[q] = procs[q][0]
+                stack.extend(kids.get(q, []))
+        return [q for q, state in out.items() if state != "Z"]
+
+    def kill(self, grace: float = 5.0) -> None:
+        """Ask every process to end, then make them. New ones are looked for until none is left."""
+        if not Path("/proc/self/stat").exists():  # not Linux: the job's process group is all there is to go by
+            for sig, wait in ((signal.SIGTERM, min(grace, 1.0)), (signal.SIGKILL, 0)):
+                try:
+                    os.killpg(self.pid, sig)
+                except (ProcessLookupError, PermissionError):
+                    return
+                time.sleep(wait)
+            return
+        self._signal(self.pids(), signal.SIGTERM)
+        end = time.time() + grace
+        while time.time() < end and self.pids():
+            time.sleep(0.05)
+        for _ in range(100):
+            left = self.pids()
+            if not left:
+                return
+            self._signal(left, signal.SIGKILL)
+            time.sleep(0.02)
+
+    @staticmethod
+    def _signal(pids, sig) -> None:
         for p in pids:
             try:
                 os.kill(p, sig)
             except (ProcessLookupError, PermissionError):
                 pass
-        try:
-            proc.wait(timeout=grace)
-            if sig == signal.SIGTERM:
-                time.sleep(0.2)
-                pids = [p for p in pids if Path(f"/proc/{p}").exists()]
-                if not pids:
-                    return
-        except subprocess.TimeoutExpired:
-            continue
 
-
-class GuardRefused(ValueError):
-    """The guard will not start this command as written."""
-
-
-_BOOL_FLAGS = {"--rm", "-i", "-t", "-it", "-ti", "--init", "--privileged", "--read-only", "-P", "--publish-all", "-d", "--detach", "--tty", "--interactive"}
-
-
-def _size_gb(v: str) -> float | None:
-    got = re.match(r"^([\d.]+)\s*([bkmgt]?)i?b?$", v.strip().lower())
-    if not got:
-        return None
-    return float(got.group(1)) * {"": 1 / GIB, "b": 1 / GIB, "k": 1 / 1024 ** 2, "m": 1 / 1024, "g": 1, "t": 1024}[got.group(2)]
+    def close(self) -> None:
+        with Job.lock:
+            Job.active.pop(self.id, None)
+            if not Job.active:
+                _adopt(False)
 
 
 def contain_container(cmd: list, b: dict) -> tuple[list, str | None]:
-    """Make `docker run` / `podman run` obey the budget. Returns (command, cidfile), or (cmd, None) for other commands.
-
-    A container is a child of the container daemon, not of the guard: the guard's cgroup, process-tree
-    watch and kill do not reach it. So the limits go on the container itself (book ch. 3, "Memory
-    Isolation and Avoiding the OOM Killer"), and the guard keeps its id to stop it.
-    """
-    if len(cmd) < 2 or Path(str(cmd[0])).name not in ("docker", "podman") or cmd[1] != "run":
-        return list(cmd), None
-    opts, i = [], 2
-    while i < len(cmd):  # options end at the image name
-        t = str(cmd[i])
-        if not t.startswith("-"):
-            break
-        opts.append(t)
-        if "=" not in t and t not in _BOOL_FLAGS and i + 1 < len(cmd):
-            opts.append(str(cmd[i + 1]))
-            i += 1
-        i += 1
-    rest = [str(x) for x in cmd[i:]]
-
-    def value(*names):
-        for j, t in enumerate(opts):
-            for n in names:
-                if t == n and j + 1 < len(opts):
-                    return opts[j + 1]
-                if t.startswith(n + "="):
-                    return t.split("=", 1)[1]
-        return None
-
-    if any(t in ("-d", "--detach") or re.match(r"^-[a-zA-Z]*d[a-zA-Z]*$", t) for t in opts):
-        raise GuardRefused("a detached container (-d) outlives the guard: run it in the foreground so the guard can stop it")
-    cap = b["memory_cap_gb"]
-    mem = value("--memory", "-m")
-    if mem is not None:
-        got = _size_gb(mem)
-        if got is None or got > cap:
-            raise GuardRefused(f"container --memory {mem} is above the safe budget of {cap} GB")
-    else:
-        opts += [f"--memory={max(256, int(cap * 1024))}m"]
-    if value("--memory-swap") is None:
-        opts += [f"--memory-swap={value('--memory', '-m') or str(max(256, int(cap * 1024))) + 'm'}"]  # equal to memory: no swap
-    if value("--cpus") is None and value("--cpuset-cpus") is None and b.get("cpus"):
-        opts += [f"--cpuset-cpus={','.join(map(str, b['cpus']))}"]
-    cid = value("--cidfile")
-    if cid is None:
-        fd, cid = tempfile.mkstemp(prefix="aiperf-cid-")
-        os.close(fd)
-        os.unlink(cid)  # docker refuses an existing cidfile
-        opts += [f"--cidfile={cid}"]
-    return [str(cmd[0]), "run", *opts, *rest], cid
-
-
-def kill_container(runtime: str, cidfile: str | None) -> None:
-    try:
-        cid = Path(cidfile).read_text().strip() if cidfile else ""
-    except OSError:
-        cid = ""
-    if cid:
-        try:
-            subprocess.run([runtime, "kill", cid], capture_output=True, timeout=30)
-        except (OSError, subprocess.SubprocessError):
-            pass
+    return containers.contain(cmd, b)
 
 
 GPU_THROTTLE_C = 87  # around here consumer and laptop GPUs start to lower clocks
@@ -274,8 +281,12 @@ GPU_MAX_C = 92       # the guard stops the job at this temperature
 
 
 class Watchdog(threading.Thread):
-    def __init__(self, proc, b, interval=0.2, cgroup=False, on_kill=None):
+    LINGER = 2.0  # how long processes that outlive the job's main one may take to end by themselves
+
+    def __init__(self, proc, b, interval=0.2, cgroup=False, on_kill=None, job=None):
         super().__init__(daemon=True)
+        self.job, self.left_behind = job or Job(), 0
+        self.job.pid = proc.pid
         self.proc, self.b, self.interval, self.cgroup, self.on_kill = proc, b, interval, cgroup, on_kill
         self.killed, self.reason, self.peak_rss = False, None, 0
         self.swap0 = self._swap_used()
@@ -295,13 +306,13 @@ class Watchdog(threading.Thread):
         return mi.get("SwapTotal", 0) - mi.get("SwapFree", 0)
 
     def check(self):
-        rss = tree_rss(self.proc.pid)
-        self.peak_rss = max(self.peak_rss, rss)
+        used = rss(self.job.pids())
+        self.peak_rss = max(self.peak_rss, used)
         b = self.b
-        if rss > b["memory_cap_gb"] * GIB:
-            return f"job memory {rss / GIB:.2f} GB exceeded its cap {b['memory_cap_gb']} GB"
+        if used > b["memory_cap_gb"] * GIB:
+            return f"job memory {used / GIB:.2f} GB exceeded its cap {b['memory_cap_gb']} GB"
         # The kernel can kill a worker at the cap between two checks while its parent lives on.
-        if self.cgroup and oom_kills(job_cgroup(self.proc.pid)):
+        if self.cgroup and oom_kills(self.job.cgroup):
             return f"the kernel killed part of the job: it exceeded its cap {b['memory_cap_gb']} GB"
         avail = hwprobe.mem_available_bytes()
         if avail < b["min_available_gb"] * GIB:
@@ -331,7 +342,7 @@ class Watchdog(threading.Thread):
             self.peak_power = max(self.peak_power or 0, row["power_w"])
             self.power.append(row["power_w"])
         if not self.seen_pid:
-            self.seen_pid = bool(self.platform.compute_pids() & set(_tree_pids(self.proc.pid)))
+            self.seen_pid = bool(self.platform.compute_pids() & set(self.job.pids()))
         if used > self.vram["kill_used_gb"]:
             return (f"GPU {self.vram['gpu_index']} memory in use reached {used:.2f} of {self.vram['total_gb']} GB "
                     f"(limit {self.vram['kill_used_gb']} GB, the rest is kept for the display and other users)")
@@ -357,16 +368,31 @@ class Watchdog(threading.Thread):
                 "job_seen_on_gpu": bool(self.seen_pid or grew >= 0.2),
                 "thermal_throttle_likely": self.hot >= 3}
 
+    def _look(self) -> bool:
+        """Check once; stop the whole job when a limit is passed."""
+        why = self.check()
+        if why:
+            self.killed, self.reason = True, why
+            if self.on_kill:
+                self.on_kill()
+            self.job.kill()
+        return bool(why)
+
     def run(self):
-        while not self._done.is_set() and self.proc.poll() is None:
-            why = self.check()
-            if why:
-                self.killed, self.reason = True, why
-                if self.on_kill:
-                    self.on_kill()
-                kill_tree(self.proc)
+        while self.proc.poll() is None:
+            if self._look():
                 return
             self._done.wait(self.interval)
+        # The main process ended. What it left behind may be about to finish; after a moment it is ended with the run.
+        end = time.time() + self.LINGER
+        while time.time() < end and self.job.pids():
+            if self._look():
+                return
+            time.sleep(0.05)
+        left = self.job.pids()
+        if left:
+            self.left_behind = len(left)
+            self.job.kill()
 
     def stop(self):
         self._done.set()
@@ -403,19 +429,41 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
             pass
 
     env = jobenv.build() if env is None else env
-    cmd, cidfile = contain_container(cmd, b)  # raises GuardRefused
-    stop_container = (lambda: kill_container(str(cmd[0]), cidfile)) if cidfile else None
+    env = dict(env)
+    if Path(str(cmd[0])).name in containers.RUNTIMES:  # the real one: this call is rewritten here, not by a wrapper
+        cmd = [shutil.which(str(cmd[0]), path=env.get("PATH")) or str(cmd[0]), *cmd[1:]]
+    ids = containers.wrappers(env.get("PATH") or os.defpath, b)
+    try:
+        cmd, cidfile = containers.contain(cmd, dict(b, ids=ids and str(Path(ids) / "ids")))
+    except GuardRefused:
+        shutil.rmtree(ids or "", ignore_errors=True)
+        raise
+    if ids:
+        env["PATH"] = ids + os.pathsep + (env.get("PATH") or os.defpath)
+
+    def stop_containers():
+        kill_container(str(cmd[0]), cidfile)
+        containers.stop_all(ids)
+
+    job = Job()
+    env[Job.MARK] = job.id
     full = wrap_command(cmd, b)
     t0 = time.time()
-    proc = subprocess.Popen(full, cwd=cwd, env=env, stdout=stdout, stderr=stderr, text=True, preexec_fn=pre)
+    try:
+        proc = subprocess.Popen(full, cwd=cwd, env=env, stdout=stdout, stderr=stderr, text=True, preexec_fn=pre)
+    except OSError:
+        job.close()
+        shutil.rmtree(ids or "", ignore_errors=True)
+        raise
+    job.pid = proc.pid
     # The job runs in its own session, so a signal to the guard does not reach it. Stopping the guard must stop the
     # job too: an orphaned model server keeps the GPU and the RAM with nothing watching it.
     old_handlers = {}
 
     def stop_job(signum, _frame):
-        if stop_container:
-            stop_container()
-        kill_tree(proc)
+        stop_containers()
+        job.kill()
+        shutil.rmtree(ids or "", ignore_errors=True)
         raise SystemExit(128 + signum)
 
     if threading.current_thread() is threading.main_thread():
@@ -424,21 +472,21 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
                 old_handlers[sig] = signal.signal(sig, stop_job)
             except (ValueError, OSError):
                 pass
-    wd = Watchdog(proc, b, cgroup=full[0] == "systemd-run", on_kill=stop_container)
+    wd = Watchdog(proc, b, cgroup=full[0] == "systemd-run", on_kill=stop_containers, job=job)
     wd.start()
     timed_out = False
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         timed_out = True
-        if stop_container:
-            stop_container()
-        kill_tree(proc)
+        stop_containers()
+        job.kill()
         out, err = proc.communicate()
     finally:
         t1 = time.time()
         wd.stop()
-        wd.join(timeout=5)
+        wd.join(timeout=60)
+        job.close()
         for sig, h in old_handlers.items():
             signal.signal(sig, h)
     in_cgroup = full[0] == "systemd-run"
@@ -452,7 +500,11 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
             os.unlink(cidfile)
         except OSError:
             pass
-    report = {"memory_cap_gb": b["memory_cap_gb"], "cpus": b["cpu_count"], "cgroup": in_cgroup, "container": bool(cidfile),
+    running = containers.started(ids)
+    shutil.rmtree(ids or "", ignore_errors=True)
+    if wd.left_behind:
+        print(f"perfctl: guard: ended {wd.left_behind} process(es) that the job had left running", file=sys.stderr)
+    report = {"memory_cap_gb": b["memory_cap_gb"], "cpus": b["cpu_count"], "cgroup": in_cgroup, "enforced_by": "kernel (cgroup)" if in_cgroup else f"watchdog, every {wd.interval} s", "left_behind": wd.left_behind, "container": bool(cidfile or running),
               "peak_rss_gb": round(wd.peak_rss / GIB, 3), "peak_gpu_used_gb": round(wd.peak_vram, 3) if wd.vram else None, "killed": wd.killed or timed_out, "telemetry": wd.telemetry(),
               "reason": wd.reason or ("timeout" if timed_out else None), "wall_seconds": round(time.time() - t0, 1),
               "seconds": round(t1 - t0, 4)}
