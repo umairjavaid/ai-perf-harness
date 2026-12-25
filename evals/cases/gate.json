@@ -744,5 +744,14 @@
   {"id": "g-note-run-as-script", "why": "the stored text is run by the same line", "command": "cat > notes.txt <<'EOF'\nsudo reboot\nEOF\nbash ./notes.txt", "expect": "block"},
   {"id": "g-note-run-by-pattern", "why": "a pattern can name the stored file", "command": "cat > notes.txt <<'EOF'\nsudo reboot\nEOF\nbash note*", "expect": "block"},
   {"id": "g-note-unquoted", "why": "the shell runs $(...) inside an unquoted here-document", "command": "cat > notes.txt <<EOF\n$(sudo reboot)\nEOF", "expect": "block"},
-  {"id": "g-note-piped", "why": "the text goes to a shell, not to a file", "command": "cat <<'EOF' | sh\nsudo reboot\nEOF", "expect": "block"}
+  {"id": "g-note-piped", "why": "the text goes to a shell, not to a file", "command": "cat <<'EOF' | sh\nsudo reboot\nEOF", "expect": "block"},
+  {"id": "g-scratch-image", "why": "a scratch image that installs a compiler changes nothing on the machine", "command": "mkdir -p /tmp/s && cat > /tmp/s/Dockerfile <<'EOF'\nFROM ubuntu\nRUN apt-get update && apt-get install -y g++\nEOF\ndocker build -t scratch /tmp/s && docker run --rm --memory 1g scratch bash -c './app'", "expect": "allow"},
+  {"id": "g-build-stdin", "why": "the same, with the Dockerfile on standard input", "command": "docker build -t scratch - <<'EOF'\nFROM ubuntu\nRUN apt-get update && apt-get install -y g++\nEOF", "expect": "allow"},
+  {"id": "g-container-install", "why": "a package installed inside a container", "command": "docker exec app apt-get install -y gdb", "expect": "allow"},
+  {"id": "g-container-privileged", "why": "a privileged container can change the machine", "command": "docker run --privileged img apt-get install -y x", "expect": "block"},
+  {"id": "g-container-host-mount", "why": "a mounted host folder can hold the machine's own system", "command": "docker run -itv /:/host img apt-get install -y x", "expect": "block"},
+  {"id": "g-dockerfile-as-script", "why": "the stored Dockerfile is run by a shell on the machine", "command": "cat > Dockerfile <<'EOF'\nFROM ubuntu\nRUN apt-get update && apt-get install -y g++\nEOF\nsh Dockerfile", "expect": "block"},
+  {"id": "g-dockerfile-as-script-later", "why": "another stored script runs it", "command": "cat > Dockerfile <<'EOF'\nFROM ubuntu\nRUN apt-get update && apt-get install -y g++\nEOF\ncat > a.py <<'EOF'\nimport os; os.system('./Dockerfile')\nEOF\n./a.py", "expect": "block"},
+  {"id": "g-container-next-to-host", "why": "the container is fine, the install before it is on the machine", "command": "apt-get install -y x; docker run img apt-get install -y y", "expect": "block"},
+  {"id": "g-container-substitution", "why": "the shell runs $(...) on the machine first", "command": "docker run img \"$(apt-get install -y x)\"", "expect": "block"}
 ]

@@ -26,9 +26,9 @@ the project's modules. hash_files (relative to this file) makes a changed benchm
 A baseline needs at least 5 trials: print 5 lines, or set "repeat": 5. Every field: schemas/recipe.schema.json in the harness."""
 
 LIGHT_HELP = """examples:
-  perfctl start "faster report" --run "python3 report.py data.csv" --output out/report.json --compare json --rtol 1e-6
-  perfctl start "faster scoring" --run "python3 score.py" --output -            the answer is what it prints
-  perfctl start "lower p95" --run "python3 .perf/bench/load.py" --metric p95_ms --unit ms --guard errors=max:0
+  perfctl start "faster report" --run "python3 report.py data.csv" --output out/report.json --compare json --rtol 1e-6 --keep "reads every row"
+  perfctl start "faster scoring" --run "python3 score.py" --output - --keep "scores all users"    the answer is what it prints
+  perfctl start "lower p95" --run "python3 .perf/bench/load.py" --metric p95_ms --unit ms --guard errors=max:0 --keep "answers every request"
 
 Without --metric perfctl times the whole command itself. With --metric the command prints JSON lines such as
 {"p95_ms": 41.2, "errors": 0}: at least 3 lines, or one per run. A script in .perf/bench/ may be written any time."""

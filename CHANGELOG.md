@@ -9,7 +9,13 @@
 - A recipe can time the whole command (`parse.format: wall`) and compare what a program prints (`outputs.file: "-"`), so most programs need no benchmark script.
 
 ### Changed
-- `perfctl close` asks once in a light mission, before a close right after a gain, whether the parts that are left could be cut together, and the advice says that an attempt with an error was not measured and one run does not show noise.
+- A session carries about 60% less text of the harness (11,600 instead of 28,600 characters in the first request of a manual install). Only one short rule file is loaded always; the team commands read the others. Skills are listed by name only (`skillOverrides`), and agents still preload them.
+- `perfctl check` answers a kept version with one question: where does the remaining time go. A target the user did not name is no longer shown.
+- A light mission ends when the measured leftovers are not worth more (D-014). `perfctl left "<part>=<seconds>" ...` lists what is still slow, and `perfctl close` waits until the parts add up to the total, the largest was tried, and each other part of a tenth or more was tried or has a measured reason to stay. It sends Claude back twice at most. Advice to stop after a few misses and the limit of ten versions are gone.
+- `perfctl check` records the part and its measured time (`--part "<part>=<seconds>"`) and that no work was left out (`--less none`). `perfctl start --keep` names the work that has to stay. The report shows every version, is written after each check, and the next mission in the project starts with what was tried before.
+- `perfctl start` reports a CPU limit that libraries do not see (`--cpus`, a compose file, a cgroup), because they then start too many threads. A part counts as at its limit only against a known rate or after varying what could move it.
+- `perfctl where` says that it cannot look inside a container or a compiled program, and what to do instead.
+- Package installs inside a container or an image build pass the system gate, unless the container is privileged or mounts a host folder.
 - `perfctl stats` also takes a run file.
 - Text that a line only stores in a notes or data file (`cat > result.json <<'EOF'`) may mention sudo or a reboot. Scripts, and anything the same line could run, are judged as before.
 - `perfctl init` picks light mode on one machine; `--mode quick` gives the small team.

@@ -2,6 +2,19 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-014 Free in what to try, systematic in how it is decided and recorded (accepted, 2026-12-25)
+
+The owner's bar: results at least as good as plain Claude Code, and no blind optimisation. Every improvement is systematic, reasoned, tracked and stored.
+
+The first two light sessions matched or neared plain Claude Code in cost and stopped too early (2.65x against 3.96x, 6.1x against 9.1x). They were told a made-up target was met, were asked for a reason to stop, and did not know how the remaining time was divided. So on the light route:
+
+- Claude is free in its ideas, their number and their order. A rule that can make it do less, stop earlier or think less freely needs a reason in safety, in a correct answer or in the record.
+- Each version is recorded by perfctl from one command: the part and its measured time, what was changed and why, the runs before and after, the same-answer check, the work that stayed, and the decision. The report shows every version, and a later mission in the project starts with what was tried.
+- A mission ends when the measured leftovers are not worth more: the parts add up to the total, the largest was tried, and every other part of a tenth or more was tried or has a measured reason to stay. Three versions in a row that were not kept, or a last gain under 5%, also end it.
+- Speeding up the same work is the job, preparation included. Doing less work needs the user's yes. Claude states this for each version; perfctl cannot verify it.
+
+Not proven yet: new sessions decide.
+
 ## D-013 A light route by default; a profiler only when it is needed (accepted, 2026-12-25)
 
 Real sessions showed plain Claude Code ahead of the harness on small apps: both found the same fix, but about 80% of the harness's calls served its own process, and it stopped after one change. The owner approved making it much lighter, and relaxed the profiling rule: a systematic search for the cause and a before and after comparison stay compulsory, a profiler runs only when it is needed.

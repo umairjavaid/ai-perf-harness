@@ -54,7 +54,9 @@ class TestAgentFiles(unittest.TestCase):
             proj.mkdir()
             subprocess.run([sys.executable, str(ROOT / "scripts/install.py"), "--project-dir", str(proj)], env=env, check=True, capture_output=True)
             cdir = proj.resolve() / ".claude"
-            self.assertFalse((cdir / "rules/aiperf/agents.md").exists())  # loaded into every request, and the agents are listed anyway
+            self.assertEqual([p.name for p in (cdir / "rules").rglob("*.md")], ["always.md"])  # rules/ is loaded into every request
+            settings = json.loads((cdir / "settings.json").read_text())
+            self.assertEqual(settings["skillOverrides"]["symptom-tables"], "name-only")
             self.assertTrue((cdir / "aiperf/rules/aiperf/agents.md").exists())
             self.assertIn("`intake`", (cdir / "commands/perf-mission.md").read_text())  # no plugin prefix here
             self.assertNotIn("aiperf:", (cdir / "commands/perf-mission.md").read_text())
@@ -71,6 +73,7 @@ class TestAgentFiles(unittest.TestCase):
 class Api(BaseHTTPRequestHandler):
     """Answers the main session with one Agent call and everything else with a word."""
     seen: list = []
+    agent = "aiperf:diagnosis"
 
     def log_message(self, *a):
         pass
@@ -101,7 +104,7 @@ class Api(BaseHTTPRequestHandler):
         if call:
             event("content_block_start", index=0, content_block={"type": "tool_use", "id": "toolu_1", "name": agent, "input": {}})
             event("content_block_delta", index=0, delta={"type": "input_json_delta", "partial_json": json.dumps(
-                {"subagent_type": "aiperf:diagnosis", "description": "d", "prompt": "diagnose", "run_in_background": False})})
+                {"subagent_type": self.agent, "description": "d", "prompt": "diagnose", "run_in_background": False})})
         else:
             event("content_block_start", index=0, content_block={"type": "text", "text": ""})
             event("content_block_delta", index=0, delta={"type": "text_delta", "text": "ok"})
@@ -120,11 +123,24 @@ class TestLiveContext(unittest.TestCase):
             with tempfile.TemporaryDirectory() as t:
                 env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
                 env.update(HOME=t, ANTHROPIC_BASE_URL=f"http://127.0.0.1:{srv.server_port}", ANTHROPIC_API_KEY="none", NO_PROXY="127.0.0.1")
-                subprocess.run(["claude", "-p", "make this faster", "--plugin-dir", str(ROOT)], cwd=t, env=env, stdin=subprocess.DEVNULL,
-                               capture_output=True, timeout=90)
+                go = lambda cwd, *more: subprocess.run(["claude", "-p", "make this faster", *more], cwd=cwd, env=env, stdin=subprocess.DEVNULL,  # noqa: E731
+                                                       capture_output=True, timeout=90)
+                go(t, "--plugin-dir", str(ROOT))
+                plugin, Api.seen = Api.seen, []
+                proj = Path(t) / "proj"
+                proj.mkdir()
+                subprocess.run([sys.executable, str(ROOT / "scripts/install.py"), "--project-dir", str(proj)], env=env, check=True, capture_output=True)
+                Api.agent = "diagnosis"
+                go(proj)
+                manual, Api.seen = Api.seen, plugin
         finally:
+            Api.agent = "aiperf:diagnosis"
             srv.shutdown()
             srv.server_close()
+        added = next(json.dumps(b["messages"]) for b in manual if "This reads as a performance request" in json.dumps(b.get("messages")))
+        self.assertNotIn("one change per contract", added.lower())  # the team's procedure is not in a session that does not use it
+        self.assertNotIn("Regime table", added)
+        self.assertTrue(any("## Regime table" in json.dumps(b) for b in manual))  # listed by name only, and still preloaded by its agent
         main = next(b for b in Api.seen if "This reads as a performance request" in json.dumps(b.get("messages")))
         self.assertIn("aiperf:perf: ", json.dumps(main["messages"]))  # the skill the note names is one Claude can call
         sub = [b for b in Api.seen if "Level 2, method engine" in json.dumps(b.get("system"))]

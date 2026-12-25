@@ -716,6 +716,9 @@
    "read": [
     {"if": "waiting", "cause": "see what it waits for", "fix": "go to everything-idle-but-slow or slow-storage"},
     {"if": "computing on one core, work can be divided", "cause": "one worker", "fix": "several workers up to the cores you may use"},
+    {"if": "computing in a library (matrices, compression, images)", "cause": "more threads than the CPU limit, or a slow build", "fix": "threads equal to the limit, a build for this CPU"},
+    {"if": "computing in loops over large arrays, build already right", "cause": "data leaves the cache before reuse", "fix": "finish a block that fits in the cache before the next, lay data out in reading order"},
+    {"if": "preparing or converting data takes a large part", "cause": "taken for fixed input work", "fix": "write it straight in the layout the main loop reads, in batches"},
     {"if": "computing, and the phases do not say where", "cause": "unknown yet", "fix": "run a profiler and take the largest part"}],
    "proof": "Wall time falls, the output is identical.",
    "stuck": "code-intelligence",

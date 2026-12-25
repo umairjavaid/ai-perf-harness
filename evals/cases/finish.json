@@ -1,0 +1,12 @@
+[
+  {"id": "f-first-gain", "why": "closing right after the first gain, with no look at what is left", "tried": [["accept", "load", 60, true]], "expect": "go on"},
+  {"id": "f-open-part", "why": "a part of 40% was named but never tried", "tried": [["accept", "load", 60, true]], "left": [["score", 0.4, null], ["load", 0.6, "disk speed, measured"]], "expect": "go on"},
+  {"id": "f-all-tried", "why": "every big part was tried and was not faster", "tried": [["accept", "load", 60, true], ["reject", "score, load", 0, true]], "left": [["score", 0.4, null], ["load", 0.6, null]], "expect": "close"},
+  {"id": "f-largest-not-tried", "why": "the largest part has a reason to stay but nobody tried it", "tried": [["accept", "load", 60, true]], "left": [["score", 0.6, "has to stay"], ["load", 0.35, "disk speed, measured"]], "expect": "go on"},
+  {"id": "f-wrong-answer", "why": "a fast version with a wrong answer needs a repair, so its part is still open", "tried": [["accept", "load", 60, true], ["reject", "score", 30, false]], "left": [["score", 0.6, null], ["load", 0.4, "disk speed, measured"]], "expect": "go on"},
+  {"id": "f-no-name", "why": "a third of the time has no name", "tried": [["accept", "load", 60, true]], "left": [["load", 0.65, "disk speed, measured"]], "unexplained": 0.35, "expect": "go on"},
+  {"id": "f-old-list", "why": "the list is about the version before the last gain", "tried": [["accept", "load", 60, true], ["accept", "score", 30, true]], "left": [["load", 1, "disk speed, measured"]], "left_of": 1, "expect": "go on"},
+  {"id": "f-small-gain", "why": "the second pass has come down to gains of a few percent", "tried": [["accept", "load", 60, true], ["accept", "score", 3, true]], "left": [["load", 1, null]], "left_of": 1, "expect": "close"},
+  {"id": "f-three-misses", "why": "three versions in a row were not kept", "tried": [["accept", "load", 60, true], ["reject", "score", 0, true], ["reject", "score", 0, true], ["reject", "score", 0, true]], "left": [["load", 1, null]], "expect": "close"},
+  {"id": "f-small-parts", "why": "only small parts are left", "tried": [["accept", "interpreter", 60, true]], "left": [["interpreter", 0.95, "start-up, measured"], ["print", 0.05, null]], "expect": "close"}
+]

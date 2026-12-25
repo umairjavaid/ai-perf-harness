@@ -112,11 +112,32 @@ def remove_retired(cdir: Path, report: list) -> None:
         report.append("removed retired agents and commands: " + ", ".join(sorted(gone)))
 
 
-def drop_loaded_roster(cdir: Path) -> None:
-    """Claude Code reads every file in rules/ into every request, and it already lists the agents. The roster stays in the runtime."""
-    p = cdir / "rules" / "aiperf" / "agents.md"
-    if p.exists() and "Generated from `spec/roster.json`" in p.read_text():
-        p.unlink()
+LOADED_RULE = "always.md"
+
+
+def drop_team_rules(cdir: Path) -> None:
+    """Claude Code reads every file in rules/ into every request. The team's rules stay in the runtime, where the team commands read them."""
+    for f in (ROOT / "rules" / "aiperf").glob("*.md"):
+        if f.name != LOADED_RULE:
+            (cdir / "rules" / "aiperf" / f.name).unlink(missing_ok=True)
+
+
+def our_skills() -> list:
+    return sorted(p.parent.name for p in (ROOT / "skills").glob("*/SKILL.md"))
+
+
+def name_skills_only(settings: dict) -> None:
+    """List our skills by name, without 45 descriptions in every request. Agents preload them as before; a user's own choice stays."""
+    over = settings.setdefault("skillOverrides", {})
+    for s in our_skills():
+        over.setdefault(s, "name-only")
+
+
+def drop_skill_overrides(settings: dict) -> None:
+    over = {k: v for k, v in (settings.get("skillOverrides") or {}).items() if not (v == "name-only" and k in our_skills())}
+    settings.pop("skillOverrides", None)
+    if over:
+        settings["skillOverrides"] = over
 
 
 def main():
@@ -136,6 +157,7 @@ def main():
 
     if a.uninstall:
         settings = strip_ours(settings)
+        drop_skill_overrides(settings)
         settings_path.write_text(json.dumps(settings, indent=2) + "\n")
         shutil.rmtree(runtime, ignore_errors=True)
         shutil.rmtree(cdir / "rules" / "aiperf", ignore_errors=True)
@@ -147,8 +169,9 @@ def main():
     copy_tree(ROOT / "agents", cdir / "agents", a.force, report, runtime)
     copy_tree(ROOT / "skills", cdir / "skills", a.force, report, runtime)
     copy_tree(ROOT / "commands", cdir / "commands", a.force, report, runtime)
-    copy_tree(ROOT / "rules", cdir / "rules", a.force, report, runtime, skip={"agents.md"})
-    drop_loaded_roster(cdir)
+    copy_tree(ROOT / "rules", cdir / "rules", a.force, report, runtime,
+              skip={f.name for f in (ROOT / "rules" / "aiperf").glob("*.md")} - {LOADED_RULE})
+    drop_team_rules(cdir)
     copy_tree(ROOT / "scripts", runtime / "scripts", True, report)
     copy_tree(ROOT / "schemas", runtime / "schemas", True, report)
     copy_tree(ROOT / "spec", runtime / "spec", True, report)  # the roster and the checklist that perfctl reads
@@ -156,13 +179,14 @@ def main():
         copy_tree(ROOT / d, runtime / d, True, report, runtime)
     remove_retired(cdir, report)
 
+    name_skills_only(settings)
     if not a.no_hooks:
         settings = strip_ours(settings)
         hooks = settings.setdefault("hooks", {})
         for ev, entries in hook_entries(runtime, a.profile).items():
             hooks.setdefault(ev, []).extend(entries)
-        cdir.mkdir(parents=True, exist_ok=True)
-        settings_path.write_text(json.dumps(settings, indent=2) + "\n")
+    cdir.mkdir(parents=True, exist_ok=True)
+    settings_path.write_text(json.dumps(settings, indent=2) + "\n")
 
     shim = Path.home() / ".local" / "bin" / "perfctl"
     try:
