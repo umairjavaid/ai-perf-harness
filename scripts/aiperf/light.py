@@ -16,6 +16,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import re
+import shlex
 
 from . import hwprobe, journal, snapshot, stats
 from . import verdict as V
@@ -48,6 +49,34 @@ ASK = ("For each: is it needed at all, done more than once, could it run at the 
        "conversion count too: that a step has to stay does not mean its method has to: how data is moved, copied, laid out or ordered may change. Then `perfctl check \"<what and why>\" --part \"<part>, <part>\"`. "
        "An attempt that was slower in a scratch copy counts too: `perfctl time --tried \"<what and why>\" --part \"<part>\" -- <command>`")
 
+ANSWER_SCRIPT = ("write `.perf/bench/answer.sh` with `set -eo pipefail`, the program's own command, and a last line that prints the answer without that "
+                 "value (such as `python3 app.py | grep -v '^took '`, or a line that prints the result file without one field). In .perf/recipes/main.json set "
+                 "command to [\"bash\", \".perf/bench/answer.sh\"] and outputs to {\"file\": \"-\", \"compare\": \"exact\"}. Everything else in the answer stays "
+                 "compared, and the user is told what is left out")
+
+
+def empty(answer) -> bool:
+    return not answer.read_bytes().strip()
+
+
+def watch_scripts(recipe: dict, project) -> bool:
+    """Name the benchmark scripts of the command in `hash_files`, also when the command was corrected by hand. True if any was missing."""
+    known = recipe.get("hash_files") or []
+    new = [f"../../{t}" for t in recipe.get("command") or [] if ".perf/bench/" in str(t) and (project / t).is_file() and f"../../{t}" not in known]
+    if new:
+        recipe["hash_files"] = [*known, *dict.fromkeys(new)]
+    return bool(new)
+
+
+def answer_changed(m: Mission, recipe: dict) -> str | None:
+    """The user confirmed what must stay the same. If the recipe was corrected before the first measurement, they get to hear it."""
+    was, now = m.mission().get("started_with"), recipe.get("outputs") or {}
+    if not was or (shlex.split(was["command"]), was["outputs"]) == (recipe.get("command"), now.get("file")):
+        return None
+    say = lambda f: "nothing" if not f else "what the command prints" if f == "-" else f  # noqa: E731
+    return (f"the answer check was changed before the first measurement. At the start it compared {say(was['outputs'])} of `{was['command']}`; now it compares "
+            f"{say(now.get('file'))} of `{shlex.join(map(str, recipe.get('command') or []))}`. Say what is no longer compared, and why")
+
 
 def on(m: Mission) -> bool:
     return (read_json(m.mission_path, {}) or {}).get("mode") == "light"
@@ -72,7 +101,7 @@ def closed(m: Mission) -> str | None:
     if m.baseline():
         return None
     return ("the program has not been measured yet, so there would be nothing to compare with. Run `perfctl measure` first; after that you may "
-            "edit freely. Benchmark scripts go in `.perf/bench/`")
+            "edit freely. Benchmark scripts go in `.perf/bench/` and scratch copies in /tmp")
 
 
 def fresh(run: dict, base: dict) -> bool:

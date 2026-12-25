@@ -10,7 +10,7 @@ import re
 import shlex
 from pathlib import Path
 
-from . import destructive, redact
+from . import destructive, pywrites, redact
 from .state import Mission, perf_dir, read_json
 
 # (regex, scope, description). scope 'host' = a machine-wide setting; 'cluster' = shared infrastructure; 'secret' = credentials (no sandbox mark covers it);
@@ -216,6 +216,31 @@ OTHER_ORDER = re.compile(_BEFORE + r")(?:cat\s*<<\s*(['\"]?\w+['\"]?)\s*(>>?)\s*
 REACHES_HOST = re.compile(r"(^|\s)(--(privileged|allow|volumes?|volumes-from|mount|pid|ipc|uts|userns|cap-add|security-opt|device)\b|-[a-zA-Z]*v)")
 
 
+SYSTEM_DIRS = re.compile(r"^/(?:$|(?:usr|etc|var|lib\w*|bin|sbin|opt|root|boot|dev|proc|sys|run)(?:/|$))")
+VOLUME = re.compile(r"(?:^|\s)(?:-v|--volume)[ =](\S+)")
+
+
+def _packages_stay_inside(s: dict) -> bool:
+    """A container that sees a project folder of the machine, but none of the folders that packages go to."""
+    t, text = s["tokens"], s["text"].replace("$(pwd)", "$PWD")
+    if len(t) < 3 or t[0] not in ("docker", "podman") or t[1] not in ("run", "build") or "$(" in text or "`" in text:
+        return False
+    for mount in VOLUME.findall(text):
+        parts = mount.split(":")
+        if len(parts) < 2 or not re.match(r"^(\$PWD|\$\{PWD\}|\.|/)", parts[0]) or ".." in mount or any(SYSTEM_DIRS.match(p) for p in parts[:2]):
+            return False
+    return not REACHES_HOST.search(VOLUME.sub(" ", text))
+
+
+def _only_writes_data(s: dict) -> bool:
+    """`python3 -c` that is understood as a whole: it starts no program, and it writes text or data files only. What it says is not run."""
+    t = s["tokens"]
+    if len(t) < 3 or not re.match(r"python[\d.]*$", t[0].rsplit("/", 1)[-1]) or t[1] != "-c":
+        return False
+    known = pywrites.targets(t[2])
+    return known is not None and not known[1] and all(re.search(r"\.(json|jsonl|md|txt|csv|log)$", p) for p in known[0])
+
+
 def in_container(s: dict) -> bool:
     """`docker run|exec|build` without a way out: what it installs stays inside the container or image."""
     t = s["tokens"]
@@ -280,9 +305,9 @@ def _live_segments(cmd: str, cwd=None) -> tuple[list[dict], list[dict]]:
     here = Path(cwd or Path.cwd())
     for s, worse in zip(segs, destructive.hits(segs, here, perf_dir(here).parent)):
         hits = _hits(s["text"]) + _acting_hits(s) + _human_hits(s) + worse
-        if in_container(s):
+        if in_container(s) or _packages_stay_inside(s):
             hits = [h for h in hits if h["what"] != PACKAGES]
-        if _asks_for_help(s):
+        if _asks_for_help(s) or _only_writes_data(s):
             hits = [h for h in hits if h["scope"] != "approval"]
         hits = [h for i, h in enumerate(hits) if h not in hits[:i]]
         if not hits:
@@ -364,7 +389,10 @@ def human_only_reason(cmd: str, m: Mission | None) -> str:
     if "confirm-slo" not in cmd:
         return text + "Tell the user the exact command and why it is needed, and ask them to run it themselves (`! python3 " + f"{me} ...`)"
     if mission.get("confirmed_by_user"):
-        return text + "The user has already confirmed the goal: there is nothing to wait for. Run `perfctl next` and carry on"
+        step = "`perfctl next` and carry on"
+        if mission.get("mode") == "light" and not m.baseline():
+            step = "`perfctl measure` by itself: that one is yours to run"
+        return text + f"The user has already confirmed the goal: there is nothing to wait for and nothing to ask them. Run {step}"
     return text + ("Ask the user to run it themselves, for example "
                    f"`! python3 {me} confirm-slo --by <name>`. `perfctl next`, run alone, shows whether the goal is confirmed")
 

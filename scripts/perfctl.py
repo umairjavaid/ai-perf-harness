@@ -1157,7 +1157,8 @@ def _unconfirmed(mission: dict) -> str:
     if mission.get("confirmation_stale"):
         return ("the SLO, guards, budget or thresholds changed after the user confirmed them. Show the user the change and ask "
                 "them to run `perfctl confirm-slo --by <name>` again.")
-    return "the user has not confirmed the SLO yet. Show it to them and ask them to run `perfctl confirm-slo --by <name>`."
+    return ("the user has not confirmed the SLO yet. Show it to them and ask them to run `perfctl confirm-slo --by <name>` "
+            f"(`! python3 {Path(__file__).resolve()} confirm-slo --by <name>`).")
 
 
 def _switch(m: Mission, **changes) -> dict:
@@ -2204,7 +2205,7 @@ def cmd_start(a, m: Mission):
     m.init(a.title)
     write_json(preflight.inventory_path(m), inv)
     raw = read_json(m.mission_path)
-    raw.update(title=a.title, mode="light", slo=slo, guards=guards, constraints=dict(raw.get("constraints") or {}, work_to_keep=a.keep), budget=dict(raw.get("budget") or {}, max_iterations=30))
+    raw.update(title=a.title, mode="light", started_with={"command": a.run, "outputs": a.output}, slo=slo, guards=guards, constraints=dict(raw.get("constraints") or {}, work_to_keep=a.keep), budget=dict(raw.get("budget") or {}, max_iterations=30))
     bad = goal_problems(raw)
     if bad:
         sys.exit("perfctl: " + "; ".join(bad))
@@ -2230,8 +2231,8 @@ def cmd_start(a, m: Mission):
          "limits": dict(recipe["limits"], device=recipe["device"]), **({"fix_before_measuring": pf["failures"]} if pf["failures"] else {}),
          **({"confirmed": "the user has confirmed this goal", "next": "`perfctl measure`"} if sure else {
              "for_the_user_only": f"! python3 {Path(__file__).resolve()} confirm-slo --by <name>",
-             "next": "tell the user the goal and what must hold in one sentence and give them that command. It is refused when you run it. Read the code, then "
-                     "run `perfctl measure`: it starts if they have confirmed by then, and says so if not"})}, True)
+             "next": "tell the user the goal and what must hold in one sentence and give them the command above; only they can run it. Read the code, then run "
+                     "`perfctl measure` in a call of its own: it knows whether they have confirmed, and starts if so"})}, True)
 
 
 def _light_capture(m: Mission, name: str, label: str) -> str:
@@ -2261,8 +2262,12 @@ def _light_capture(m: Mission, name: str, label: str) -> str:
         ok, _, why = outputs.compare(keeps, first["copy"], m.root / kept["copy"])
         if not ok:
             sys.exit(f"perfctl: the program does not give the same answer twice ({why}), so no change could be judged by it. If the difference is only "
-                     "rounding, set outputs.compare to json with an rtol in .perf/recipes/main.json; if it prints timings or dates, compare a result "
-                     "file without them; if it is random, fix the seed in the benchmark. Then run `perfctl measure` again")
+                     "rounding, set outputs.compare to json with an rtol in .perf/recipes/main.json. If it is random, fix the seed in the benchmark. "
+                     "If a time, a date or a path changes each run, leave out only that: "
+                     + light.ANSWER_SCRIPT + ". You may write both files now; the program itself stays as it is. Then run `perfctl measure` again")
+        if light.empty(m.root / kept["copy"]):
+            sys.exit("perfctl: the answer that would be compared is empty, so any change would pass. Let `outputs` in .perf/recipes/main.json name the real "
+                     "result (\"-\" is what the command prints), then run `perfctl measure` again")
     return path
 
 
@@ -2274,6 +2279,8 @@ def _light_measure(a, m: Mission):
         _shown(m, note="the program was measured already; `perfctl check` measures a change")
         return
     recipe = load(str(m.root / "recipes" / "main.json"))
+    if light.watch_scripts(recipe, snapshot.project(m)):  # a benchmark script that changes later counts as another recipe
+        write_json(m.root / "recipes" / "main.json", recipe)
     if not recipe.get("outputs") and not m.mission().get("guards"):
         sys.exit("perfctl: refused: nothing would show that the answer is still the same. Give the recipe `outputs` (the result file), or the mission a guard")
     if m.baseline() and (m.ledger() or light.edits(m)):
@@ -2300,7 +2307,8 @@ def _light_measure(a, m: Mission):
         raw["slo"]["target"] = round(s["median"] * slo["target_ratio_to_baseline"], 6)
         writes.append((m.mission_path, raw, False))
     journal.commit(m.root, "setting the baseline", writes)
-    _shown(m, runs=run["outcome"]["values"], **({"warning": warn} if warn else {}))
+    other = light.answer_changed(m, recipe)
+    _shown(m, runs=run["outcome"]["values"], **({"warning": warn} if warn else {}), **({"tell_the_user": other} if other else {}))
 
 
 def _light_only(m: Mission) -> None:
@@ -2673,6 +2681,7 @@ def _light_close(a, m: Mission):
         res["tell_the_user"] = f"closed before everything big was tried: {raw['unfinished']}"
     if final:
         res["original_and_best_in_turn"] = final
+        res["claim"] = f"tell the user this result: {final['times_better']} times better. Timings of your own, made minutes apart, are not comparable"
         if final["times_better"] and stand["times_better"] and final["times_better"] < 1 + (stand["times_better"] - 1) / 2:
             res["warning"] = "the closing comparison shows much less than the runs before it: tell the user this lower number"
     out(res, True)
