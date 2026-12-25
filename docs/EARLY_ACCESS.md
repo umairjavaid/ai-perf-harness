@@ -70,4 +70,5 @@ Changes to live systems, `sudo`, and confirming a goal always need you. AIPERF g
 - The resource guard limits a job's memory and processes and keeps it on the allowed CPU cores. A job's containers must fit its memory limit together, and what it leaves running is stopped. But its own processes and its containers count separately, so together they can take twice the limit. A program written to open Docker's socket, to use `at` or to reset its CPU cores gets past the guard. The current version was not tried on a GPU.
 - In a session started with `perfctl session`, a program outside the guard that reaches the session's limit can stall instead of being stopped. End it yourself. Jobs that `perfctl` starts have a limit of their own.
 - Programs that use Docker's API (Docker SDKs, testcontainers) cannot be measured. The `docker` command works, also inside scripts.
+- If your program prints a time or a date, AIPERF compares the rest of the answer and tells you which value it leaves out. Check that this is right.
 - The words "same work" are Claude's statement. The output comparison is the only automatic check.

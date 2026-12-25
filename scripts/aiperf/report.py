@@ -106,6 +106,9 @@ def build(m: Mission) -> str:
     if check:
         L.append(f"- **Closing comparison**: the original and the final version ran once more in turn: {_fmt(check['original'], unit)} and "
                  f"{_fmt(check['best'], unit)}, {check['times_better']} times better.")
+    recipe = read_json(m.root / "recipes" / "main.json", {}) or {}
+    if mi.get("mode") == "light" and light.answer_changed(m, recipe):
+        L.append(f"- **Answer check**: {light.answer_changed(m, recipe).split('. Say ')[0]}.")
     if mi.get("mode") == "light" and mi.get("stopped_because"):
         L.append(f"- **What is left**: {mi['stopped_because']}")
     if mi.get("unfinished"):

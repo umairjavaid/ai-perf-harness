@@ -12,6 +12,7 @@
 | "goal is not confirmed" | only you can confirm it | run the `confirm-slo` line Claude showed you, with your name |
 | Claude's edits are refused | a mission is open and its goal is unconfirmed, or the original is not timed yet | confirm the goal. `perfctl pause` lifts the gate, `perfctl resume` sets it again |
 | "the result is not the same" though it looks right | the output has a time stamp, random numbers or rounding in it | ask Claude to fix the seed, or to compare JSON with a tolerance |
+| "does not give the same answer twice" | the program prints a time, a date or random numbers | Claude can leave out only that value with a small script in `.perf/bench/`; check what the report says is compared. For random numbers, fix the seed |
 | "not shown to be faster" though one run was | runs differ by more than the gain | close other programs, use a larger input, try again |
 | "no cgroup cap" from `perfctl doctor` | there is no systemd user session, as in many containers | fine for small jobs: a watchdog limits memory instead |
 | A run is refused for memory | the job's limit does not fit beside what is running | free memory, or give the job a smaller `--memory-gb` |

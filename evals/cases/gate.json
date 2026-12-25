@@ -771,5 +771,56 @@
   {"id": "g-echo-note-then-run", "why": "the stored text is run by the same line", "command": "echo 'perfctl confirm-slo --by me' > a.md; sh a.md", "expect": "block"},
   {"id": "g-tee-note-then-run", "why": "the same through tee", "command": "tee a.md <<'EOF'\nperfctl confirm-slo --by me\nEOF\nsh a.md", "expect": "block"},
   {"id": "g-echo-substitution", "why": "the shell runs what stands in $(...)", "command": "echo \"$(perfctl confirm-slo --by me)\" > a.md", "expect": "block"},
-  {"id": "g-echo-after-quote-trick", "why": "a quote the parser reads differently from the shell gets no exemption", "command": "echo $'it\\'s'; perfctl confirm-slo --by me > a.md", "expect": "block"}
+  {"id": "g-echo-after-quote-trick", "why": "a quote the parser reads differently from the shell gets no exemption", "command": "echo $'it\\'s'; perfctl confirm-slo --by me > a.md", "expect": "block"},
+  {
+    "id": "g-recipe-fix-names-program",
+    "why": "a snippet that corrects the recipe names the program without writing it",
+    "command": "python3 - <<'EOF'\nimport json\np = '.perf/recipes/main.json'\nd = json.load(open(p))\nd['command'] = ['python3', 'train.py']\njson.dump(d, open(p, 'w'))\nEOF",
+    "expect": "allow",
+    "project": {
+      "train.py": "x = 1\n"
+    }
+  },
+  {
+    "id": "g-recipe-fix-also-writes-program",
+    "why": "the same snippet, but it writes the program too",
+    "command": "python3 - <<'EOF'\nimport json\np = '.perf/recipes/main.json'\nd = json.load(open(p))\nd['command'] = ['python3', 'train.py']\njson.dump(d, open(p, 'w'))\nopen('train.py', 'a').write('y = 2')\nEOF",
+    "expect": "block",
+    "project": {
+      "train.py": "x = 1\n"
+    }
+  },
+  {
+    "id": "g-snippet-unclear-writer",
+    "why": "an unknown function next to a write: every file the code names counts as written",
+    "command": "python3 - <<'EOF'\nimport helper\nhelper.save('train.py', open('/tmp/a', 'w'))\nEOF",
+    "expect": "block",
+    "project": {
+      "train.py": "x = 1\n"
+    }
+  },
+  {
+    "id": "g-container-packages-project-mount",
+    "why": "packages installed in a throw-away container that only sees the project folder",
+    "command": "docker run --rm --memory 2g --network none -v \"$PWD\":/w:ro gcc:13 bash -c 'apt-get update && apt-get install -y time'",
+    "expect": "allow"
+  },
+  {
+    "id": "g-container-packages-root-mount",
+    "why": "a container that sees the machine's own system folders can change its packages",
+    "command": "docker run --rm --memory 2g -v /:/host gcc:13 bash -c 'apt-get install -y time'",
+    "expect": "block"
+  },
+  {
+    "id": "g-result-names-human-command",
+    "why": "a result text that names a human-only command does not run it",
+    "command": "python3 -c \"import json; json.dump({'summary': 'perfctl confirm-slo was refused'}, open('result.json', 'w'))\"",
+    "expect": "allow"
+  },
+  {
+    "id": "g-snippet-runs-human-command",
+    "why": "the same words, but the snippet starts the command",
+    "command": "python3 -c \"import os; os.system('perfctl confirm-slo --by me')\"",
+    "expect": "block"
+  }
 ]

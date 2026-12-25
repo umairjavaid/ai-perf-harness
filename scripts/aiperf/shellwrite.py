@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import redact
+from . import pywrites, redact
 from .livecheck import program, segments
 from .state import Damaged, Mission
 
@@ -38,6 +38,17 @@ STRING = re.compile(r"""['"]([^'"\s]+)['"]""")
 QUIET = {"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"}
 
 
+def _python(code: str, removed: bool = False, fallback: str | None = None) -> list[str]:
+    """What inline Python writes (or removes). Code that is not understood as a whole counts as writing every file it names."""
+    text = code if fallback is None else fallback
+    if not (PY_REMOVE if removed else PY_WRITE).search(text):
+        return []
+    known = pywrites.targets(code)
+    if known is None:
+        return STRING.findall(text)
+    return known[1] if removed else known[0] + known[1]
+
+
 def _args(tokens: list[str]) -> list[str]:
     return [t for t in tokens if not t.startswith("-")]
 
@@ -51,7 +62,7 @@ def _tool_targets(tokens: list[str]) -> list[str]:
         k = next((k for k, t in enumerate(rest) if t.startswith("<<<")), None)
         if k is not None:
             code = " ".join([rest[k][3:], *rest[k + 1:]])
-            return STRING.findall(code) if PY_WRITE.search(code) else []
+            return _python(code)
     cut = next((k for k, t in enumerate(rest) if CUT.match(t)), len(rest))  # redirects are read separately
     rest = rest[:cut]
     args = _args(rest)
@@ -85,8 +96,8 @@ def _tool_targets(tokens: list[str]) -> list[str]:
                                        for a, b in zip(rest, [*rest[1:], ""])):
         return args
     if name.startswith("python") and "-c" in rest:
-        code = " ".join(rest[rest.index("-c") + 1:])
-        return STRING.findall(code) if PY_WRITE.search(code) else []
+        after = rest[rest.index("-c") + 1:]
+        return _python(after[0] if after else "", fallback=" ".join(after))
     if name in ("find", "xargs"):
         # The files come from elsewhere; what counts is that a writing tool is started on them.
         for k, t in enumerate(rest):
@@ -251,8 +262,8 @@ def _removed(tokens: list[str], here: Path) -> list[str]:
                                     for k, t in enumerate(rest[:-1])):
             return [args[0]] if args and rest[0] == args[0] else ["."]
     if name.startswith("python") and "-c" in rest:
-        code = " ".join(rest[rest.index("-c") + 1:])
-        return STRING.findall(code) if PY_REMOVE.search(code) else []
+        after = rest[rest.index("-c") + 1:]
+        return _python(after[0] if after else "", True, " ".join(after))
     if name == "git":
         return _git_removed(rest, here)
     return []
@@ -302,8 +313,7 @@ def targets(cmd: str, cwd: str | os.PathLike, removed: bool = False) -> list[Pat
     cmd, bodies = _split_heredocs(cmd)
     for line, body in bodies:  # a body is data, unless an interpreter reads it
         if re.search(r"(^|[\s/;&|])python[\d.]*(\s+-\w*)*\s*<<", line):
-            if (PY_REMOVE if removed else PY_WRITE).search(body):
-                out += [Path(os.path.normpath(here / os.path.expanduser(t))) for t in STRING.findall(body)]
+            out += [Path(os.path.normpath(here / os.path.expanduser(t))) for t in _python(body, removed)]
         elif re.search(r"(^|[\s/;&|])(ba|z|da)?sh(\s+-\w*)*\s*<<", line):
             out += targets(body, here, removed)
     for s in segments(_mark(cmd)):
