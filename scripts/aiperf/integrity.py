@@ -28,7 +28,7 @@ AUDIT = "audit.jsonl"  # not committed: refused commands are nobody else's busin
 AUDIT_HERE = ".audit-here"  # not committed either; without it, a missing audit log means a clone and not a removal
 # Kept in step with the hooks' protected list (aiperf/shellwrite.py).
 FILES = {"baseline.json", "baselines.jsonl", "ledger.jsonl", "tried.jsonl", "delegations.jsonl", "confirmations.jsonl",
-         "captures.jsonl", "timings.jsonl", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "audit.jsonl", "status.jsonl"}
+         "captures.jsonl", "timings.jsonl", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "audit.jsonl", "status.jsonl", "unattended.jsonl"}
 DIRS = ("approvals", "verdicts", "inventory")
 
 

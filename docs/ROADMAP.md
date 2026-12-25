@@ -95,19 +95,19 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Priority:** P0. **Status:** Tested. **Depends on:** nothing.
 - **Accept:** tokens and keys are removed before anything is written to `.perf/`; `audit.jsonl` is git-ignored; jobs receive an environment built from an allow list, which a recipe can extend by name.
 - **Tests:** fake secrets of several kinds, searched for in every written file and in a job's environment.
-- **Open:** the allow list was checked against names, not on a GPU or a cluster. The first version took names such as `hf_generate_benchmark.py` for keys and broke missions in such folders; only the real form of a key counts now, and the name of an existing file is never changed. A job runs as the same user, so it can still read the parent's environment through `/proc` and the user's files; SAFE-6 covers that. What a program itself writes to its result file is copied as it is, into the git-ignored `outputs/`.
+- **Open:** the allow list was checked against names, not on a GPU or a cluster. The first version took names such as `hf_generate_benchmark.py` for keys and broke missions in such folders; only the exact form of a key counts now, or how random its characters are, and the name of an existing file is never changed. A job runs as the same user, so it can still read the parent's environment through `/proc` and the user's files; SAFE-6 covers that. What a program itself writes to its result file is copied as it is, into the git-ignored `outputs/`.
 
 ### SAFE-6 Isolation for unattended runs (F4, F6)
 - **Priority:** P0. **Status:** In progress. **Depends on:** SAFE-1, SAFE-2. **Design:** DP-1.
 - **Accept:** an unattended session runs unprivileged in Claude Code's sandbox runtime or a container, with limits on files, network, credentials, processes, memory and GPU. `perfctl isolation check` proves each limit from the inside, and unattended mode refuses to start without them.
 - **Tests:** escape attempts for each limit, on a CPU machine in CI and on one GPU machine.
-- **Open:** the options were compared and the sandbox runtime was tried by hand on a CPU machine; nothing is built yet. A GPU and profilers inside it are untested. Docker is not required.
+- **Open:** the options were compared and the sandbox runtime was tried by hand on a CPU machine; PR 42 builds it and is on hold until after the first release. Until it is shown to hold, the hooks refuse unattended missions (D-026). A GPU and profilers inside it are untested. Docker is not required.
 
 ### SAFE-7 The guard holds its whole process tree (F6)
 - **Priority:** P0. **Status:** Tested. **Depends on:** nothing.
 - **Accept:** detached and doubly forked children count towards the cap and end with the run. Without cgroups, the guard says that its limit is weaker, and unattended mode refuses. Container caps apply to every form of container start, or that start is refused.
 - **Tests:** `tests/test_guard_tree.py`: the two escapes from the audit without cgroups and, in CI, in a systemd scope; container starts with a stub and, in CI, with a real Docker daemon.
-- **Open:** "unattended mode refuses" comes with SAFE-6, which adds that mode. A program that calls Docker by its full path or through its API is not seen, and neither is a job that asks systemd for a scope of its own. Each container gets the whole cap, so several together are held only by the watchdog's check of the machine's free memory. A container that a script starts detached keeps its cap and stays when the run ends normally. On macOS only the job's process group is held.
+- **Open:** unattended missions are refused everywhere for now (D-026); the check for a missing cgroup comes with SAFE-6. A program that calls Docker by its full path or through its API is not seen, and neither is a job that asks systemd for a scope of its own. Each container gets the whole cap, so several together are held only by the watchdog's check of the machine's free memory. A container that a script starts detached keeps its cap and stays when the run ends normally. On macOS only the job's process group is held.
 
 ### SAFE-8 Agent permission labels are enforced or dropped (F11)
 - **Priority:** P1. **Status:** Not started. **Depends on:** VAL-3.

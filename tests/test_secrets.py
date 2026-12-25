@@ -23,7 +23,8 @@ SHOW = "import json,os; print(json.dumps({'seconds': 1.0})); json.dump(dict(os.e
 class RedactTest(unittest.TestCase):
     def test_certain_secrets_go_and_ordinary_text_stays(self):
         for v in (FAKE["HF_TOKEN"], FAKE["GH_TOKEN"], FAKE["ANTHROPIC_API_KEY"], "AKIAFAKEFAKE12345678", "sk-" + "0123456789abcdef" * 2, "npm_" + "aB3" * 12,
-                  "glpat-" + "FAKE0123456789abcdef", "xoxb-" + "123456789012-FAKEfake0123", "-----BEGIN RSA PRIVATE KEY-----\nabc\n"):
+                  "glpat-" + "FAKE0123456789abcdef", "xoxb-" + "123456789012-FAKEfake0123", "nvapi-" + "f4K-e0_Fa7kE" * 5, "glpat-" + "FaKe-NoDiGiTs_FaKeKe", "gsk_" + "FAKE0123fake" * 4,
+                  "eyJ" + "hbGciOiJIUzI1NiJ9.eyJ" + "zdWIiOiJmYWtlIn0." + "FAKE0123fake" * 3, "-----BEGIN RSA PRIVATE KEY-----\nabc\n"):
             self.assertNotIn(v, redact.clean(f"x {v} y"))
         self.assertEqual(redact.clean("postgres://me:pw@db/x"), "postgres://me:[removed]@db/x")
         for t in ("max_tokens=128", "task-queue sk-learn", "use a token bucket", "http://localhost:8000/v1", "Bearer of news", "a" * 64):
@@ -31,7 +32,9 @@ class RedactTest(unittest.TestCase):
 
     def test_names_that_begin_like_a_key_stay(self):
         for t in ("python3 hf_generate_benchmark.py", "hf_quantization_config", "sk-learn-pipeline", "sk-learn-pipeline-with-a-very-long-name-v2", "npm_install_all_packages",
-                  "/srv/hf_inference_server/app.py", "pypi-mirror-server-config", "Bearer authentication-required", "glpat-documentation-page"):
+                  "/srv/hf_inference_server/app.py", "pypi-mirror-server-config", "Bearer authentication-required", "glpat-documentation-page", "nvapi-client-for-the-model-catalogue-and-its-tests",
+                  "sk-FlashAttention2-Llama-3-8B-Instruct-int8-results-2026.json",
+                  "nvapi-Kernel-FlashAttention2-benchmark-v2-results-2026-12", "gsk_benchmark_results_for_all_models_2026_12", "eyJ.py"):
             self.assertEqual(redact.clean(t), t)
 
     def test_a_file_keeps_its_name_whatever_it_holds(self):
