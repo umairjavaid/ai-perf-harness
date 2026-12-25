@@ -19,6 +19,7 @@
 - Part times are recorded, not typed. `perfctl time -- <command>` runs a scratch copy with timers and stores its `<part>=<seconds>` lines; `where` stores its profile. `check --part` and `left` then take part names without a number. A typed number is stored and reported as claimed, and one as long as the whole run is refused.
 - An attempt in a scratch copy can be recorded (`perfctl time --tried`), and a version that changed several parts at once counts as an attempt on each, so `close` can be reached.
 - New data files stay when a version is dropped by `check` or `use best`, because they may be the user's. Data files that no program file names are no part of a change.
+- The guard no longer ends, or takes the result of, a job that another guard of the same command is starting at that moment (`perfctl search` with several jobs).
 - `perfctl where` and `profile` try once more when py-spy looked before a slow machine had loaded Python.
 - A failed run shows what the program printed on standard output too. In rounds and in the closing comparison a command that fails once is run again, and the run says so.
 - `perfctl start` no longer asks for a confirmation that was already given. Notes and commit messages may name `confirm-slo`.

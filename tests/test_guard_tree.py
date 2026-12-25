@@ -109,6 +109,20 @@ class EscapeTest(unittest.TestCase):
         one.join()
         self.assertFalse(alive(slow))
 
+    def test_a_job_that_another_guard_is_starting_is_left_alone(self):
+        mine, other = guard.Job(), guard.Job()  # `other` has started its process and does not know its number yet
+        self.addCleanup(lambda: (mine.close(), other.close()))
+        for code, end in (("input()", False), ("raise SystemExit(3)", True)):
+            main = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+            self.addCleanup(main.stdin.close)
+            time.sleep(0.5 if end else 0)
+            for other.pid in (None, main.pid):
+                self.assertNotIn(main.pid, mine.pids())
+            other.pid = None
+            if not end:
+                main.kill()
+            self.assertEqual(main.wait(), 3 if end else -9)  # its result was not taken either
+
     def test_the_guards_own_helpers_are_left_alone(self):
         helper = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
         self.addCleanup(lambda: (helper.kill(), helper.wait(), helper.stdin.close()))
