@@ -243,13 +243,15 @@ Edit `spec/roster.json` (role prompt, skills, tools with O/S/L tags and a real `
 
 ## Running a mission unattended
 
-To let a mission run on its own (for example overnight on a workstation), start Claude Code headless inside the session cap, from the mission directory:
+To let a mission run on its own (for example overnight on a workstation), start Claude Code headless in an isolated session, from the mission directory. This is **experimental**: it is tested on Linux without a GPU, and not yet with a whole mission. Use a machine you can afford to lose, without production credentials, and read [SECURITY.md](SECURITY.md) first.
 
 ```bash
-perfctl session --memory-gb 6 -- claude -p "/perf <goal>" --plugin-dir /path/to/ai-perf-harness \
+perfctl isolation check                # tries each escape; says what is missing or what to install
+perfctl session --isolated --memory-gb 6 -- claude -p "/perf <goal>" --plugin-dir /path/to/ai-perf-harness \
     --permission-mode auto --max-turns 400 --output-format stream-json > logs/mission.jsonl
 ```
 
+- Only the project is writable, the home folder is hidden and only the model's hosts are reachable. Open more by name: `--allow-host pypi.org`, `--allow-read ~/.cache/huggingface`, `--pass-env HF_TOKEN`, `--gpu 0`.
 - `--permission-mode auto` is needed: in `acceptEdits` every `perfctl` call waits for an approval nobody gives.
 - If you start it from a clean environment (`env -i ...`), keep `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, or `perfctl session` cannot create its memory-capped scope.
 - Confirm the SLO yourself first (`perfctl confirm-slo --by <you>`): an unattended session cannot do it for you.

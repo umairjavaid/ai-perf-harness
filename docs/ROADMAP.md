@@ -101,7 +101,7 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Priority:** P0. **Status:** In progress. **Depends on:** SAFE-1, SAFE-2. **Design:** DP-1.
 - **Accept:** an unattended session runs unprivileged in Claude Code's sandbox runtime or a container, with limits on files, network, credentials, processes, memory and GPU. `perfctl isolation check` proves each limit from the inside, and unattended mode refuses to start without them.
 - **Tests:** escape attempts for each limit, on a CPU machine in CI and on one GPU machine.
-- **Open:** the options were compared and the sandbox runtime was tried by hand on a CPU machine; nothing is built yet. A GPU and profilers inside it are untested. Docker is not required.
+- **Open:** built as D-022 with `tests/test_isolation.py`, which CI runs with real sandboxes. A GPU, CUDA and profilers inside it are untested, and so is a whole mission with a model. A job can read Claude's own login. The report does not show the isolation level yet, and a container the user already has cannot be used instead.
 
 ### SAFE-7 The guard holds its whole process tree (F6)
 - **Priority:** P0. **Status:** Tested. **Depends on:** nothing.

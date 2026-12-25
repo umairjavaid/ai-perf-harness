@@ -29,6 +29,15 @@ jobs:
           AIPERF_TEST_DOCKER=1 python3 -m unittest discover -s tests -p test_guard_tree.py -v 2>&1 | tee guard.log
           ! grep -q skipped guard.log
         shell: bash
+      - name: Escapes from an isolated session
+        run: |
+          sudo apt-get install -y -q bubblewrap socat ripgrep
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          npm install -g --silent @anthropic-ai/sandbox-runtime@0.0.84
+          export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+          AIPERF_TEST_ISOLATION=1 python3 -m unittest discover -s tests -p test_isolation.py -v 2>&1 | tee isolation.log
+          ! grep -q skipped isolation.log
+        shell: bash
       - name: Engine evals (no regression against evals/baseline.json)
         run: python3 evals/run.py
       - name: Demo mission runs

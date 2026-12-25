@@ -14,7 +14,9 @@ The hooks and gates keep an honest agent inside the method and stop common accid
 - The integrity chain in `.perf/` is evidence, not a lock.
 - Recipes run your commands with your permissions. They get only a part of your environment, without logins and keys, but a program can still read your files.
 
-For untrusted code or an unattended run, use a container or a separate user without production credentials, start with `perfctl session`, and keep Claude Code's permission prompts on.
+Keep Claude Code's permission prompts on. For untrusted code use a separate machine or VM without production credentials.
+
+`perfctl session --isolated` (experimental) contains a whole session with Claude Code's [sandbox runtime](https://github.com/anthropics/sandbox-runtime), a beta: files, network, processes, logins and memory. It tries the escapes first and does not start when a limit is missing. What it leaves open: a job can read Claude's own login and send data to the hosts you allow, everything in the project can be changed, a GPU shares its driver with the host, and it has not been tried with a real GPU.
 
 ## What is stored
 

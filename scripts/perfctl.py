@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import contract as C  # noqa: E402
-from aiperf import failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, outputs, preflight, redact, snapshot, stats, stoprules, tools  # noqa: E402
+from aiperf import failures, guard, hwprobe, integrity, isolation, jobenv, journal, light, livecheck, memory, metrics, nextstep, outputs, preflight, redact, snapshot, stats, stoprules, tools  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, keep_out_of_git, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, stable_hash, write_json  # noqa: E402
 
@@ -2581,12 +2581,51 @@ def cmd_session(a, m):
                  "Start the command directly; the per-job guard still applies.")
     if b["memory_cap_gb"] < 2:
         sys.exit(f"perfctl session: only {b['memory_cap_gb']} GB can be used safely right now; free memory first")
-    cap = int(b["memory_cap_gb"] * 1024)
+    scope = session_scope(b)
     os.environ["AIPERF_SESSION_SCOPE"] = "1"
+    if a.isolated:
+        return start_isolated(a, m, cmd, b, scope)
     print(f"perfctl session: everything started from this session shares a {b['memory_cap_gb']} GB memory cap, no swap "
           f"({b['reserve_gb']} GB stays free for the OS{' and desktop' if b['desktop'] else ''})", file=sys.stderr)
-    os.execvp("systemd-run", ["systemd-run", "--user", "--scope", "--quiet", "-p", f"MemoryMax={cap}M", "-p", f"MemoryHigh={int(cap * 0.9)}M",
-                              "-p", "MemorySwapMax=0", "--", *cmd])
+    os.execvp(scope[0], [*scope, *cmd])
+
+
+def session_scope(b: dict) -> list:
+    cap = int(b["memory_cap_gb"] * 1024)
+    return ["systemd-run", "--user", "--scope", "--quiet", "-p", f"MemoryMax={cap}M", "-p", f"MemoryHigh={int(cap * 0.9)}M", "-p", "MemorySwapMax=0", "--"]
+
+
+def start_isolated(a, m, cmd: list, b: dict, scope: list, only_check: bool = False):
+    """Prove every limit from the inside, record the result, then start the session in the same sandbox (docs/DESIGN_PROPOSALS.md, DP-1)."""
+    import subprocess
+    box = None
+    try:
+        box = isolation.Sandbox(m.root.parent, cmd, a.allow_host or [], a.allow_read or [], a.gpu, a.pass_env or [])
+        rows = isolation.check(box, scope, b["memory_cap_gb"])
+        ok = all(x["ok"] for x in rows)
+        write_json(m.root / "isolation.json", {"at": now_iso(), "ok": ok, "memory_cap_gb": b["memory_cap_gb"], "hosts": box.doc["network"]["allowedDomains"],
+                                               "gpu": box.nodes, "limits": rows})
+        for x in rows:
+            print(f"  {'ok     ' if x['ok'] else 'MISSING'} {x['limit']}{': ' + x['detail'] if x['detail'] else ''}", file=sys.stderr)
+        if not ok:
+            sys.exit("perfctl: not started, because a limit is missing. An unattended session never runs without them")
+        if only_check:
+            return print("perfctl isolation: every limit holds", file=sys.stderr)
+        print(f"perfctl session: isolated, {b['memory_cap_gb']} GB memory, hosts: {', '.join(box.doc['network']['allowedDomains'])}", file=sys.stderr)
+        sys.exit(subprocess.run([*scope, *box.argv(cmd)], cwd=box.project, env=dict(box.env, AIPERF_SESSION_SCOPE="1")).returncode)
+    except isolation.Refused as e:
+        sys.exit(f"perfctl: not started: {e}")
+    finally:
+        if box:
+            box.close()
+
+
+def cmd_isolation(a, m):
+    """Only the check of `perfctl session --isolated`."""
+    b = guard.budget(read_json(preflight.inventory_path(m)), a.memory_gb, None)
+    if not guard.cgroup_available():
+        sys.exit("perfctl isolation: `systemd-run --user --scope` does not work here, so nothing can hold the session's memory")
+    start_isolated(a, m, ["claude"], b, session_scope(b), only_check=True)
 
 
 def cmd_approve_fallback(a, m: Mission):
@@ -2844,7 +2883,15 @@ def main(argv=None):
                         "number of compilations or --frame aten:: for ops that fell back to the CPU")
     s.set_defaults(f=cmd_mechanism)
     s = sub.add_parser("session", help="start Claude Code inside one memory-capped cgroup: perfctl session -- claude ...")
-    s.add_argument("--memory-gb", type=float, help="lower the cap below the safe budget")
+    s.add_argument("--isolated", action="store_true", help="for unattended runs: also contain files, network, processes and logins, and refuse to start if a limit is missing")
+    s2 = sub.add_parser("isolation", help="try each escape from inside the sandbox of `perfctl session --isolated`: perfctl isolation check")
+    s2.add_argument("what", choices=["check"]); s2.set_defaults(f=cmd_isolation)
+    for x in (s, s2):
+        x.add_argument("--memory-gb", type=float, help="lower the cap below the safe budget")
+        x.add_argument("--allow-host", action="append", metavar="HOST", help="a host the session may reach besides the model's (repeatable)")
+        x.add_argument("--allow-read", action="append", metavar="PATH", help="a file or folder outside the project it may read, such as a model cache (repeatable)")
+        x.add_argument("--pass-env", action="append", metavar="NAME", help="a variable of this shell it may see (repeatable)")
+        x.add_argument("--gpu", metavar="all|0,1", help="GPUs it may use; none without this option")
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_session)
     s = sub.add_parser("approve-fallback", help="HUMAN ONLY: allow running on CPU although a GPU is present but unusable")
     s.add_argument("--to", choices=["cpu"], default="cpu"); s.add_argument("--by", required=True); s.add_argument("--reason", required=True)
@@ -2874,7 +2921,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     tools.add_to_path()
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario") and not m.exists():
+    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "isolation", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     try:
         if (m.root / integrity.INTENT).exists() and a.cmd != "verify":

@@ -27,12 +27,12 @@ What it does not do by itself:
 - **Unix sockets:** refused by default, which breaks Python's `multiprocessing.Manager`. Allowing them needs `/run` hidden, or a job reaches Docker and systemd.
 - **Credentials:** a variable it withholds can still be read in `/proc/1/environ`, so the launcher must start it with an allow-listed environment. A job can read Claude's own login, because the client needs it; the short host list limits where it could go.
 
-**Proposed solution.** Three levels, recorded in the mission and shown in the report:
+**Proposed solution.** Three levels:
 
 | Level | For | What enforces it |
 | --- | --- | --- |
 | 0 Attended | a person approves commands | Claude Code's permission prompts, hooks and guard, as today |
-| 1 Contained session | unattended work on one machine | `perfctl session --isolated`: the systemd scope, and in it the sandbox runtime with settings perfctl writes. A container the user already has is accepted when it passes the same check |
+| 1 Contained session | unattended work on one machine | `perfctl session --isolated`: the systemd scope, and in it the sandbox runtime with settings perfctl writes. A container the user already has could be accepted later when it passes the same check |
 | 2 Virtual machine | untrusted code, or a machine shared with production | a disposable VM, or an instance rented for the run |
 
 perfctl writes the settings from the mission: only the project and the client's state are writable; approvals, the client's settings and its plugins are read-only; the home folder is hidden except for the toolchain; the network is the model API plus the hosts the user names; the devices are those of the mission. The hooks stay as a policy layer.

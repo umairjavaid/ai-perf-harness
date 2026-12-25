@@ -2,6 +2,14 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-022 Unattended sessions run in Claude Code's sandbox runtime (accepted, 2026-12-25)
+
+**Problem.** Hooks and the guard do not contain a program that does something unforeseen.
+
+**Decision.** `perfctl session --isolated` puts the whole client into the sandbox runtime, inside the systemd scope that caps memory. perfctl writes the settings, starts it with the allow-listed environment and tries each escape from the inside. A missing limit refuses the start. Docker is not required. The alternatives and what was tried are in [DP-1](DESIGN_PROPOSALS.md).
+
+**Trade-off.** It depends on a beta program, for unattended sessions only, and works on Linux with systemd. Programs outside the home folder's PATH entries, model caches and extra hosts have to be named. Jobs cannot start containers in it. Success: the escapes fail in CI and on one GPU machine, where CUDA and a profiler still work; the GPU part is open.
+
 ## D-021 The guard adopts what a job detaches, and wraps `docker` (accepted, 2026-12-25)
 
 **Problem.** A process that detached from its job left the guard's view: it was not counted, and it outlived the run. A container got its cap only when the recipe's own command was literally `docker run`.
