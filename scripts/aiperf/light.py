@@ -247,7 +247,7 @@ def cpu_limit(recipe: dict, root, inv: dict) -> str | None:
     found = [float(a or b) for t in texts for a, b in CPUS.findall(t) if (a or b).strip(".")]
     own = ((inv.get("host") or {}).get("cgroup_limits") or {}).get("cpu_quota_cores")
     limit, cores = min(found + ([own] if own else []), default=None), os.cpu_count() or 1
-    todo = "compare the threads that the program and its libraries start (OpenMP, OpenBLAS, MKL, worker pools) with that limit, and time it with threads equal to it"
+    todo = "compare the threads that the program, its math libraries and its worker pools start with that limit, and time it with threads equal to it"
     if limit is not None and limit < cores:
         return f"the program may use {limit:g} of {cores} cores, but libraries see all {cores}: {todo}"
     if box and limit is None:
