@@ -8,7 +8,7 @@ Newest first. Each entry: date, decision, why, status. "Proposed" means waiting 
 
 **Decision.** The owner wants a controlled Early Access release for about 5 to 10 technical users now. This replaces D-012 for prereleases (0.x versions marked beta); version 1.0 still waits for the comparison. The conditions: it installs and uninstalls cleanly, the core tests pass, the first optimization can be repeated, limits and unvalidated parts are named, and nothing claims an advantage over plain Claude Code. It is attended only: permission prompts stay on, and no document shows an unattended run. AIPERF collects nothing; feedback is what users write themselves.
 
-**Not decided here.** Tagging, publishing, and how testers reach the private repository each need the owner's yes.
+**The repository.** It is private now and becomes public at the release, with its history as it is (owner's choice, 2026-12-25). The history holds solutions to retired benchmark cases; the owner accepts that. Tagging and publishing still need the owner's yes.
 
 **Trade-off.** Early users may find that it costs more than it gives. The documents say so first.
 

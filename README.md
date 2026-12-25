@@ -42,7 +42,7 @@ No project at hand? [The sample workload](examples/first_run/README.md) is a sma
 | Look only at the last 64 characters | 7.45 s | 6.23 s | dropped: faster, but the text changed |
 | Keep keys and values of earlier characters | 7.45 s | 3.72 s | kept: same text |
 | Run the eight prompts as one batch | 3.72 s | 1.92 s | kept: same text |
-| One matrix for all attention heads | 1.96 s | 1.75 s | dropped: over 12 rounds the gain was not certain |
+| One matrix for all attention heads | 1.96 s | 1.75 s | dropped: over 12 rounds the gain was not certain. A close call: two later runs of the demo kept it |
 
 Timed again without AIPERF, 8 runs each in turn: 7.05 s before, 1.88 s after, with identical output. The [full report](examples/first_run/RESULT.md) is in the repository.
 

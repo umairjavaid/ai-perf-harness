@@ -238,8 +238,8 @@ Each mission publishes its whole ledger, rejected changes and an honest stop inc
 - **Open:** none.
 
 ### PROD-2 Repository history before going public
-- **Priority:** P0. **Status:** Blocked. **Depends on:** the owner's decision.
-- **Accept:** decided and recorded in DECISIONS, together with how Early Access testers get the repository, which is private.
+- **Priority:** P0. **Status:** Implemented. **Depends on:** nothing.
+- **Accept:** decided and recorded in DECISIONS (D-021: public at the Early Access release, history unchanged).
 - **Tests:** none.
 - **Open:** older commits hold early benchmark files with solutions.
 

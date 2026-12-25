@@ -14,6 +14,8 @@ What limited the program, by timing its parts:
 
 Generating did the same work again for every character: the whole text so far went through the model each time. In the end most of the time is importing PyTorch, which this program cannot change.
 
+**Repeated:** two more complete runs the same day made the same decisions on the first three changes. They kept the fourth, which this run dropped: its gain is close to the smallest that counts. They ended 4.1 and 4.7 times faster than the original.
+
 Below is the report as `perfctl` wrote it.
 
 ---

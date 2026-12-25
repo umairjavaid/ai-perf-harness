@@ -78,7 +78,8 @@ def main():
                   "--part", "start-up", "--", "env", "TORCH_DEVICE_BACKEND_AUTOLOAD=0", python, HERE / "parts.py")
     before, after = res["parts"][0]["best_version"], res["parts"][0]["attempt"]
     print(f"   start-up {before:.2f} s, with the attempt {after:.2f} s")
-    perfctl("list what is left", "left", "start-up", "load", "generate")
+    # After a kept change perfctl wants another attempt at that part, or a reason. Claude would go on; this script has no more ideas.
+    perfctl("list what is left", "left", "start-up", "load", "generate", "--why", "generate=the script has no further change prepared")
     end = perfctl("time the original and the best version once more in turn", "close")
     both = end["original_and_best_in_turn"]
     print(f"   {both}")
