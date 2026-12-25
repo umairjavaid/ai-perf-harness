@@ -51,4 +51,5 @@ class AttendedTest(unittest.TestCase):
 
     def test_an_attended_mission_has_no_such_note(self):
         self.assertEqual(self.ask(CLAUDE_CODE_SESSION_ATTENDED="1").returncode, 0)
+        self.assertEqual(self.ask(f"python3 {PERFCTL} status", mode="auto", CLAUDE_CODE_SESSION_ATTENDED="1").returncode, 0)  # looking is not running
         self.assertFalse((self.p.perf / "unattended.jsonl").exists())
