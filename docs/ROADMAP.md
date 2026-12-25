@@ -30,12 +30,11 @@ They are not interchangeable. A change of status names its evidence. P0 blocks t
 
 Next, in this order:
 
-1. SAFE-1 and SAFE-2, because a known hole lets dangerous commands run.
-2. COR-0, because it probably costs speed in every noisy mission, and the comparison should measure the repaired version.
-3. VAL-1 to VAL-3, because their result decides how much of the team route is worth more work.
-4. SAFE-6 and COR-1, needed before any unattended run on a rented GPU.
-5. REL-1, REL-3 and REL-4, needed before results from an expensive run can be trusted.
-6. REAL-1, then the first datacenter mission.
+1. COR-0, because it probably costs speed in every noisy mission, and the comparison should measure the repaired version.
+2. VAL-1 to VAL-3, because their result decides how much of the team route is worth more work.
+3. SAFE-6 and COR-1, needed before any unattended run on a rented GPU.
+4. REL-1, REL-3 and REL-4, needed before results from an expensive run can be trusted.
+5. REAL-1, then the first datacenter mission.
 
 No new platforms, agents or skills until REAL-2 to REAL-5 are done.
 
@@ -70,13 +69,13 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 ## Phase 3: safety and correctness
 
 ### SAFE-1 Gates refuse when they cannot decide (F1)
-- **Priority:** P0. **Status:** In progress. **Depends on:** nothing.
+- **Priority:** P0. **Status:** Tested. **Depends on:** nothing.
 - **Accept:** with any state file damaged or missing, a crash or a timeout, each gated command and edit is refused with a repair hint; only the damaged file can be edited. Hooks use `onFailure: block` and also catch their own errors, for older clients.
 - **Tests:** a damaged version of each state file through both hooks; one end-to-end run with the real client.
-- **Open:** `onFailure` needs Claude Code 2.1.295 or later.
+- **Open:** a hook that times out is refused only by Claude Code 2.1.295 or later (`onFailure`, D-015). A mission file that was removed still counts as no mission; that is SAFE-3. The end-to-end run with the real client was made by hand and is not in CI.
 
 ### SAFE-2 Recipes pass the same gates (F2)
-- **Priority:** P0. **Status:** In progress. **Depends on:** nothing.
+- **Priority:** P0. **Status:** Tested. **Depends on:** nothing.
 - **Accept:** perfctl checks the command and build step of each recipe with the system and live rules before every run, also when the recipe was written outside Claude.
 - **Tests:** labelled gate cases for each command that runs a recipe.
 - **Open:** a script named in a recipe still hides its content; SAFE-6 covers that.
@@ -91,13 +90,13 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Priority:** P0. **Status:** In progress (word order). **Depends on:** nothing.
 - **Accept:** options in any position are recognised. The destructive commands listed in the audit are refused or need approval. False refusals stay at 0% on the labelled cases.
 - **Tests:** one labelled case per command, and a harmless neighbour for each.
-- **Open:** the 3 known gaps (new script, make target, shell file) stay until SAFE-6. This reduces accidents; it is not the boundary.
+- **Open:** done so far: options before the verb for apt, dnf, sysctl and git push. Still open are the destructive commands from the audit. The 3 known gaps (new script, make target, shell file) stay until SAFE-6. This reduces accidents; it is not the boundary.
 
 ### SAFE-5 No secrets in logs or jobs (F5)
 - **Priority:** P0. **Status:** In progress (log). **Depends on:** nothing.
 - **Accept:** tokens and keys are removed before anything is written to `.perf/`; `audit.jsonl` is git-ignored; jobs receive an environment built from an allow list, which a recipe can extend by name.
 - **Tests:** fake secrets of several kinds, searched for in every written file and in a job's environment.
-- **Open:** the allow list must keep what CUDA, NCCL and Hugging Face need.
+- **Open:** the refusal log leaves out what looks like a secret. It is not git-ignored yet, because `perfctl verify` on a clone would report it as removed. The allow list must keep what CUDA, NCCL and Hugging Face need.
 
 ### SAFE-6 Isolation for unattended runs (F4, F6)
 - **Priority:** P0. **Status:** Not started. **Depends on:** SAFE-1, SAFE-2. **Design:** DP-1.

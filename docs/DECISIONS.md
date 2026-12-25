@@ -2,6 +2,16 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-015 Gates fail closed, and perfctl judges what it starts (accepted, 2026-12-25)
+
+**Problem.** Claude Code stops a call only on exit code 2. A cut-off `mission.json` or ledger line made the gates crash with exit code 1, so `sudo reboot`, live changes, heavy jobs and project edits went through. And a recipe could carry `kubectl delete` past the Bash hook, which sees only `perfctl capture`.
+
+**Decision.** A gate that fails for any reason refuses and says why; the hooks also register `onFailure: block`, which covers a timeout or a script that does not start (Claude Code 2.1.295 or later). While a mission file is damaged only reading is allowed, plus writing `mission.json` again; other files are the user's to repair. perfctl puts every command it starts through the live-change gate in preflight, with the same approvals and sandbox marks.
+
+**Alternatives.** Treating a damaged file as absent would drop the mission's rules without a word. Skipping a cut-off last line would hide a lost record. Reading scripts and make targets was left out: a reader of code can always be fooled, and that belongs to real isolation.
+
+**Trade-off.** A fault in a hook now stops work until someone looks. Success: the stub programs of the audit no longer run, and labelled cases show no new false refusal.
+
 ## D-014 Free in what to try, systematic in how it is decided and recorded (accepted, 2026-12-25)
 
 The owner's bar: results at least as good as plain Claude Code, and no blind optimisation. Every improvement is systematic, reasoned, tracked and stored.

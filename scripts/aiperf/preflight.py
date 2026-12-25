@@ -15,7 +15,7 @@ import socket
 import time
 from pathlib import Path
 
-from . import guard, hwprobe, platforms
+from . import guard, hwprobe, livecheck, platforms
 from .state import Mission, read_json
 
 INVENTORY_MAX_AGE_S = 24 * 3600
@@ -112,6 +112,10 @@ def memory_ways(cap: float) -> str:
 
 def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
     fails, warns = [], []
+    if recipe.get("command"):  # the Bash gate sees only `perfctl capture --recipe ...`, not the command inside the recipe
+        live = livecheck.decide_argv(recipe["command"], m)
+        if not live["allow"]:
+            fails.append(f"live-change gate: {', '.join(h['what'] for h in live['hits'])}. {live['reason']}")
     inv = read_json(inventory_path(m))
     if not inv:
         fails.append("no hardware inventory: run `perfctl inventory` first (study the machine before running on it)")

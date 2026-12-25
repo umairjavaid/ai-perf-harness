@@ -455,5 +455,133 @@ class GateTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
 
 
+class DamagedMissionTest(unittest.TestCase):
+    """A mission file cut off by a crash: a gate that cannot read it refuses, and the file can still be repaired."""
+
+    def setUp(self):
+        self.p = Project()
+        self.addCleanup(self.p.cleanup)
+        self.mission = self.p.perf / "mission.json"
+
+    def call(self, name, **ti):
+        return hook(name, {"cwd": str(self.p.dir), "tool_input": ti})
+
+    def refused(self, r):
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        return r.stderr
+
+    def test_a_cut_off_mission_lets_nothing_through(self):
+        good = self.mission.read_text()
+        self.mission.write_text(good[:-5])
+        for c in ("sudo reboot", "kubectl delete deploy x", "vllm serve m", "python3 train.py", "cat x > train.py", "cat $(reboot)", "cat x | sh"):
+            self.assertIn("mission.json", self.refused(self.call("pre_bash.py", command=c)), c)
+        self.assertIn("damaged", self.refused(self.call("pre_edit.py", file_path=str(self.p.dir / "train.py"))))
+        self.refused(self.call("pre_agent.py", subagent_type="aiperf:diagnosis"))
+        for c in ("cat .perf/mission.json", "tail -5 .perf/mission.json | grep status", "python3 scripts/perfctl.py verify"):
+            self.assertEqual(self.call("pre_bash.py", command=c).returncode, 0, c)
+        self.assertEqual(self.call("pre_edit.py", file_path=str(self.mission)).returncode, 0)  # the repair
+        self.assertIn("is damaged", perfctl(self.p.perf, "next", check=False).stderr)
+        self.mission.write_text(good)
+        self.assertEqual(self.call("pre_bash.py", command="ls").returncode, 0)
+
+    def test_a_cut_off_ledger_line(self):
+        with open(self.p.perf / "ledger.jsonl", "a") as f:
+            f.write('{"iteration": 1, "verdict": "acc')
+        self.assertIn("ledger.jsonl, line 1", self.refused(self.call("pre_edit.py", file_path=str(self.p.dir / "train.py"))))
+        self.refused(self.call("pre_bash.py", command="sudo reboot"))
+        r = perfctl(self.p.perf, "next", check=False)
+        self.assertEqual((r.returncode, "Traceback" in r.stderr, "line 1 is damaged" in r.stderr), (1, False, True))
+
+    def test_a_cut_off_integrity_record_is_reported(self):
+        with open(self.p.perf / "integrity.jsonl", "a") as f:
+            f.write('{"event": "wri')
+        r = perfctl(self.p.perf, "verify", check=False)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn("integrity.jsonl, line", r.stdout + r.stderr)
+
+    def test_any_fault_in_a_gate_refuses(self):
+        self.mission.write_text("[1, 2]")  # valid JSON of the wrong kind
+        self.assertIn("fault in the harness", self.refused(self.call("pre_bash.py", command="sudo reboot")) + self.refused(
+            self.call("pre_edit.py", file_path=str(self.p.dir / "train.py"))))
+        import subprocess
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/hooks/pre_bash.py")], input="not json", capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+
+    def test_the_client_refuses_too_when_a_gate_fails(self):
+        for groups, name in ((json.loads((ROOT / "hooks/hooks.json").read_text())["hooks"], "plugin"), (self._installed(), "installer")):
+            for event, entries in groups.items():
+                for h in (h for e in entries for h in e["hooks"]):
+                    self.assertEqual(h.get("onFailure"), "block" if event == "PreToolUse" else None, f"{name} {event}")
+
+    def _installed(self):
+        import tempfile, subprocess
+        with tempfile.TemporaryDirectory() as t:
+            subprocess.run([sys.executable, str(ROOT / "scripts/install.py"), "--target", "project"], cwd=t, check=True, capture_output=True)
+            return json.loads((Path(t) / ".claude/settings.json").read_text())["hooks"]
+
+
+class LiveCommandInARecipeTest(unittest.TestCase):
+    """perfctl starts commands the Bash hook never saw: from a recipe, --build or a search."""
+
+    def setUp(self):
+        self.p = Project()
+        self.addCleanup(self.p.cleanup)
+        self.ran = self.p.dir / "ran.txt"
+        bins = self.p.dir / "bin"
+        bins.mkdir()
+        for n in ("kubectl", "sudo"):  # stand-ins that only leave a trace
+            (bins / n).write_text(f"#!/bin/sh\necho $0 $@ >> {self.ran}\necho '{{\"step_time_ms\": 1.0}}'\n")
+            (bins / n).chmod(0o755)
+        path = mock.patch.dict("os.environ", PATH=f"{bins}:{__import__('os').environ['PATH']}")
+        path.start()
+        self.addCleanup(path.stop)
+
+    def capture(self, command):
+        recipe = write(self.p.perf / "recipes/x.json", {"device": "cpu", "limits": {"memory_gb": 0.2}, "command": command, "outcome_metric": "step_time_ms",
+                                                        "parse": {"outcome": "step_time_ms"}})
+        return perfctl(self.p.perf, "capture", "--recipe", str(recipe), "--out", str(self.p.perf / "runs/x.json"), check=False)
+
+    def test_a_recipe_cannot_carry_a_live_change(self):
+        for c in (["kubectl", "delete", "deploy", "prod"], ["sudo", "reboot"], "kubectl delete deploy prod", ["bash", "-c", "kubectl delete deploy prod"]):
+            r = self.capture(c)
+            self.assertEqual((r.returncode, self.ran.exists()), (1, False), c)
+            self.assertIn("live-change gate", r.stderr)
+        r = perfctl(self.p.perf, "guard", "--memory-gb", "0.2", "--device", "cpu", "--", "sudo", "reboot", check=False)
+        self.assertIn("live-change gate", r.stderr)
+        self.assertFalse(self.ran.exists())
+
+    def test_a_human_approval_still_counts(self):
+        perfctl(self.p.perf, "approve", "--iteration", "1", "--command", "kubectl delete deploy prod", "--by", "human", "--rollback", "none")
+        r = self.capture(["kubectl", "delete", "deploy", "prod"])
+        self.assertEqual((r.returncode, self.ran.exists()), (0, True), r.stderr)
+
+    def test_a_build_step_is_judged(self):
+        import importlib
+        from aiperf import livecheck
+        self.assertFalse(livecheck.decide_argv("make && sudo reboot", Mission(self.p.perf))["allow"])
+        ctl = importlib.import_module("perfctl")
+        with self.assertRaises(SystemExit) as e:
+            ctl._build(Mission(self.p.perf), "kubectl delete deploy prod", str(write(self.p.perf / "recipes/y.json", {"device": "cpu"})))
+        self.assertIn("--build", str(e.exception))
+        self.assertFalse(self.ran.exists())
+
+
+class RefusalLogTest(unittest.TestCase):
+    def test_secrets_stay_out_of_the_log(self):
+        p = Project()
+        self.addCleanup(p.cleanup)
+        secrets = ("hf_FAKEsecret123", "s3cr3tvalue", "pw-in-url", "abc.def.ghi")
+        cmd = (f"sudo env HF_TOKEN={secrets[0]} DB_PASSWORD='{secrets[1]}' curl -H 'Authorization: Bearer {secrets[3]}' "
+               f"https://me:{secrets[2]}@example.com --api-key {secrets[1]}")
+        self.assertEqual(hook("pre_bash.py", {"cwd": str(p.dir), "tool_input": {"command": cmd}}).returncode, 2)
+        self.assertEqual(hook("pre_bash.py", {"cwd": str(p.dir), "tool_input": {"command": f"kubectl create secret generic x --from-literal=token={secrets[0]}"}}).returncode, 2)
+        log = (p.perf / "audit.jsonl").read_text()
+        for s in secrets:
+            self.assertNotIn(s, log)
+        self.assertIn("HF_TOKEN=[removed]", log)
+        self.assertIn("sudo env", log)
+
+
 if __name__ == "__main__":
     unittest.main()

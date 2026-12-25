@@ -116,8 +116,10 @@ class TestIntegrity(unittest.TestCase):
 
     def test_accept_after_a_broken_log_starts_a_new_chain(self):
         (self.p.perf / "integrity.jsonl").write_text("not json at all\n")
-        with self.assertRaises(Exception):
-            self.problems()  # unreadable log is a hard failure, never a pass
+        self.assertIn("is damaged", " ".join(self.problems()))  # an unreadable log is a problem, never a pass
+        self.assertNotEqual(self.verify().returncode, 0)
+        perfctl(self.p.perf, "verify", "--accept", "--by", "human", "--reason", "looked at it")
+        self.assertEqual(self.verify().returncode, 0)
         (self.p.perf / "integrity.jsonl").write_text(json.dumps({"event": "start", "chain": "bad"}) + "\n")
         perfctl(self.p.perf, "verify", "--accept", "--by", "human", "--reason", "restored from backup")
         self.assertEqual(self.verify().returncode, 0)

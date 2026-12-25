@@ -51,7 +51,9 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | One-shot regression check (exit 3) | `perfctl regress` | Implemented, must be called by a person or an outside scheduler |
 | Memory-capped Claude session | `perfctl session` | Implemented |
 | Tamper evidence for ledgers, verdicts, baseline, approvals, inventory (SHA-256 per write in a hash-chained `integrity.jsonl`; verdicts refused until a human accepts) | `aiperf/integrity.py`, `perfctl verify` | Implemented; evidence, not a lock: a process that recomputes the chain can still forge it |
-| Audit log of every hook refusal | `scripts/hooks/_common.py: log_refusal` (`.perf/audit.jsonl`) | Implemented |
+| Audit log of every hook refusal, without what looks like a password or key | `scripts/hooks/_common.py: log_refusal, redact` (`.perf/audit.jsonl`) | Tested; an unusual kind of secret can still get through |
+| Gates that fail closed: a hook that crashes, or cannot read a mission file, refuses the call (D-015) | `scripts/hooks/_common.py: _refuse_on_error`, `onFailure: block` in `hooks/hooks.json` and `scripts/install.py` | Tested, also with the real client and a stand-in model; a hook that times out is refused only by Claude Code 2.1.295 or later |
+| Live-change gate on the commands perfctl starts itself (recipe, `--build`, `guard`, `profile`, search commands) | `aiperf/preflight.py: check`, `perfctl.py: _refuse_live` | Tested; reads the command, not what a script or make target it starts does |
 | Cross-mission memory | `aiperf/memory.py` (`~/.aiperf/experience.jsonl` or `AIPERF_MEMORY_DIR`) | Partial: flat file, one user, no locking |
 | Scorecard and recurring failures | `aiperf/metrics.py`, `aiperf/failures.py` | Implemented |
 | File snapshots per contract and automatic undo on a reject | `aiperf/snapshot.py`, `perfctl snapshot` | Implemented for project files (git or not; files over 10 MB are not copied). Moves only `change.files` when the contract names them, lists the rest, and keeps a copy of whatever it replaces. Services, kernel settings and containers still need the contract's rollback step |
@@ -72,7 +74,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 - **Commands:** 11 in `commands/`, with `/perf` as the front door.
 - **Rules:** 8 files in `rules/aiperf/` (a manual install loads only `always.md` into every session; the team commands read the rest). **Schemas:** 8 (breakdown, contract, hand-off, mission, proposal, recipe, run, work order) in `schemas/`. **Contexts:** 3 in `contexts/`.
 - **MCP servers:** none. `.claude-plugin/plugin.json` declares skills and commands; agents and hooks load by convention.
-- **Tests:** 407 unit tests, 423 labelled engine eval cases (418 pass; the 5 failures are documented gaps: 3 in the heavy-job gate, 2 in recognising a request), a demo mission, CI on Python 3.9 and 3.12.
+- **Tests:** 416 unit tests, 432 labelled engine eval cases (427 pass; the 5 failures are documented gaps: 3 in the heavy-job gate, 2 in recognising a request), a demo mission, CI on Python 3.9 and 3.12.
 - **Benchmark:** lives in the separate repo `umairjavaid/aiperf-bench` and drives this harness from outside.
 
 ## A mission

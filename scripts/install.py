@@ -52,7 +52,8 @@ def copy_tree(src: Path, dst: Path, force: bool, report: list, runtime: Path | N
 def hook_entries(runtime: Path, profile: str) -> dict:
     env = f"AIPERF_HOOK_PROFILE={profile} " if profile != "standard" else ""
     def cmd(script):
-        return {"type": "command", "command": f"{env}python3 \"{runtime / 'scripts' / 'hooks' / script}\" # {MARK}", "timeout": 15}
+        return {"type": "command", "command": f"{env}python3 \"{runtime / 'scripts' / 'hooks' / script}\" # {MARK}", "timeout": 15,
+                **({"onFailure": "block"} if script.startswith("pre_") else {})}  # a gate that crashes or hangs refuses (Claude Code 2.1.295 or later)
     return {
         "PreToolUse": [{"matcher": "Bash", "hooks": [cmd("pre_bash.py")]},
                        {"matcher": "Write|Edit|MultiEdit|NotebookEdit", "hooks": [cmd("pre_edit.py")]},
