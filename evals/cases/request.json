@@ -44,5 +44,8 @@
   {"id": "q-retry-timeout", "why": "a timeout as a feature", "prompt": "Add a retry when the request times out.", "expect": "other"},
   {"id": "q-quick-script", "why": "quick as in small", "prompt": "Make a quick script that renames files.", "expect": "other"},
   {"id": "q-gap-overnight", "why": "KNOWN GAP: slowness told only by its effect; the session-start line still names /perf", "prompt": "The batch job doesn't finish overnight anymore.", "expect": "performance", "known_gap": true},
-  {"id": "q-gap-heavy", "why": "KNOWN GAP: slowness in a figure of speech; the session-start line still names /perf", "prompt": "Page loads feel heavy, improve them.", "expect": "performance", "known_gap": true}
+  {"id": "q-gap-heavy", "why": "KNOWN GAP: slowness in a figure of speech; the session-start line still names /perf", "prompt": "Page loads feel heavy, improve them.", "expect": "performance", "known_gap": true},
+  {"id": "q-make-it-quick", "why": "short order", "prompt": "Make it quick, users are leaving.", "expect": "performance"},
+  {"id": "q-rows-per-s", "why": "unit written with a slash", "prompt": "Get more rows/s out of the loader.", "expect": "performance"},
+  {"id": "q-images-as", "why": "'as' is not 'a second'", "prompt": "Get the images as PNG files.", "expect": "other"}
 ]

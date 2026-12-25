@@ -13,7 +13,7 @@ from pathlib import Path
 
 MEASURE = (r"(latenc(y|ies)|throughput|goodput|performance|perf|speed|bottlenecks?|response[- ]times?|run(ning|[- ])?[- ]?times?(?! error)|execution[- ]time|"
            r"(training|inference|startup|start-up|load(ing)?|build|compile|step|epoch|processing|query|wall[- ]?clock)[- ]times?|"
-           r"cold[- ]starts?|ttft|tpot|itl|fps|qps|rps|p(50|9\d|99\.9)|(tokens?|requests?|queries|samples?|images?|rows|steps?)[ /-]*(per|/|a)[ /-]*s(ec(ond)?)?|"
+           r"cold[- ]starts?|ttft|tpot|itl|fps|qps|rps|p(50|9\d|99\.9)|(tokens?|requests?|queries|samples?|images?|rows|steps?)( ?/ ?|[ -]per[ -]| an? )s(ec(ond)?)?|"
            r"(gpu|cpu|tpu|memory|vram|ram)[- ](usage|utili[sz]ation|use|footprint|consumption|time)|(serving|inference|training|gpu|compute|cloud)[- ](cost|bill)s?)")
 ACT = (r"(improv\w*|increas\w*|rais(e|ing)|boost\w*|reduc\w*|lower(ing)?|cut(ting)?|decreas\w*|minimi[sz]\w*|maximi[sz]\w*|optimi[sz](e|es|ing)|"
        r"tun(e|ing)|halv(e|ing)|doubl(e|ing)|accelerat\w*|bring(ing)? down|shav(e|ing)|squeez\w*|better|more|poor|bad|terrible|less|higher|investigat\w*|"
@@ -30,7 +30,7 @@ ASKS = [re.compile(p, re.I) for p in (
     r"\b(takes?|taking|took|runs?|running|lasts?|needs?|finish(es)?)\b[^.!?\n]{0,40}\b(too long|so long|forever|ages|\d[\d.,]*\s*(ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|days?))\b",
     r"\bus(es|ing|ed?)\b[^.!?\n]{0,20}(\d+ ?(%|percent)|too much|so much|half|most|all)[^.!?\n]{0,20}\b(gpu|cpu|tpu|v?ram|memory|cores?)\b",
     r"\b(as fast as|quick(er|est)|fastest|in half the time|half as long|times? out (under|at|during)|scal(e|es|ing) (badly|poorly))\b",
-    r"\bmake\b\b(it|this|that|them|everything)\b[^.!?\n]{0,20}\b(quick|fast)\b(?! (path|mode))",
+    r"\bmake (it|this|that|them|everything)\b[^.!?\n]{0,20}\b(quick|fast)\b(?! (path|mode))",
     r"\b(inefficient|unresponsive|hogs?|hogging|fewer resources|out of (this|the|our|my) (gpu|cpu|tpu|hardware|machine|box))\b",
     r"\b(\d+ ?x|\d+ times|twice|double|more) (the |as much |as many )?(traffic|load|users|requests|throughput)\b",
     r"\b(reduc|cut|shorten|lower|decreas)\w*\b[^.!?\n]{0,20}\btime\b|(?<!fine-)(?<!fine )\btune (?!in\b)",
