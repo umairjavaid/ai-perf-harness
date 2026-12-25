@@ -1,6 +1,6 @@
 ---
 name: autotuning-loop
-description: Tunes one numeric or categorical setting by measurement instead of argument: runs a short sweep inside a contract, picks the best value, and caches it per workload signature. Use when the planner's best proposal is a setting with several plausible values (batch size, worker count, max-num-seqs, compile mode).
+description: Tunes one numeric or categorical setting by measurement instead of argument. Use when the planner's best proposal is a setting with several plausible values (batch size, worker count, max-num-seqs, compile mode).
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

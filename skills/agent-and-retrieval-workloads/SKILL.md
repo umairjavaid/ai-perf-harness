@@ -1,6 +1,6 @@
 ---
 name: agent-and-retrieval-workloads
-description: Speeding up agents, multi-turn assistants and retrieval (RAG) pipelines - tracing a task across model calls, tools and search, prefix cache reuse across turns, session routing, vector index recall against latency, embedding and reranking. Use when one user task makes several model, tool or database calls.
+description: Speeding up agents, multi-turn assistants and retrieval (RAG) pipelines. Use when one user task makes several model, tool or database calls.
 ---
 
 # Agent and retrieval workloads

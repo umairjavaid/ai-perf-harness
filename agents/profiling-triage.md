@@ -1,6 +1,6 @@
 ---
 name: profiling-triage
-description: Explains where the time goes, top down, from a system timeline to a kernel, collective or I/O phase. Produces the ranked time breakdown.
+description: Explains where the time goes, top down, from a system timeline to a kernel, collective or I/O phase.
 tools: Read, Grep, Glob, Bash, Write, Skill
 model: sonnet
 skills:

@@ -1,6 +1,6 @@
 ---
 name: safe-execution
-description: Running heavy work (model servers, training, benchmarks) without crashing or freezing the machine - inventory first, failure-point preflight, memory and CPU budgets, the resource guard, and what stays with the human. Use before any command that loads a model or saturates CPU, GPU or RAM.
+description: Running heavy work (model servers, training, benchmarks) without crashing or freezing the machine. Use before any command that loads a model or saturates CPU, GPU or RAM.
 ---
 
 # Safe execution

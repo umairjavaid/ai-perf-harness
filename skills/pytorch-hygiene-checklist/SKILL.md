@@ -1,6 +1,6 @@
 ---
 name: pytorch-hygiene-checklist
-description: The cheapest PyTorch fixes first - hidden host syncs, Python overhead, TF32/BF16 instead of FP32, fused optimizers, SDPA/FlexAttention, channels-last, NVTX - with how to detect each. Use first on any PyTorch training or inference code.
+description: The cheapest PyTorch fixes first. Use first on any PyTorch training or inference code.
 ---
 
 # PyTorch hygiene checklist

@@ -1,6 +1,6 @@
 ---
 name: inference-serving-tuning
-description: Deploying and tuning LLM serving engines (vLLM, SGLang, TensorRT-LLM, Dynamo, llm-d) for goodput - engine choice, memory fit, continuous batching, chunked prefill, disaggregation, admission control, autoscaling, application-level savings. Use for any serving deployment or latency/throughput SLO work.
+description: Deploying and tuning LLM serving engines (vLLM, SGLang, TensorRT-LLM, Dynamo, llm-d) for goodput. Use for any serving deployment or latency/throughput SLO work.
 ---
 
 # Inference serving tuning

@@ -1,6 +1,6 @@
 ---
 name: research-scout
-description: Looks outside the team's playbook when it runs dry: new techniques, engine and library releases, and tricks the book does not cover, brought back as candidate proposals with sources. Use when a bottleneck is parked, the stop check reports ideas exhausted, or before an upgrade.
+description: Looks outside the team's playbook when it runs dry. Use when a bottleneck is parked, the stop check reports ideas exhausted, or before an upgrade.
 tools: Read, Grep, Glob, Bash, Write, Skill, WebSearch, WebFetch
 model: sonnet
 skills:

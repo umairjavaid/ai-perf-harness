@@ -1,6 +1,6 @@
 ---
 name: scale-out-inference
-description: Spreads inference over several GPUs or nodes: tensor and pipeline parallel layouts, prefill and decode disaggregation, MoE expert routing, and KV or tensor transfer between workers.
+description: Spreads inference over several GPUs or nodes.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

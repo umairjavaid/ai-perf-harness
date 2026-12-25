@@ -1,6 +1,6 @@
 ---
 name: capacity-planning
-description: Matches a workload to hardware and judges the choice in money: accelerator, memory, link and node counts, CPU or GPU placement for each stage, and an engineering fix against buying more hardware.
+description: Matches a workload to hardware and judges the choice in money.
 tools: Read, Grep, Glob, Bash, Write, Skill, WebSearch, WebFetch
 model: sonnet
 skills:

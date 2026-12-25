@@ -1,6 +1,6 @@
 ---
 name: memory-manager
-description: Fits model and batch into GPU memory at the least speed cost: allocator tuning, activation checkpointing, offload, sharding, snapshots.
+description: Fits model and batch into GPU memory at the least speed cost.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

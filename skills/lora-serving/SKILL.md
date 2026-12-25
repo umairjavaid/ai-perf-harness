@@ -1,6 +1,6 @@
 ---
 name: lora-serving
-description: Serving and training with LoRA adapters fast - merged against dynamic adapters, adapter slots and rank limits, cold adapter loads, routing by adapter, prefix cache per adapter, and adapter training cost. Use when a deployment serves one or many LoRA adapters or a fine-tune uses them.
+description: Serving and training with LoRA adapters fast. Use when a deployment serves one or many LoRA adapters or a fine-tune uses them.
 ---
 
 # LoRA adapters

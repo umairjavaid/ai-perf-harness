@@ -1,6 +1,6 @@
 ---
 name: distributed-parallelism
-description: Choosing and tuning parallelism layouts - DDP, FSDP, tensor, pipeline, context, expert and hybrid parallelism, gradient accumulation, sharded optimizers, straggler and imbalance detection - for training and serving. Use when scaling across GPUs or nodes.
+description: Choosing and tuning parallelism layouts. Use when scaling across GPUs or nodes.
 ---
 
 # Distributed parallelism

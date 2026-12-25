@@ -8,6 +8,8 @@ it will bind; and that its command exists.
 from __future__ import annotations
 
 import os
+import re
+import shlex
 import shutil
 import socket
 import time
@@ -81,6 +83,21 @@ def _edge_checks(m: Mission, fails: list, warns: list) -> None:
         fails.append("the edge inventory is too old: re-run `perfctl inventory --edge`")
     warns.append("edge: memory on the device is not capped from here; the guard watches its temperature and stops the run at "
                  f"edge.max_temp_c ({(wl.get('edge') or {}).get('max_temp_c', platforms.edge_remote.DEFAULT_MAX_TEMP_C)} C)")
+
+
+def _script_missing(cmd, base: Path, cwd: str | None) -> list:
+    """A `python3 measure.py` whose file is not in the folder the command will start in. Says which folder that is."""
+    words = cmd if isinstance(cmd, list) else shlex.split(str(cmd))
+    rule = "`cwd` is relative to the recipe file" + ("" if cwd else " and defaults to the recipe's own folder")
+    if not base.is_dir():
+        return [f"cwd '{cwd}' is not a folder: {base.resolve()} ({rule}; from .perf/recipes/ the project root is \"../..\")"]
+    if not re.match(r"(python|pypy)[\d.]*$|(ba|da|z)?sh$", os.path.basename(words[0])) or len(words) < 2:
+        return []
+    script = words[1]  # with an option first (-m, -c, -u) the file is not this word
+    if not script.endswith((".py", ".sh")) or (base / os.path.expanduser(script)).exists():
+        return []
+    return [f"script '{script}' not found in {base.resolve()}, where the command starts ({rule}; from .perf/recipes/ the project root is "
+            "\"../..\")"]
 
 
 def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
@@ -173,6 +190,7 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
         base = recipe_path.parent / recipe.get("cwd", ".") if recipe_path else Path(".")
         if not (shutil.which(exe) or (base / exe).exists() or Path(os.path.expanduser(exe)).exists()):
             fails.append(f"command '{exe}' not found")
+        fails += _script_missing(cmd, base, recipe.get("cwd"))
     if need and need <= b["memory_cap_gb"]:
         b["declared_memory_gb"] = need
         b["memory_cap_gb"] = round(min(b["memory_cap_gb"], need * 1.5), 2)  # the watchdog stops a job that overruns its estimate

@@ -1,6 +1,6 @@
 ---
 name: host-numa-tuning
-description: Making the host invisible to the GPU - NUMA-local CPU and memory binding, pinned memory, IRQ and NIC affinity, hugepages, CPU governor, swap, memlock, isolating system tasks. Use when timelines show host-side stalls or jitter.
+description: Making the host invisible to the GPU. Use when timelines show host-side stalls or jitter.
 ---
 
 # Host and NUMA tuning

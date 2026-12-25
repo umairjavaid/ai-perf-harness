@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -31,12 +32,13 @@ def rendered(f: Path, runtime: Path | None) -> bytes:
     data = f.read_bytes()
     if runtime is not None and f.suffix == ".md":
         data = data.replace(b"${CLAUDE_PLUGIN_ROOT}", str(runtime).encode())
+        data = re.sub(rb"\baiperf:(?=[a-z<])", b"", data)  # only a plugin puts its name in front of agents
     return data
 
 
-def copy_tree(src: Path, dst: Path, force: bool, report: list, runtime: Path | None = None):
+def copy_tree(src: Path, dst: Path, force: bool, report: list, runtime: Path | None = None, skip: set = frozenset()):
     for f in sorted(src.rglob("*")):
-        if f.is_dir() or "__pycache__" in f.parts:
+        if f.is_dir() or "__pycache__" in f.parts or f.name in skip:
             continue
         out = dst / f.relative_to(src)
         if out.exists() and not force and out.read_bytes() != rendered(f, runtime):
@@ -110,6 +112,13 @@ def remove_retired(cdir: Path, report: list) -> None:
         report.append("removed retired agents and commands: " + ", ".join(sorted(gone)))
 
 
+def drop_loaded_roster(cdir: Path) -> None:
+    """Claude Code reads every file in rules/ into every request, and it already lists the agents. The roster stays in the runtime."""
+    p = cdir / "rules" / "aiperf" / "agents.md"
+    if p.exists() and "Generated from `spec/roster.json`" in p.read_text():
+        p.unlink()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--target", choices=["user", "project"], default="project")
@@ -131,18 +140,19 @@ def main():
         shutil.rmtree(runtime, ignore_errors=True)
         shutil.rmtree(cdir / "rules" / "aiperf", ignore_errors=True)
         print(f"removed aiperf hooks and runtime from {cdir}. Agents, skills and commands were left in place; "
-              "delete them by name if you want (see rules/aiperf/agents.md for the list).")
+              "delete them by name if you want (the list: rules/aiperf/agents.md in the harness repository).")
         return
 
     report: list[str] = []
     copy_tree(ROOT / "agents", cdir / "agents", a.force, report, runtime)
     copy_tree(ROOT / "skills", cdir / "skills", a.force, report, runtime)
     copy_tree(ROOT / "commands", cdir / "commands", a.force, report, runtime)
-    copy_tree(ROOT / "rules", cdir / "rules", a.force, report, runtime)
+    copy_tree(ROOT / "rules", cdir / "rules", a.force, report, runtime, skip={"agents.md"})
+    drop_loaded_roster(cdir)
     copy_tree(ROOT / "scripts", runtime / "scripts", True, report)
     copy_tree(ROOT / "schemas", runtime / "schemas", True, report)
     copy_tree(ROOT / "spec", runtime / "spec", True, report)  # the roster and the checklist that perfctl reads
-    for d in ("rules", "skills", "examples", "config"):  # what agents and perfctl read by path
+    for d in ("rules", "skills", "examples", "config", "commands"):  # what agents and perfctl read by path
         copy_tree(ROOT / d, runtime / d, True, report, runtime)
     remove_retired(cdir, report)
 

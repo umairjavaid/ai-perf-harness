@@ -1,6 +1,6 @@
 ---
 name: top-down-profiling
-description: Top-down profiling from system timeline to kernel - choosing the cheapest profiler, NVTX ranges, Nsight Systems, PyTorch profiler, HTA, Nsight Compute - and building the time breakdown. Use when you need to know where the time goes.
+description: Top-down profiling from system timeline to kernel. Use when you need to know where the time goes.
 ---
 
 # Top-down profiling

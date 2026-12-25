@@ -1,6 +1,6 @@
 ---
 name: cloud-fabrics-and-accelerators
-description: Network and accelerator facts that differ from an NVIDIA and InfiniBand cluster - checking that NCCL really uses AWS EFA, and how to measure and tune AWS Trainium (Neuron) and Intel Gaudi, where graph compilation and buckets decide speed. Use on AWS EFA instances, Trainium, Inferentia or Gaudi.
+description: Network and accelerator facts that differ from an NVIDIA and InfiniBand cluster. Use on AWS EFA instances, Trainium, Inferentia or Gaudi.
 ---
 
 # Cloud fabrics and other accelerators

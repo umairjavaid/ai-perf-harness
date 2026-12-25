@@ -1,6 +1,6 @@
 ---
 name: system-inventory
-description: Studying the machine before anything runs - perfctl inventory (CPU, ISA, NUMA, memory, swap, THP, PCI accelerators with bound driver and PCIe link, NVIDIA driver/CUDA/persistence/MIG/ECC/clocks/topology, desktop session, storage, NICs/RDMA, cgroups, software stack) plus the workload fingerprint and cross-node mismatches. Use first in every mission and after any upgrade or reboot.
+description: Studying the machine before anything runs. Use first in every mission and after any upgrade or reboot.
 ---
 
 # System inventory

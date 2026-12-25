@@ -1,6 +1,6 @@
 ---
 name: data-pipeline
-description: Keeps the GPUs fed and checkpoints cheap: required read throughput against what storage delivers, DataLoader workers and pinned memory, GPU-side preprocessing, caching, and save and restore cost.
+description: Keeps the GPUs fed and checkpoints cheap.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

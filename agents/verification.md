@@ -1,6 +1,6 @@
 ---
 name: verification
-description: Judges a change against its contract and nothing else: reruns the identical recipe and profile, checks outcome, mechanism and guards, and issues accept, suspicious or reject.
+description: Judges a change against its contract and nothing else.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

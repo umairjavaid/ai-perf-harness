@@ -1,6 +1,6 @@
 ---
 name: intake
-description: Front door for every AI performance request. Works out who the user is and what they want, turns the goal into measurable targets, guards and a budget in one pass, and drafts the mission for the user to confirm.
+description: Front door for every AI performance request.
 tools: Read, Grep, Glob, Bash, Write, Skill
 model: sonnet
 skills:

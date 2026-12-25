@@ -335,7 +335,7 @@ class Mission:
             })
         gi = self.root / ".gitignore"
         if not gi.exists():
-            gi.write_text("profiles/\nsnapshots/\noutputs/\n*.nsys-rep\n*.ncu-rep\n")
+            gi.write_text("profiles/\nsnapshots/\noutputs/\n.stop-reminder\n*.nsys-rep\n*.ncu-rep\n")
 
 
 def iter_numbers(values: Iterable) -> list[float]:

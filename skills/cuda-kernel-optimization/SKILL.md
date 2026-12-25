@@ -1,6 +1,6 @@
 ---
 name: cuda-kernel-optimization
-description: Regime-specific CUDA and Triton kernel fixes - coalescing, tiling, bank conflicts, occupancy, ILP, fusion, Tensor Cores and lower precision, pipelining, warp specialization - plus the correctness gate. Use when a profiled hot kernel has a named regime.
+description: Regime-specific CUDA and Triton kernel fixes. Use when a profiled hot kernel has a named regime.
 ---
 
 # CUDA kernel optimization by regime

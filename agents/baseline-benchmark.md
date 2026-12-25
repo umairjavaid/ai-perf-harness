@@ -1,6 +1,6 @@
 ---
 name: baseline-benchmark
-description: Produces trustworthy numbers with error bars: fixes workload, shapes, warm-up and trials, runs scaling studies, and refuses baselines with too much noise.
+description: Produces trustworthy numbers with error bars.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

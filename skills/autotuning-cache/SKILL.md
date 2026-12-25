@@ -1,6 +1,6 @@
 ---
 name: autotuning-cache
-description: The six-step autotuning loop - measure workload signature, select candidates, benchmark, choose, cache, execute - with cache keys and invalidation on hardware or software change. Use to pick kernels or configs per shape or traffic pattern and reuse the choice.
+description: The six-step autotuning loop. Use to pick kernels or configs per shape or traffic pattern and reuse the choice.
 ---
 
 # Autotuning cache

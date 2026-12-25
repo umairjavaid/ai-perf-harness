@@ -1,6 +1,6 @@
 ---
 name: compiler
-description: Gets the most out of torch.compile/XLA: picks compile mode, removes graph breaks and recompilations, reads generated code before blaming the compiler.
+description: Gets the most out of torch.compile/XLA.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

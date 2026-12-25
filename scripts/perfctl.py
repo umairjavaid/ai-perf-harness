@@ -276,7 +276,8 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
     parse = recipe.get("parse") or {}
     okey = parse.get("outcome") or recipe.get("outcome_metric")
     if not recipe.get("command") or not okey:
-        sys.exit("perfctl: recipe needs 'command' and parse.outcome (the JSON key holding the outcome value)")
+        sys.exit("perfctl: recipe needs 'command' and parse.outcome (the JSON key holding the outcome value). "
+                 "`perfctl capture --help` shows a whole recipe; `perfctl recipe init --kind script` writes one")
     cmd = recipe["command"]
     cmd = cmd if isinstance(cmd, list) else shlex.split(cmd)
     cwd = (recipe_path.parent / recipe.get("cwd", ".")).resolve() if not os.path.isabs(recipe.get("cwd", ".")) else Path(recipe["cwd"])
@@ -1637,6 +1638,7 @@ def cmd_status(a, m: Mission):
 
 
 def main(argv=None):
+    from aiperf import recipes
     p = argparse.ArgumentParser(prog="perfctl", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--perf-dir", help="path to the .perf directory (default: nearest .perf upward, or $PERF_DIR)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
@@ -1649,7 +1651,8 @@ def main(argv=None):
     s = sub.add_parser("baseline", help="set or show the baseline")
     s.add_argument("action", choices=["set", "show"]); s.add_argument("--run"); s.add_argument("--allow-noisy", action="store_true")
     s.add_argument("--rebaseline", action="store_true"); s.add_argument("--reason"); s.set_defaults(f=cmd_baseline)
-    s = sub.add_parser("capture", help="run a recipe and write a run capture (identical before/after)")
+    s = sub.add_parser("capture", help="run a recipe and write a run capture (identical before/after)",
+                       formatter_class=argparse.RawDescriptionHelpFormatter, epilog=recipes.HELP)
     s.add_argument("--recipe", required=True); s.add_argument("--out", required=True); s.add_argument("--label", default=None)
     s.set_defaults(f=cmd_capture)
     s = sub.add_parser("capture-pair", help="alternate before and after runs of an open contract by swapping the changed files, so drift hits both alike")

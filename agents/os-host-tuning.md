@@ -1,6 +1,6 @@
 ---
 name: os-host-tuning
-description: Makes the host invisible to the GPU: NUMA alignment, CPU pinning, IRQ affinity, hugepages and host-side jitter.
+description: Makes the host invisible to the GPU.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

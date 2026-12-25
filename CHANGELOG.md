@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Changed
+- Help on a human-only command (`perfctl confirm-slo --help`) passes the Bash gate. Refusals of human-only commands name that reason once, say that nothing in the line ran, and say so when the goal is already confirmed.
+- The Stop hook asks once, per confirmation, to run `perfctl next` when Claude ends its turn after the user confirmed the goal and before any change was judged.
+- Preflight reports a script that is not in the recipe's `cwd`, with the folder it looked in. `perfctl capture --help` shows a whole recipe, and `schemas/recipe.schema.json` lists every field.
+- Less text in every request: shorter agent and skill descriptions, no second copy of the agent list in a manual install, and `/perf` holds the whole quick loop, so a one-machine mission no longer reads `/perf-mission`.
+- A manual install names agents without the plugin prefix in commands and rules.
 - A performance request in plain words, with no mission open, now adds a note that points Claude to `/perf` (`UserPromptSubmit` hook, `scripts/aiperf/intent.py`); the session-start line says the same. Before, Claude could edit the project with no goal, baseline or profile.
 - While a mission is open and its goal is not confirmed, or changed after the user confirmed it, project files cannot be edited. Before, changing the goal or budget switched the edit gate off. `perfctl pause` (human only) lifts it.
 - Every agent now receives its skills, the hand-off rules and the resolved path of the engine. Before, subagents got none of them (`tests/test_agent_context.py` checks what an agent really receives).

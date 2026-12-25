@@ -1,6 +1,6 @@
 ---
 name: rl-post-training
-description: Speeding up reinforcement-learning post-training (GRPO, PPO and similar) - splitting a step into rollout, reward, training and weight sync, stragglers, colocated against separate GPUs, asynchronous rollouts and staleness. Use when a training job generates its own samples with an inference engine.
+description: Speeding up reinforcement-learning post-training (GRPO, PPO and similar). Use when a training job generates its own samples with an inference engine.
 ---
 
 # RL post-training

@@ -5,6 +5,23 @@ import math
 
 from . import guard, platforms
 
+HELP = """a recipe (.perf/recipes/main.json; `perfctl recipe init --kind script` writes one sized for this machine):
+
+  {
+    "device": "cpu",
+    "limits": {"memory_gb": 4},
+    "command": ["python3", "measure.py"],
+    "cwd": "../..",
+    "outcome_metric": "seconds", "unit": "s",
+    "parse": {"outcome": "seconds", "guards": {"errors": "errors"}}
+  }
+
+  device   gpu, tpu, edge, cpu or any; limits.memory_gb is the peak RAM of the whole job, and a gpu job also needs limits.vram_gb
+  command  prints one JSON line per trial, here {"seconds": 1.9, "errors": 0}; parse names the keys to read
+  cwd      where the command starts, relative to THIS FILE: "../.." is the project root for a recipe in .perf/recipes/
+
+A baseline needs at least 5 trials: print 5 lines, or set "repeat": 5. Every field: schemas/recipe.schema.json in the harness."""
+
 KINDS = ("vllm", "sglang", "train", "script", "jax", "torch_xla", "trtexec", "tflite", "triton", "torchserve", "onnxruntime")
 EDGE_KINDS = ("trtexec", "tflite")  # run on the edge device of an edge-remote mission
 

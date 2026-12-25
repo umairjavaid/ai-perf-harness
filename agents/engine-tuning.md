@@ -1,6 +1,6 @@
 ---
 name: engine-tuning
-description: Tunes one serving engine on one node: batching and scheduling, KV cache and prefix caching, decoding and speculative decoding, and application-level savings such as prompt and response caching.
+description: Tunes one serving engine on one node.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

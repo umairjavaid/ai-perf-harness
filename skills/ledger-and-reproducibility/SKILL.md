@@ -1,6 +1,6 @@
 ---
 name: ledger-and-reproducibility
-description: Recording every iteration so it can be reproduced from its record alone - ledger entries, last-known-good, tried-change ledger, and comments beside non-obvious settings. Use after each verdict and when writing up a mission.
+description: Recording every iteration so it can be reproduced from its record alone. Use after each verdict and when writing up a mission.
 ---
 
 # Ledger and reproducibility

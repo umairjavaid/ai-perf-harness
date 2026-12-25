@@ -1,6 +1,6 @@
 ---
 name: distributed-training
-description: Scales training across GPUs and nodes and keeps it running: DDP, FSDP, tensor, pipeline and hybrid layouts from model size, memory and topology, balanced ranks, and recovery from faults.
+description: Scales training across GPUs and nodes and keeps it running.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

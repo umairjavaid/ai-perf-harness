@@ -1,6 +1,6 @@
 ---
 name: pytorch-hygiene
-description: Removes framework-level waste first: hidden syncs, Python overhead, non-Tensor-Core dtypes, unfused small ops, slow attention backends.
+description: Removes framework-level waste first.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

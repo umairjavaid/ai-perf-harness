@@ -1,6 +1,6 @@
 ---
 name: gpu-memory-management
-description: Fitting model and batch into GPU memory at least speed cost - memory snapshots, caching allocator settings and fragmentation, activation checkpointing, offload, FSDP sharding, preallocation. Use on OOMs, fragmentation, or when memory limits batch size.
+description: Fitting model and batch into GPU memory at least speed cost. Use on OOMs, fragmentation, or when memory limits batch size.
 ---
 
 # GPU memory management

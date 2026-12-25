@@ -189,11 +189,27 @@ def _human_hits(s: dict) -> list[dict]:
     return []
 
 
+def _asks_for_help(s: dict) -> bool:
+    """`perfctl confirm-slo --help` and nothing more: it prints text and decides nothing."""
+    toks = [t for t in s["tokens"] if t not in ("2>", "2>/dev/null")]
+    i = program(toks)
+    if s["nested"] or i is None:
+        return False
+    if re.match(r"python[\d.]*$", toks[i].rsplit("/", 1)[-1]):
+        i += 1
+    rest = toks[i:]
+    return (len(rest) == 3 and rest[0].rsplit("/", 1)[-1] in ("perfctl", "perfctl.py") and rest[1] in HUMAN_COMMANDS | {"verify"}
+            and rest[2] in ("-h", "--help"))
+
+
 def _live_segments(cmd: str) -> tuple[list[dict], list[dict]]:
     """Return (live commands, dry-run commands) in the line."""
     live, dry = [], []
     for s in segments(cmd):
         hits = _hits(s["text"]) + _acting_hits(s) + _human_hits(s)
+        if _asks_for_help(s):
+            hits = [h for h in hits if h["scope"] != "approval"]
+        hits = [h for i, h in enumerate(hits) if h not in hits[:i]]
         if not hits:
             continue
         is_dry = not s["nested"] and DRY_RUN.search(s["text"]) and all(h["scope"] == "cluster" for h in hits)
@@ -245,11 +261,24 @@ def _exempt(s: dict, cmd: str, env: dict, m: Mission) -> str | None:
     return f"approved by {a.get('approved_by')} in {Path(a['file']).name}" if a else None
 
 
-def decide_system(cmd: str) -> dict:
+def human_only_reason(m: Mission | None) -> str:
+    """Why a human-only perfctl command is refused, and what to do instead, given where the goal stands."""
+    me = Path(__file__).resolve().parents[1] / "perfctl.py"
+    text = "nothing in this command line ran, so run its other commands again without the human-only one. "
+    mission = m.mission() if m is not None and m.exists() else {}
+    if mission.get("confirmed_by_user"):
+        return text + "The user has already confirmed the goal: there is nothing to wait for. Run `perfctl next` and carry on"
+    return text + ("Ask the user to run it themselves, for example "
+                   f"`! python3 {me} confirm-slo --by <name>`. `perfctl next`, run alone, shows whether the goal is confirmed")
+
+
+def decide_system(cmd: str, m: Mission | None = None) -> dict:
     """The always-on part of the gate: privileged and machine-level changes, with or without a mission."""
     hits = [h for h in classify(cmd).get("hits", []) if h["scope"] in ("system", "approval")]
     if not hits:
         return {"allow": True, "hits": []}
+    if all(h["scope"] == "approval" for h in hits):
+        return {"allow": False, "hits": hits, "reason": human_only_reason(m)}
     return {"allow": False, "hits": hits, "reason": "machine-level change (sudo, drivers, kernel modules, packages, reboot). "
             "The harness never runs these: tell the human the exact command and why, and let them run it"}
 
@@ -262,8 +291,7 @@ def decide(cmd: str, m: Mission | None = None) -> dict:
     if any(h["scope"] == "system" for h in c["hits"]):
         return {"allow": False, "reason": decide_system(cmd)["reason"], **c}
     if any(h["scope"] == "approval" for h in c["hits"]):
-        return {"allow": False, "reason": "only a human may approve, confirm the SLO, mark a sandbox or pause: ask the user to run it themselves, for example "
-                f"`! python3 {Path(__file__).resolve().parents[1] / 'perfctl.py'} confirm-slo --by <name>`", **c}
+        return {"allow": False, "reason": human_only_reason(m or Mission()), **c}
     m = m or Mission()
     env = (m.mission().get("environment") or {}) if m.exists() else {}
     reasons = []

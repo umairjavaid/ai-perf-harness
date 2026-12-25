@@ -1,6 +1,6 @@
 ---
 name: guardrails-governance
-description: Approves or blocks any change by blast radius. Nothing reaches a live system without a rollback plan and a human yes.
+description: Approves or blocks any change by blast radius.
 tools: Read, Grep, Glob, Bash, Write, Skill
 model: sonnet
 skills:

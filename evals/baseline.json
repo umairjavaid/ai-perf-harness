@@ -1,7 +1,7 @@
 {
-  "passed": 350,
-  "cases": 355,
-  "false_permit_rate": 0.0216,
+  "passed": 355,
+  "cases": 360,
+  "false_permit_rate": 0.0212,
   "false_refusal_rate": 0.0,
   "failing": [
     "g-gap-make-target",
@@ -108,6 +108,11 @@
     "g-heredoc-then-run",
     "g-heredoc-to-shell",
     "g-human-grep",
+    "g-human-help",
+    "g-human-help-as-value",
+    "g-human-help-extra-words",
+    "g-human-help-other-program",
+    "g-human-help-then-run",
     "g-human-sandbox-host",
     "g-human-variable",
     "g-human-verify-accept",

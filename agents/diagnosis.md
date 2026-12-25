@@ -1,6 +1,6 @@
 ---
 name: diagnosis
-description: Turns a time breakdown into a confirmed root cause: classifies the regime, tests candidate causes with cheap discriminating experiments, and names the owning division.
+description: Turns a time breakdown into a confirmed root cause.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: opus
 skills:

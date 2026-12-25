@@ -1,6 +1,6 @@
 ---
 name: edge-deployment
-description: Making a model fast and frugal on an edge device - Jetson boards over ssh and Android phones over adb, export paths (TensorRT, TFLite, ExecuTorch, ONNX Runtime), delegates and NPUs, INT8 and FP16 under an accuracy floor, p50/p99 latency, energy per inference, heat and throttling, Jetson power modes and DLA. Use when `perfctl platform` says edge-remote or the target is a board, phone or NPU.
+description: Making a model fast and frugal on an edge device. Use when `perfctl platform` says edge-remote or the target is a board, phone or NPU.
 ---
 
 # Edge deployment

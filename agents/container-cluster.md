@@ -1,6 +1,6 @@
 ---
 name: container-cluster
-description: Makes containerized GPU deployments reproducible and overhead-free and places jobs so no GPU idles: CUDA stack in images, startup time, affinity, Kubernetes scheduling, MIG and MPS sharing plans, quotas.
+description: Makes containerized GPU deployments reproducible and overhead-free and places jobs so no GPU idles.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:

@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/umairjavaid/ai-perf-harness/schemas/recipe.schema.json",
+  "title": "Recipe",
+  "description": "How a benchmark is run, the same way every time. Written to .perf/recipes/<name>.json; `perfctl recipe init` writes a first one and `perfctl capture` runs it.",
+  "type": "object",
+  "required": [
+    "device",
+    "limits",
+    "command",
+    "parse"
+  ],
+  "properties": {
+    "device": {
+      "type": "string",
+      "description": "Where the job runs, decided from the inventory",
+      "enum": [
+        "gpu",
+        "tpu",
+        "edge",
+        "cpu",
+        "any"
+      ]
+    },
+    "limits": {
+      "type": "object",
+      "required": [
+        "memory_gb"
+      ],
+      "properties": {
+        "memory_gb": {
+          "type": "number",
+          "description": "Expected peak host RAM of the whole job"
+        },
+        "vram_gb": {
+          "type": "number",
+          "description": "Expected peak accelerator memory; required for gpu and tpu"
+        },
+        "disk_gb": {
+          "type": "number",
+          "description": "Disk it downloads or writes"
+        },
+        "disk_path": {
+          "type": "string",
+          "description": "Where that disk is"
+        },
+        "cpus": {
+          "type": "number",
+          "description": "CPU cores it may use"
+        },
+        "gpu_index": {
+          "type": "integer",
+          "description": "Which card"
+        }
+      }
+    },
+    "command": {
+      "type": [
+        "array",
+        "string"
+      ],
+      "description": "The program and its arguments. Prints one JSON line per trial unless parse.file is set"
+    },
+    "cwd": {
+      "type": "string",
+      "description": "Where the command starts, relative to the recipe file (or absolute). \"../..\" is the project root for a recipe in .perf/recipes/. Default: the recipe's own folder"
+    },
+    "env": {
+      "type": "object",
+      "description": "Environment variables for the command"
+    },
+    "repeat": {
+      "type": "integer",
+      "description": "How many times to run the command"
+    },
+    "timeout_s": {
+      "type": "number",
+      "description": "Stop the command after this many seconds"
+    },
+    "ports": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      },
+      "description": "Ports the job binds; preflight checks they are free"
+    },
+    "gpus": {
+      "type": "number",
+      "description": "GPUs used, to turn wall time into GPU-hours"
+    },
+    "outcome_metric": {
+      "type": "string",
+      "description": "Name of the outcome, the same as the mission's slo.outcome_metric"
+    },
+    "unit": {
+      "type": "string",
+      "description": "Its unit"
+    },
+    "parse": {
+      "type": "object",
+      "required": [
+        "outcome"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "description": "JSON key of the outcome value (dotted paths allowed)"
+        },
+        "guards": {
+          "type": "object",
+          "description": "Guard name to JSON key"
+        },
+        "mechanism": {
+          "type": "object",
+          "description": "Mechanism metric name to JSON key"
+        },
+        "aggregate": {
+          "type": [
+            "string",
+            "object"
+          ],
+          "description": "median (default) or last, for all or per name"
+        },
+        "file": {
+          "type": "string",
+          "description": "Read the rows from this file, relative to cwd, not from the output"
+        },
+        "format": {
+          "type": "string",
+          "description": "Format of the rows",
+          "enum": [
+            "json",
+            "jsonl",
+            "csv",
+            "regex"
+          ]
+        },
+        "pattern": {
+          "type": "string",
+          "description": "Regex with named groups, for format regex"
+        }
+      }
+    },
+    "outputs": {
+      "type": "object",
+      "description": "The program's result file and how to compare it: file, compare (exact, text or json), rtol, atol, min_match"
+    },
+    "hash_files": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Helper files that belong to the recipe, relative to the recipe file. Not the code under test"
+    }
+  },
+  "examples": [
+    {
+      "device": "cpu",
+      "limits": {
+        "memory_gb": 4
+      },
+      "command": [
+        "python3",
+        "measure.py"
+      ],
+      "cwd": "../..",
+      "repeat": 5,
+      "outcome_metric": "seconds",
+      "unit": "s",
+      "parse": {
+        "outcome": "seconds",
+        "guards": {
+          "errors": "errors"
+        }
+      }
+    }
+  ]
+}

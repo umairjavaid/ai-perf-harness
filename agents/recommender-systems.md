@@ -1,6 +1,6 @@
 ---
 name: recommender-systems
-description: Tunes ranking and recommendation models whose cost is in large embedding tables: sharding and caching of tables, lookup kernels, feature pipelines, and ranking latency at the query rate.
+description: Tunes ranking and recommendation models whose cost is in large embedding tables.
 tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 model: sonnet
 skills:
