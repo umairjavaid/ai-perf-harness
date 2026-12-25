@@ -15,9 +15,19 @@ from helpers import PERFCTL, ROOT, Project, perfctl, write
 sys.path.insert(0, str(ROOT / "scripts"))
 from aiperf import window  # noqa: E402
 
-# Notes when it starts and ends, so a test can see whether two runs overlapped.
-JOB = "import json, sys, time\nwith open(sys.argv[1], 'a') as f:\n    f.write(f'start {time.time()}\\n')\ntime.sleep(float(sys.argv[2]))\n" \
-      "with open(sys.argv[1], 'a') as f:\n    f.write(f'end {time.time()}\\n')\nprint(json.dumps({'step_time_ms': 1.0}))\n"
+# Notes when it starts and ends, so a test can see whether two runs overlapped. It ends when the test says so, however slow the machine is.
+JOB = """import json, os, sys, time
+def note(what):
+    with open(sys.argv[1], "a") as f:
+        f.write(what + "\\n")
+note("start")
+for _ in range(600):
+    if os.path.exists(sys.argv[1] + ".go"):
+        break
+    time.sleep(0.1)
+note("end")
+print(json.dumps({"step_time_ms": 1.0}))
+"""
 
 
 class Locks(unittest.TestCase):
@@ -92,11 +102,11 @@ class Captures(unittest.TestCase):
         self.log = Path(d.name) / "log"
         self.env = dict(os.environ, AIPERF_LOCK_DIR=d.name)
 
-    def project(self, seconds):
+    def project(self):
         p = Project()
         self.addCleanup(p.cleanup)
         (p.dir / "job.py").write_text(JOB)
-        write(p.perf / "recipes/main.json", {"command": [sys.executable, "job.py", str(self.log), str(seconds)], "cwd": str(p.dir), "device": "cpu",
+        write(p.perf / "recipes/main.json", {"command": [sys.executable, "job.py", str(self.log)], "cwd": str(p.dir), "device": "cpu",
                                              "limits": {"memory_gb": 0.2}, "outcome_metric": "step_time_ms", "parse": {"outcome": "step_time_ms"}})
         return p
 
@@ -104,24 +114,37 @@ class Captures(unittest.TestCase):
         return subprocess.Popen([sys.executable, str(PERFCTL), "--perf-dir", str(p.perf), "capture", "--recipe", str(p.perf / "recipes/main.json"),
                                  "--out", str(p.perf / "runs/x.json")], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
+    def started(self):
+        for _ in range(600):
+            if self.log.exists():
+                return
+            time.sleep(0.1)
+        self.fail("the job did not start")
+
     def test_two_projects_take_turns(self):
-        a, b = self.project(2), self.project(2)
-        runs = [self.start(a), self.start(b)]
-        said = [r.communicate(timeout=60)[1] for r in runs]
+        a, b = self.project(), self.project()
+        first = self.start(a)
+        self.started()
+        second, said = self.start(b), ""
+        for line in second.stderr:  # ends at the latest when the second one gives up waiting
+            said += line
+            if "waiting for" in line:
+                break
+        Path(f"{self.log}.go").touch()
+        runs = [first, second]
+        for r in runs:
+            said += r.communicate(timeout=60)[1]
         self.assertEqual([r.returncode for r in runs], [0, 0], said)
         self.assertEqual([x.split()[0] for x in self.log.read_text().splitlines()], ["start", "end", "start", "end"])
-        self.assertTrue(any("waiting for `perfctl capture` in" in s for s in said))
+        self.assertTrue("waiting for `perfctl capture` in" in said)
         notes = [json.loads((p.perf / "runs/x.json").read_text())["machine"] for p in (a, b)]
         self.assertTrue(all(n["exclusive"] for n in notes))
-        self.assertTrue(any(n.get("waited_s", 0) > 0 for n in notes))
+        self.assertTrue(notes[1]["waited_s"] > 0)
 
     def test_a_killed_run_leaves_no_lock(self):
-        p = self.project(30)
+        p = self.project()
         r = self.start(p)
-        for _ in range(200):
-            if self.log.exists():
-                break
-            time.sleep(0.1)
+        self.started()
         r.send_signal(signal.SIGKILL)
         r.communicate()
         subprocess.run(["pkill", "-f", str(self.log)], check=False)  # this test's own job, by its log file
