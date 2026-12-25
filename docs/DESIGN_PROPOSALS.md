@@ -6,41 +6,47 @@ Larger changes that follow from the [audit](AUDIT.md). All are **proposed**; non
 
 **Problem.** Nothing contains a job that does something the hooks do not recognise (F4, F6).
 
-**Existing behavior.** Hooks read the command text. The guard caps memory. Jobs run as the user, with their files, network and credentials.
+**Existing behavior.** Hooks read the command text. The guard caps memory. Jobs run as the user, with their files and network.
+
+**What Claude Code offers** (its [comparison](https://code.claude.com/docs/en/sandbox-environments), read on 2026-12-25; "tried" means tried here on a CPU machine, as an ordinary user):
+
+| Option | What it contains | Needs | Enough for unattended runs? |
+| --- | --- | --- | --- |
+| Permission modes and rules | which tool calls run | nothing | no: they decide, they do not contain. Auto mode is a second check on top |
+| Sandboxed Bash tool | shell commands only; not file tools, hooks or MCP servers | bubblewrap, socat | no, its documentation says so |
+| Sandbox runtime (`srt`) around the whole client | everything the session starts | bubblewrap, socat, ripgrep, Node; no Docker, no root while it runs | yes, its documentation names it. Tried. Beta: its settings may change |
+| Dev container or own container | everything, with its own system image | Docker, and the NVIDIA container toolkit for a GPU | yes. Not tried here |
+| Virtual machine | everything, with its own kernel | a hypervisor or a rented machine; a passed-through GPU is lost to the host | yes, the strongest |
+
+**Tried with sandbox runtime 0.0.84.** Refused: writing, deleting and reading outside the project, reading an SSH key, forging or moving the approvals folder, direct connections, hosts that are not listed, stopping a process outside, `su`, a nested namespace. Working: the project, a listed host, a local server, worker processes, shared memory, the guard's own tests, and the client's start. Timing of computing, system calls, file writes and process starts differed by less than this noisy machine's own spread; that has to be measured again on a quiet one.
+
+What it does not do by itself:
+
+- **Memory and CPU:** no limits. `perfctl session` already puts a whole session into a systemd scope with a memory cap; the sandbox goes inside it.
+- **GPU:** `/dev` holds no GPU devices. The setting `bwrapPath` accepts a small script that adds them. A stand-in device could be opened that way; no real GPU was tried.
+- **Unix sockets:** refused by default, which breaks Python's `multiprocessing.Manager`. Allowing them needs `/run` hidden, or a job reaches Docker and systemd.
+- **Credentials:** a variable it withholds can still be read in `/proc/1/environ`, so the launcher must start it with an allow-listed environment. A job can read Claude's own login, because the client needs it; the short host list limits where it could go.
 
 **Proposed solution.** Three levels, recorded in the mission and shown in the report:
 
 | Level | For | What enforces it |
 | --- | --- | --- |
-| 0 Attended | a person approves commands | Claude Code permission prompts, hooks and guard, as today |
-| 1 Contained session | unattended work on one machine | the whole Claude Code process in a container as an unprivileged user, with the controls below |
-| 2 Virtual machine | untrusted code, or a machine shared with production | a disposable VM, or an instance the provider rents for the run |
+| 0 Attended | a person approves commands | Claude Code's permission prompts, hooks and guard, as today |
+| 1 Contained session | unattended work on one machine | `perfctl session --isolated`: the systemd scope, and in it the sandbox runtime with settings perfctl writes. A container the user already has is accepted when it passes the same check |
+| 2 Virtual machine | untrusted code, or a machine shared with production | a disposable VM, or an instance rented for the run |
 
-Controls at level 1:
+perfctl writes the settings from the mission: only the project and the client's state are writable; approvals, the client's settings and its plugins are read-only; the home folder is hidden except for the toolchain; the network is the model API plus the hosts the user names; the devices are those of the mission. The hooks stay as a policy layer.
 
-- **User:** no root, no sudo, no added capabilities, `no-new-privileges`.
-- **Files:** only the project is writable. The approvals folder is mounted read-only, so a human confirms from outside. No home directory, no Docker socket.
-- **Resources:** cgroup limits for memory, CPU, processes and disk, set from the inventory.
-- **Network:** refused except for a list: the model API, plus the hosts the mission names.
-- **Credentials:** none from the host except the model login. Jobs get an environment built from an allow list, without that login.
-- **GPU:** only the devices the mission names. A GPU given to a container shares its driver with the host, so level 1 does not protect against a driver exploit. Level 2 with a passed-through GPU does better.
-- **Approval:** anything outside these limits stops and waits for a human.
-
-`perfctl isolation check` tests each control from the inside, for example by trying to write outside the project, and records the result. Unattended mode refuses to start when a control is missing. It never falls back silently.
+`perfctl isolation check` tries each escape from the inside and records the result. Unattended mode refuses to start when a control is missing, also without a systemd scope. It never falls back silently.
 
 **Alternatives.**
-- Claude Code's own Bash sandbox: worth switching on at level 0. Its documentation says it is not a security boundary, and it covers shell commands only, not hooks, file edits or MCP servers.
-- The sandbox runtime around the whole client: lighter than a container, but in beta. GPU access inside it is untested here.
-- More patterns in the hooks: still needed against accidents, but F4 shows a list is never complete.
-- One container per experiment: slower, and the agent itself stays outside.
+- Requiring Docker: its daemon needs root to install, a GPU needs another toolkit, and jobs that start containers themselves would need the daemon inside. It stays possible, not required.
+- Writing our own bubblewrap command: a second sandbox to maintain.
+- More patterns in the hooks: F4 shows a list is never complete.
 
-**Why necessary.** The brief requires that hooks are never the boundary, and unattended runs already use automatic permissions.
+**Trade-offs.** A beta dependency, pinned to a version and needed for unattended runs only. A GPU in the sandbox shares its driver with the host, so level 1 does not stop a driver exploit; level 2 does better. Jobs that start containers do not work at level 1. Profilers that need extra privileges stay at level 0 or go to level 2.
 
-**Benefits.** An unrecognised command can damage only the project copy.
-
-**Trade-offs.** Docker and the NVIDIA container toolkit become requirements for unattended use. Some profilers need extra privileges in a container; those runs stay at level 0 or go to level 2. Container overhead must be measured, since it could change results.
-
-**Success.** A suite of escape attempts (files, network, credentials, processes, memory, privileged containers) fails at level 1 on a CPU machine and on one GPU machine. Timing inside and outside differs by less than the noise.
+**Success.** The escape attempts (files, network, credentials, processes, memory) fail at level 1 on a CPU machine in CI and on one GPU machine, where PyTorch, CUDA and a profiler still work. Timing inside and outside differs by less than the noise.
 
 ## DP-2 Transactional mission storage (REL-1, REL-2)
 

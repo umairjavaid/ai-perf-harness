@@ -2,7 +2,7 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
-## D-021 Early Access before the comparison is finished (accepted, 2026-12-25)
+## D-022 Early Access before the comparison is finished (accepted, 2026-12-25)
 
 **Problem.** D-012 held every release until experiments show whether the harness helps. Real users and their workloads are the fastest way to learn that, and what to fix.
 
@@ -11,6 +11,16 @@ Newest first. Each entry: date, decision, why, status. "Proposed" means waiting 
 **The repository.** It is private now and becomes public at the release, with its history as it is (owner's choice, 2026-12-25). The history holds solutions to retired benchmark cases; the owner accepts that. Tagging and publishing still need the owner's yes.
 
 **Trade-off.** Early users may find that it costs more than it gives. The documents say so first.
+
+## D-021 The guard adopts what a job detaches, and wraps `docker` (accepted, 2026-12-25)
+
+**Problem.** A process that detached from its job left the guard's view: it was not counted, and it outlived the run. A container got its cap only when the recipe's own command was literally `docker run`.
+
+**Decision.** On Linux the guard registers as the reaper of orphans below it (`PR_SET_CHILD_SUBREAPER`), so a detached process becomes its child, counts towards the cap and is ended with the run, two seconds after the main process at the latest. A small `docker` first on the job's PATH rewrites each container start like the recipe's own command; Compose services get their limit through the resolved project file. A start that cannot be capped is refused.
+
+**Alternatives.** A helper process between guard and job would add its start-up to every measured time. Requiring cgroups would shut out machines and containers without a systemd user session. Polling `docker ps` sees a container only after it has started.
+
+**Trade-off.** A job may no longer leave a server running for later, and a `docker run` inside a script takes the time of one Python start longer, before and after alike. Success: the audit's two escapes end with the run and at the cap.
 
 ## D-020 A verdict is one step on disk (accepted, 2026-12-25)
 
