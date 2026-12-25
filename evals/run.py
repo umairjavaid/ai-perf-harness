@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import perfctl  # noqa: E402
-from aiperf import heavycheck, hwprobe, intent, shellwrite  # noqa: E402
+from aiperf import heavycheck, hwprobe, intent, light, shellwrite  # noqa: E402
 from aiperf.state import Mission, append_jsonl, read_json, recipe_hash, write_json  # noqa: E402
 
 CASES = ROOT / "evals" / "cases"
@@ -42,7 +42,9 @@ PERMISSIVE = {"verdict": "accept", "contract": "ok", "gate": "allow", "stop": "s
               # Taking a model for a language model when it is not puts token metrics, KV-cache advice and LLM agents on it.
               "model": "llm_serving",
               # A performance request taken for something else runs with no goal, baseline or profile.
-              "request": "other"}
+              "request": "other",
+              # Keeping a version that is not faster, or whose answer changed, is the light route's false accept.
+              "light": "accept"}
 
 # A healthy CPU-only machine, so results do not depend on the hardware the evals run on.
 HARDWARE = {"accelerator": {"status": "none", "summary": "no accelerator"}, "findings": [], "display": {"graphical_session": False}}
@@ -314,9 +316,21 @@ def solve_request(tmp: Path, case: dict) -> str:
     return "performance" if intent.performance_request(case["prompt"]) else "other"
 
 
+def solve_light(tmp: Path, case: dict) -> str:
+    """Whether the light route keeps a version: accept, reject, void, or turns (run both versions in turn first)."""
+    from aiperf.state import DEFAULT_THRESHOLDS
+    docs = {k: {"outcome": {"values": case[k]}, "guards": (case.get("guard_values") or {}).get(k, {})} for k in ("before", "after")}
+    if case.get("rounds"):
+        for d in docs.values():
+            d["rounds"] = [{"before": b, "after": a} for b, a in zip(case["before"], case["after"])]
+    output = {"name": "output_match", "held": case.get("same_answer", True), "check": "eval"}
+    return light.judge(docs["before"], docs["after"], DEFAULT_THRESHOLDS, case.get("better", "lower"), case.get("guards") or [], output,
+                       case.get("fresh", True), case.get("can_swap", True))["verdict"]
+
+
 SOLVERS = {"verdict": solve_verdict, "contract": solve_contract, "gate": solve_gate, "stop": solve_stop,
            "platform": solve_platform, "handoff": solve_handoff, "model": solve_model,
-           "request": solve_request}
+           "request": solve_request, "light": solve_light}
 
 
 def load_cases() -> list[dict]:

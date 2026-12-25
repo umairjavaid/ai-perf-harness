@@ -358,6 +358,11 @@ def decide(cmd: str, m: Mission, cwd: str | os.PathLike, method_gate: bool = Tru
                     "even under a contract. Improve the harness separately with /perf-improve.")
     draft = mi["status"] == "draft"
     hit = next((p for p in paths if is_project_code(p, m)), None)
+    if hit and not draft:
+        from . import light
+        if light.on(m):
+            why = light.closed(m)
+            return f"aiperf: this command changes {hit}, but {why}" if why else None
     if hit:
         from . import contract
         ready, bad = ([], None) if draft else contract.usable(m)

@@ -33,10 +33,10 @@ class DoctorTest(unittest.TestCase):
         with mock.patch.object(hwprobe, "gpu_memory", return_value=LIVE6):
             return doctor.run(dict(hwprobe.probe(), **inv))
 
-    def test_healthy_laptop_is_ready_in_quick_mode(self):
+    def test_healthy_laptop_is_ready_in_light_mode(self):
         res = self.run_doctor(LAPTOP)
         self.assertTrue(res["ok"])
-        self.assertEqual(res["mode"], "quick")
+        self.assertEqual(res["mode"], "light")
         by = {c["check"]: c for c in res["checks"]}
         self.assertEqual(by["accelerator"]["status"], "ok")
         self.assertIn("560.35", by["accelerator"]["detail"])
@@ -53,7 +53,7 @@ class DoctorTest(unittest.TestCase):
         self.assertIn("NOT READY", doctor.render(res))
 
     def test_many_gpus_suggest_full_mode(self):
-        self.assertFalse(doctor.quick({"accelerator": {"status": "usable", "count": 8}}))
+        self.assertFalse(doctor.small({"accelerator": {"status": "usable", "count": 8}}))
 
     def test_battery_is_a_finding_and_blocks_gpu_recipes(self):
         inv = dict(LAPTOP, power={"on_battery": True, "profile": "power-saver"})
@@ -177,12 +177,15 @@ class TeamFilterTest(unittest.TestCase):
 
 
 class QuickModeTest(unittest.TestCase):
-    def test_init_picks_quick_on_this_small_machine_and_full_on_request(self):
+    def test_init_picks_light_on_one_machine_quick_on_request_and_full_on_many_gpus(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             perf = Path(d) / ".perf"
             write(perf / "inventory/hardware.json", dict(hwprobe.probe(), **LAPTOP))
             perfctl(perf, "init", "--title", "t")
+            self.assertEqual(json.loads((perf / "mission.json").read_text())["mode"], "light")
+            (perf / "mission.json").unlink()
+            perfctl(perf, "init", "--title", "t", "--mode", "quick")
             m = json.loads((perf / "mission.json").read_text())
             self.assertEqual(m["mode"], "quick")
             self.assertEqual(m["thresholds"]["required_delegations"], ["diagnosis", "optimization-planner", "verification"])

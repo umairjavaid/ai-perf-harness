@@ -8,7 +8,7 @@ from contextlib import redirect_stdout
 from _common import ROOT, disabled, mission_for, read_input
 
 import perfctl
-from aiperf import intent
+from aiperf import intent, light
 
 
 def scope_tip() -> str:
@@ -36,7 +36,8 @@ def main():
         perfctl.main(["--perf-dir", str(m.root), "status"])
     print("[aiperf] Active performance mission state (from .perf/):\n" + buf.getvalue().strip()
           + f"\nperfctl = python3 {perfctl_path}"
-          + "\nFollow rules/aiperf/method-loop.md. Resume with /perf-status or /perf." + scope_tip())
+          + ("\nLight mission: `perfctl next` names the next step." if light.on(m) else "\nFollow rules/aiperf/method-loop.md. Resume with /perf-status or /perf.")
+          + scope_tip())
 
 
 if __name__ == "__main__":

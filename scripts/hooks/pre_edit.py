@@ -5,7 +5,7 @@ from pathlib import Path
 
 from _common import at_least, block, disabled, mission_for, read_input, rel_to_perf, stop_first_edit
 
-from aiperf import contract, shellwrite, snapshot
+from aiperf import contract, light, shellwrite, snapshot
 
 
 def main():
@@ -40,6 +40,11 @@ def main():
     if mi["status"] == "draft":
         if shellwrite.is_project_code(Path(path), m):
             block(shellwrite.unconfirmed(path, mi))
+        return
+    if light.on(m):
+        why = light.closed(m)
+        if why and shellwrite.is_project_code(Path(path), m):
+            block(f"aiperf: {why}.")
         return
     ready, bad = contract.usable(m)
     if not ready and not shellwrite.scratch(Path(path), m) and not shellwrite.new_note(Path(path), m):

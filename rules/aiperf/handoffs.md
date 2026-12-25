@@ -1,5 +1,7 @@
 # Hand-off documents (always follow)
 
+For the team routes only: a light mission has no hand-offs.
+
 Agents talk only through these files, so every step is visible and auditable. Schemas are in `${CLAUDE_PLUGIN_ROOT}/schemas/`.
 
 | From | To | Document | Path |
