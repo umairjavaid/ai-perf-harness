@@ -23,6 +23,8 @@ FLAGS = {
     "distribution_guard": ("off", "warn", "block"),
     # Act on the detected model type (agents, next step, accuracy check). A type declared in workload.json is always used.
     "model_types": ("off", "on"),
+    # After a performance request, refuse the first project edit made without a mission, once per request.
+    "mission_gate": ("off", "once"),
 }
 
 CONFIG = Path(__file__).resolve().parents[2] / "config" / "flags.json"

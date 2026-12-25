@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""UserPromptSubmit: when the user asks for performance work in plain words and no mission is open, point Claude at /perf.
+
+Never refuses a prompt. What it prints is added to Claude's context for that turn.
+"""
+import sys
+
+from _common import ROOT, at_least, disabled, mission_for, read_input
+
+from aiperf import flags, intent
+
+
+def main():
+    if disabled() or not at_least("standard"):
+        return
+    data = read_input()
+    prompt = str(data.get("prompt") or "").lstrip()
+    if prompt.startswith("/") or mission_for(data).exists():  # a command already chose its path; an open mission has its own gates
+        return
+    if intent.performance_request(prompt):
+        print(intent.note(ROOT))
+        if flags.on("mission_gate"):
+            intent.remember(data.get("session_id"))
+
+
+if __name__ == "__main__":
+    main()
+    sys.exit(0)

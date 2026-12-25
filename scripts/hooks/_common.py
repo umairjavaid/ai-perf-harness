@@ -2,7 +2,7 @@
 
 Profiles (env AIPERF_HOOK_PROFILE):
   minimal  - live-change gate and state-file guard only
-  standard - + contract gate on edits, contract/run/breakdown validation, session status, and refuse to end a
+  standard - + a pointer to /perf when a performance request arrives and no mission is open, contract gate on edits, contract/run/breakdown validation, session status, and refuse to end a
              turn while a contract awaits its verdict (default)
   strict   - same as standard today; kept so existing settings keep working
 Set AIPERF_HOOKS=off to disable every hook.
@@ -16,7 +16,8 @@ import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
 
 from aiperf.state import Mission, append_jsonl, now_iso, perf_dir  # noqa: E402
 
@@ -77,6 +78,14 @@ def block(msg: str) -> None:
     log_refusal(msg)
     sys.stderr.write(msg.rstrip() + "\n")
     sys.exit(2)
+
+
+def stop_first_edit(data: dict, m: Mission, changes_project) -> None:
+    """Flag `mission_gate`: after a performance request, refuse the first project edit made without a mission, once."""
+    from aiperf import flags, intent
+    if flags.on("mission_gate") and at_least("standard") and not m.exists() and changes_project() and intent.take(data.get("session_id")):
+        block("aiperf: the user asked for performance work and no mission is open, so nothing has been measured yet. " + intent.note(ROOT)
+              + " This stop happens once: if a mission does not fit, tell the user why and repeat the edit.")
 
 
 def rel_to_perf(path: str, m: Mission) -> str | None:

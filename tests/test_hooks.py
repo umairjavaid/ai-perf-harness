@@ -1,4 +1,8 @@
 import json
+import os
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -240,9 +244,89 @@ class TestHooks(unittest.TestCase):
         self.assertEqual(json.loads(r.stdout)["verdict"], "accept")
         self.assertEqual(self.bash("echo x >> .perf/delegations.jsonl").returncode, 2)
 
+    def test_an_unconfirmed_goal_keeps_project_files_closed(self):
+        self.p.contract(1)  # even with a contract open
+        perfctl(self.p.perf, "confirm-slo", "--by", "human", "--revoke")
+        def edit(path):
+            return hook("pre_edit.py", {"cwd": str(self.p.dir), "tool_input": {"file_path": str(path)}})
+        r = edit(self.p.dir / "train.py")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("confirm-slo", r.stderr)
+        self.assertEqual(self.bash("echo x > train.py").returncode, 2)
+        self.assertEqual(edit(self.p.dir / "notes.md").returncode, 0)
+        self.assertEqual(edit(self.p.perf / "intake.json").returncode, 0)
+        self.assertEqual(hook("pre_edit.py", {"cwd": str(self.p.dir), "tool_input": {"file_path": str(self.p.dir / "train.py")}},
+                              {"AIPERF_HOOK_PROFILE": "minimal"}).returncode, 0)
+        perfctl(self.p.perf, "pause", "--by", "human")
+        self.assertEqual(edit(self.p.dir / "train.py").returncode, 0)
+
     def test_no_mission_no_gate(self):
         r = hook("pre_bash.py", {"cwd": "/tmp", "tool_input": {"command": "kubectl apply -f x"}})
         self.assertEqual(r.returncode, 0)
+
+
+class TestPerformanceRequest(unittest.TestCase):
+    """A request in plain words, with no mission open (a real session once went straight to editing)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name) / "proj"
+        self.dir.mkdir()
+        self.env = {"AIPERF_MEMORY_DIR": str(Path(self.tmp.name) / "memory"), "AIPERF_FLAG_MISSION_GATE": "off"}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def ask(self, prompt, cwd=None, **env):
+        return hook("prompt_submit.py", {"cwd": str(cwd or self.dir), "session_id": "s1", "prompt": prompt}, dict(self.env, **env))
+
+    def edit(self, name="app.py", session="s1", **env):
+        return hook("pre_edit.py", {"cwd": str(self.dir), "session_id": session, "tool_input": {"file_path": str(self.dir / name)}},
+                    dict(self.env, **env))
+
+    def test_points_at_the_front_door(self):
+        r = self.ask("Make this service faster")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn('"aiperf:perf"', r.stdout)
+        self.assertIn(str(ROOT / "commands/perf.md"), r.stdout)
+
+    def test_stays_quiet_otherwise(self):
+        for prompt in ("Fix the failing login test", "/perf make this faster", "", None):
+            self.assertEqual(self.ask(prompt).stdout, "", prompt)
+        self.assertEqual(self.ask("Make this faster", AIPERF_HOOKS="off").stdout, "")
+        self.assertEqual(self.ask("Make this faster", AIPERF_HOOK_PROFILE="minimal").stdout, "")
+        p = Project()
+        self.addCleanup(p.cleanup)
+        self.assertEqual(self.ask("Make this faster", cwd=p.dir).stdout, "")
+
+    def test_no_edit_is_stopped_by_default(self):
+        self.ask("Make this service faster")
+        self.assertEqual(self.edit().returncode, 0)
+
+    def test_flag_stops_the_first_edit_once(self):
+        on = {"AIPERF_FLAG_MISSION_GATE": "once"}
+        self.assertEqual(self.edit(**on).returncode, 0)  # nothing was asked yet
+        self.ask("Make this service faster", **on)
+        self.assertEqual(self.edit("notes.md", **on).returncode, 0)
+        self.assertEqual(self.edit(session="s2", **on).returncode, 0)
+        r = self.edit(**on)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no mission is open", r.stderr)
+        self.assertEqual(self.edit(**on).returncode, 0)
+        self.ask("Still slow, try again", **on)
+        r = hook("pre_bash.py", {"cwd": str(self.dir), "session_id": "s1", "tool_input": {"command": "echo 'x = 1' > app.py"}}, dict(self.env, **on))
+        self.assertEqual(r.returncode, 2)
+
+    def test_manual_install_names_the_bare_skill_and_a_file_that_exists(self):
+        env = dict(os.environ, HOME=self.tmp.name)
+        subprocess.run([sys.executable, str(ROOT / "scripts/install.py"), "--project-dir", str(self.dir)], env=env, check=True, capture_output=True)
+        cdir = self.dir.resolve() / ".claude"
+        self.assertIn("prompt_submit.py", (cdir / "settings.json").read_text())
+        r = subprocess.run([sys.executable, str(cdir / "aiperf/scripts/hooks/prompt_submit.py")], capture_output=True, text=True, env=env,
+                           input=json.dumps({"cwd": str(self.dir), "prompt": "Make this faster"}))
+        self.assertIn('skill "perf"', r.stdout)
+        self.assertIn(str(cdir / "commands/perf.md"), r.stdout)
+        self.assertTrue((cdir / "commands/perf.md").exists())
 
 
 if __name__ == "__main__":

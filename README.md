@@ -25,7 +25,7 @@ perfctl session -- claude
 | Agents (6 levels, 7 stack divisions) | 39 agents + 4 division leads | `agents/`, generated from `spec/roster.json` |
 | Skills (method loop + domain playbooks) | 45 skills | `skills/` |
 | Slash commands | 10 commands | `commands/` |
-| Hooks | 6 hook scripts on 4 events | `hooks/hooks.json`, `scripts/hooks/` |
+| Hooks | 7 hook scripts on 5 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules (always-follow) | 7 rule files | `rules/aiperf/` |
 | Quick-win checklist | 32 items | `spec/checklist.json` |
 | State engine | `perfctl` | `scripts/perfctl.py`, `scripts/aiperf/` |
@@ -124,7 +124,7 @@ Requirements: Python 3.9+ on the machine where Claude Code runs. Profilers (Nsig
 Set `AIPERF_HOOK_PROFILE`:
 
 - `minimal`: live-change gate and state-file guard only.
-- `standard` (default): plus the contract gate, hand-off validation, session status, and a Stop hook that will not end a turn while a contract waits for its verdict.
+- `standard` (default): plus a note that points Claude to `/perf` when you ask for speed in plain words and no mission is open, the contract gate (no project change while a mission is open and its goal is unconfirmed, or without an open contract), hand-off validation, session status, and a Stop hook that will not end a turn while a contract waits for its verdict.
 - `strict`: the same as `standard` today (the Stop hook used to be strict-only).
 
 Every refusal is logged to `.perf/audit.jsonl`. Ledgers, verdicts, the baseline, approvals and the inventory are tamper-evident: `perfctl verify` compares them with what perfctl last wrote, and verdicts are refused after an outside change until a human runs `perfctl verify --accept --by NAME --reason "..."`. This is evidence, not a lock: run untrusted agents as another user or in a container for a hard boundary.
@@ -171,6 +171,7 @@ Hooks recognise commands; they cannot see inside every program. Known gaps, kept
 - A script with a new name that loads a model (`python my_tool.py`) when it is not a recipe's command. The classifier knows model servers, training launchers, profilers and recipe scripts, not arbitrary code.
 - A heavy job started by a program the agent wrote and then ran, or hidden behind `make`, `bash -c "$(cat file)"` or a notebook kernel that is already running.
 - A write or a live change made by a program: `python fix.py` or `./deploy.sh` may edit files or call an API, and the hook sees only the file name. The gate reads redirects, common writing tools, git commands that change the working tree, downloads, archives and inline Python, not every possible program.
+- A performance request in unusual words or another language than English: the note that points Claude to `/perf` reads a word list. Type `/perf` to be sure. The note is advice; Claude can still ignore it.
 - Anything you type yourself with `!`: hooks apply to Claude's tool calls, not to your shell.
 
 What still protects the machine in those cases: start the session with `perfctl session -- claude`, so everything Claude launches shares one memory cap; keep Claude Code's permission prompts on for Bash; and read `perfctl doctor` before a heavy session. Hooks are a seat belt for an honest agent, not a sandbox for a hostile one.

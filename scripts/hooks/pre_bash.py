@@ -4,7 +4,7 @@ writes the Edit hook would refuse (no open contract, the harness's own files).""
 import os
 import sys
 
-from _common import at_least, block, disabled, mission_for, read_input
+from _common import at_least, block, disabled, mission_for, read_input, stop_first_edit
 
 from aiperf import heavycheck, livecheck, shellwrite, snapshot
 
@@ -20,6 +20,8 @@ def main():
     why = shellwrite.decide(cmd, m, data.get("cwd") or os.getcwd(), method_gate=at_least("standard"))
     if why:
         block(why)
+    cwd = data.get("cwd") or os.getcwd()
+    stop_first_edit(data, m, lambda: shellwrite.changes_project(cmd, m, cwd))
     h = heavycheck.decide(cmd, m.root if m.exists() else None)
     if not h["allow"]:
         block(f"aiperf resource gate: blocked ({h['what']}). {h['reason']}")
