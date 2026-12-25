@@ -317,7 +317,8 @@ def unconfirmed(path: str | Path, mission: dict) -> str:
     why = ("the goal, guards, budget or thresholds changed after the user confirmed them" if mission.get("confirmation_stale")
            else "the user has not confirmed its goal")
     return (f"aiperf method gate: a mission is open and {why}, so {path} may not change yet. Show the user the target, guards and budget and "
-            "ask them to run `perfctl confirm-slo --by <name>` (you cannot run it). To edit outside the mission, ask them to run `perfctl pause`.")
+            "ask them to run `perfctl confirm-slo --by <name>` (you cannot run it). `perfctl next` shows whether they have; check it once, "
+            "do not wait in a loop. To edit outside the mission, ask them to run `perfctl pause`.")
 
 
 def decide(cmd: str, m: Mission, cwd: str | os.PathLike, method_gate: bool = True) -> str | None:
