@@ -24,7 +24,7 @@ They are not interchangeable. A change of status names its evidence. P0 blocks t
 | 1 Audit and plan | know what is true | this file, the audit, the designs | Implemented |
 | 2 Comparison | does it beat plain Claude Code, and which part helps | VAL-1 to VAL-4 | In progress |
 | 3 Safety and correctness | safe to leave alone, never fast but wrong | SAFE-1 to SAFE-8, COR-0 to COR-4 | In progress |
-| 4 Reliability | no result lost, spoiled or unrepeatable | REL-1 to REL-6, OBS-1 | Not started |
+| 4 Reliability | no result lost, spoiled or unrepeatable | REL-1 to REL-6, OBS-1 | In progress |
 | 5 Real workloads | the four priority workloads on real GPUs | REAL-1 to REAL-6 | Blocked |
 | 6 Product | others can use it | PROD-1 to PROD-6 | Not started |
 
@@ -148,16 +148,16 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 ## Phase 4: reliability and memory
 
 ### REL-1 A verdict is saved whole or not at all (F7)
-- **Priority:** P0. **Status:** Not started. **Depends on:** nothing. **Design:** DP-2.
+- **Priority:** P0. **Status:** Tested. **Depends on:** nothing. **Design:** DP-2.
 - **Accept:** a stop at any write step is finished or undone by the next command. Two judging commands at the same moment never count one change twice.
-- **Tests:** kill the process at each step; three verdicts at once (`tests/test_undo_outputs_pairs.py`).
-- **Open:** the second half is built and tested (one lock per mission, D-019). A stop between two writes of one verdict still leaves it half saved.
+- **Tests:** `tests/test_journal.py`: the process is killed after every write of an accepted and a rejected verdict, in both routes; 100 pairs of verdicts at the same moment.
+- **Open:** built as D-019 (lock) and D-020 (journal). Tested against a killed process, not against a power cut. A single write outside a verdict (a captured run, a status) that is killed between the file and its integrity record is still reported as an edit from outside.
 
 ### REL-2 Memory keeps every entry (F8)
-- **Priority:** P1. **Status:** Not started. **Depends on:** nothing. **Design:** DP-2.
+- **Priority:** P1. **Status:** Tested. **Depends on:** nothing. **Design:** DP-2.
 - **Accept:** 8 parallel writers over 100 rounds lose nothing; duplicates are merged; an old store is taken over.
-- **Tests:** a parallel writer test and a migration test.
-- **Open:** lock first, SQLite second.
+- **Tests:** `tests/test_journal.py` (8 writers, 100 rounds each). The format did not change, so there is nothing to migrate.
+- **Open:** one writer at a time (D-020). SQLite is not needed for this: 8 writers with 100 rounds each lost nothing. Every write still rewrites the whole file, so look again when a store holds tens of thousands of entries.
 
 ### REL-3 One measurement at a time (F9)
 - **Priority:** P0. **Status:** Not started. **Depends on:** nothing.
