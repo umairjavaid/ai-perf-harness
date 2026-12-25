@@ -32,14 +32,14 @@ There is code, tested on recorded or made-up output only. It has never run on th
 - Kubernetes, vLLM and SGLang on datacenter GPUs.
 - LoRA serving, structured output, RL post-training, EFA, Trainium and Gaudi: written advice only.
 
-macOS, Windows and WSL are not tested at all.
+Windows is not supported: `perfctl` does not start there. macOS and WSL are not tested; on macOS the guard holds only the job's first process group.
 
 ## Disabled or restricted
 
 - **Unattended runs.** AIPERF refuses to run missions in auto mode, with skipped permissions, and in `claude -p` or the Agent SDK. This is a rule, not a sandbox: if you have allowed Bash commands without questions in your settings, it cannot tell. Do not leave it alone overnight.
 - **Production systems.** Do not run it where it can reach production services, clusters or credentials. Changes to clusters and other shared systems are refused until you state `--not-production` with your approval; AIPERF believes what you state.
 - **Untrusted code or repositories.** AIPERF cannot recognise them, so this rule is yours to keep. Nothing isolates a program it runs.
-- **Measuring where missions cannot take turns:** on Windows, or in containers that do not share the lock folder. Results there are not to be trusted.
+- **Measuring where missions cannot take turns:** containers that do not share the lock folder. Results there are not to be trusted.
 
 ## Isolation: what protects you and what does not
 
@@ -49,7 +49,7 @@ AIPERF's hooks read the commands Claude wants to run and refuse known dangerous 
 | --- | --- | --- |
 | Claude Code's permission prompts | commands you say no to | what an approved program does |
 | AIPERF's hooks | `sudo`, live changes, unguarded heavy jobs, edits to results | programs with an unknown name, make targets, shell files, anything you run yourself |
-| The resource guard | one job taking all memory; with a systemd user session a hard cap, without one a watchdog | reading or deleting your files |
+| The resource guard | one job taking all memory; with a systemd user session a hard cap, without one a watchdog | reading or changing your files and saved logins, using the network, starting work through `at` or cron |
 
 So:
 
@@ -64,9 +64,10 @@ Changes to live systems, `sudo`, and confirming a goal always need you. AIPERF g
 ## Known problems
 
 - AIPERF is not shown to beat plain Claude Code, and it uses more tokens and time.
-- AIPERF does not isolate measurements. Missions on the same machine take turns, but there is no lock on Windows, containers take turns only if they share the lock folder (`AIPERF_LOCK_DIR`), and other programs can still disturb a result. Run one mission at a time, on a quiet machine.
-- If a session dies while a result is recorded, the next `perfctl` command finishes the record. That was tested by killing the process, not with a power cut. If `perfctl` says the records disagree, look at them and run `perfctl verify --accept --by <name> --reason "<why>"` yourself.
+- AIPERF does not isolate measurements. Missions on the same machine take turns, but containers take turns only if they share the lock folder (`AIPERF_LOCK_DIR`), and other programs can still disturb a result. Run one mission at a time, on a quiet machine.
+- If a session dies while a result is recorded, the next `perfctl` command finishes the record. That was tested by killing the process, not with a power cut. If `perfctl` says the records disagree, look at them and run `perfctl verify --accept --by <name> --reason "<why>"` yourself. [RECOVERY.md](RECOVERY.md) has the steps.
 - The team route accepts nothing without a check of the answer. If your program has no answer to compare, only you can waive the check, with `perfctl confirm-slo --by <name> --no-answer-check "<reason>"`, and the report says so. When a guard is marked as the check, `perfctl` cannot tell whether it really measures the answer.
 - The resource guard limits a job's memory and processes and keeps it on the allowed CPU cores. A job's containers must fit its memory limit together, and what it leaves running is stopped. But its own processes and its containers count separately, so together they can take twice the limit. A program written to open Docker's socket, to use `at` or to reset its CPU cores gets past the guard. The current version was not tried on a GPU.
+- In a session started with `perfctl session`, a program outside the guard that reaches the session's limit can stall instead of being stopped. End it yourself. Jobs that `perfctl` starts have a limit of their own.
 - Programs that use Docker's API (Docker SDKs, testcontainers) cannot be measured. The `docker` command works, also inside scripts.
 - The words "same work" are Claude's statement. The output comparison is the only automatic check.

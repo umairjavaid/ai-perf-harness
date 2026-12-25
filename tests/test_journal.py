@@ -209,6 +209,21 @@ class RecordTest(unittest.TestCase):
         perfctl(self.p.perf, "verify", "--accept", "--by", "me", "--reason", "an old record")  # a human may take it as it is
         self.assertEqual(self.problems(), [])
 
+    def test_a_record_that_nobody_can_read_is_not_accepted(self):
+        self.p.contract(1)
+        perfctl(self.p.perf, *self.args(1))
+        f = self.p.perf / "ledger.jsonl"
+        whole = f.read_text()
+        f.write_text(whole[:len(whole) // 2])  # a power failure
+        take = ("verify", "--accept", "--by", "me", "--reason", "cut off")
+        r = perfctl(self.p.perf, *take, check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("line 1 is damaged", r.stderr)
+        self.assertTrue(any("line 1 is damaged" in x for x in self.problems()))
+        self.assertIn("RECOVERY.md", perfctl(self.p.perf, "verify", check=False).stdout)
+        f.write_text(whole)
+        self.assertEqual(self.problems(), [])
+
 
 WRITER = """import sys
 from pathlib import Path

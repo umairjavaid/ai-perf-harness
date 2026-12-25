@@ -20,6 +20,8 @@
 | A GPU is there but the mission stops | the driver does not work. AIPERF does not quietly use the CPU | run `nvidia-smi`, repair the driver, start again |
 | A program cannot find its API key or a variable | jobs get only a part of your environment | name the variable: `--pass-env HF_TOKEN` |
 | "changed outside perfctl" | a record in `.perf/` was edited or restored by something else | `perfctl verify` names it and shows how to accept it |
+| A session died, or `perfctl` says that records disagree or are damaged | the last step was cut off | work through [RECOVERY.md](RECOVERY.md) |
+| A program that uses Docker's API fails under `perfctl` | jobs reach Docker only through the `docker` command | it cannot be measured in this version |
 | Hooks still run after uninstalling | an open session keeps them, or there is a manual install too | start a new session; look for `aiperf-runtime` in `.claude/settings.json` and `~/.claude/settings.json` |
 
 **Switch it off for one session:** `AIPERF_HOOKS=off claude`. This also turns the safety checks off.

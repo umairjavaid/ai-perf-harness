@@ -80,7 +80,7 @@ Claude reasons and edits. `perfctl` measures and decides; it uses only the Pytho
 | **Not validated:** A100 or H100, several GPUs or nodes, distributed training, TPU, AMD GPUs, Jetson and Android, Kubernetes | code exists, never run on the real hardware |
 | **Disabled:** unattended runs | refused, but by a rule, not a sandbox |
 | **Off limits:** production systems, untrusted code | nothing isolates a program AIPERF runs |
-| **Not tested:** macOS, Windows, WSL | the resource guard relies on Linux |
+| **Not supported:** Windows, macOS, WSL | `perfctl` does not start on Windows; the others are not tested |
 
 [EARLY_ACCESS.md](docs/EARLY_ACCESS.md) has the details.
 

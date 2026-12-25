@@ -11,7 +11,7 @@ Point Claude Code at a slow program. AIPERF times the original, times every chan
 - `/aiperf:perf`, a light workflow with one agent for one CPU program. Only you can confirm the goal.
 - Results that hold up better: gains are judged over runs in turn, two missions on one machine take turns, an interrupted record is repaired, and `perfctl reproduce N` repeats an experiment.
 - The team route accepts nothing without a check of the answer, or your recorded waiver.
-- Jobs run under a memory limit and do not receive keys from your environment.
+- Jobs run under a memory limit, reach Docker only through the `docker` command, and do not receive keys from your environment.
 - Installing and uninstalling leave your settings as they were.
 
 [CHANGELOG.md](../CHANGELOG.md) has every change.

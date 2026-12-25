@@ -141,6 +141,52 @@ class Captures(unittest.TestCase):
         self.assertTrue(all(n["exclusive"] for n in notes))
         self.assertTrue(notes[1]["waited_s"] > 0)
 
+    def test_a_wait_that_is_too_long_is_said_and_records_nothing(self):
+        import perfctl as engine
+        a, b = self.project(), self.project()
+        first = self.start(a)
+        self.started()
+        argv = ["--perf-dir", str(b.perf), "capture", "--recipe", str(b.perf / "recipes/main.json"), "--out", str(b.perf / "runs/x.json")]
+        with mock.patch.dict(os.environ, AIPERF_LOCK_DIR=self.env["AIPERF_LOCK_DIR"]), mock.patch.object(window, "LONGEST_WAIT_S", 2), \
+                mock.patch.object(engine, "COMMAND", None), mock.patch("sys.stderr"), self.assertRaises(SystemExit) as end:
+            engine.main(argv)
+        said = str(end.exception)  # a text, so the command ends with exit code 1
+        for part in ("not measured", f"`perfctl capture` in {a.dir.resolve().name} (process {first.pid}, since ", "is measuring on the same machine", "Waited 2 s",
+                     "run the same command again"):
+            self.assertIn(part, said)
+        self.assertFalse((b.perf / "runs/x.json").exists())
+        self.assertEqual(self.log.read_text().split(), ["start"])  # the second job never ran
+        Path(f"{self.log}.go").touch()
+        self.assertEqual((first.communicate(timeout=60), first.returncode)[1], 0)
+        self.assertEqual(self.start(b).wait(60), 0)
+
+    def test_a_measurement_without_a_lock_says_so_everywhere(self):
+        from test_light import app
+        from test_walkthrough import Session
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        s = Session(self, d.name)
+        s.env["AIPERF_LOCK_DIR"] = "/proc/no-such-folder"
+        s.write("app.py", app(0.12, 0.01))
+        s.run('start "faster" --keep "loads the scores" --run "python3 app.py" --output out.json --device cpu --memory-gb 0.5')
+        s.run("confirm-slo --by tester", human=True)
+        s.run("measure")
+        s.write("app.py", app(0.0, 0.01))
+        told = s.run('check "load less" --part load=0.1 --less none')
+        self.assertEqual(told["verdict"], "kept")
+        self.assertIn("another measurement may have run at the same time (no lock was possible", " ".join(told["not_measured_alone"]))
+        self.assertIn("- Not measured alone: after run: another measurement may have run", (s.dir / ".perf/reports/report.md").read_text())
+
+    def test_a_killed_job_leaves_no_lock(self):
+        p = self.project()
+        r = self.start(p)
+        self.started()
+        subprocess.run(["pkill", "-9", "-f", str(self.log)], check=False)  # this test's own job, by its log file
+        r.communicate(timeout=60)
+        self.assertNotEqual(r.returncode, 0)
+        with mock.patch.dict(os.environ, AIPERF_LOCK_DIR=self.env["AIPERF_LOCK_DIR"]), window.alone(window.needs("cpu", None, {}), "next", 0) as note:
+            self.assertTrue(note["exclusive"])
+
     def test_a_killed_run_leaves_no_lock(self):
         p = self.project()
         r = self.start(p)

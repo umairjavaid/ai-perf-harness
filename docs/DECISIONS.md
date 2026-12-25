@@ -86,7 +86,7 @@ Newest first. Each entry: date, decision, why, status. "Proposed" means waiting 
 
 **Alternatives.** SQLite for the mission would lose the files that people and agents read. A lock alone does not survive a kill. Undoing instead of finishing would throw away a result that was already decided.
 
-**Trade-off.** Each verdict writes a little more. A mission whose records disagree, for example from the earlier double recording, is refused until a person accepts it with `perfctl verify --accept`. A power cut can still tear the last line of a file; it is reported as damage.
+**Trade-off.** Each verdict writes a little more. A mission whose records disagree, for example from the earlier double recording, is refused until a person accepts it with `perfctl verify --accept`. A power cut can still tear the last line of a file; it is reported as damage, and `verify --accept` refuses it until the line is repaired (`docs/RECOVERY.md`).
 
 **Result.** The process was killed after every write of an accepted and a rejected verdict, in both routes, and each time the next command ended with the whole record or none of it. 100 pairs of verdicts at the same moment left 100 records. 8 writers with 100 rounds each lost no memory entry.
 
