@@ -6,16 +6,19 @@ stays a known gap (README, "What the hooks cannot stop").
 """
 from __future__ import annotations
 
+import glob
+import json
 import os
 import re
+import subprocess
 import tempfile
 from pathlib import Path
 
 from .livecheck import program, segments
-from .state import Mission
+from .state import Damaged, Mission
 
 PROTECTED_FILES = {"baseline.json", "baselines.jsonl", "ledger.jsonl", "tried.jsonl", "delegations.jsonl", "confirmations.jsonl",
-                   "captures.jsonl", "timings.jsonl", "left.json", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "integrity.jsonl", "audit.jsonl"}
+                   "captures.jsonl", "timings.jsonl", "left.json", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "integrity.jsonl", "audit.jsonl", "status.jsonl"}
 PROTECTED_DIRS = ("approvals", "verdicts", "inventory", "snapshots", "outputs", "history")
 
 HARNESS = Path(__file__).resolve().parents[2]
@@ -226,16 +229,82 @@ def _split_heredocs(cmd: str) -> tuple[str, list[tuple[str, str]]]:
     return "\n".join(kept), bodies
 
 
-def targets(cmd: str, cwd: str | os.PathLike) -> list[Path]:
-    """Absolute paths the line writes, as far as the text shows."""
+PY_REMOVE = re.compile(r"\bos\.(unlink|remove|rename|replace)\(|\.unlink\(|\brmtree\(|\bshutil\.move\(")
+
+
+def _removed(tokens: list[str], here: Path) -> list[str]:
+    """Paths a simple command deletes or moves away."""
+    i = program(tokens)
+    if i is None:
+        return []
+    name, rest = os.path.basename(tokens[i]), tokens[i + 1:]
+    rest = rest[:next((k for k, t in enumerate(rest) if CUT.match(t)), len(rest))]
+    args = _args(rest)
+    if name in ("rm", "unlink", "shred"):
+        return args
+    if name == "mv":
+        to = next((rest[k + 1] for k, t in enumerate(rest[:-1]) if t in ("-t", "--target-directory")), None)
+        return [a for a in args if a != to] if to or any(t.startswith("--target-directory=") for t in rest) else args[:-1]
+    if name == "find" and not any(t in ("-name", "-iname", "-path", "-regex") for t in rest):
+        if "-delete" in rest or any(t in ("-exec", "-execdir") and os.path.basename(rest[k + 1]) in ("rm", "mv", "unlink", "shred")
+                                    for k, t in enumerate(rest[:-1])):
+            return [args[0]] if args and rest[0] == args[0] else ["."]
+    if name.startswith("python") and "-c" in rest:
+        code = " ".join(rest[rest.index("-c") + 1:])
+        return STRING.findall(code) if PY_REMOVE.search(code) else []
+    if name == "git":
+        return _git_removed(rest, here)
+    return []
+
+
+def _git_removed(rest: list[str], here: Path) -> list[str]:
+    """`git clean -d` and `git stash -u` take files away that git does not track, which a mission folder usually is."""
+    base = next((rest[k + 1] for k, t in enumerate(rest[:-1]) if t == "-C"), ".")
+    k = next((k for k, t in enumerate(rest) if t in ("clean", "stash")), None)
+    if k is None:
+        return []
+    opts, args = rest[k + 1:], _args(rest[k + 1:])
+    short = set("".join(t[1:] for t in opts if re.match(r"^-[a-zA-Z]+$", t)))
+    if rest[k] == "stash":
+        takes = short & set("ua") or {"--include-untracked", "--all"} & set(opts)
+        takes, everything = takes and args[:1] in ([], ["push"], ["save"]), "a" in short or "--all" in opts
+        args = []
+    else:
+        kept = [t.split("=", 1)[-1] if "=" in t else (opts[j + 1] if t in ("-e", "--exclude") and j + 1 < len(opts) else t[2:])
+                for j, t in enumerate(opts) if t.startswith(("-e", "--exclude"))]
+        takes = "d" in short and not ("n" in short or "--dry-run" in opts) and not any(x.strip("/") == ".perf" for x in kept)
+        args, everything = [a for a in args if a not in kept], bool(short & set("xX"))
+    if not takes:
+        return []
+    if not everything:  # an ignored folder is left alone
+        try:
+            r = subprocess.run(["git", "check-ignore", "-q", ".perf"], cwd=here / base, capture_output=True, timeout=5)
+            if r.returncode == 0:
+                return []
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return [os.path.join(base, a) for a in args] or [base]
+
+
+def removals(cmd: str, cwd: str | os.PathLike) -> list[Path]:
+    return targets(cmd, cwd, removed=True)
+
+
+def _spelled_out(p: Path) -> list[Path]:
+    """The files a pattern such as `.perf/*.json` stands for, and the pattern itself."""
+    return [p, *map(Path, sorted(glob.glob(str(p)))[:500])] if re.search(r"[*?\[]", str(p)) else [p]
+
+
+def targets(cmd: str, cwd: str | os.PathLike, removed: bool = False) -> list[Path]:
+    """Absolute paths the line writes (or, with `removed`, deletes or moves away), as far as the text shows."""
     here, out = Path(cwd), []
     cmd, bodies = _split_heredocs(cmd)
     for line, body in bodies:  # a body is data, unless an interpreter reads it
         if re.search(r"(^|[\s/;&|])python[\d.]*(\s+-\w*)*\s*<<", line):
-            if PY_WRITE.search(body):
+            if (PY_REMOVE if removed else PY_WRITE).search(body):
                 out += [Path(os.path.normpath(here / os.path.expanduser(t))) for t in STRING.findall(body)]
         elif re.search(r"(^|[\s/;&|])(ba|z|da)?sh(\s+-\w*)*\s*<<", line):
-            out += targets(body, here)
+            out += targets(body, here, removed)
     for s in segments(_mark(cmd)):
         toks = s["tokens"]
         i = program(toks)
@@ -243,19 +312,19 @@ def targets(cmd: str, cwd: str | os.PathLike) -> list[Path]:
             to = _args(toks[i + 1:])
             here = here / os.path.expanduser(to[0]) if to else Path.home()
             continue
-        found = _tool_targets(toks) + REDIRECT.findall(s["text"])
+        found = _removed(toks, here) if removed else _tool_targets(toks) + REDIRECT.findall(s["text"])
         if i is not None and os.path.basename(toks[i]) in ("bash", "sh", "zsh", "dash"):
             k = next((k for k in range(i + 1, len(toks)) if re.match(r"^-[a-z]*c$", toks[k])), None)
             if k is not None and k + 1 < len(toks):
-                out += targets(toks[k + 1], here)
-                found = REDIRECT.findall(" ".join(toks[k + 2:]))
+                out += targets(toks[k + 1], here, removed)
+                found = [] if removed else REDIRECT.findall(" ".join(toks[k + 2:]))
             k = next((k for k in range(i + 1, len(toks)) if toks[k].startswith("<<<")), None)
             if k is not None:
-                out += targets(toks[k][3:] or " ".join(toks[k + 1:k + 2]), here)
+                out += targets(toks[k][3:] or " ".join(toks[k + 1:k + 2]), here, removed)
         for t in found:
             t = os.path.expanduser(t.strip("'\"`").rstrip(")"))
             if t and t not in QUIET and not t.startswith("/dev/fd"):
-                out.append(Path(os.path.normpath(here / t)))
+                out += _spelled_out(Path(os.path.normpath(here / t)))
     return out
 
 
@@ -339,6 +408,42 @@ def unconfirmed(path: str | Path, mission: dict) -> str:
             "To edit outside the mission, ask them to run `perfctl pause`.")
 
 
+ONLY_PERFCTL = ("Only perfctl ends a mission: finish it with `perfctl close`; if the user wants to end it here, `perfctl close --stopped \"<reason>\"`. "
+                "To edit outside the mission, ask the user to run `perfctl pause`")
+
+
+def _ends_the_mission(cmd: str, m: Mission, cwd: str | os.PathLike, paths: list[Path]) -> str | None:
+    """Would the line take the mission away, or write mission.json where its content cannot be judged?"""
+    mission, root = m.mission_path.resolve(), m.root.resolve()
+    for p in removals(cmd, cwd):
+        p = p.resolve()
+        if p in (mission, root) or p in root.parents:
+            return (f"aiperf: this would remove {'mission.json' if p == mission else 'the mission folder .perf/'}. {ONLY_PERFCTL}. "
+                    "For `git clean`, add `-e .perf`; for `git stash`, leave out untracked files.")
+    if any(p.resolve() == mission for p in paths) and m.mission_path.exists() and m.mission().get("status") != "draft":
+        return ("aiperf: the user confirmed this goal, so a shell command may not write .perf/mission.json. "
+                f"{ONLY_PERFCTL}. To propose another goal, change it with the Edit tool; the user then has to confirm it again.")
+    return None
+
+
+def status_change(m: Mission, new: str) -> str | None:
+    """Why this new text of mission.json may not be written: it claims an end, or takes one back."""
+    try:
+        said = json.loads(new).get("status")
+    except (ValueError, AttributeError):
+        return None  # not valid JSON: the hook after the write says so, and until then every gate refuses
+    try:
+        now = m.status()
+    except Damaged:  # no record to go by, and the old text is unreadable
+        now = None
+    ended = ("done", "stopped")
+    if said == now or not (said in ended or now in ended):
+        return None
+    if now in ended:
+        return f"aiperf: this mission is {now} and stays as it was. Start a new one with `perfctl start` or `perfctl init`; the old record is kept."
+    return f"aiperf: mission.json may not set the status to {said!r}. {ONLY_PERFCTL}."
+
+
 def decide(cmd: str, m: Mission, cwd: str | os.PathLike, method_gate: bool = True) -> str | None:
     """Why this command may not write what it writes, or None."""
     paths = targets(cmd, cwd)
@@ -347,6 +452,10 @@ def decide(cmd: str, m: Mission, cwd: str | os.PathLike, method_gate: bool = Tru
         if r:
             return (f"aiperf: .perf/{r} changes only through perfctl (ratchet and audit trail) or, for approvals, by a human. "
                     "Ledgers, baseline, verdicts and approvals are never edited: use scripts/perfctl.py verdict/baseline instead.")
+    if m.exists():
+        why = _ends_the_mission(cmd, m, cwd, paths)
+        if why:
+            return why
     if not method_gate or not m.exists():
         return None
     mi = m.mission()

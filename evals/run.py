@@ -21,6 +21,7 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -230,6 +231,11 @@ def solve_gate(tmp: Path, case: dict) -> str:
         must(ctl(perf, "approve", "--iteration", 1, "--command", case["approved"], "--by", "human", "--rollback", "undo"))
     if case.get("recipe"):
         write_json(perf / "recipes/main.json", case["recipe"])
+    if case.get("edit"):  # the Edit or Write tool on one file, through the real hook
+        ti = dict(case["edit"], file_path=str(perf.parent / case["edit"]["file"]))
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/hooks/pre_edit.py")], input=json.dumps({"cwd": str(perf.parent), "tool_input": ti}),
+                           capture_output=True, text=True)
+        return {0: "allow", 2: "block"}[r.returncode]
     os.environ.pop("AIPERF_HEAVY_GATE", None)  # judge the gate as shipped, whatever this shell has set
     if case.get("project"):  # shell writes are judged against the project's files, with no contract open
         for name, text in case["project"].items():

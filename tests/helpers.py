@@ -31,6 +31,14 @@ def write_as_perfctl(path, obj):
     return Path(path)
 
 
+def end_mission(perf, status="done"):
+    """End a mission the way `perfctl close` does, for tests that need a finished one."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from aiperf.state import Mission
+    m = Mission(Path(perf))
+    m.set_status(m.raw(), status)
+
+
 def write(path, obj):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

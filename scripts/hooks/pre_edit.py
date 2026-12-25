@@ -8,6 +8,23 @@ from _common import at_least, block, disabled, mission_for, read_input, rel_to_p
 from aiperf import contract, light, shellwrite, snapshot
 
 
+def new_text(path: Path, ti: dict) -> str:
+    """The file as the tool call would leave it."""
+    if "content" in ti:
+        return str(ti["content"])
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        text = ""
+    for e in ti.get("edits") or [ti]:
+        old, new = str(e.get("old_string") or ""), str(e.get("new_string") or "")
+        if old:
+            text = text.replace(old, new) if e.get("replace_all") else text.replace(old, new, 1)
+        elif not text:
+            text = new
+    return text
+
+
 def main():
     if disabled():
         return
@@ -22,6 +39,10 @@ def main():
         if shellwrite.protected(Path(path), m):
             block(f"aiperf: .perf/{rel} is written only by perfctl (baseline ratchet, ledgers, verdicts) or, for approvals, by a human. "
                   "Use scripts/perfctl.py.")
+        if Path(rel) == Path("mission.json"):
+            why = shellwrite.status_change(m, new_text(Path(path), ti))
+            if why:
+                block(why)
         if rel.startswith("contracts/") and Path(path).exists():
             n = Path(path).stem
             v = m.root / "verdicts" / f"{n}.json"
