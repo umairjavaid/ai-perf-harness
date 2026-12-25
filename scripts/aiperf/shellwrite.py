@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from . import redact
 from .livecheck import program, segments
 from .state import Damaged, Mission
 
@@ -344,7 +345,7 @@ def protected(path: Path, m: Mission) -> str | None:
         return None
     if not r.parts:
         return "(the whole directory)"
-    if r.as_posix() in PROTECTED_FILES or r.parts[0] in PROTECTED_DIRS or r.name.startswith("integrity."):
+    if r.as_posix() in PROTECTED_FILES or r.parts[0] in PROTECTED_DIRS or r.name.startswith(("integrity.", ".integrity.", ".audit-here")):
         return r.as_posix()
     return None
 
@@ -452,6 +453,9 @@ def decide(cmd: str, m: Mission, cwd: str | os.PathLike, method_gate: bool = Tru
         if r:
             return (f"aiperf: .perf/{r} changes only through perfctl (ratchet and audit trail) or, for approvals, by a human. "
                     "Ledgers, baseline, verdicts and approvals are never edited: use scripts/perfctl.py verdict/baseline instead.")
+    if redact.held(cmd) and any(rel_to(p, m.root) is not None for p in paths):
+        return ("aiperf: this would store a password or key in .perf/. Leave it in the shell's environment and give the recipe its name: "
+                "\"pass_env\": [\"HF_TOKEN\"].")
     if m.exists():
         why = _ends_the_mission(cmd, m, cwd, paths)
         if why:

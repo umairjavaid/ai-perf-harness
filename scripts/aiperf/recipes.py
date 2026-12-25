@@ -19,6 +19,8 @@ HELP = """a recipe (.perf/recipes/main.json; `perfctl recipe init --kind script`
 
   device   gpu, tpu, edge, cpu or any; limits.memory_gb is the peak RAM of the whole job, and a gpu job also needs limits.vram_gb
   command  prints one JSON line per trial, here {"seconds": 1.9, "errors": 0}; parse names the keys to read
+  env      variables for the command. It gets an allow list of this shell's (paths, CUDA, NCCL, Hugging Face settings, ...), without logins and keys;
+           "pass_env": ["HF_TOKEN"] adds one by name, and its value is not stored
   cwd      where the command starts, relative to THIS FILE: "../.." is the project root for a recipe in .perf/recipes/
 
 Keep benchmark scripts in .perf/bench/: project files stay closed until a contract is open. PYTHONPATH "." lets such a script import
@@ -211,6 +213,8 @@ def light(a, slo: dict, guards: list, inv: dict, root) -> dict:
         recipe["hash_files"] = [f"../../{t}" for t in dict.fromkeys(bench + named)]
     if a.port:
         recipe["ports"] = a.port
+    if a.pass_env:
+        recipe["pass_env"] = a.pass_env
     if a.output:
         recipe["outputs"] = {"file": a.output, "compare": a.compare or ("json" if a.rtol else "exact"), **({"rtol": a.rtol} if a.rtol else {})}
     return recipe

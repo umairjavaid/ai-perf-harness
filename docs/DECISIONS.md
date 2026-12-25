@@ -2,6 +2,16 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-018 Jobs get an allow list of the environment (accepted, 2026-12-25)
+
+**Problem.** Every job received the whole environment of the user's shell, logins and keys included, and a key in a command or recipe was stored in `.perf/`.
+
+**Decision.** perfctl builds a job's environment from an allow list: paths, compilers, proxies, and the settings of CUDA, NCCL, MPI, Slurm, Hugging Face, PyTorch and the serving engines, minus names that hold a secret. A recipe adds others by name (`pass_env`, or `--pass-env`); the value is never stored. Everything perfctl writes to `.perf/` goes through one cleaner. A recipe or an edit that holds a key is refused. The refusal log is git-ignored, and `perfctl verify` accepts that a clone has none.
+
+**Alternatives.** A deny list of secret names lets every unusual name through. Passing everything and asking the user to clean the shell relies on nobody forgetting.
+
+**Trade-off.** A program that reads its own variable, such as `DATABASE_URL`, needs it named once. Before the first measurement perfctl lists the variables the project's code names and the job does not get, and a failed run names them again. Success: made-up secrets of six kinds are found in no written file and in no job.
+
 ## D-017 The status of a mission is perfctl's record (accepted, 2026-12-25)
 
 **Problem.** `mission.json` holds both the goal, which Claude drafts, and the status, which switches the method gate. Setting the status to "done" or removing the file ended the mission, and the gate with it.

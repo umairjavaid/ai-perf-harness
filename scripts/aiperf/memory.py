@@ -10,6 +10,7 @@ import os
 import re
 from pathlib import Path
 
+from . import redact
 from .state import Mission, now_iso, read_json, read_jsonl, stable_hash
 
 
@@ -26,7 +27,7 @@ def load(path: Path | None = None) -> list[dict]:
 def _save(entries: list[dict], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
+    tmp.write_text("".join(json.dumps(redact.deep(e)) + "\n" for e in entries), encoding="utf-8")
     os.replace(tmp, path)
 
 

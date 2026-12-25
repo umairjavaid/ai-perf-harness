@@ -67,7 +67,14 @@
     },
     "env": {
       "type": "object",
-      "description": "Environment variables for the command"
+      "description": "Environment variables for the command. Never a password or key: recipes are stored"
+    },
+    "pass_env": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Names of variables of the calling shell that the command needs beyond the allow list, such as HF_TOKEN. Only the names are stored"
     },
     "repeat": {
       "type": "integer",

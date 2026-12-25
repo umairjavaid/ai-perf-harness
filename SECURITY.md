@@ -12,7 +12,7 @@ The hooks and gates keep an honest agent inside the method and stop common accid
 
 - They read commands. They cannot see inside a program the agent wrote and then runs. README, "What the hooks cannot stop", lists the known gaps.
 - The integrity chain in `.perf/` is evidence, not a lock.
-- Recipes run your commands with your permissions.
+- Recipes run your commands with your permissions. They get only a part of your environment, without logins and keys, but a program can still read your files.
 
 For untrusted code or an unattended run, use a container or a separate user without production credentials, start with `perfctl session`, and keep Claude Code's permission prompts on.
 

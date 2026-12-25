@@ -92,10 +92,10 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Open:** the 3 known gaps (new script, make target, shell file) stay until SAFE-6. A value the shell fills in later (`rm -rf "$DIR"`) passes. The Read tool can still open a credentials file, and so can a program. Without `/proc` (macOS), stopping someone else's process is not noticed, and any Claude session's process counts as Claude's own. This reduces accidents; it is not the boundary.
 
 ### SAFE-5 No secrets in logs or jobs (F5)
-- **Priority:** P0. **Status:** In progress (log). **Depends on:** nothing.
+- **Priority:** P0. **Status:** Tested. **Depends on:** nothing.
 - **Accept:** tokens and keys are removed before anything is written to `.perf/`; `audit.jsonl` is git-ignored; jobs receive an environment built from an allow list, which a recipe can extend by name.
 - **Tests:** fake secrets of several kinds, searched for in every written file and in a job's environment.
-- **Open:** the refusal log leaves out what looks like a secret. It is not git-ignored yet, because `perfctl verify` on a clone would report it as removed. The allow list must keep what CUDA, NCCL and Hugging Face need.
+- **Open:** the allow list was checked against names, not on a GPU or a cluster. A job runs as the same user, so it can still read the parent's environment through `/proc` and the user's files; SAFE-6 covers that. What a program itself writes to its result file is copied as it is, into the git-ignored `outputs/`.
 
 ### SAFE-6 Isolation for unattended runs (F4, F6)
 - **Priority:** P0. **Status:** Not started. **Depends on:** SAFE-1, SAFE-2. **Design:** DP-1.

@@ -21,6 +21,8 @@ from pathlib import Path
 LOG = "integrity.jsonl"
 STATUS = "status.jsonl"  # every status perfctl gave the mission
 ENDED = ("done", "stopped")
+AUDIT = "audit.jsonl"  # not committed: refused commands are nobody else's business
+AUDIT_HERE = ".audit-here"  # not committed either; without it, a missing audit log means a clone and not a removal
 # Kept in step with the hooks' protected list (aiperf/shellwrite.py).
 FILES = {"baseline.json", "baselines.jsonl", "ledger.jsonl", "tried.jsonl", "delegations.jsonl", "confirmations.jsonl",
          "captures.jsonl", "timings.jsonl", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "audit.jsonl", "status.jsonl"}
@@ -138,6 +140,10 @@ def guarded(path: Path):
         rows = _rows(root)
         start_if_needed(root, rows)
         before, expected = digest(path), _last(rows).get(r)
+        if r == AUDIT:
+            if before is None and not (root / AUDIT_HERE).exists():
+                expected = None  # a clone starts its own log
+            (root / AUDIT_HERE).touch()
         yield
         if before != expected:
             # Changed, created or removed outside perfctl since its last record: keep that visible instead of blessing it.
@@ -201,7 +207,7 @@ def _verify(root: Path) -> dict:
         elif last[f] != digest(root / f):
             problems.append(f"{f} was changed outside perfctl")
     for f, sha in last.items():
-        if sha is not None and f not in files:
+        if sha is not None and f not in files and not (f == AUDIT and not (root / AUDIT_HERE).exists()):
             problems.append(f"{f} was removed outside perfctl")
     problems += status_problems(root)
     return {"tracked": True, "problems": problems}

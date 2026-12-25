@@ -10,7 +10,7 @@ import re
 import shlex
 from pathlib import Path
 
-from . import destructive
+from . import destructive, redact
 from .state import Mission, perf_dir, read_json
 
 # (regex, scope, description). scope 'host' = a machine-wide setting; 'cluster' = shared infrastructure; 'secret' = credentials (no sandbox mark covers it);
@@ -316,9 +316,9 @@ def approved(segment: dict, cmd: str, m: Mission) -> dict | None:
         if a.get("revoked"):
             continue
         for prefix in a.get("command_prefixes", []):
-            if prefix.strip() == cmd.strip():  # the human saw this exact line
+            if prefix.strip() == redact.clean(cmd.strip()):  # the human saw this exact line
                 return dict(a, file=str(p))
-            if not segment["nested"] and any(_covers(s["tokens"], segment["tokens"]) for s in segments(prefix)):
+            if not segment["nested"] and any(_covers(s["tokens"], [redact.clean(t) for t in segment["tokens"]]) for s in segments(prefix)):
                 return dict(a, file=str(p))
     return None
 
