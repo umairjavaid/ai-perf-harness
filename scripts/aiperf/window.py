@@ -153,6 +153,19 @@ def others(since: tuple) -> float | None:
     return round(max(0.0, (now[1] - since[1]) - (now[2] - since[2])) / took, 2)
 
 
+def disturbed(runs: dict) -> list[str]:
+    """What may have slowed a run down, by the name of the run: no lock was possible, or other programs were busy."""
+    out = []
+    for name, run in runs.items():
+        note = run.get("machine") or {}
+        if note.get("exclusive") is False:
+            out.append(f"{name} run: another measurement may have run at the same time ({note.get('why', 'no lock was possible')})")
+        busy = crowded(note)
+        if busy:
+            out.append(f"{name} run: {busy}")
+    return out
+
+
 def crowded(note: dict | None) -> str | None:
     """Why a run may be slower than the program is, or None."""
     n = (note or {}).get("other_cpus")

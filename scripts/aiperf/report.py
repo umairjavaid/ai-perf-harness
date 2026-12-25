@@ -63,6 +63,7 @@ def _versions(m: Mission, unit: str) -> list:
             runs = lambda s: f"{_fmt(s['median'], unit)} ({s['n']} runs, {_fmt(s['min'])} to {_fmt(s['max'])})"  # noqa: E731
             L.append(f"- Before: {runs(o['before'])}. After: {runs(o['after'])}. {o['gain_pct']:+.1f}%")
         L += [f"- Check {g['name']}: {g.get('check')} ({'held' if g.get('held') else 'BROKEN'})" for g in v.get("guards") or []]
+        L += [f"- Not measured alone: {x}" for x in v.get("disturbed") or []]
         if v.get("work_kept"):
             L.append(f"- Work still done, as Claude stated: {'; '.join(v['work_kept'])}")
         L += [f"- Files: {', '.join(v.get('files') or {}) or 'outside the project'}. `perfctl use {v.get('iteration')}` puts this version in place", ""]
@@ -150,6 +151,7 @@ def build(m: Mission) -> str:
         for g in v.get("guards") or []:
             L.append(f"- Guard {g['name']}: {g.get('check')} ({'held' if g.get('held') else 'BROKEN'})")
         L.append(f"- Answer: {_answer(v)}")
+        L += [f"- Not measured alone: {x}" for x in v.get("disturbed") or []]
         rb = c.get("rollback")
         if rb:
             L.append(f"- To undo: {rb}")
@@ -163,7 +165,8 @@ def build(m: Mission) -> str:
         L.append("None.")
     for r in rej:
         v = read_json(m.verdict_path(int(r["iteration"])), {}) or {}
-        L.append(f"- {r['iteration']}. {r['change']} (`{r['change_key']}`): {r['gain_pct']:+.1f}%. {v.get('reason', '')}. {_undone(v)}.")
+        L.append(f"- {r['iteration']}. {r['change']} (`{r['change_key']}`): {r['gain_pct']:+.1f}%. {v.get('reason', '')}. {_undone(v)}."
+                 + "".join(f" Not measured alone: {x}." for x in v.get("disturbed") or []))
     L.append("")
 
     voids = m.voids()

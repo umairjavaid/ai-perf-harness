@@ -9,7 +9,7 @@
 - `/perf-team`: the small team loop that `/perf` used before.
 - A recipe can time the whole command (`parse.format: wall`) and compare what a program prints (`outputs.file: "-"`), so most programs need no benchmark script.
 - **`perfctl reproduce N`** prints what experiment N ran on, its result and the commands that run it again; `--to <folder>` also writes both versions of the project, the benchmark and the recipe into a new folder (D-025). Every run now stores its environment in `.perf/provenance/`: aiperf and project commit, Python, packages, OS, hardware, driver, CUDA, model, recipe and settings, without secrets.
-- `docs/RECOVERY.md`: what to do by hand after an interrupted mission.
+- `docs/RECOVERY.md`: what to do by hand after an interrupted mission, and what the measurement lock does not cover.
 
 ### Changed
 - **Unattended missions are refused** (D-026) until isolation is demonstrated. perfctl commands that start a mission or a job do not run in `auto`, `dontAsk` and `bypassPermissions` mode, nor under `claude -p` or the SDK. New Claude Code versions start in `auto`: press Shift+Tab until the mode asks before it runs commands, or start with `claude --permission-mode default`.
@@ -19,6 +19,7 @@
 - **One measurement at a time on the same machine or GPU, across projects** (D-024). A second one waits, says for whom, and is refused after two minutes. Different GPUs can be measured at the same time. Runs record the load of other programs, with a warning when it is high.
 - A verdict is recorded whole or not at all (D-020). When perfctl is killed in the middle, the next command finishes the record and puts the files back. `perfctl verify` also reports verdicts, ledgers and a baseline that disagree. The memory shared by missions no longer loses entries when two missions write at once.
 - `perfctl verify` names a record that nobody can read, and `verify --accept` refuses it; before, it was accepted and shown as ok. The report says when the files of a rejected change were not, or not all, rolled back; before, it always said "Rolled back".
+- `check` and the report say "Not measured alone" when no lock was possible or other programs kept the machine busy; before, the light route only printed a warning while it measured.
 - Two commands that judge one mission at the same moment no longer count a change twice: the second waits, and is refused after ten seconds. Rounds no longer count twice against the GPU-hour budget.
 - Part times are recorded, not typed. `perfctl time -- <command>` runs a scratch copy with timers and stores its `<part>=<seconds>` lines; `where` stores its profile. `check --part` and `left` then take part names without a number. A typed number is stored and reported as claimed, and one as long as the whole run is refused.
 - An attempt in a scratch copy can be recorded (`perfctl time --tried`), and a version that changed several parts at once counts as an attempt on each, so `close` can be reached.

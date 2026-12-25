@@ -272,13 +272,7 @@ def _telemetry_void(runs: dict, m: Mission | None = None) -> tuple[str | None, l
     apart = provenance.differences(*(provenance.read(m, run.get("provenance")) for _, run in runs.values())) if m else []
     if apart:
         warnings.append("the two runs did not have the same environment, so the gain may not come from the change alone: " + "; ".join(apart[:5]))
-    for name, (_, run) in runs.items():
-        if (run.get("machine") or {}).get("exclusive") is False:
-            warnings.append(f"{name} run: another measurement may have run at the same time ({run['machine'].get('why', 'no lock was possible')})")
-        crowded = window.crowded(run.get("machine"))
-        if crowded:
-            warnings.append(f"{name} run: {crowded}")
-    return None, warnings
+    return None, warnings + window.disturbed({name: run for name, (_, run) in runs.items()})
 
 
 def _budget_env(pf: dict) -> dict:
@@ -1018,6 +1012,7 @@ def cmd_verdict(a, m: Mission):
     if loosened(th):
         warnings.append("mission thresholds are looser than the defaults: " + "; ".join(loosened(th)))
     res["warnings"] = (res.get("warnings") or []) + warnings
+    res["disturbed"] = window.disturbed({"before": before, "after": after})
     res["traced"] = not void and not any("not produced by" in w for w in warnings)
     undo = res["verdict"] == "reject" and not a.keep_changes and bool(snapshot.manifest(m, int(c["iteration"]), "before"))
     then = {"undo": int(c["iteration"])} if undo else None
@@ -2409,12 +2404,13 @@ def cmd_check(a, m: Mission):
     before, after = load(before_path), load(after_path)
     if "outcome" not in res:
         res["outcome"] = None
+    res["disturbed"] = window.disturbed({"before": before, "after": after})
     then = {"settle": n, "verdict": res["verdict"]} if copied else None
     res = light.record(m, n, a.change, parts, timed, keep, files, res, before, after, before_path, after_path, then)
     did = _follow_up(m, then) if then else {}
     if then:
         journal.done(m.root)
-    more: dict = {}
+    more: dict = {"not_measured_alone": res["disturbed"]} if res["disturbed"] else {}
     if set(parts) - timed:
         more["claimed_not_measured"] = f"{', '.join(sorted(set(parts) - timed))}. Next time: {light.TIME}"
     if res["verdict"] == "reject" and copied:
