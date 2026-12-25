@@ -46,7 +46,7 @@ A dashboard that only shows local mission history is NOT NECESSARY as a paid fea
 | Component | Class | Note |
 | --- | --- | --- |
 | 39 agents and 4 leads (`spec/roster.json`, `agents/`) | Open source core | all have a caller |
-| 45 skills, 7 rule files, 3 contexts | Open source core | |
+| 45 skills, 8 rule files, 3 contexts | Open source core | |
 | 11 commands, `/perf` front door | Open source core | |
 | 7 hooks (`scripts/hooks/`, `hooks/hooks.json`) | Open source core | safety gates stay free |
 | `perfctl` and `scripts/aiperf/` | Open source core | including memory, metrics, regress, session |
@@ -56,5 +56,6 @@ A dashboard that only shows local mission history is NOT NECESSARY as a paid fea
 | `install.sh`, `scripts/install.py`, `.claude-plugin/plugin.json` | Open source core | |
 | Snapshots and automatic undo, output comparison, `capture-pair`, shell-write rules | Open source core | safety and correctness of one mission |
 | `aiperf-bench` (separate repo) | Open source core (benchmark) | its sealed holdout key stays private by design |
+| Isolation, workload correctness checks, mission storage and traces ([DESIGN_PROPOSALS.md](DESIGN_PROPOSALS.md)) | Open source core | proposed; safety and correctness of one mission |
 | Commercial platform code | none exists | correct for this stage |
 | `evals/baseline.json` | Open source core | the ratchet; the 3 known gaps are named in it |
