@@ -261,11 +261,13 @@ def _exempt(s: dict, cmd: str, env: dict, m: Mission) -> str | None:
     return f"approved by {a.get('approved_by')} in {Path(a['file']).name}" if a else None
 
 
-def human_only_reason(m: Mission | None) -> str:
+def human_only_reason(cmd: str, m: Mission | None) -> str:
     """Why a human-only perfctl command is refused, and what to do instead, given where the goal stands."""
     me = Path(__file__).resolve().parents[1] / "perfctl.py"
     text = "nothing in this command line ran, so run its other commands again without the human-only one. "
     mission = m.mission() if m is not None and m.exists() else {}
+    if "confirm-slo" not in cmd:
+        return text + "Tell the user the exact command and why it is needed, and ask them to run it themselves (`! python3 " + f"{me} ...`)"
     if mission.get("confirmed_by_user"):
         return text + "The user has already confirmed the goal: there is nothing to wait for. Run `perfctl next` and carry on"
     return text + ("Ask the user to run it themselves, for example "
@@ -278,7 +280,7 @@ def decide_system(cmd: str, m: Mission | None = None) -> dict:
     if not hits:
         return {"allow": True, "hits": []}
     if all(h["scope"] == "approval" for h in hits):
-        return {"allow": False, "hits": hits, "reason": human_only_reason(m)}
+        return {"allow": False, "hits": hits, "reason": human_only_reason(cmd, m)}
     return {"allow": False, "hits": hits, "reason": "machine-level change (sudo, drivers, kernel modules, packages, reboot). "
             "The harness never runs these: tell the human the exact command and why, and let them run it"}
 
@@ -291,7 +293,7 @@ def decide(cmd: str, m: Mission | None = None) -> dict:
     if any(h["scope"] == "system" for h in c["hits"]):
         return {"allow": False, "reason": decide_system(cmd)["reason"], **c}
     if any(h["scope"] == "approval" for h in c["hits"]):
-        return {"allow": False, "reason": human_only_reason(m or Mission()), **c}
+        return {"allow": False, "reason": human_only_reason(cmd, m or Mission()), **c}
     m = m or Mission()
     env = (m.mission().get("environment") or {}) if m.exists() else {}
     reasons = []

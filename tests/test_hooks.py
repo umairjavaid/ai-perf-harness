@@ -268,6 +268,9 @@ class TestHooks(unittest.TestCase):
         self.assertNotIn("sudo", r.stderr)
         self.assertEqual(r.stderr.count("decided by a human only"), 1)
         self.assertIn("already confirmed", r.stderr)
+        r = self.bash("perfctl approve --last --by me")  # a confirmed goal is no approval
+        self.assertNotIn("already confirmed", r.stderr)
+        self.assertIn("ask them to run it", r.stderr)
         perfctl(self.p.perf, "confirm-slo", "--by", "human", "--revoke")
         r = self.bash("perfctl confirm-slo --by me")
         self.assertIn("Ask the user", r.stderr)
