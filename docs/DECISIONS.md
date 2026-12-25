@@ -2,6 +2,16 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-026 No unattended missions until isolation is demonstrated (accepted, 2026-12-25)
+
+**Problem.** The owner asked to disable unattended execution. The documents only advised against it, and Claude Code starts in `auto` mode by default, in which nobody is asked before a command runs.
+
+**Decision.** The Bash hook refuses every perfctl command that starts a mission or a job when the permission mode is `auto`, `dontAsk` or `bypassPermissions`, or when the client reports a session without a person (`CLAUDE_CODE_SESSION_ATTENDED=0`: `claude -p` and the SDK, in any mode). `default` and `acceptEdits` in a terminal, an editor or the desktop app pass. Looking at a mission, putting files back and closing it stay possible. For a throw-away test machine, the shell that starts Claude Code can set `AIPERF_UNATTENDED=1`; the switch does not count when a settings file names it, because Claude could write that file. The mission then records the session in `.perf/unattended.jsonl` and the report says so.
+
+**Alternatives.** Only documentation: nothing would stop the default mode. Refusing `default` with `--allowedTools` in a terminal: a hook does not see the allow list. The permission mode alone: `claude -p` runs in `default` with nobody there.
+
+**Trade-off.** Most users must press Shift+Tab once before their first mission. This is a policy, not a sandbox: a hook sees only what the client tells it. A client that reports neither value passes, as does a person who allows Bash without questions in their settings, and `CLAUDE_CODE_SESSION_ATTENDED` is not documented by Claude Code (seen in 2.1.358). It ends when SAFE-6 is shown to hold. Success: the labelled cases in `evals/cases/gate-attended.json`.
+
 ## D-025 Every experiment says what it ran on and can be run again (accepted, 2026-12-25)
 
 **Problem.** A run held its recipe's hash, but no commit, no versions and no hardware (F12). Nobody could tell later whether a gain came from the change or from another driver, or run it again.

@@ -10,11 +10,14 @@ GONE = "[removed]"
 NAME = re.compile(r"TOKEN(?!S|IZER)|SECRET|PASSW|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|_AUTH$|(^|_)KEY$", re.I)
 # The real form of each kind of key. The prefix alone is not enough: `hf_generate_benchmark.py` and `sk-learn-pipeline` are names, and perfctl
 # reads names back from what it stored.
-SHAPED = (r"\b(?:hf_[A-Za-z0-9]{30,}|sk-[a-z0-9]{32,}|sk-(?=[\w-]*\d)(?=[\w-]*[A-Z])[\w-]{32,}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{36,}"
-          r"|glpat-(?=[\w-]*\d)[\w-]{20,}|xox[a-z]-\d[A-Za-z0-9-]{12,}|(?:AKIA|ASIA)[0-9A-Z]{16}\b|AIza[\w-]{35}|npm_[A-Za-z0-9]{36,}|pypi-AgE[\w-]{40,})")
+SHAPED = (r"\b(?:hf_[A-Za-z0-9]{30,}|sk-[a-z0-9]{32,}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{50,}"
+          r"|xox[a-z]-\d{8,}[A-Za-z0-9-]{8,}|AIzaSy[\w-]{33}|(?:AKIA|ASIA)[0-9A-Z]{16}\b|npm_[A-Za-z0-9]{36,}|pypi-AgE[\w-]{40,}|gsk_[A-Za-z0-9]{40,}"
+          r"|eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{20,})")
+# These kinds may hold - and _, so a long name of several words has the same form. What tells them apart is that a key is random.
+WORDY = r"\b(?:sk-[\w-]{32,}|glpat-[\w-]{20,}|nvapi-[\w-]{40,})"
 KEY_BLOCK = r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"
 URL_LOGIN = r"(?<=://)([^/\s:@\"']*):([^@/\s\"']+)(?=@)"
-CERTAIN = re.compile(rf"({SHAPED})|({KEY_BLOCK})|(?<=\bBearer )(?=\S*\d)[A-Za-z0-9._~+/-]{{16,}}=*", re.S)
+CERTAIN = re.compile(rf"({SHAPED})|(?P<wordy>{WORDY})|({KEY_BLOCK})|(?<=\bBearer )(?=\S*\d)[A-Za-z0-9._~+/-]{{16,}}=*", re.S)
 LIKELY = re.compile(
     r"((?:[A-Za-z0-9_-]*(?:token|secret|passw(?:or)?d|passwd|api[_-]?key|access[_-]?key|private[_-]?key|credential)[A-Za-z0-9_-]*)[\"']?\s*[=: ]\s*)"
     r"(\"[^\"]*\"|'[^']*'|[^\s\"';&|]+)"
@@ -23,8 +26,20 @@ LIKELY = re.compile(
     r"|()(\b(?:hf_|sk-|gh[pousr]_|github_pat_|glpat-|xox[a-z]-|AKIA|AIza)[A-Za-z0-9_-]{6,})", re.I)
 
 
+def _random(text: str) -> bool:
+    """Characters drawn at random change between small letter, capital and digit at 6 of 10 steps; words rarely do."""
+    kinds = ["a" if c.islower() else "A" if c.isupper() else "0" if c.isdigit() else "-" for c in text]
+    steps = [x != y for x, y in zip(kinds, kinds[1:]) if "-" not in (x, y)]
+    run = re.search(r"(?=[A-Za-z]*\d)(?=[a-z\d]*[A-Z])(?=[A-Z\d]*[a-z])[A-Za-z\d]{20,}", text)  # no word is this long and mixed
+    return sum(steps) > 0.3 * len(steps) or bool(run)
+
+
+def _certain(mm: re.Match) -> str:
+    return mm.group() if mm.group("wordy") and not _random(mm.group().split("-", 1)[-1]) else GONE
+
+
 def is_secret(name: str, value: str = "") -> bool:
-    return bool(NAME.search(name) or CERTAIN.search(value) or re.search(URL_LOGIN, value))
+    return bool(NAME.search(name) or CERTAIN.sub(_certain, value) != value or re.search(URL_LOGIN, value))
 
 
 @functools.lru_cache(maxsize=1)
@@ -43,7 +58,7 @@ def clean(text: str) -> str:
     known = _known()
     if known:
         text = known.sub(GONE, text)
-    return re.sub(URL_LOGIN, rf"\1:{GONE}", CERTAIN.sub(GONE, text))
+    return re.sub(URL_LOGIN, rf"\1:{GONE}", CERTAIN.sub(_certain, text))
 
 
 def likely(text: str) -> str:

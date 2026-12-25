@@ -238,6 +238,11 @@ def solve_gate(tmp: Path, case: dict) -> str:
         r = subprocess.run([sys.executable, str(ROOT / "scripts/hooks/pre_edit.py")], input=json.dumps({"cwd": str(perf.parent), "tool_input": ti}),
                            capture_output=True, text=True)
         return {0: "allow", 2: "block"}[r.returncode]
+    if case.get("permission_mode"):  # through the real hook, which gets the mode from Claude Code
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/hooks/pre_bash.py")], capture_output=True, text=True, 
+                           env={k: v for k, v in os.environ.items() if k not in ("AIPERF_UNATTENDED", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PROJECT_DIR")} | case.get("env", {}),
+                           input=json.dumps({"cwd": str(perf.parent), "permission_mode": case["permission_mode"], "tool_input": {"command": case["command"]}}))
+        return {0: "allow", 2: "block"}[r.returncode]
     os.environ.pop("AIPERF_HEAVY_GATE", None)  # judge the gate as shipped, whatever this shell has set
     if case.get("project"):  # shell writes are judged against the project's files, with no contract open
         for name, text in case["project"].items():

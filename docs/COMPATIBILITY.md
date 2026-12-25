@@ -8,7 +8,7 @@ Status labels: **Exists** (works today), **Unstable** (works, no compatibility p
 
 | Need (charter Part 4) | Interface | Status |
 | --- | --- | --- |
-| Start a mission | `perfctl init`, then `/perf "<goal>"` in Claude Code, or headless `perfctl session -- claude -p "/perf <goal>" --plugin-dir ... --permission-mode auto --max-turns N` | Exists, Unstable. SLO confirmation is human-only (`perfctl confirm-slo --by <name>`) and must stay so |
+| Start a mission | `perfctl init`, then `/perf "<goal>"` in Claude Code. Headless starts (`claude -p`, the SDK) and modes that do not ask are refused until isolation is demonstrated (D-026) | Exists, Unstable. SLO confirmation is human-only (`perfctl confirm-slo --by <name>`) and must stay so |
 | Read mission state | `perfctl --json status`; files in `.perf/` (`mission.json`, `ledger.jsonl`) | Exists, Unstable |
 | Read results and verdicts | `.perf/verdicts/`, `.perf/ledger.jsonl`, `.perf/tried.jsonl`; `perfctl report` writes Markdown only | Exists, Unstable |
 | Retrieve benchmark records | `.perf/runs/*.json` (captures with recipe hash and digests), `.perf/baseline.json`, `baselines.jsonl` | Exists, Unstable |

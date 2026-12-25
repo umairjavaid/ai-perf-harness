@@ -22,7 +22,7 @@ def perfctl(perf_dir, *args, check=True):
 
 
 def hook(name, payload, env=None):
-    e = dict(os.environ)
+    e = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_SESSION_ATTENDED", "AIPERF_UNATTENDED")}  # the tests may run in a session too
     e.update(env or {})
     return subprocess.run([sys.executable, str(HOOKS / name)], input=json.dumps(payload), capture_output=True, text=True, env=e)
 
