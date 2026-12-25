@@ -2,6 +2,7 @@
 import json
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -287,7 +288,8 @@ class Pairs(unittest.TestCase):
                 raise engine.window.Busy("perfctl: not measured: another run is measuring")
             return real(*args, **kw)
         argv = ["--perf-dir", str(p.perf), "capture-pair", "--contract", str(p.perf / "contracts/001.json"), "--recipe", str(p.recipe)]
-        with mock.patch.object(engine, "do_capture", busy), mock.patch("builtins.print") as said:
+        with mock.patch.object(engine, "do_capture", busy), mock.patch.object(engine, "STARTED", time.monotonic()), \
+                mock.patch("builtins.print") as said:  # STARTED: the engine may have been imported long ago by another test
             engine.main(argv)
         res = json.loads(said.call_args_list[-1].args[0])
         self.assertEqual((res["open"]["rounds_done"], len(res["rounds"])), (1, 1))
