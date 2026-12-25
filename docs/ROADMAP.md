@@ -1,100 +1,314 @@
 # Roadmap
 
-Goal: release the standalone open-source optimizer in January 2027. Commercial work is customer discovery only until P0 is done. Order rule (charter Part 5): prove the single-workload engine on real hardware before building anything that runs it at scale.
+Goal: a standalone open-source optimizer that is measurably better than plain Claude Code, safe to leave running, and proven on real GPUs. Based on the [audit](AUDIT.md) of 2026-12-25; larger changes are described in [DESIGN_PROPOSALS.md](DESIGN_PROPOSALS.md). No release before the owner has seen the comparison (D-012).
 
-Last reviewed: 2026-12-24, with the release-readiness PR.
+Last reviewed: 2026-12-25.
 
-## Milestones
+## How to read a status
 
-| Milestone | Done when | Items |
+| Status | Means |
+| --- | --- |
+| Not started | no code |
+| In progress | someone works on it now |
+| Implemented | code is merged, its tests are missing or incomplete |
+| Tested | automated tests or simulation pass; never run on the real workload or hardware |
+| Validated on real hardware | a row in [VALIDATION.md](VALIDATION.md) with before and after evidence |
+| Blocked | waits for something named under "Open" |
+
+They are not interchangeable. A change of status names its evidence. P0 blocks the release, P1 comes next, P2 after that.
+
+## Order of work
+
+| Phase | Goal | Tasks | Status |
+| --- | --- | --- | --- |
+| 1 Audit and plan | know what is true | this file, the audit, the designs | Implemented |
+| 2 Comparison | does it beat plain Claude Code, and which part helps | VAL-1 to VAL-4 | In progress |
+| 3 Safety and correctness | safe to leave alone, never fast but wrong | SAFE-1 to SAFE-8, COR-0 to COR-4 | In progress |
+| 4 Reliability | no result lost, spoiled or unrepeatable | REL-1 to REL-6, OBS-1 | Not started |
+| 5 Real workloads | the four priority workloads on real GPUs | REAL-1 to REAL-6 | Blocked |
+| 6 Product | others can use it | PROD-1 to PROD-6 | Not started |
+
+Next, in this order:
+
+1. SAFE-1 and SAFE-2, because a known hole lets dangerous commands run.
+2. COR-0, because it probably costs speed in every noisy mission, and the comparison should measure the repaired version.
+3. VAL-1 to VAL-3, because their result decides how much of the team route is worth more work.
+4. SAFE-6 and COR-1, needed before any unattended run on a rented GPU.
+5. REL-1, REL-3 and REL-4, needed before results from an expensive run can be trusted.
+6. REAL-1, then the first datacenter mission.
+
+No new platforms, agents or skills until REAL-2 to REAL-5 are done.
+
+## Phase 2: comparison
+
+Design, runner and results live in `umairjavaid/aiperf-bench`.
+
+### VAL-1 Three-way comparison
+- **Priority:** P0. **Status:** In progress. **Depends on:** nothing.
+- **Accept:** plain Claude Code (A), agents and skills without the engine (B) and the full harness (C) run on the same apps, model and limits. Each run is one machine-readable line. The report separates shown value, no value, regressions, inconclusive, simulated and real hardware. The decision rules are fixed before the runs.
+- **Tests:** in aiperf-bench, for the report program and the build of B.
+- **Open:** plan limits allow few runs a day. Fewer than 5 apps with 3 runs each counts as inconclusive.
+
+### VAL-2 Workloads for all nine kinds
+- **Priority:** P0. **Status:** In progress. **Depends on:** a GPU for most kinds.
+- **Accept:** at least one real app each for CPU, PyTorch training, LLM inference, CUDA kernels, data pipelines, distributed training, memory, I/O and GPU, with a reference solution and an answer check.
+- **Tests:** the reference passes and a damaged solution fails.
+- **Open:** a data pipeline app without a GPU is being built; training and inference need a GPU.
+
+### VAL-3 Which agents and skills earn their place
+- **Priority:** P1. **Status:** Not started. **Depends on:** VAL-1, COR-3.
+- **Accept:** each group in the audit's agent table is compared with and without, under a rule fixed beforehand. Agents without a measured benefit become skills, are merged or are removed, after the owner's yes.
+- **Tests:** `tests/test_repo.py` (counts, callers).
+- **Open:** no specialist was ever started in a kept session, so its test needs workloads that call for one.
+
+### VAL-4 The light route reaches plain Claude Code
+- **Priority:** P0. **Status:** Tested. **Depends on:** COR-0, VAL-1.
+- **Accept:** at least the same speed as plain on the known apps, at most twice its time and tokens, correct answers, and a stored reason for every kept or dropped version. Then the unseen apps.
+- **Tests:** `tests/test_light.py`, `evals/cases/light.json`.
+- **Open:** earlier versions trailed plain. Part times that Claude enters are not yet marked as measured or claimed.
+
+## Phase 3: safety and correctness
+
+### SAFE-1 Gates refuse when they cannot decide (F1)
+- **Priority:** P0. **Status:** In progress. **Depends on:** nothing.
+- **Accept:** with any state file damaged or missing, a crash or a timeout, each gated command and edit is refused with a repair hint; only the damaged file can be edited. Hooks use `onFailure: block` and also catch their own errors, for older clients.
+- **Tests:** a damaged version of each state file through both hooks; one end-to-end run with the real client.
+- **Open:** `onFailure` needs Claude Code 2.1.295 or later.
+
+### SAFE-2 Recipes pass the same gates (F2)
+- **Priority:** P0. **Status:** In progress. **Depends on:** nothing.
+- **Accept:** perfctl checks the command and build step of each recipe with the system and live rules before every run, also when the recipe was written outside Claude.
+- **Tests:** labelled gate cases for each command that runs a recipe.
+- **Open:** a script named in a recipe still hides its content; SAFE-6 covers that.
+
+### SAFE-3 Only perfctl changes a mission's state (F3)
+- **Priority:** P0. **Status:** Not started. **Depends on:** SAFE-1.
+- **Accept:** Claude cannot set a mission to done, remove it or change its status except through perfctl. The first draft of the goal stays editable until it is confirmed.
+- **Tests:** labelled cases for edit, shell write and removal.
+- **Open:** a program Claude wrote can still do it; `perfctl verify` must report that.
+
+### SAFE-4 Wider command recognition (F4)
+- **Priority:** P0. **Status:** In progress (word order). **Depends on:** nothing.
+- **Accept:** options in any position are recognised. The destructive commands listed in the audit are refused or need approval. False refusals stay at 0% on the labelled cases.
+- **Tests:** one labelled case per command, and a harmless neighbour for each.
+- **Open:** the 3 known gaps (new script, make target, shell file) stay until SAFE-6. This reduces accidents; it is not the boundary.
+
+### SAFE-5 No secrets in logs or jobs (F5)
+- **Priority:** P0. **Status:** In progress (log). **Depends on:** nothing.
+- **Accept:** tokens and keys are removed before anything is written to `.perf/`; `audit.jsonl` is git-ignored; jobs receive an environment built from an allow list, which a recipe can extend by name.
+- **Tests:** fake secrets of several kinds, searched for in every written file and in a job's environment.
+- **Open:** the allow list must keep what CUDA, NCCL and Hugging Face need.
+
+### SAFE-6 Isolation for unattended runs (F4, F6)
+- **Priority:** P0. **Status:** Not started. **Depends on:** SAFE-1, SAFE-2. **Design:** DP-1.
+- **Accept:** an unattended session runs unprivileged in a container with limits on files, network, credentials, processes, memory and GPU. `perfctl isolation check` proves each limit from the inside, and unattended mode refuses to start without them.
+- **Tests:** escape attempts for each limit, on a CPU machine in CI and on one GPU machine.
+- **Open:** GPU access and profiler permissions inside the container are untested. The owner chooses whether Docker may be required.
+
+### SAFE-7 The guard holds its whole process tree (F6)
+- **Priority:** P0. **Status:** Not started. **Depends on:** nothing.
+- **Accept:** detached and doubly forked children count towards the cap and end with the run. Without cgroups, the guard says that its limit is weaker, and unattended mode refuses. Container caps apply to every form of container start, or that start is refused.
+- **Tests:** the two escapes from the audit, with and without a systemd scope.
+- **Open:** behaviour with cgroups was not tested in the audit.
+
+### SAFE-8 Agent permission labels are enforced or dropped (F11)
+- **Priority:** P1. **Status:** Not started. **Depends on:** VAL-3.
+- **Accept:** an "observe" agent can write its hand-off and nothing else, or the label is removed from the roster and the docs.
+- **Tests:** hook cases that carry an agent's type.
+- **Open:** none.
+
+### COR-0 The accept rule keeps real gains (F16)
+- **Priority:** P0. **Status:** In progress. **Depends on:** nothing.
+- **Accept:** after runs in turn, the decision uses the gains per round, with a cap on rounds fixed beforehand. On the audit's simulation, a true 10% gain at 5% noise is dropped in under 20% of tries, and equal versions are kept in under 2%, also with recorded real noise. Both routes use the same rule.
+- **Tests:** labelled verdict cases, and the simulation as an eval.
+- **Open:** looking at results repeatedly raises false keeps, so the cap and the check belong together.
+
+### COR-1 No accept without an answer check (F14)
+- **Priority:** P0. **Status:** Not started. **Depends on:** nothing. **Design:** DP-4.
+- **Accept:** a verdict cannot be "accept" unless a check ran and passed, or a person waived it with a reason that the report shows.
+- **Tests:** labelled cases for missing, failed, passed and waived.
+- **Open:** changes the team route for recipes without `outputs`, so it needs a note in the changelog.
+
+### COR-2 Checks per workload type
+- **Priority:** P1. **Status:** Not started. **Depends on:** COR-1. **Design:** DP-4.
+- **Accept:** checks for LLM inference, embedding and retrieval, training, CUDA kernels and image generation, with limits set by the user. Order: LLM inference and CUDA, then training, retrieval and images.
+- **Tests:** damaged and undamaged results for each type; one real run each before "Validated on real hardware".
+- **Open:** the probability check exists behind a flag (`distribution_guard`).
+
+### COR-3 Delegation gate based on evidence (F10)
+- **Priority:** P1. **Status:** Not started. **Depends on:** nothing. **Design:** DP-3.
+- **Accept:** a valid breakdown is reused after a reject; correctness contracts and first quick wins need no profile; no verdict depends on which agent was started.
+- **Tests:** labelled cases for each of these, and for a missing or outdated breakdown.
+- **Open:** direction chosen by the project's coordinator on 2026-12-25, from the owner's messages that day ("profile only when profiling is needed") and the brief; the owner has not confirmed it and can change it. It narrows D-003, so record a decision when it is built. VAL-1 should measure the team route before and after.
+
+### COR-4 Alternating runs measured on a real machine
+- **Priority:** P1. **Status:** Tested. **Depends on:** COR-0.
+- **Accept:** on a real machine with drift, two equal versions are not judged different more often than the rule allows.
+- **Tests:** `evals/ab_pairs.py` (simulated).
+- **Open:** none.
+
+## Phase 4: reliability and memory
+
+### REL-1 A verdict is saved whole or not at all (F7)
+- **Priority:** P0. **Status:** Not started. **Depends on:** nothing. **Design:** DP-2.
+- **Accept:** a stop at any write step is finished or undone by the next command.
+- **Tests:** kill the process at each step.
+- **Open:** none.
+
+### REL-2 Memory keeps every entry (F8)
+- **Priority:** P1. **Status:** Not started. **Depends on:** nothing. **Design:** DP-2.
+- **Accept:** 8 parallel writers over 100 rounds lose nothing; duplicates are merged; an old store is taken over.
+- **Tests:** a parallel writer test and a migration test.
+- **Open:** lock first, SQLite second.
+
+### REL-3 One measurement at a time (F9)
+- **Priority:** P0. **Status:** Not started. **Depends on:** nothing.
+- **Accept:** a second measurement on the same machine waits or is refused, also from another project. Other heavy load during a run is noted in it.
+- **Tests:** two captures at once; a lock left behind by a killed run.
+- **Open:** on machines with several GPUs, lock per device once REAL-1 is done.
+
+### REL-4 Every result can be repeated (F12)
+- **Priority:** P0. **Status:** Not started. **Depends on:** nothing.
+- **Accept:** each iteration holds the hardware, software versions, workload settings, git commit with local changes, baseline, hypothesis, change, runs, answer check, verdict and the commands to repeat it. `perfctl reproduce <n>` prints them.
+- **Tests:** a record check for each field; one iteration repeated from its record alone.
+- **Open:** must be done before the first datacenter mission.
+
+### REL-5 Recovery of a stopped session
+- **Priority:** P1. **Status:** Not started. **Depends on:** REL-1.
+- **Accept:** a session killed during a capture, a swap of versions or a profile continues with `perfctl next`, with the project's files intact.
+- **Tests:** one interrupted mission per stage.
+- **Open:** none.
+
+### REL-6 Agent regression tests before a release
+- **Priority:** P1. **Status:** Blocked. **Depends on:** VAL-1.
+- **Accept:** the promotion gate in aiperf-bench runs before each release.
+- **Tests:** in aiperf-bench.
+- **Open:** needs an allowance for model runs.
+
+### OBS-1 Mission trace with tokens and cost (F15)
+- **Priority:** P2. **Status:** Not started. **Depends on:** SAFE-5. **Design:** DP-5.
+- **Accept:** one timeline of commands, agents, tool calls, tokens and cost per iteration. No server.
+- **Tests:** a recorded session whose totals match the client's own.
+- **Open:** Claude Code documents no file target for its telemetry.
+
+## Phase 5: real workloads
+
+Each mission publishes its whole ledger, rejected changes and an honest stop included. All need SAFE-6, COR-1, REL-3 and REL-4 first.
+
+### REAL-1 The guard watches all GPUs of a job (F13)
+- **Priority:** P0. **Status:** Not started. **Depends on:** nothing.
+- **Accept:** caps, telemetry and temperature limits cover each GPU the job uses, and the run records each one.
+- **Tests:** recorded output for 2 and 8 GPUs, then a real 2-GPU machine.
+- **Open:** `recipe init` writes one GPU.
+
+### REAL-2 vLLM or SGLang on an A100 or H100
+- **Priority:** P0. **Status:** Blocked. **Depends on:** one datacenter GPU, COR-2 for LLM inference.
+- **Accept:** throughput, time to first token and time per token before and after, with the answer check.
+- **Tests:** a row in VALIDATION; `examples/vllm/serve_bench.py`.
+- **Open:** no datacenter GPU is available; this is a spending decision for the owner. It is the cheapest of the four and should be first.
+
+### REAL-3 Training limited by its data pipeline
+- **Priority:** P0. **Status:** Blocked. **Depends on:** one datacenter GPU, COR-2 for training.
+- **Accept:** the ledger shows the limit moving from loading to compute.
+- **Tests:** a row in VALIDATION.
+- **Open:** can share the machine of REAL-2. A smaller run on a free Colab GPU can come first and counts for that GPU only.
+
+### REAL-4 CUDA kernel on a datacenter GPU
+- **Priority:** P0. **Status:** Blocked. **Depends on:** one datacenter GPU, COR-2 for CUDA.
+- **Accept:** a kernel change with counters before and after, and the answer checked over several shapes.
+- **Tests:** a row in VALIDATION.
+- **Open:** can share the machine of REAL-2.
+
+### REAL-5 Training on several GPUs
+- **Priority:** P0. **Status:** Blocked. **Depends on:** REAL-1, a machine with 2 or more GPUs.
+- **Accept:** at least one accepted change with profiler evidence from every rank, or an honest stop.
+- **Tests:** a row in VALIDATION.
+- **Open:** needs the owner's spending decision.
+
+### REAL-6 Scenarios and platforms after that
+- **Priority:** P2. **Status:** Tested. **Depends on:** REAL-2 to REAL-5.
+- **Accept:** a scenario or platform moves up only with a before and after record.
+- **Tests:** `tests/test_scenarios.py`, `tests/test_platforms.py`.
+- **Open:** 49 of 56 scenarios have no real session. Cluster, TPU, AMD and edge ran only on fake nodes or recorded output.
+
+## Phase 6: product
+
+### PROD-1 Stable JSON interfaces
+- **Priority:** P1. **Status:** Not started. **Depends on:** REL-1.
+- **Accept:** the list in [COMPATIBILITY.md](COMPATIBILITY.md): `schema_version`, exit codes, `report --json`.
+- **Tests:** contract tests on a stored mission.
+- **Open:** none.
+
+### PROD-2 Repository history before going public
+- **Priority:** P0. **Status:** Blocked. **Depends on:** the owner's decision.
+- **Accept:** decided and recorded in DECISIONS.
+- **Tests:** none.
+- **Open:** older commits hold early benchmark files with solutions.
+
+### PROD-3 Published records anyone can repeat
+- **Priority:** P0. **Status:** Not started. **Depends on:** REL-4, REAL-2 to REAL-5.
+- **Accept:** inventory, recipe, verdicts, profiles and rerun steps for each mission.
+- **Tests:** someone else repeats one.
+- **Open:** none.
+
+### PROD-4 Version 1.0
+- **Priority:** P0. **Status:** Blocked. **Depends on:** every other P0 and the owner's approval (D-012).
+- **Accept:** tag and release notes that list what is validated and the known gaps.
+- **Tests:** full suite, evals, and an install on a clean machine.
+- **Open:** the earlier January 2027 goal depends on GPU access.
+
+### PROD-5 Easy start
+- **Priority:** P2. **Status:** Not started. **Depends on:** VAL-4.
+- **Accept:** one install command, a quick start on a laptop GPU and on CPU, one example per priority workload, issue templates.
+- **Tests:** the quick start runs in CI on CPU.
+- **Open:** none.
+
+### PROD-6 Telemetry readers
+- **Priority:** P2. **Status:** Not started. **Depends on:** REAL-5.
+- **Accept:** breakdowns can cite Prometheus and DCGM series, read-only.
+- **Tests:** recorded responses.
+- **Open:** none.
+
+## Finished before the audit
+
+| Item | Status | Remaining work |
 | --- | --- | --- |
-| M0 Consolidate | `main` equals the tested version; docs and evals baseline current | P0-1, P0-2, P0-3 |
-| M1 Safe to hand to strangers | gate gaps closed or documented; automatic rollback; built-in output check | P0-4, P0-5, P0-6 |
-| M2 Datacenter evidence | three GPU missions published in [VALIDATION.md](VALIDATION.md) | P0-7, P0-8, P0-9, P0-10 |
-| M3 v1.0 public release | owner approves license, going public and release notes | P0-11, P0-12 |
-| M4 Engine depth | multi-node, telemetry, stable JSON contracts | P1 items |
-| M5 Adoption | install in minutes, examples, contribution workflow | P2 items |
-| M6 Commercial validation | paid engagements and a written problem log | P3 items |
+| P0-1, P0-2, P0-3 Consolidation, eval ratchet, release hygiene | Tested | |
+| P0-2a Log of refusals | Tested | SAFE-5 |
+| P0-2b Stop gate on by default (D-010) | Tested | |
+| P0-2c Tamper-evident mission state | Tested | evidence, not a lock |
+| P0-4 The 3 known gate gaps | Not started | documented; now part of SAFE-4 and SAFE-6 |
+| P0-5 Undo, P0-6 Output comparison | Tested | COR-1 |
+| P0-6a Alternating runs | Tested | COR-0, COR-4 |
+| P0-6b Agents receive their skills; shell writes follow the edit rules | Tested | |
+| P0-11 MIT license (D-011) | Implemented | |
+| P0-11c Light route (D-013, D-014) | Tested | VAL-4 |
+| P1-8 Adapters for TPU, cluster, edge and AMD, checked hand-offs | Tested | merged; REAL-6 |
+| P1-9, P1-10 Flags: do-not-try list, counter labels, shape coverage, candidate search, distribution check | Tested | off by default until a comparison and a real GPU check pass |
+| P1-11 Model types beyond LLMs | Tested | off by default for detected types |
+| P1-12 Plain-words requests point to `/perf` | Tested | flag `mission_gate` turns on only if the note alone opens a mission in fewer than 9 of 10 sessions, the flag opens it in more, and no other request is stopped |
+| P1-13 Scenario cards | Tested | REAL-6 |
 
-## Backlog
+Other old items continue under new names: P0-7 is REAL-5, P0-8 is REAL-2, P0-9 is REAL-3, P0-10 is PROD-3, P0-11a is PROD-2, P0-11b is VAL-1, P0-12 is PROD-4, P1-1 is REAL-6, P1-2 is PROD-6, P1-3 is PROD-1, P1-4 is SAFE-6, P1-5 is REL-2, P1-6 is REL-5 and P1-7 is REL-6.
 
-Each item: purpose; dependencies; acceptance; tests; class; blocks release.
+## Commercial work
 
-### P0: stabilize and prove (blocks the January release)
+No platform code here, and none before customers ask for it.
 
-- **P0-1 Merge PR 10, close PR 8 as included.** Done.
-- **P0-2 Refresh `evals/baseline.json`.** Done: the ratchet records every case, with the 3 gate gaps named.
-- **P0-2a Log every hook refusal.** Done: `.perf/audit.jsonl`, integrity-tracked, counted in `perfctl status`. Class: open source core (audit).
-- **P0-2b Stop gate on by default.** Done (owner approved 2026-12-19, D-010): the `standard` profile refuses to end a turn while a contract waits for its verdict; `minimal` skips it. Class: open source core (method loop).
-- **P0-2c Tamper-evident mission state.** Done: `aiperf/integrity.py`, `perfctl verify`; verdicts refused after an outside change until a human runs `perfctl verify --accept`. Limit: evidence, not a lock. Class: open source core (safety).
-- **P0-3 Release hygiene.** Done: no private links, the untested cluster example is gone, counts are tested; CONTRIBUTING, SECURITY and CHANGELOG added.
-- **P0-4 Close or contain the 3 known gate gaps** (new script name, make target, shell file). Purpose: they are false permits by the harness's own metric. Deps: P0-1. Accept: each case passes, or the release notes state the gap and `perfctl session` is the documented default for heavy work. Tests: the 3 labelled cases in `evals/cases/gate.json`; false permit rate 0% or documented. Class: open source core (safety). Blocks: yes.
-- **P0-5 Snapshot and automatic rollback per contract.** Done: `aiperf/snapshot.py` copies the project's files when a contract opens; a reject puts them back, a later edit is reported instead of overwritten. Works with a dirty tree and without git. A void keeps the change, because a void only means the runs must be repeated. Files only. Class: open source core (safety).
-- **P0-6 Built-in output comparison guard.** Done: `outputs` in the recipe, `output_match` in the verdict, eval cases for match, mismatch, NaN and a missing result. Class: open source core (correctness).
-- **P0-6a Alternating before and after runs.** Done: `perfctl capture-pair`. In simulation (`evals/ab_pairs.py`: no true gain, 0.3% to 0.5% drift per trial) runs taken one after the other showed a false gain in 51% to 87% of cases and alternating runs in none. Not yet measured on a real machine. Class: open source core (correctness).
-- **P0-6b Agents receive their skills; shell writes follow the edit rules.** Done, with tests.
-- **P0-7 Datacenter mission: multi-GPU training** (2 or more GPUs, one node). Deps: P0-1, P0-5, access to a multi-GPU node. Accept: full ledger published; at least one accepted change with profiler evidence, or an honest stop. Tests: none new; record in VALIDATION. Class: open source core (validation). Blocks: yes.
-- **P0-8 Datacenter mission: vLLM or SGLang.** Deps: as P0-7, one datacenter GPU is enough. Accept: as P0-7, with TTFT, TPOT and throughput from `examples/vllm/serve_bench.py`. Blocks: yes.
-- **P0-9 Datacenter mission: data-pipeline-bound training.** Deps: as P0-8. Accept: as P0-7, showing the bottleneck shift (loader then compute) in the ledger. Blocks: yes.
-- **P0-10 Publish reproducible records.** Purpose: claims anyone can check. Deps: P0-7 to P0-9. Accept: records in aiperf-bench (or a release asset) with inventory, recipe hash, verdicts, profiles; rerun instructions. Class: open source core. Blocks: yes.
-- **P0-11 License.** Done: MIT, open core (D-011).
-- **P0-11a Repository history before going public.** Older commits on `main` still hold early benchmark files with solutions. The owner decides whether to publish with a clean history. Class: decision. Blocks: yes.
-- **P0-11b Harness against no harness.** Purpose: show whether the harness helps before anyone is asked to use it (D-012). Deps: a way to run the models. Accept: results from aiperf-bench reviewed by the owner. Class: open source core (validation). Blocks: yes.
-- **P0-11c Light route.** Built (D-013), with a second pass over what is still slow (D-014). Purpose: at least the speedup of plain Claude Code on small apps in at most about twice its time. Deps: P0-11b. Accept: both hold in the real-app comparison, with the right output in every kept version. Tests: `tests/test_light.py`, `evals/cases/light.json`. Class: open source core. Blocks: yes.
-- **P0-12 v1.0 release.** Deps: all above, owner approval to make the repo public. Accept: tag, release notes listing what is validated and the known gaps, plugin version 1.0.0. Blocks: is the release.
-
-### P1: engine depth (open source, after or alongside M2)
-
-- **P1-1 Multi-node inventory and launcher** (per-node `hwprobe`, torchrun across hosts, nccl-tests as a recipe). Accept: one 2-node mission recorded. Tests: unit tests with a fake second host; eval cases. Implemented by P1-8 (d); the 2-node recorded mission is still open.
-- **P1-2 Read-only Prometheus and DCGM readers in perfctl.** Accept: breakdowns can cite telemetry series; no write access. Tests: fixture responses.
-- **P1-3 Stable JSON contracts** ([COMPATIBILITY.md](COMPATIBILITY.md) list: `schema_version`, exit codes, `report --json`, contract tests).
-- **P1-4 Experiment isolation** (container per experiment where Docker is present). Tests: guard and gate cases.
-- **P1-5 Concurrency-safe local memory** (file locking for `experience.jsonl`). Tests: parallel writer test.
-- **P1-6 Error recovery** (resume after a crashed capture or killed session). Tests: interrupted-mission fixtures.
-- **P1-7 Agent-level regression testing** through aiperf-bench's promotion gate before each release. Deps: model run budget, owner approval to run.
-
-- **P1-9 Lessons from KernelAgent and self-evolving inference, in our own engine** (owner's request 2026-12-20: add only what our agents did not cover; no external agents). Gap check in the draft PR description. Built behind flags, all off by default: cross-mission do-not-try list (`dead_ends`), Nsight Compute regime labels (`ncu_label`), kernel shape coverage (`shape_coverage`), hybrid candidate search on cheap layers (`parallel_search`). Accept: simulated A/B passes its pre-registered rule (`evals/ab_search.py`, `evals/ab_dead_ends.py`), labelled eval cases (`evals/cases/contract-flags.json`), then aiperf-bench experiment E3 and one real GPU check before any flag defaults on. Class: open source core. Blocks release: no.
-
-- **P1-10 Lessons from KernelEvolve, AlphaEvolve, NVIDIA Dynamo and Asari** (owner's request 2026-12-20, same rules as P1-9). Built behind flags: token-distribution guard (`distribution_guard`, from Asari), policy-code search on recorded traces (`policy_code` layer, from AlphaEvolve), Dynamo settings notes for the serving skill. Tried and dropped: a cheap predictor before timing (failed its simulated rule). Not built, with reasons in the draft PR: a tree of mission states (conflicts with the baseline ratchet until version-control snapshots exist), cheap and strong model pairing (needs a model-run A/B), per-chip hardware tables (unverified numbers), free-text process lessons (would let opinions into memory). Class: open source core. Blocks release: no.
-- **P1-11 Model types beyond LLMs** (owner's request 2026-12-20: "the AI model itself doesn't necessarily have to be an LLM"). `perfctl inventory` also records the model type from a static read of the project (`aiperf/modeltypes.py`, `perfctl model detect|show|types`); a type declared in `workload.json` always wins, a detected one is used only with flag `model_types` on. Per-type metrics, SLO questions, accuracy guards and memory models; recipe kinds `triton`, `torchserve`, `onnxruntime` with `examples/serving/`; the `distribution_guard` check now follows the type (token or class probabilities, none for image generation and training); three specialists (`classic-model-serving`, `recommender-systems`, `generative-media`) offered only for their type; skill `model-types`. With the type unknown everything behaves as before. Still LLM-shaped: the bench (most cases are LLMs; non-LLM cases come in a bench PR). Class: open source core. Blocks release: no.
-
-- **P1-12 A performance request in plain words opens a mission.** Found in the first real test session: with the harness installed and no `/perf`, Claude edited the project with no goal, baseline or profile. Built: a `UserPromptSubmit` note that points to `/perf`, a clearer session-start line, project edits refused while an open mission has no confirmed goal, and flag `mission_gate` (off) that stops the first edit once. Pre-registered rule for turning the flag on: repeat the plain-words sessions with the note alone and with the flag, same model and tasks; turn it on only if the note alone opens a mission in fewer than 9 of 10 sessions, the flag opens it in more, and no session is stopped on a request that was not about performance. Class: open source core. Blocks release: no.
-
-- **P1-13 A systematic route for every scenario** (owner's request 2026-12-25). Built: `spec/scenarios.json`, `perfctl scenario`, [SCENARIOS.md](SCENARIOS.md), [BOOK_COVERAGE.md](BOOK_COVERAGE.md), a general method for problems that fit no card. Open: 49 of 56 scenarios have no real session yet. Order for testing: data loading, out of memory, first-token latency and cache on one GPU first (cheap), then two or more GPUs, then the rest as hardware allows. Accept: a scenario moves to "session" only with a before and after record. Class: open source core. Blocks release: no.
-
-- **P1-8 Hardware beyond one NVIDIA machine** (plan: aiperf-bench `experiments/plans/harness-capability-plan.md`, approved by the owner 2026-12-20). Steps, one draft PR each: (a) platform adapter layer with the NVIDIA code behind it, no behavior change: **implemented, draft PR waiting for review**; (b) `tpu-vm` adapter, TPU and Pallas skills: **implemented, draft PR waiting for review, not yet validated on a real TPU**; (c) checked hand-offs to other teams: **implemented, draft PR waiting for review**; (d) `cluster` adapter with a fake-node launcher: **implemented, draft PR waiting for review, tested on fake nodes only**; (e) `edge-remote` and `amd-local`: **implemented, draft PR waiting for review, not validated on a device or AMD GPU**. Accept per step: the adapter passes the conformance suite in `tests/test_platforms.py`, labelled eval cases in `evals/cases/`, matching coverage cells in aiperf-bench, and "not yet validated" in [VALIDATION.md](VALIDATION.md) until a real run. Class: open source core. Blocks release: no (each step ships only if finished; release notes say what is validated).
-
-### P2: adoption
-
-- Install in one command with a quick start that works on a laptop GPU and on CPU.
-- Example workloads per path (train, vLLM, SGLang, dataloader) with expected outcomes.
-- Public subset of the benchmark and its scorer.
-- Issue templates and a release checklist.
-- Architecture docs kept current with every PR that changes a subsystem.
-
-### P3: commercial validation (no platform code)
-
-1. List organizations running many GPU workloads; reach out with a paid assessment offer.
-2. Run paid engagements with the open harness; keep an engagement log of recurring operational problems.
-3. Ask each customer how they manage optimization across workloads today and whether they would pay for continuous management.
-4. Decide on P4 only from that log. Class: consulting / customer implementation.
-
-### P4: commercial platform (only after P3 shows demand)
-
-In order, smallest first: workload registry, telemetry watcher, scheduler and headless runner, GPU experiment queue, shared state, cross-team knowledge, remote approvals, notifications, deployment integrations. See [COMMERCIAL_PLATFORM.md](COMMERCIAL_PLATFORM.md).
+1. Find organizations that run many GPU workloads and offer a paid assessment.
+2. Do paid engagements with the open harness and log the problems that recur.
+3. Ask each customer how they manage optimization across workloads and whether they would pay for continuous management.
+4. Decide on a platform only from that log. Its possible parts are in [COMMERCIAL_PLATFORM.md](COMMERCIAL_PLATFORM.md).
 
 ## Risks
 
-| Risk | Kind | Mitigation |
-| --- | --- | --- |
-| No datacenter or multi-GPU evidence before release | technical, commercial | P0-7 to P0-10 block the release |
-| The model alone decides where to profile; a narrow breakdown can pass | correctness | breakdowns must cite profiler files (exists); P1-2 telemetry; benchmark cases that punish narrow profiling |
-| Hooks see only Claude's tool calls; 3 known gate gaps | security | P0-4; `perfctl session` memory cap as default; permission prompts on |
-| Unattended runs need `--permission-mode auto` | security | document as staging-only; P1-4 isolation; human-only SLO and approvals stay |
-| Undo covers files only; the output check is opt-in per recipe | correctness | rollback step stays required in the contract; the verdict warns when no output is declared |
-| JSON outputs and `.perf/` files are not versioned | architecture | P1-3 before any external caller depends on them |
-| Depends on Claude Code's subagent and hook behavior | architecture | pin a tested Claude Code version in release notes; CI test of hook contracts |
-| Free vendor agents (PyTorch KernelAgent, AMD GEAK) cover the kernel layer | commercial | compete on breadth and verdict discipline; publish evidence |
-| Open code is easy to copy; consulting does not scale | commercial | revenue from engagements now; platform only for validated multi-workload operations |
-| Release date slips because GPU access is not arranged | schedule | arrange a multi-GPU node now; one datacenter GPU covers P0-8 and P0-9 |
-| MIT allows a competitor to reuse the core | commercial | accepted by the owner (D-011); the paid layer is a separate product |
+| Risk | Mitigation |
+| --- | --- |
+| The harness does not beat plain Claude Code | VAL-1 measures it before a release; parts that do not help are removed |
+| No datacenter GPU, so P0 cannot finish | REAL-2 to REAL-4 can share one rented GPU; the owner decides on spending |
+| The hooks are taken for a sandbox | SECURITY.md says they are not; SAFE-6 |
+| Repairs during the comparison mix versions | each run pins a harness commit; results of different commits are never combined |
+| Undo covers files only | services, kernel settings and containers need the contract's rollback step |
+| Dependence on Claude Code's hooks and agents | name the tested client version in release notes; SAFE-1 has an end-to-end test |
+| Vendor tools cover kernel work for free | compete on breadth and on trustworthy verdicts |
+| MIT allows a competitor to reuse the core | accepted by the owner (D-011) |

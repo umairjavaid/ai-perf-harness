@@ -76,6 +76,22 @@ class TestRepo(unittest.TestCase):
         for needle in (f"{n_agents} agents", f"{n_skills} skills", f"{n_commands} commands"):
             self.assertIn(needle, desc)
 
+    def test_every_roadmap_task_is_complete(self):
+        """A task needs a priority, one of the six statuses, dependencies, acceptance criteria, tests and open issues."""
+        text = (ROOT / "docs/ROADMAP.md").read_text()
+        statuses = "Not started|In progress|Implemented|Tested|Validated on real hardware|Blocked"
+        tasks = re.findall(r"^### ([A-Z]+-\d+) .*\n((?:- .*\n)+)", text, re.M)
+        ids = [t for t, _ in tasks]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(len(ids), len(re.findall(r"^### ", text, re.M)))
+        for tid, body in tasks:
+            self.assertRegex(body, rf"\*\*Priority:\*\* P[0-2]\. \*\*Status:\*\* (?:{statuses})(?: \([^)]+\))?\. \*\*Depends on:\*\* ", tid)
+            for field in ("Accept", "Tests", "Open"):
+                self.assertIn(f"- **{field}:** ", body, tid)
+        audit = (ROOT / "docs/AUDIT.md").read_text()
+        for ref in set(re.findall(r"\b(?:VAL|SAFE|COR|REL|OBS|REAL|PROD)-\d+", text + audit)):
+            self.assertIn(ref, ids, f"{ref} is named but is not a task")
+
     def test_every_tool_is_tagged(self):
         for a in self.roster["agents"]:
             self.assertTrue(a["tools"], a["id"])
