@@ -152,6 +152,8 @@ def run_digest(run: dict) -> str:
         d["outputs"] = run["outputs"]
     if run.get("rounds"):
         d["rounds"] = run["rounds"]
+    if run.get("looks"):
+        d["looks"] = run["looks"]
     return stable_hash(d)
 
 

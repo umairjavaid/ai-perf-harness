@@ -16,6 +16,8 @@ import contextlib
 import datetime as _dt
 import hashlib
 import json
+import os
+import time
 from pathlib import Path
 
 LOG = "integrity.jsonl"
@@ -27,6 +29,10 @@ AUDIT_HERE = ".audit-here"  # not committed either; without it, a missing audit 
 FILES = {"baseline.json", "baselines.jsonl", "ledger.jsonl", "tried.jsonl", "delegations.jsonl", "confirmations.jsonl",
          "captures.jsonl", "timings.jsonl", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "audit.jsonl", "status.jsonl"}
 DIRS = ("approvals", "verdicts", "inventory")
+
+
+class Busy(Exception):
+    """Another command is judging this mission right now."""
 
 
 class Damaged(ValueError):
@@ -118,6 +124,42 @@ def lock(root: Path):
             yield
         finally:
             fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+_ALONE: dict = {}  # missions this process already holds: one command may run others inside itself
+
+
+@contextlib.contextmanager
+def alone(root: Path, what: str, wait_s: float = 10.0):
+    """One judging command per mission at a time. The system drops the lock when its process ends, also when it is killed."""
+    key = str(Path(root).resolve())
+    try:
+        import fcntl
+    except ImportError:  # Windows
+        fcntl = None
+    if key in _ALONE or fcntl is None or not Path(root).is_dir():
+        yield
+        return
+    with open(Path(root) / ".mission.lock", "a+", encoding="utf-8") as fh:
+        end = time.monotonic() + wait_s
+        while True:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > end:
+                    fh.seek(0)
+                    raise Busy(fh.read().strip() or "another perfctl command") from None
+                time.sleep(0.05)
+        fh.seek(0)
+        fh.truncate()
+        fh.write(f"`perfctl {what}` (process {os.getpid()}, since {_now()})")
+        fh.flush()
+        _ALONE[key] = what
+        try:
+            yield
+        finally:
+            del _ALONE[key]
 
 
 def start_if_needed(root: Path, rows: list[dict]) -> None:

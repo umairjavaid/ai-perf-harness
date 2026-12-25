@@ -10,11 +10,13 @@ Run `perfctl.py -h` or `perfctl.py <command> -h`.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import shlex
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -22,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from aiperf import contract as C  # noqa: E402
 from aiperf import failures, guard, hwprobe, integrity, jobenv, light, livecheck, memory, metrics, nextstep, outputs, preflight, redact, snapshot, stats, stoprules, tools  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
-from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, write_json  # noqa: E402
+from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, stable_hash, write_json  # noqa: E402
 
 
 def out(obj, as_json: bool) -> None:
@@ -292,7 +294,6 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
     import shlex
     import statistics as st
     import subprocess
-    import time
     recipe_path = Path(recipe_file)
     recipe = load(recipe_file)
     rh = recipe_hash(recipe, recipe_path)
@@ -451,11 +452,11 @@ def _snapshot_at_capture(m: Mission, out_file: str) -> tuple[int, dict] | None:
         return None
 
 
-def _log_run(m: Mission, out_file: str, run: dict) -> None:
+def _log_run(m: Mission, out_file: str, run: dict, pooled: bool = False) -> None:
     write_json(Path(out_file), run)
     n = _after_iteration(out_file)
     contract = read_json(m.contract_path(n)) if n is not None else None
-    append_jsonl(m.captures_path, {"run": str(Path(out_file).resolve()), "digest": run_digest(run), "iteration": n, "gpu_hours": run["gpu_hours"],
+    append_jsonl(m.captures_path, {"run": str(Path(out_file).resolve()), "digest": run_digest(run), "iteration": n, "gpu_hours": 0 if pooled else run["gpu_hours"],  # its rounds count already
                                    "judging_hash": C.judging_hash(contract) if contract else None, "at": now_iso()})
 
 
@@ -464,15 +465,76 @@ def cmd_capture(a, m: Mission):
     out(do_capture(m, a.recipe, a.out, a.label), True)
 
 
-def _in_turn(m: Mission, n: int, recipe_file: str, count: int, per: int, build: str | None, named: set, enough=None) -> tuple[dict, list, dict]:
+STARTED = time.monotonic()  # when this command began
+
+
+def _call_seconds() -> float:
+    return float(os.environ.get("AIPERF_CALL_SECONDS") or light.CALL_SECONDS)
+
+
+def _round_file(m: Mission, n: int, side: str, r: int) -> Path:
+    return m.root / "runs" / f"{n:03d}-{side}-round{r + 1}.json"
+
+
+def _pair_key(m: Mission, n: int, recipe_file: str, build: str | None, per: int) -> dict:
+    """What has to be the same for rounds of two calls to belong together, next to the files themselves."""
+    return {"iteration": n, "light": light.on(m), "recipe": recipe_hash(load(recipe_file), Path(recipe_file)), "build": build, "per": per}
+
+
+def _tree(m: Mission, n: int) -> str:
+    return stable_hash({f: [x["sha"], x["mode"]] for f, x in snapshot.scan(m, n, keep=False).items()})
+
+
+def _earlier_rounds(m: Mission, n: int, done: int) -> dict | None:
+    """The runs of the rounds that earlier calls finished, or None when one is missing or is not what perfctl captured."""
+    logged = {x.get("run"): x.get("digest") for x in m.captures()}
+    rows: dict = {"before": [], "after": []}
+    for r in range(done):
+        for side, xs in rows.items():
+            f = _round_file(m, n, side, r)
+            run = read_json(f)
+            if not run or logged.get(str(f.resolve())) != run_digest(run):
+                return None
+            xs.append(run)
+    return rows
+
+
+def _per_round(rows: dict) -> list:
+    return [{k: stats.median(x["outcome"]["values"]) for k, x in zip(("before", "after"), pair)} for pair in zip(rows["before"], rows["after"])]
+
+
+def _pool(m: Mission, n: int, rows: dict, looks: str | None) -> tuple[dict, list]:
+    """Write all rounds of each version as one run. `looks`: "done" when the looks at the rounds decided, "open" when a call ended before that."""
+    import statistics as st
+    rounds, res = _per_round(rows), {}
+    for k, rs in rows.items():
+        run = dict(rs[-1], outcome=dict(rs[-1]["outcome"], values=[v for x in rs for v in x["outcome"]["values"]]), rounds=rounds,
+                   interleaved=True, label=f"{len(rounds)} alternating rounds", telemetry=_merge_telemetry([x.get("telemetry") for x in rs]),
+                   gpu_hours=round(sum(x["gpu_hours"] for x in rs), 4), wall_seconds=round(sum(x["wall_seconds"] for x in rs), 1),
+                   **({"looks": looks} if looks else {}))
+        for part in ("mechanism", "guards"):
+            names = {name for x in rs for name in x[part]}
+            run[part] = {name: st.median([x[part][name] for x in rs if name in x[part]]) for name in names}
+        path = m.root / "runs" / f"{n:03d}-{k}.json"
+        _log_run(m, str(path), run, pooled=True)
+        res[k] = {"out": str(path), **stats.summarize(run["outcome"]["values"])}
+    return res, rounds
+
+
+def _in_turn(m: Mission, n: int, recipe_file: str, count: int, per: int, build: str | None, named: set, enough=None, about: dict | None = None,
+             resume: bool = False) -> tuple[dict, list, dict]:
     """Run the before and after versions of iteration n in alternating rounds; always ends with the after files in place.
 
-    `count` is the most; `enough`, given both versions' runs so far, may end it earlier. Returns the two pooled runs' summaries, the medians per round, and copies of files edited meanwhile."""
+    `count` is the most. `enough`, given both versions' runs so far, may end it earlier; with it a call that takes too long stops between two
+    rounds, and the next call goes on (`resume`), so a slow program gets as many rounds as a quick one. `about` is kept for that next call.
+    Returns the two pooled runs' summaries (with "open" when it is not decided yet), the medians per round, and copies of files edited meanwhile."""
     import signal
-    import statistics as st
-    rows: dict = {"before": [], "after": []}
+    state, key = m.root / "rounds.json", _pair_key(m, n, recipe_file, build, per)
+    rows = _earlier_rounds(m, n, (read_json(state) or {}).get("done", 0)) if resume else None
+    rows = rows or {"before": [], "after": []}
+    first = len(rows["after"])
     old = signal.signal(signal.SIGTERM, lambda *_: sys.exit("perfctl: stopped"))
-    side, kept = "after", {}
+    side, kept, going = "after", {}, None
 
     def go(to: str) -> None:
         nonlocal side
@@ -487,24 +549,31 @@ def _in_turn(m: Mission, n: int, recipe_file: str, count: int, per: int, build: 
         if build:
             _build(m, build, recipe_file)
 
-    def per_round() -> list:
-        return [{k: stats.median(x["outcome"]["values"]) for k, x in zip(("before", "after"), pair)} for pair in zip(rows["before"], rows["after"])]
+    def decided() -> bool:
+        rounds = _per_round(rows)
+        return enough(*({"outcome": {"values": [v for x in rows[k] for v in x["outcome"]["values"]]}, "rounds": rounds, "looks": "done"} for k in ("before", "after")))
 
     try:
-        for r in range(count):
-            for to in (("before", "after") if r % 2 == 0 else ("after", "before")):
-                go(to)
-                f = m.root / "runs" / f"{n:03d}-{to}-round{r + 1}.json"
-                do_capture(m, recipe_file, str(f), f"round {r + 1}", repeat=per, snap=False, retry=True)
-                rows[to].append(load(str(f)))
-                touched = named & set(snapshot.edited(m, n, to))
-                if touched:
-                    sys.exit(f"perfctl: {', '.join(sorted(touched))} was edited while capture-pair ran, so the rounds measured different "
-                             "versions and are not used. Leave the change's files alone during a capture, then run it again")
-            if enough:
-                rounds = per_round()
-                if enough(*({"outcome": {"values": [v for x in rows[k] for v in x["outcome"]["values"]]}, "rounds": rounds} for k in ("before", "after"))):
-                    break
+        if not (first and enough and decided()):  # a call may have been cut off right after the round that decided
+            for r in range(first, count):
+                t0 = time.monotonic()
+                for to in (("before", "after") if r % 2 == 0 else ("after", "before")):
+                    go(to)
+                    f = _round_file(m, n, to, r)
+                    do_capture(m, recipe_file, str(f), f"round {r + 1}", repeat=per, snap=False, retry=True)
+                    rows[to].append(load(str(f)))
+                    touched = named & set(snapshot.edited(m, n, to))
+                    if touched:
+                        sys.exit(f"perfctl: {', '.join(sorted(touched))} was edited while capture-pair ran, so the rounds measured different "
+                                 "versions and are not used. Leave the change's files alone during a capture, then run it again")
+                if enough:
+                    if decided():
+                        break
+                    one = time.monotonic() - t0
+                    write_json(state, dict(key, done=r + 1, round_seconds=round(one, 1), about=about))
+                    if r + 1 < count and time.monotonic() - STARTED + one > _call_seconds():
+                        going = {"rounds_done": r + 1, "rounds_at_most": count, "minutes_left_at_most": round((count - r - 1) * one / 60, 1)}
+                        break
     finally:
         try:
             go("after")
@@ -513,19 +582,25 @@ def _in_turn(m: Mission, n: int, recipe_file: str, count: int, per: int, build: 
                 print(f"perfctl: {f} was edited while capture-pair ran. The files are back in the after state; the edited version is "
                       f"kept in {copy}", file=sys.stderr)
             signal.signal(signal.SIGTERM, old)
-    rounds = per_round()
-    res = {}
-    for k, rs in rows.items():
-        run = dict(rs[-1], outcome=dict(rs[-1]["outcome"], values=[v for x in rs for v in x["outcome"]["values"]]), rounds=rounds,
-                   interleaved=True, label=f"{len(rounds)} alternating rounds", telemetry=_merge_telemetry([x.get("telemetry") for x in rs]),
-                   gpu_hours=round(sum(x["gpu_hours"] for x in rs), 4), wall_seconds=round(sum(x["wall_seconds"] for x in rs), 1))
-        for part in ("mechanism", "guards"):
-            names = {name for x in rs for name in x[part]}
-            run[part] = {name: st.median([x[part][name] for x in rs if name in x[part]]) for name in names}
-        path = m.root / "runs" / f"{n:03d}-{k}.json"
-        _log_run(m, str(path), run)
-        res[k] = {"out": str(path), **stats.summarize(run["outcome"]["values"])}
+    res, rounds = _pool(m, n, rows, ("open" if going else "done") if enough else None)
+    if going:  # what the program wrote during the rounds is part of this state, an edit after it is not
+        write_json(state, dict(read_json(state), tree=_tree(m, n)))
+        res["open"] = going
+    elif enough:
+        state.unlink(missing_ok=True)
     return res, rounds, kept
+
+
+def _goes_on(m: Mission, n: int, recipe_file: str, build: str | None, per: int) -> bool:
+    """Did an earlier call leave rounds of exactly this version undecided?"""
+    doc = read_json(m.root / "rounds.json") or {}
+    key = _pair_key(m, n, recipe_file, build, per)
+    if {k: doc.get(k) for k in key} != key or not snapshot.manifest(m, n, "after"):
+        return False
+    if "tree" in doc:
+        return doc["tree"] == _tree(m, n)
+    # The call was killed between two rounds: go by the after copy.
+    return snapshot.changed(m, n, snapshot.scan(m, n, keep=False)) == snapshot.changed(m, n) and not snapshot.edited(m, n, "after")
 
 
 def cmd_capture_pair(a, m: Mission):
@@ -546,15 +621,19 @@ def cmd_capture_pair(a, m: Mission):
     rh = recipe_hash(recipe, Path(a.recipe))
     if rh != c["recipe"]["hash"]:
         sys.exit(f"perfctl: the recipe's hash {rh} is not the contract's {c['recipe']['hash']}")
-    if a.rounds < 3:
+    if a.rounds is not None and a.rounds < 3:
         sys.exit("perfctl: --rounds must be at least 3: fewer cannot tell a gain from drift")
     if not snapshot.manifest(m, n, "before"):
         sys.exit(f"perfctl: iteration {n} has no before snapshot (it is taken when the contract is written), so the files cannot be "
                  "swapped. Capture before and after separately")
     if snapshot.swapped(m):
         sys.exit(f"perfctl: an earlier capture-pair was cut off. Run `perfctl snapshot restore --iteration {snapshot.swapped(m)} --to after` first")
+    per = min(int(recipe.get("repeat", 1)), math.ceil(int(m.mission()["thresholds"]["min_trials"]) / (a.rounds or light.LOOKS[0])))
     try:
-        snapshot.take(m, n, "after")
+        resume = a.rounds is None and _goes_on(m, n, a.recipe, a.build, per)
+        if not resume:
+            (m.root / "rounds.json").unlink(missing_ok=True)
+            snapshot.take(m, n, "after")
     except (snapshot.Incomplete, OSError) as e:
         sys.exit(f"perfctl: cannot copy the project: {e}. Capture before and after separately")
     diff = snapshot.changed(m, n)
@@ -566,9 +645,12 @@ def cmd_capture_pair(a, m: Mission):
         sys.exit(f"perfctl: only files that change.files does not name have changed ({', '.join(others[:5])}), so there is nothing to swap")
     if any(Path(f).suffix in snapshot.BUILT_FROM for f in mine) and not a.build:
         sys.exit("perfctl: the change touches source of a compiled program, so each swap needs a rebuild: pass --build \"<build command>\"")
-    per = min(int(recipe.get("repeat", 1)), math.ceil(int(m.mission()["thresholds"]["min_trials"]) / a.rounds))
-    res, rounds, kept = _in_turn(m, n, a.recipe, a.rounds, per, a.build, set(mine) if snapshot.declared(m, n) else set())
-    d = c["outcome_metric"]["direction"]
+    d, th = c["outcome_metric"]["direction"], m.mission()["thresholds"]
+    res, rounds, kept = _in_turn(m, n, a.recipe, a.rounds or light.LOOKS[-1], per, a.build, set(mine) if snapshot.declared(m, n) else set(),
+                                 None if a.rounds else lambda b, x: light.settled(b, x, th, d, c.get("acceptance_bar")), resume=resume)
+    if "open" in res:
+        res["next"] = ("not decided yet. Leave the change's files as they are and run the same command again: it goes on with the next rounds. To give the "
+                       "change up instead, run `perfctl verdict` on these two runs: it records a reject")
     out(dict(res, rounds=[dict(x, gain_pct=round(stats.gain_pct(x["before"], x["after"], d), 2)) for x in rounds], swapped=mine,
              **({"edits_kept": kept} if kept else {}), **({"not_swapped": {"files": others, "why": "change.files does not name them, so both sides "
              "ran with them as they are"}} if others else {})), True)
@@ -1621,7 +1703,6 @@ FAST_RATE = 1000  # py-spy samples per second when the usual rate caught nothing
 def cmd_profile(a, m):
     """Run a profiler under preflight and the guard, and register what it wrote (iteration, phase, SHA-256)."""
     import os
-    import time
     from aiperf import profiler
     cmd = a.cmd_args[1:] if a.cmd_args[:1] == ["--"] else a.cmd_args
     recipe = load(a.recipe) if a.recipe else {}
@@ -1840,8 +1921,12 @@ def cmd_try(a, m: Mission):
         runs["after"] = str(m.root / "runs" / f"{n:03d}-after-rerun.json")
         res["after"] = _step(m, "capture", "--recipe", recipe, "--out", runs["after"], "--label", "rerun")["median"]
     else:
-        pair = _step(m, "capture-pair", "--contract", contract, "--recipe", recipe, "--rounds", str(a.rounds), *(["--build", a.build] if a.build else []))
+        pair = _step(m, "capture-pair", "--contract", contract, "--recipe", recipe, *(["--rounds", str(a.rounds)] if a.rounds else []),
+                     *(["--build", a.build] if a.build else []))
         res.update(before=pair["before"]["median"], after=pair["after"]["median"], round_gains_pct=[r["gain_pct"] for r in pair["rounds"]])
+        if "open" in pair:
+            out(dict(res, verdict="not decided yet", **pair["open"], next=pair["next"]), True)
+            return
     tool, mech = _tool(a, m, recipe), c["mechanism_metric"]
     _profile_and_table(m, n, "after", tool, recipe)
     lacking = {p: f for p, f in runs.items() if (load(f).get("mechanism") or {}).get(mech["name"]) is None}
@@ -2139,9 +2224,13 @@ def cmd_check(a, m: Mission):
     if recipe_hash(recipe, recipe_file) != base["recipe_hash"]:
         sys.exit("perfctl: refused: the recipe or the benchmark script changed since the original was measured, so the timings would not compare. Put it "
                  "back. A fix that is a setting of the command belongs in a project file it reads, not in the recipe. If the recipe was wrong and no version has been checked yet, take your change out (`perfctl use best`) and run `perfctl measure --again`")
+    going = light.open_rounds(m)
+    if going and not _goes_on(m, going["iteration"], str(recipe_file), a.build, 1):
+        _give_up(m)  # another version now: the one before it stays in the record
+        going = None
     n, best = m.next_iteration(), load(base["source_run"])
     copied = bool(snapshot.manifest(m, n, "before"))
-    if copied:
+    if copied and not going:
         snapshot.take(m, n, "after")
     files = snapshot.changed(m, n) if copied else {}
     strays = snapshot.strays(m, files)
@@ -2150,10 +2239,10 @@ def cmd_check(a, m: Mission):
     if copied and not set(files) - strays and not a.outside:
         sys.exit("perfctl: no program file differs from the best version, so nothing was timed. For a change outside the project (a package, a setting) add --outside. For an "
                  "attempt in a scratch copy: `perfctl time --tried \"<what and why>\" --part \"<part>\" -- <command>`, or bring it into the project")
-    if a.build:
+    if a.build and not going:
         _build(m, a.build, str(recipe_file))
     try:
-        after_path = _light_capture(m, f"{n:03d}-after", a.change)
+        after_path = str(m.root / "runs" / f"{n:03d}-after.json") if going else _light_capture(m, f"{n:03d}-after", a.change)
     except SystemExit:
         print("perfctl: this version was not judged and your files are as you left them: repair it and check again, or drop it with `perfctl use best`",
               file=sys.stderr)
@@ -2173,10 +2262,15 @@ def cmd_check(a, m: Mission):
             return {"verdict": "void", "reason": why or no_match}
         return light.judge(before, after, th, d, guards, match, light.fresh(best, base), can_swap)
 
-    res = judged(best, after)
+    res = {"verdict": "turns"} if going else judged(best, after)
     if res["verdict"] == "turns":
-        one = sum(r["wall_seconds"] / max(1, r.get("starts") or len(r["outcome"]["values"])) for r in (best, after))
-        pair, rounds, _ = _in_turn(m, n, str(recipe_file), light.most_rounds(one), 1, a.build, set(), lambda b, x: light.settled(b, x, th, d))
+        about = {"change": a.change, "parts": parts, "timed": sorted(timed), "keep": keep}
+        pair, rounds, _ = _in_turn(m, n, str(recipe_file), light.LOOKS[-1], 1, a.build, set(), lambda b, x: light.settled(b, x, th, d), about, bool(going))
+        if "open" in pair:
+            so_far = light.judge(load(pair["before"]["out"]), load(pair["after"]["out"]), th, d, [], None)["outcome"]
+            _shown(m, version=n, verdict="not decided yet", before=pair["before"]["median"], after=pair["after"]["median"], **pair["open"],
+                   **({"gain_per_round_so_far_pct": [so_far["round_gain_low_pct"], so_far["round_gain_high_pct"]]} if len(rounds) > 1 else {}))
+            return
         before_path, after_path = pair["before"]["out"], pair["after"]["out"]
         res = judged(load(before_path), load(after_path))
     before, after = load(before_path), load(after_path)
@@ -2216,9 +2310,27 @@ def cmd_check(a, m: Mission):
               if o and o["noise_pct"] > UNEVEN_PCT else {}), **more)
 
 
+def _give_up(m: Mission) -> None:
+    """Record a version whose rounds were left undecided as not kept, so that no attempt is missing from the trail."""
+    doc, base = light.open_rounds(m), m.baseline()
+    (m.root / "rounds.json").unlink(missing_ok=True)
+    rows = _earlier_rounds(m, doc["iteration"], doc["done"]) if doc and base and doc["recipe"] == base["recipe_hash"] else None
+    if not rows:
+        return
+    n, about, mi = doc["iteration"], doc["about"], m.mission()
+    pair, _ = _pool(m, n, rows, "open")
+    paths = [pair[k]["out"] for k in ("before", "after")]
+    before, after = map(load, paths)
+    res = light.judge(before, after, mi["thresholds"], base["direction"], mi.get("guards") or [], None)
+    light.record(m, n, about["change"], about["parts"], set(about["timed"]), about["keep"], snapshot.changed(m, n), res, before, after, *paths)
+    _carry(m, n, snapshot.manifest(m, n, "before")["files"])
+    print(f"perfctl: version {n} was given up before its rounds decided; the record says so", file=sys.stderr)
+
+
 def cmd_use(a, m: Mission):
     """Put the best version, or an earlier attempt, into the project. What is there now is kept as a copy."""
     _light_only(m)
+    _give_up(m)
     n = m.next_iteration()
     if not snapshot.manifest(m, n, "before"):
         sys.exit("perfctl: there is no copy of the best version")
@@ -2376,6 +2488,7 @@ def _light_close(a, m: Mission):
     base = m.baseline()
     if light.edits(m):
         sys.exit("perfctl: refused: there are changes that were not measured. Run `perfctl check \"<what you changed>\"`, or `perfctl use best`")
+    _give_up(m)
     raw = read_json(m.mission_path)
     todo = light.unfinished(m) if base and not a.stopped else None
     if todo and raw.get("sent_back", 0) < light.MOST_REFUSALS:
@@ -2498,6 +2611,11 @@ def cmd_status(a, m: Mission):
     out("\n".join(lines), False)
 
 
+ROUNDS_HELP = "run exactly this many rounds and look once (default: up to 12, with looks after 3, 5, 8 and 12; a slow program goes on in the next call)"
+# These read the mission's record, decide and write it, or swap the project's files.
+ONE_AT_A_TIME = {"baseline", "capture-pair", "check", "close", "confirm", "measure", "snapshot", "try", "use", "verdict"}
+
+
 def main(argv=None):
     from aiperf import recipes
     p = argparse.ArgumentParser(prog="perfctl", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -2517,7 +2635,8 @@ def main(argv=None):
     s.add_argument("--recipe", required=True); s.add_argument("--out", required=True); s.add_argument("--label", default=None)
     s.set_defaults(f=cmd_capture)
     s = sub.add_parser("capture-pair", help="alternate before and after runs of an open contract by swapping the changed files, so drift hits both alike")
-    s.add_argument("--contract", required=True); s.add_argument("--recipe", required=True); s.add_argument("--rounds", type=int, default=5)
+    s.add_argument("--contract", required=True); s.add_argument("--recipe", required=True)
+    s.add_argument("--rounds", type=int, help=ROUNDS_HELP)
     s.add_argument("--build", help="command that rebuilds the program after each swap (needed for compiled sources)"); s.set_defaults(f=cmd_capture_pair)
     s = sub.add_parser("snapshot", help="the before and after copies of the project's files for a contract: list, diff, take, restore; reapply puts back accepted changes that were lost")
     s.add_argument("action", choices=["list", "diff", "take", "restore", "reapply"]); s.add_argument("--iteration", type=int)
@@ -2668,7 +2787,7 @@ def main(argv=None):
     s = sub.add_parser("mode", help="light mission: hand it over to the team"); s.add_argument("to", choices=["quick", "full"]); s.set_defaults(f=cmd_mode)
     s = sub.add_parser("try", help="one command: alternating before/after runs of the open contract, the after profile and the mechanism metric; --judge adds the verdict")
     s.add_argument("--iteration", type=int); s.add_argument("--recipe", help="default .perf/recipes/main.json"); s.add_argument("--tool", choices=["py-spy", "nsys"])
-    s.add_argument("--rounds", type=int, default=5); s.add_argument("--build", help="as for `capture-pair`")
+    s.add_argument("--rounds", type=int, help=ROUNDS_HELP); s.add_argument("--build", help="as for `capture-pair`")
     s.add_argument("--frame", action="append", help="function whose share of samples is the mechanism metric (default: the contract's bottleneck)")
     s.add_argument("--judge", action="store_true", help="also run the verdict (for the verification agent)"); s.set_defaults(f=cmd_try)
     s = sub.add_parser("close", help="end a finished mission: status, memory and the report")
@@ -2726,7 +2845,11 @@ def main(argv=None):
     if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     try:
-        a.f(a, m)
+        with integrity.alone(m.root, a.cmd) if a.cmd in ONE_AT_A_TIME else contextlib.nullcontext():
+            a.f(a, m)
+    except integrity.Busy as e:
+        sys.exit(f"perfctl: refused: {e} is still working on this mission, and two at once would count one change twice or swap files under each other. "
+                 "Nothing was changed. Wait until it has ended, then run this again")
     except Damaged as e:
         sys.exit(f"perfctl: {e}. Nothing was judged on top of it. A crash can cut off the last line of a file. mission.json may be written again as valid JSON; "
                  "any other file is the user's to repair: restore it, for example from git, or remove the damaged line, then run `perfctl verify`")

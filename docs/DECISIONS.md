@@ -2,7 +2,7 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
-## D-019 The guard adopts what a job detaches, and wraps `docker` (accepted, 2026-12-25)
+## D-020 The guard adopts what a job detaches, and wraps `docker` (accepted, 2026-12-25)
 
 **Problem.** A process that detached from its job left the guard's view: it was not counted, and it outlived the run. A container got its cap only when the recipe's own command was literally `docker run`.
 
@@ -12,6 +12,19 @@ Newest first. Each entry: date, decision, why, status. "Proposed" means waiting 
 
 **Trade-off.** A job may no longer leave a server running for later, and a `docker run` inside a script takes the time of one Python start longer, before and after alike. Success: the audit's two escapes end with the run and at the cap.
 
+## D-019 Slow programs get as many rounds as quick ones, and one command judges at a time (accepted, 2026-12-25)
+
+**Problem.** (1) Rounds past the fifth had to fit in 400 seconds, so a program of more than about 25 seconds got five at most, and the team route always did. In the simulation a true 10% gain at 5% noise was then missed about half the time. (2) Two verdicts at the same moment were both recorded, in 10 of 10 tries.
+
+**Decision.** (1) Every program gets up to 12 rounds, with looks after 3, 5, 8 and 12, in both routes. A call starts no new round that would end after 480 seconds. It says "not decided yet", and the same command goes on where it stopped, as long as the files, the recipe and the build are the same. Rounds that end before a look has decided can never keep a version: another version, `use best`, or a verdict on them records a reject. The three early looks are stricter than in D-016 (half a percent each instead of one). (2) Commands that judge, or that swap the project's files, take one lock per mission. A second one waits ten seconds and is then refused with the name of the first. The system frees the lock when its process ends, also after a kill.
+
+**Alternatives.** Running on in the background would hide a heavy job from the user. A lower cap for slow programs is what failed. Accepting between looks would keep more equal versions.
+
+**Result, simulated (4,000 tries, normal noise).** A true 10% gain at 5% noise is kept in 97% of tries, also on slow programs (47% before). Equal versions are kept in 0.8 to 2.1% at 3 to 12% noise (up to 3.0% before).
+
+**Real hardware.** 15 pairs of identical programs on one laptop, 12 rounds each, judged in both directions: none would have been kept at the 5% minimum at any look. That still allows a true rate of up to about 18%, so the minimum stays at 5%.
+
+**Trade-off.** An unclear result on a slow program takes up to 24 runs. Each call says how many minutes are left at most, and Claude may give the version up. At 8% noise a 10% gain is still missed in about a third of tries.
 ## D-018 Jobs get an allow list of the environment (accepted, 2026-12-25)
 
 **Problem.** Every job received the whole environment of the user's shell, logins and keys included, and a key in a command or recipe was stored in `.perf/`.

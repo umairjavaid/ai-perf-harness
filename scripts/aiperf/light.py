@@ -26,7 +26,7 @@ QUIET_PCT = 2.0      # with MIN_TRIALS runs this close together, more of them sa
 CLEAR_GAIN_PCT = 20  # from here a gain may be judged against the earlier runs; below it the two versions run in turn
 FRESH_MINUTES = 60   # how long earlier runs stand for the machine as it is now
 LOOKS = (3, 5, 8, 12)  # after how many rounds in turn the gain per round is looked at; the last one ends it
-ROUNDS_SECONDS = 400   # rounds past the fifth must fit in this, so that `check` ends within one call
+CALL_SECONDS = 480     # no new round starts when it would end after this, so that a command ends within one Bash call; the next call goes on
 STALLED = 3          # versions in a row that were not kept
 
 HUGE_PART = 0.50     # a part of this share hides its own largest step
@@ -93,17 +93,20 @@ def beyond_noise(o: dict, before: list, after: list, lower: bool) -> bool:
                           and len(before) + len(after) >= MIN_TRIALS + MAX_TRIALS)
 
 
-def most_rounds(seconds: float) -> int:
-    """The last look, fixed before the first round, from the time that one round of both versions takes."""
-    return max([k for k in LOOKS if k <= 5 or k * seconds <= ROUNDS_SECONDS])
+def settled(before: dict, after: dict, th: dict, direction: str, asked: dict | None = None) -> bool:
+    """Is it clear by now, at one of the looks, that the version is faster, or that it is not faster by enough to matter?
 
-
-def settled(before: dict, after: dict, th: dict, direction: str) -> bool:
-    """Is it clear by now, at one of the looks, that the version is faster, or that it is not faster by enough to matter?"""
+    `asked` is a contract's acceptance_bar."""
     if len(after["rounds"]) not in LOOKS:
         return False
-    o = V._outcome({"outcome_metric": {"direction": direction}}, before, after, th, stats.T_LOOKS)
+    o = V._outcome({"outcome_metric": {"direction": direction}, "acceptance_bar": asked}, before, after, th, stats.T_LOOKS)
     return o["moved"] or o["round_gain_high_pct"] < o["min_effect_pct"]
+
+
+def open_rounds(m: Mission) -> dict | None:
+    """The rounds in turn of the next iteration that a call ended before they decided."""
+    doc = read_json(m.root / "rounds.json")
+    return doc if doc and doc["light"] and doc["iteration"] == m.next_iteration() else None
 
 
 def judge(before: dict, after: dict, th: dict, direction: str, guards: list, output: dict | None, is_fresh: bool = True,
@@ -119,14 +122,18 @@ def judge(before: dict, after: dict, th: dict, direction: str, guards: list, out
     if broken:
         return dict(res, verdict="reject", reason="the result is not the same any more: " + "; ".join(f"{g['name']}: {g['check']}" for g in broken))
     b, a = before["outcome"]["values"], after["outcome"]["values"]
-    if min(len(b), len(a)) < MIN_TRIALS:
+    if min(len(b), len(a)) < MIN_TRIALS and not o.get("undecided"):
         return dict(res, verdict="void", reason=f"each version needs at least {MIN_TRIALS} timed runs")
     if after.get("rounds"):
         k = len(o.get("round_gains_pct") or [])
-        span = f"the gain per round lies between {o['round_gain_low_pct']:.1f}% and {o['round_gain_high_pct']:.1f}% over {k} rounds in turn" if k else ""
+        span = V.span(o) if k else ""
         if k and o["moved"]:
             return dict(res, verdict="accept", reason=f"faster: {span}")
-        return dict(res, verdict="reject", reason=f"not shown to be faster by {o['min_effect_pct']:.1f}% or more: {span}" if k else "the two versions' rounds do not belong together")
+        if not k:
+            return dict(res, verdict="reject", reason="the two versions' rounds do not belong together")
+        what = ("given up before it was decided" if o.get("undecided") else "not faster" if o["round_gain_high_pct"] <= 0 else
+                f"not shown to be faster by {o['min_effect_pct']:.1f}% or more")
+        return dict(res, verdict="reject", reason=f"{what}: {span}", flags=["undecided"] if o["round_gain_high_pct"] >= o["min_effect_pct"] else [])
     lower = direction == "lower"
     apart = max(a) < min(b) if lower else min(a) > max(b)
     if is_fresh and beyond_noise(o, b, a, lower) and o["gain_pct"] >= CLEAR_GAIN_PCT and apart:
@@ -155,7 +162,7 @@ def record(m: Mission, n: int, change: str, parts: dict, timed: set, keep: list,
         return res
     part = ", ".join(parts)
     key = re.sub(r"[^a-z0-9]+", "-", change.lower()).strip("-")[:60] or f"version-{n}"
-    append_jsonl(m.tried_path, {"iteration": n, "change_key": key, "bottleneck": part, "verdict": res["verdict"], "flags": [],
+    append_jsonl(m.tried_path, {"iteration": n, "change_key": key, "bottleneck": part, "verdict": res["verdict"], "flags": res.get("flags") or [],
                                 "context_hash": m.context_hash(), "context": m.context(), "at": now_iso()})
     if res["verdict"] == "accept":
         base = {**base, "values": after["outcome"]["values"], "median": o["after"]["median"], "noise_pct": o["after"]["noise_pct"], "source_run": after_path,
@@ -165,7 +172,7 @@ def record(m: Mission, n: int, change: str, parts: dict, timed: set, keep: list,
     gap = None if slo.get("target") is None else round(stats.gain_pct(base["median"], slo["target"], d), 3)
     append_jsonl(m.ledger_path, {
         "iteration": n, "bottleneck": part, "regime": None, "share": round(min(1.0, sum(parts.values())), 4), "change": change, "change_key": key, "owner_agent": "main",
-        "before": o["before"]["median"], "after": o["after"]["median"], "gain_pct": round(o["gain_pct"], 3), "verdict": res["verdict"], "flags": [],
+        "before": o["before"]["median"], "after": o["after"]["median"], "gain_pct": round(o["gain_pct"], 3), "verdict": res["verdict"], "flags": res.get("flags") or [],
         "predicted_mid_pct": None, "baseline_after": base["median"], "remaining_gap_pct": gap, "gpu_hours": hours, "at": now_iso()})
     return res
 
@@ -437,6 +444,10 @@ def advise(m: Mission) -> dict:
     if not m.baseline():
         return {"action": "baseline", "why": "nothing has been measured yet: run `perfctl measure`"}
     changed = edits(m)
+    going = open_rounds(m)
+    if changed and going:
+        return {"action": "check", "why": f"version {going['iteration']} is not decided yet after {going['done']} of at most {LOOKS[-1]} rounds: leave the files as they "
+                                          "are and run the same `perfctl check` again to go on, or `perfctl use best` to give it up"}
     if changed:
         return {"action": "check", "why": f"{', '.join(list(changed)[:5])} changed since the best version: run `perfctl check \"<what you changed>\"`, "
                                           "or `perfctl use best` to drop the change"}

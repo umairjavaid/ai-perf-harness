@@ -99,7 +99,7 @@ def ctl(perf: Path, *args) -> tuple[int, str]:
 def run_doc(r: dict) -> dict:
     return {"recipe_hash": r.get("recipe_hash", "r1"), "outcome": {"metric": r.get("metric", "step_time_ms"), "values": r["values"]},
             "mechanism": r["mechanism"], "guards": r["guards"], "gpu_hours": 0.5,
-            **{k: r[k] for k in ("device", "telemetry", "cluster_fingerprint", "ranks", "rounds") if k in r}}
+            **{k: r[k] for k in ("device", "telemetry", "cluster_fingerprint", "ranks", "rounds", "looks") if k in r}}
 
 
 def must(result: tuple[int, str]) -> str:
@@ -332,6 +332,7 @@ def solve_light(tmp: Path, case: dict) -> str:
         for d in docs.values():
             d["rounds"] = ([{"before": 10, "after": 10 * (1 - g / 100)} for g in case["round_gains"]] if case.get("round_gains") else
                            [{"before": b, "after": a} for b, a in zip(case["before"], case["after"])])
+            d.update({"looks": case["looks"]} if case.get("looks") else {})
     output = {"name": "output_match", "held": case.get("same_answer", True), "check": "eval"}
     return light.judge(docs["before"], docs["after"], DEFAULT_THRESHOLDS, case.get("better", "lower"), case.get("guards") or [], output,
                        case.get("fresh", True), case.get("can_swap", True))["verdict"]

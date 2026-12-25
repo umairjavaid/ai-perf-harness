@@ -12,7 +12,15 @@ from .state import Mission, append_jsonl, now_iso, write_json
 SAME_CODE_PCT = 5.0  # two copies of the same code differed by up to 3.6% on average, in every one of five rounds (one real session)
 
 
-def _outcome(contract: dict, before: dict, after: dict, th: dict, table: dict = stats.T_ONCE) -> dict:
+def span(o: dict) -> str:
+    """The gain per round in words, for a reason."""
+    k = len(o["round_gains_pct"])
+    if k < 2:
+        return "one round in turn says nothing yet"
+    return f"the gain per round lies between {o['round_gain_low_pct']:.1f}% and {o['round_gain_high_pct']:.1f}% over {k} rounds in turn"
+
+
+def _outcome(contract: dict, before: dict, after: dict, th: dict, table: dict | None = None) -> dict:
     direction = contract["outcome_metric"]["direction"]
     bv, av = before["outcome"]["values"], after["outcome"]["values"]
     bs, as_ = stats.summarize(bv), stats.summarize(av)
@@ -29,10 +37,13 @@ def _outcome(contract: dict, before: dict, after: dict, th: dict, table: dict = 
         # Alternating rounds are pairs, so the gain per round decides: its interval must lie above zero and its mean above a smallest
         # effect. The bar from the spread of single runs counts up to SAME_CODE_PCT only: more rounds never lower it, and real gains were dropped.
         need = max(least, min(mult * noise, SAME_CODE_PCT))
+        table = table or (stats.T_LOOKS if after.get("looks") else stats.T_ONCE)
         gains = [stats.gain_pct(r["before"], r["after"], direction) for r in rounds]
         low, mean, high = stats.round_interval(gains, table, max(1.0, mult / 2.0))  # a multiple of 2 is the usual 95% interval
         res.update(round_gains_pct=[round(g, 3) for g in gains], round_bar_pct=round(max(mean - low, need), 3), round_gain_low_pct=round(low, 3),
                    round_gain_high_pct=round(high, 3), min_effect_pct=round(need, 3), moved=low > 0 and mean > need and gain > 0)
+        if after.get("looks") == "open":  # stopped between two looks: nothing is decided, so nothing is kept
+            res.update(moved=False, undecided=True)
     return res
 
 
@@ -101,7 +112,7 @@ def judge(contract: dict, before: dict, after: dict, th: dict, rerun: bool = Fal
         return {"verdict": "void", "reason": "recipe hash mismatch: before, after and contract must share the identical recipe",
                 "recipe": {"contract": rh, "before": before.get("recipe_hash"), "after": after.get("recipe_hash")}}
     short = [n for n, r in (("before", before), ("after", after)) if len(r["outcome"]["values"]) < int(th["min_trials"])]
-    if short:
+    if short and after.get("looks") != "open":  # given up on purpose: a reject, not a broken measurement
         return {"verdict": "void", "reason": f"{' and '.join(short)} run has fewer than min_trials={th['min_trials']} trials"}
     drift = _drift(contract, before, baseline, th)
     if drift:
@@ -114,6 +125,9 @@ def judge(contract: dict, before: dict, after: dict, th: dict, rerun: bool = Fal
 
     if broken:
         v, reason = "reject", f"guard broken: {', '.join(broken)} (rejected whatever the gain)"
+    elif o.get("undecided"):
+        v, reason = "reject", "given up before it was decided: " + span(o)
+        flags.append("undecided")
     elif o["moved"] and mech["moved"]:
         v, reason = "accept", "outcome beat noise, mechanism moved as predicted, all guards held"
     elif o["moved"] and not mech["moved"]:

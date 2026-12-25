@@ -44,8 +44,9 @@ def gain_pct(before: float, after: float, direction: str) -> float:
 
 # Student's t by the number of rounds: how many standard errors the mean gain must stand above zero.
 T_ONCE = {2: 12.706, 3: 4.303, 4: 3.182, 5: 2.776, 6: 2.571, 7: 2.447, 8: 2.365, 9: 2.306, 10: 2.262, 11: 2.228, 12: 2.201, 15: 2.145, 20: 2.093, 30: 2.045}
-# For a rule that looks at the rounds several times (light.LOOKS): stricter each time, so that all looks together keep an equal version in 2 to 3.5% of tries.
-T_LOOKS = {2: 31.821, 3: 6.965, 4: 4.541, 5: 3.747, 6: 3.365, 7: 3.143, 8: 2.998, 9: 2.896, 10: 2.821, 11: 2.764, 12: 2.718, 15: 2.624, 20: 2.539, 30: 2.462}
+# For a rule that looks at the rounds several times (light.LOOKS): stricter each time (half a percent at the early looks, one at the last), so that
+# all looks together keep an equal version in about 2% of tries or fewer, also on uneven programs.
+T_LOOKS = {2: 63.657, 3: 9.925, 4: 5.841, 5: 4.604, 6: 4.032, 7: 3.707, 8: 3.499, 9: 3.355, 10: 3.25, 11: 3.169, 12: 2.718}
 
 
 def round_interval(gains: list[float], table: dict, wider: float = 1.0) -> tuple[float, float, float]:
