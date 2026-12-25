@@ -1,5 +1,6 @@
 """The light route: a whole mission without a model (hooks included), and the rules that decide which version is kept."""
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -519,6 +520,25 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("app.py", res["own_time"][0]["part"])
         self.assertIn("seconds", res["own_time"][0])
         self.assertNotIn("waits", res)
+
+    def test_where_tries_again_when_the_profiler_looked_too_early(self):
+        s, tools = self.s, Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tools, True)
+        fake = tools / "py-spy"  # finds no Python the first time, as on a slow machine, and one the second time
+        fake.write_text(f"""#!{sys.executable}
+import pathlib, sys
+seen = pathlib.Path({str(tools / 'seen')!r})
+if not seen.exists():
+    seen.touch()
+    sys.exit("Error: No python processes found in process 7 or any of its subprocesses")
+pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_text("hot (app.py:2) 40\\n")
+""")
+        fake.chmod(0o755)
+        self.start(more="--output out.json")
+        self.confirm()
+        s.run("measure")
+        with mock.patch.dict("os.environ", PATH=f"{tools}:{os.environ['PATH']}"):
+            self.assertIn("app.py", s.run("where")["own_time"][0]["part"])
 
     @unittest.skipUnless(shutil.which("py-spy"), "py-spy is not installed")
     def test_where_says_when_the_program_only_waits(self):

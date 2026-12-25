@@ -19,6 +19,7 @@
 - Part times are recorded, not typed. `perfctl time -- <command>` runs a scratch copy with timers and stores its `<part>=<seconds>` lines; `where` stores its profile. `check --part` and `left` then take part names without a number. A typed number is stored and reported as claimed, and one as long as the whole run is refused.
 - An attempt in a scratch copy can be recorded (`perfctl time --tried`), and a version that changed several parts at once counts as an attempt on each, so `close` can be reached.
 - New data files stay when a version is dropped by `check` or `use best`, because they may be the user's. Data files that no program file names are no part of a change.
+- `perfctl where` and `profile` try once more when py-spy looked before a slow machine had loaded Python.
 - A failed run shows what the program printed on standard output too. In rounds and in the closing comparison a command that fails once is run again, and the run says so.
 - `perfctl start` no longer asks for a confirmation that was already given. Notes and commit messages may name `confirm-slo`.
 - **The guard holds everything a job starts** (D-021). Detached processes count towards the memory cap and are ended with the run. `docker run`, `create`, `container run` and Compose starts get the cap also inside scripts and `bash -c`; `docker start` of a container without a fitting limit is refused. Flags such as `-dit` no longer push the limit behind the image name.

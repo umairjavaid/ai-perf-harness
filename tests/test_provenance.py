@@ -137,7 +137,8 @@ class ProvenanceTest(unittest.TestCase):
         self.assertEqual(provenance.differences(a, b), ["software.packages.torch: None and 2.9.0"] if a["software"]["packages"] else provenance.differences(a, b))
         with mock.patch.object(provenance, "read", side_effect=[a, b]):
             import perfctl as engine
-            run = {"device": "cpu"}
+            run = {"device": "cpu", "machine": {"exclusive": False, "why": "no lock was possible"}}
+            self.assertTrue(any("same time" in w for w in engine._telemetry_void({"before": ("", run), "after": ("", run)})[1]))
             self.assertTrue(any("same environment" in w for w in engine._telemetry_void({"before": ("", run), "after": ("", run)}, Mission(p.perf))[1]))
 
     def test_a_program_that_is_not_python(self):

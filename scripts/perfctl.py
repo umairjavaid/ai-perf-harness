@@ -273,6 +273,8 @@ def _telemetry_void(runs: dict, m: Mission | None = None) -> tuple[str | None, l
     if apart:
         warnings.append("the two runs did not have the same environment, so the gain may not come from the change alone: " + "; ".join(apart[:5]))
     for name, (_, run) in runs.items():
+        if (run.get("machine") or {}).get("exclusive") is False:
+            warnings.append(f"{name} run: another measurement may have run at the same time ({run['machine'].get('why', 'no lock was possible')})")
         crowded = window.crowded(run.get("machine"))
         if crowded:
             warnings.append(f"{name} run: {crowded}")
@@ -1811,6 +1813,7 @@ def cmd_mechanism(a, m):
          "note": "" if hit else "no frame matched: the share is 0 (check the frame names in the .top.json)"}, True)
 
 
+NOT_FOUND = "No python processes found"  # what py-spy says when it started looking too early, or when the program is not Python
 FAST_RATE = 1000  # py-spy samples per second when the usual rate caught nothing
 
 
@@ -1866,6 +1869,8 @@ def cmd_profile(a, m):
                                      stdout=f if quiet else None, stderr=f if quiet else None)
             with _window(m, a.device, env):
                 g = go(full)
+                if quiet and a.tool == "py-spy" and g["returncode"] != 0 and not g["guard"]["killed"] and NOT_FOUND in log.read_text(errors="replace"):
+                    g = go(full)  # py-spy looked before a slow machine had loaded Python; the program itself ran
                 if quiet and a.tool == "py-spy" and a.rate < FAST_RATE and g["returncode"] == 0 and out.is_file() and not out.stat().st_size:
                     g = go(profiler.WRAPPED[a.tool][1](out, FAST_RATE) + cmd)  # over before the first sample, as a fixed program can be
     except guard.GuardRefused as e:
