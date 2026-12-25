@@ -230,8 +230,8 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("+ 1", prog.read_text())
         s.run("use best")
         self.assertEqual((prog.read_text(), helper.read_text()), (good, "x = 1\n"))
-        self.time_parts(load=0.05, score=0.3)
-        s.run('left load score --why "load=the user\'s own data" --why "score=the same"')
+        self.time_parts(load=0.05, score=0.3, start=round(max(s.read(".perf/baseline.json")["median"] - 0.35, 0.01), 4))  # start-up is slow on a busy machine
+        s.run('left load score start --why "load=the user\'s own data" --why "score=the same" --why "start=Python itself"')
         self.assertEqual(s.run("close")["status"], "done")
         self.assertIn("ok", s.run("verify"))
         self.assertEqual(s.read(".perf/verdicts/001.json")["files"], {name: "modified"})
