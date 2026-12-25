@@ -2192,9 +2192,14 @@ def _light_close(a, m: Mission):
     base = m.baseline()
     if light.edits(m):
         sys.exit("perfctl: refused: there are changes that were not measured. Run `perfctl check \"<what you changed>\"`, or `perfctl use best`")
-    if base and light.needs_reason(m) and not a.left and not a.stopped:
-        sys.exit("perfctl: refused: the last version was kept, so there may be more to gain. Time what is left and change it if a change could still cut the "
-                 "total by a tenth or more. If not, say so: perfctl close --left \"<the largest part left, its time, why it stays>\"")
+    raw = read_json(m.mission_path)
+    if base and light.needs_reason(m) and not a.stopped and not (a.left and raw.get("asked_what_is_left")):
+        # Asked once in a mission, also when --left is there: sessions close after the first gain with an untried idea at hand.
+        write_json(m.mission_path, dict(raw, asked_what_is_left=True))
+        sys.exit(f"perfctl: refused{'' if a.left else ' without --left'}: no attempt has failed `perfctl check` since the best version, so there may be more to "
+                 f"gain. Add up the parts that are left. If changing them, alone or together, could cut a tenth of {base['median']:.3g} "
+                 f"{base.get('unit') or ''} or more, put that in one version and check it. {light.TRY}. If not, close now with "
+                 "--left \"<each part left, its time, what you tried>\"")
     final, n = {}, m.next_iteration()
     first, now = snapshot.manifest(m, 1, "before"), snapshot.manifest(m, n, "before")
     if any(r["verdict"] == "accept" for r in m.ledger()) and first and now and not a.stopped:
@@ -2222,7 +2227,7 @@ def _light_close(a, m: Mission):
     write_json(m.mission_path, raw)
     _step(m, "memory", "promote")
     _step(m, "report")
-    res = dict(stand, status=raw["status"], why=why, report=str(m.root / "reports" / "report.md"))
+    res = dict(stand, status=raw["status"], goal="confirmed by the user", why=why, report=str(m.root / "reports" / "report.md"))
     if final:
         res["original_and_best_in_turn"] = final
         if final["times_better"] and stand["times_better"] and final["times_better"] < 1 + (stand["times_better"] - 1) / 2:

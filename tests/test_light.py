@@ -243,7 +243,8 @@ class LightMissionTest(unittest.TestCase):
         snapshot.take(m, 2, "after")
         snapshot.swap(m, 2, "before")
         self.assertEqual(self.app.read_text(), app(0.5, 0.3))
-        s.run('close --left "nothing"')
+        self.assertIn("in one version", s.run('close --left "nothing"', ok=False))  # asked once, also with a reason
+        self.assertEqual(s.run('close --left "nothing"')["goal"], "confirmed by the user")
         self.assertEqual(self.app.read_text(), app(0.1, 0.1))
 
     @unittest.skipUnless(shutil.which("cc"), "no C compiler")

@@ -26,6 +26,9 @@ STALLED = 3          # versions in a row that were not kept
 WHERE = ("If your own timings do not show where the time goes, a change gained less than you expected, or what is left is unclear, "
          "run `perfctl where` (a profiler). Otherwise you do not need one")
 
+TRY = ("An attempt that ends in an error was not measured: repair it. One run cannot show that a gain is lost in noise: let `perfctl check` "
+       "decide")
+
 
 def on(m: Mission) -> bool:
     return (read_json(m.mission_path, {}) or {}).get("mode") == "light"
@@ -193,9 +196,9 @@ def advise(m: Mission) -> dict:
     if k:
         return {"action": "change", "why": f"the last version was not kept, and the best one is back in place. `perfctl use {led[-1]['iteration']}` brings it "
                 "back if it only needs a repair. " + WHERE}
-    return {"action": "change", "why": "kept. Now time what is left and name its largest part: go on while a change could still cut the total by a tenth or "
-            "more, also when the target is met. If nothing is left worth doing, `perfctl close --left \"<the largest part left, its time, why it "
-            "stays>\"`. " + WHERE}
+    return {"action": "change", "why": "kept. Now time every part that is left and look at them together: several small ones can be cut, or run at the same time, in one "
+            "version. Go on while that could still cut the total by a tenth or more, also when the target is met. " + TRY + ". If nothing is left worth "
+            "doing, `perfctl close --left \"<each part left, its time, what you tried>\"`. " + WHERE}
 
 
 # No agent is part of the route. When the main agent is stuck, one specialist may help: the one named by the scenario that was measured.
