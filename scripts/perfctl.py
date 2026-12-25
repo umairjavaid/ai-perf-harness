@@ -109,7 +109,13 @@ def cmd_init(a, m: Mission):
 
 
 def cmd_stats(a, m):
-    out(stats.summarize([float(x) for x in a.values]), True)
+    values = a.values
+    try:
+        if len(values) == 1 and Path(values[0]).is_file():
+            values = read_json(Path(values[0]))["outcome"]["values"]
+        out(stats.summarize([float(x) for x in values]), True)
+    except (ValueError, KeyError, TypeError):
+        sys.exit("perfctl stats: give the numbers (`perfctl stats 1.2 1.3 1.1`), or one run file from .perf/runs/")
 
 
 def cmd_recipe_hash(a, m):
@@ -2186,9 +2192,14 @@ def _light_close(a, m: Mission):
     base = m.baseline()
     if light.edits(m):
         sys.exit("perfctl: refused: there are changes that were not measured. Run `perfctl check \"<what you changed>\"`, or `perfctl use best`")
-    if base and light.needs_reason(m) and not a.left and not a.stopped:
-        sys.exit("perfctl: refused: the last version was kept, so there may be more to gain. Time what is left and change it if a change could still cut the "
-                 "total by a tenth or more. If not, say so: perfctl close --left \"<the largest part left, its time, why it stays>\"")
+    raw = read_json(m.mission_path)
+    if base and light.needs_reason(m) and not a.stopped and not (a.left and raw.get("asked_what_is_left")):
+        # Asked once in a mission, also when --left is there: sessions close after the first gain with an untried idea at hand.
+        write_json(m.mission_path, dict(raw, asked_what_is_left=True))
+        sys.exit(f"perfctl: refused{'' if a.left else ' without --left'}: no attempt has failed `perfctl check` since the best version, so there may be more to "
+                 f"gain. Add up the parts that are left. If changing them, alone or together, could cut a tenth of {base['median']:.3g} "
+                 f"{base.get('unit') or ''} or more, put that in one version and check it. {light.TRY}. If not, close now with "
+                 "--left \"<each part left, its time, what you tried>\"")
     final, n = {}, m.next_iteration()
     first, now = snapshot.manifest(m, 1, "before"), snapshot.manifest(m, n, "before")
     if any(r["verdict"] == "accept" for r in m.ledger()) and first and now and not a.stopped:
@@ -2216,7 +2227,7 @@ def _light_close(a, m: Mission):
     write_json(m.mission_path, raw)
     _step(m, "memory", "promote")
     _step(m, "report")
-    res = dict(stand, status=raw["status"], why=why, report=str(m.root / "reports" / "report.md"))
+    res = dict(stand, status=raw["status"], goal="confirmed by the user", why=why, report=str(m.root / "reports" / "report.md"))
     if final:
         res["original_and_best_in_turn"] = final
         if final["times_better"] and stand["times_better"] and final["times_better"] < 1 + (stand["times_better"] - 1) / 2:
@@ -2307,7 +2318,7 @@ def main(argv=None):
 
     s = sub.add_parser("init", help="create .perf/ with a draft mission; picks light or full mode from the hardware")
     s.add_argument("--title", default=""); s.add_argument("--mode", choices=["auto", "light", "quick", "full"], default="auto"); s.set_defaults(f=cmd_init)
-    s = sub.add_parser("stats", help="median and robust noise of values"); s.add_argument("values", nargs="+"); s.set_defaults(f=cmd_stats)
+    s = sub.add_parser("stats", help="median and robust noise of numbers, or of one run file"); s.add_argument("values", nargs="+"); s.set_defaults(f=cmd_stats)
     s = sub.add_parser("recipe-hash", help="stable hash of a recipe JSON"); s.add_argument("file"); s.set_defaults(f=cmd_recipe_hash)
     s = sub.add_parser("baseline", help="set or show the baseline")
     s.add_argument("action", choices=["set", "show"]); s.add_argument("--run"); s.add_argument("--allow-noisy", action="store_true")

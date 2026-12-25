@@ -9,6 +9,8 @@
 - A recipe can time the whole command (`parse.format: wall`) and compare what a program prints (`outputs.file: "-"`), so most programs need no benchmark script.
 
 ### Changed
+- `perfctl close` asks once in a light mission, before a close right after a gain, whether the parts that are left could be cut together, and the advice says that an attempt with an error was not measured and one run does not show noise.
+- `perfctl stats` also takes a run file.
 - Text that a line only stores in a notes or data file (`cat > result.json <<'EOF'`) may mention sudo or a reboot. Scripts, and anything the same line could run, are judged as before.
 - `perfctl init` picks light mode on one machine; `--mode quick` gives the small team.
 - A machine reached over ssh no longer counts as a desktop in use because of `XDG_SESSION_TYPE=tty` or a forwarded `DISPLAY`, which kept 6 GB free and refused every run on a small server. A desktop used by someone else is now found through systemd's logins too. Run `perfctl inventory` again on such a machine. The reserves themselves are unchanged.

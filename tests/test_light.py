@@ -96,6 +96,8 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("perfctl measure", s.run("check early", ok=False))
         res = s.run("measure")
         self.assertGreater(res["original"], 0.7)
+        self.assertEqual(s.run("stats .perf/runs/base.json")["median"], res["original"])
+        self.assertIn("one run file", s.run("stats app.py", ok=False))
 
         self.assertEqual(s._hook("pre_bash", tool_input={"command": "time python3 app.py"}).returncode, 0)  # known to be small now
 
@@ -241,7 +243,8 @@ class LightMissionTest(unittest.TestCase):
         snapshot.take(m, 2, "after")
         snapshot.swap(m, 2, "before")
         self.assertEqual(self.app.read_text(), app(0.5, 0.3))
-        s.run('close --left "nothing"')
+        self.assertIn("in one version", s.run('close --left "nothing"', ok=False))  # asked once, also with a reason
+        self.assertEqual(s.run('close --left "nothing"')["goal"], "confirmed by the user")
         self.assertEqual(self.app.read_text(), app(0.1, 0.1))
 
     @unittest.skipUnless(shutil.which("cc"), "no C compiler")

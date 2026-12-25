@@ -28,11 +28,11 @@ You do the work yourself, freely. perfctl times each version, checks that the an
    `perfctl start "<goal>" --run "<command>" --output <result file>`
    `--output -` when the answer is what it prints. perfctl times the whole command; for another number (p95, tokens/s) let a script in `.perf/bench/` print it and add `--metric`. `perfctl start --help` has examples. Use a real workload that runs for seconds, not milliseconds. `--target` or `--ratio` if the user named a number.
 2. **Confirm, once.** Tell the user the goal and what must hold in one sentence and ask them to run the `confirm-slo` line that `start` printed. You cannot. Read the code meanwhile. Run `perfctl next` once just before you end the turn: they may have confirmed already.
-3. **`perfctl measure`** times the original. It runs the program three to five times: give the Bash call a long timeout (600000 ms) here and for `check` and `close`.
+3. **`perfctl measure`** times the original; do not run it yourself before that. It runs the program three to five times: give the Bash call a long timeout (600000 ms) here and for `check` and `close`.
 4. **Find and change.** Look for the part that takes the most time and fix it. Several changes at once are fine, and changes that only work together belong together. Quick timings and scratch copies of your own are free.
 5. **`perfctl check "<what you changed>"`** keeps the version if it is faster with the same answer. Otherwise it puts the best version back, and `perfctl use <N>` brings yours back for a repair. After an error your files stay as they are.
-6. **Go on.** Time what is left and name its largest part. Repeat 4 and 5 while a change could still cut the total by a tenth or more, also when the target is met.
-7. **`perfctl close --left "<largest part left, its time, why it stays>"`** compares the original and the best version once more and writes the report. Tell the user what changed, before and after, and what is left.
+6. **Go on.** Time every part that is left. Several small ones can be cut, or run at the same time, in one version. Repeat 4 and 5 while that could still cut the total by a tenth or more, also when the target is met. An attempt that ends in an error was not measured: repair it. One run does not show that a gain is lost in noise: `check` decides.
+7. **`perfctl close --left "<each part left, its time, what you tried>"`** compares the original and the best version once more and writes the report. Tell the user what changed, before and after, and what is left.
 
 **Profile only when you need to:** your timings do not show where the time goes, a change gained less than you expected, or what is left is unclear. Then `perfctl where` lists the largest parts.
 
