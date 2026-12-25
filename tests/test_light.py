@@ -255,7 +255,7 @@ class LightMissionTest(unittest.TestCase):
         s.write("app.py", app(0.42, 0.3))
         res = s.run('check "a little less" --part load=0.1 --less none')
         self.assertEqual(res["verdict"], "kept", res)
-        self.assertEqual(len(s.read(".perf/verdicts/001.json")["outcome"]["round_gains_pct"]), 3)
+        self.assertIn(len(s.read(".perf/verdicts/001.json")["outcome"]["round_gains_pct"]), light.LOOKS)  # 3 when quiet, more on a busy machine
         same = app(0.42, 0.3)
         s.write("app.py", same + "# nothing\n")
         self.assertEqual(s.run('check "a comment" --part load=0.1 --less none')["verdict"], "not kept")
