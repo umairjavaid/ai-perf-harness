@@ -210,16 +210,21 @@ class Job:
 
     def pids(self) -> list[int]:
         """Living processes of the job. Ended orphans are cleared away on the way."""
+        with Job.lock:
+            known = {j.pid for j in Job.active.values()}  # one of them may end while the processes are listed
         procs, me = _processes(), os.getpid()
         kids: dict[int, list[int]] = {}
         for pid, (_, parent, _) in procs.items():
             kids.setdefault(parent, []).append(pid)
         roots = [self.pid] if self.pid in procs else []
         with Job.lock:
-            others, mains = {i for i in Job.active if i != self.id}, {j.pid for j in Job.active.values()}
+            others, mains = {i for i in Job.active if i != self.id}, known | {j.pid for j in Job.active.values()}
+            starting = any(j.pid is None for j in Job.active.values() if j is not self)
         for pid in kids.get(me, []) if self.adopts else []:
             state, _, session = procs[pid]
             if pid in mains or pid in self.before or session == os.getsid(0):
+                continue
+            if starting and self._whose(pid) != self.id:  # it may be the main process of a job that is being started just now: look again later
                 continue
             if state == "Z":
                 try:

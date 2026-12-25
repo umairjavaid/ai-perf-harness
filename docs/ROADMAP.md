@@ -122,10 +122,10 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Open:** built as D-016 and D-019 and simulated; equal versions are kept in 0.5 to 2.1% of tries at 3 to 12% noise. A program that runs for minutes needs several calls, and the first three runs of `measure` and `check` must still fit in one. The smallest gain on an uneven program (5%) held on 15 real pairs of equal programs from one laptop; GPU programs are not measured yet.
 
 ### COR-1 No accept without an answer check (F14)
-- **Priority:** P0. **Status:** Not started. **Depends on:** nothing. **Design:** DP-4.
+- **Priority:** P0. **Status:** Tested (D-023). **Depends on:** nothing. **Design:** DP-4.
 - **Accept:** a verdict cannot be "accept" unless a check ran and passed, or a person waived it with a reason that the report shows.
 - **Tests:** labelled cases for missing, failed, passed and waived.
-- **Open:** changes the team route for recipes without `outputs`, so it needs a note in the changelog.
+- **Open:** perfctl cannot tell whether a guard marked `checks_answer` really measures the answer; the user confirms it. Not run with a model yet.
 
 ### COR-2 Checks per workload type
 - **Priority:** P1. **Status:** Not started. **Depends on:** COR-1. **Design:** DP-4.
@@ -160,16 +160,16 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Open:** one writer at a time (D-020). SQLite is not needed for this: 8 writers with 100 rounds each lost nothing. Every write still rewrites the whole file, so look again when a store holds tens of thousands of entries.
 
 ### REL-3 One measurement at a time (F9)
-- **Priority:** P0. **Status:** Not started. **Depends on:** nothing.
+- **Priority:** P0. **Status:** Tested (D-024). **Depends on:** nothing.
 - **Accept:** a second measurement on the same machine waits or is refused, also from another project. Other heavy load during a run is noted in it.
 - **Tests:** two captures at once; a lock left behind by a killed run.
-- **Open:** on machines with several GPUs, lock per device once REAL-1 is done.
+- **Open:** tested with CPU jobs, and with the locks for GPUs without a GPU present. The load that other programs put on a GPU is not measured yet.
 
 ### REL-4 Every result can be repeated (F12)
-- **Priority:** P0. **Status:** Not started. **Depends on:** nothing.
+- **Priority:** P0. **Status:** Tested (D-025). **Depends on:** nothing.
 - **Accept:** each iteration holds the hardware, software versions, workload settings, git commit with local changes, baseline, hypothesis, change, runs, answer check, verdict and the commands to repeat it. `perfctl reproduce <n>` prints them.
 - **Tests:** a record check for each field; one iteration repeated from its record alone.
-- **Open:** must be done before the first datacenter mission.
+- **Open:** repeated on this container with small Python programs. Not yet with a GPU, a container or a real model. Versions inside containers are not read.
 
 ### REL-5 Recovery of a stopped session
 - **Priority:** P1. **Status:** Not started. **Depends on:** REL-1.

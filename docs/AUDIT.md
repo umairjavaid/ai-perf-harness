@@ -69,7 +69,7 @@ Five things stand between this and a release:
 
 **F8.** `memory.py` reads the whole file, changes it and writes it back without a lock. One of 8 entries was lost in 2 of 5 rounds, with no error.
 
-**F9.** Two captures at once measured 0.58 s and 0.59 s for a program that takes 0.30 s alone. Neither gave a warning.
+**F9.** (Closed by REL-3, D-024.) Two captures at once measured 0.58 s and 0.59 s for a program that takes 0.30 s alone. Neither gave a warning.
 
 **F10.** The full team route needs four named agents since the last final verdict: profiling-triage, diagnosis, optimization-planner and verification. The quick team needs three, which matches the text of `/perf-team`. Three problems:
 - It counts agents that were started, not agents that finished or wrote anything, and an agent of the same name from another plugin counts too.
@@ -80,11 +80,11 @@ The light route has no such gate.
 
 **F11.** 11 agents are labelled "observe", yet all of them have Bash and Write, and no hook looks at the label. They need Write for their hand-offs, so the label is a request in the prompt.
 
-**F12.** Runs and memory entries hold no git commit, no versions of Python, PyTorch, CUDA or the driver, and no reference to the inventory. On a machine without a GPU, `context.hardware` is whatever `workload.json` says.
+**F12.** (Closed by REL-4, D-025.) Runs and memory entries hold no git commit, no versions of Python, PyTorch, CUDA or the driver, and no reference to the inventory. On a machine without a GPU, `context.hardware` is whatever `workload.json` says.
 
 **F13.** Guard and telemetry follow one GPU index. A job on 8 GPUs is protected and measured on one.
 
-**F14.** Without `outputs` in the recipe, a contract verdict only warns. The comparisons available are exact, text and JSON with a tolerance, plus token or class probabilities behind a flag. Nothing covers retrieval quality, training convergence or image quality.
+**F14.** (Closed by COR-1, D-023, for the missing check; the types of checks remain.) Without `outputs` in the recipe, a contract verdict only warned. The comparisons available are exact, text and JSON with a tolerance, plus token or class probabilities behind a flag. Nothing covers retrieval quality, training convergence or image quality.
 
 **F15.** Only refusals are logged. There is no record of agents finishing, tool calls, tokens or cost, and `perfctl metrics` scores agents by the owner named in the contract.
 

@@ -46,7 +46,7 @@ Only call agents that `perfctl roster --applicable` lists. The `pre_agent` hook 
 
 ## 1. Intake (agent `intake`, one call)
 
-Delegate intake to `intake`. It writes `.perf/intake.json` and a draft `.perf/mission.json`. Show the user the targets, guards, constraints and budget in plain words and **ask them to confirm by running `! perfctl confirm-slo --by <name>`**. You cannot confirm for them: the hook refuses it, and any later change to the SLO, guards, budget or thresholds needs a new confirmation. They may confirm while you work: run `perfctl next` once more, alone, just before you end a turn to wait for them.
+Delegate intake to `intake`. It writes `.perf/intake.json` and a draft `.perf/mission.json`. Show the user the targets, guards, constraints and budget in plain words and **ask them to confirm by running `! perfctl confirm-slo --by <name>`**. You cannot confirm for them: the hook refuses it, nothing is accepted unless the recipe has `outputs` or a guard that measures the answer carries `"checks_answer": true` (only the user can go without: `--no-answer-check "<reason>"`), and any later change to the SLO, guards, budget or thresholds needs a new confirmation. They may confirm while you work: run `perfctl next` once more, alone, just before you end a turn to wait for them.
 
 ## 2. Inventory and failure points (agent `context-inventory`) - before anything runs
 

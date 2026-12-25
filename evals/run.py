@@ -123,7 +123,9 @@ def setup(tmp: Path, case: dict) -> Path:
         sandbox += ["--kube-context", c]
     write_json(perf / "mission.json", override(mission, changes))
     if not case.get("unconfirmed"):
-        must(ctl(perf, "confirm-slo", "--by", "eval"))
+        # Cases about other rules go without the answer check, as a person may decide; the ones about it say how they check.
+        waive = [] if case.get("no_waiver") or (case.get("results") and "waiver" not in case) else ["--no-answer-check", case.get("waiver", "eval: this case is about another rule")]
+        must(ctl(perf, "confirm-slo", "--by", "eval", *waive))
     if sandbox:
         must(ctl(perf, "sandbox", "--by", "eval", *sandbox))
     for path, doc in (case.get("agent_writes") or {}).items():  # what an agent could write on its own

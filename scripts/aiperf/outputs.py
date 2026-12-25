@@ -14,6 +14,8 @@ import math
 import shutil
 from pathlib import Path
 
+from .contract import GUARD_KINDS
+
 KINDS = ("exact", "text", "json")
 PRINTED = "-"  # as `file`: the answer is what the command prints
 MAX_COMPARE = 200 * 2**20
@@ -35,6 +37,28 @@ def problems(cfg) -> list[str]:
     if unknown:
         errs.append(f"outputs has unknown keys: {', '.join(sorted(unknown))}")
     return errs
+
+
+NO_CHECK = ("nothing would show that the program still gives the same answer, so no change could be accepted. Either give the recipe `outputs` (the "
+            "result file, or \"-\" for what the program prints; this changes the recipe hash, so set a new baseline), or mark the mission guard that "
+            "measures the answer, such as accuracy, with \"checks_answer\": true and have the user confirm the goal again. Only the user can go "
+            "without: `perfctl confirm-slo --by <name> --no-answer-check \"<reason>\"`")
+
+
+def checked_by(m, compared: bool) -> dict | None:
+    """What shows that the answer of this mission's program is still right: compared outputs, a guard the user confirmed as the check of the
+    answer, or a person's decision to go without. None: nothing does, so nothing may be accepted."""
+    if compared:
+        return {"by": "outputs"}
+    doc = m.mission()
+    named = [g["name"] for g in doc.get("guards") or [] if g.get("checks_answer") is True and g.get("name") and g.get("kind") in GUARD_KINDS
+             and isinstance(g.get("limit"), (int, float)) and not isinstance(g["limit"], bool)]
+    if named:
+        return {"by": "guards", "guards": named}
+    who = m.switches().get("slo_confirmed") or {}
+    if doc.get("confirmed_by_user") and who.get("no_answer_check"):
+        return {"by": "nobody", "waived_by": who.get("by"), "reason": who["no_answer_check"]}
+    return None
 
 
 def path_of(cfg: dict, cwd: Path) -> Path:

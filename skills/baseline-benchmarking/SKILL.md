@@ -59,7 +59,7 @@ Speed says nothing about correctness. When the program writes a result (predicti
 "outputs": {"file": "out/preds.jsonl", "compare": "json", "rtol": 0.001, "min_match": 1.0}
 ```
 
-`compare` is `exact` (same bytes), `text` (`min_match` is the share of equal lines) or `json` (numbers within `rtol`/`atol`, everything else equal). perfctl keeps each run's file, refuses one left over from an earlier run, and adds an `output_match` guard to the verdict: a faster program with another answer is rejected. The rule is part of the recipe hash, so it cannot be relaxed after the change. Fix the seed and the inputs, and use a tolerance that two unchanged runs meet. Without `outputs` the verdict warns that only the guards speak for correctness.
+`compare` is `exact` (same bytes), `text` (`min_match` is the share of equal lines) or `json` (numbers within `rtol`/`atol`, everything else equal). perfctl keeps each run's file, refuses one left over from an earlier run, and adds an `output_match` guard to the verdict: a faster program with another answer is rejected. The rule is part of the recipe hash, so it cannot be relaxed after the change. Fix the seed and the inputs, and use a tolerance that two unchanged runs meet. Without `outputs` nothing is accepted, unless a mission guard that measures the answer (accuracy, loss, errors in the replies) carries `"checks_answer": true` in `.perf/mission.json`, or the user decided to go without and gave a reason (`confirm-slo --no-answer-check`). Set this up before the baseline: adding `outputs` later changes the recipe hash.
 
 ### Small gains: alternate the runs
 

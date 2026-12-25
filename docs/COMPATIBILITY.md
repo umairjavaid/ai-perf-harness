@@ -12,6 +12,7 @@ Status labels: **Exists** (works today), **Unstable** (works, no compatibility p
 | Read mission state | `perfctl --json status`; files in `.perf/` (`mission.json`, `ledger.jsonl`) | Exists, Unstable |
 | Read results and verdicts | `.perf/verdicts/`, `.perf/ledger.jsonl`, `.perf/tried.jsonl`; `perfctl report` writes Markdown only | Exists, Unstable |
 | Retrieve benchmark records | `.perf/runs/*.json` (captures with recipe hash and digests), `.perf/baseline.json`, `baselines.jsonl` | Exists, Unstable |
+| Repeat an experiment | `perfctl reproduce N [--to folder]`, also with `--json`; `.perf/provenance/*.json` (schema `aiperf.provenance/1`) | Exists, Unstable |
 | Budgets and stop conditions | `mission.json` thresholds; `perfctl stop-check` (always JSON; `--exit-code` exits 3 when a stop rule fires) | Exists, Unstable |
 | Resume a mission | `perfctl next` (always JSON) names the next step from the files | Exists, Unstable |
 | Run a regression check | `perfctl regress --recipe F`, exit code 3 on a regression beyond noise | Exists, Unstable |
