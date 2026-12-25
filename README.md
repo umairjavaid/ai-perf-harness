@@ -1,10 +1,12 @@
-# AIPERF: performance engineering for AI programs, inside Claude Code
+# AIPERF: measured performance work inside Claude Code
 
-**Early Access, version 0.3.0-beta.1. Experimental. Use it on a development machine you trust, with Claude Code's permission prompts on.**
+**Early Access, version 0.3.0-beta.1. Experimental. Use it on a Linux development machine you trust, with Claude Code's permission prompts on.**
 
-AIPERF is an open-source Claude Code plugin. You say what is too slow. Claude looks for the bottleneck and tries fixes. A small program called `perfctl` times every version before and after, checks that the answer is still the same, keeps the best version, and writes down what was tried.
+**What it is.** An open-source Claude Code plugin. You say what is too slow. Claude looks for the bottleneck and tries fixes. A small program called `perfctl` times every version, checks that the answer is still the same, keeps the best version and writes down what was tried.
 
-It is for engineers who work on inference, training, PyTorch, CUDA or the Python around them and want a measured result with a record they can check, not a list of suggestions. It does not promise a speedup.
+**The problem.** An AI assistant can speed up a program and be wrong about it: one lucky timing, a changed result, work quietly left out, no record of what was tried. AIPERF takes the measuring and the decision away from the model.
+
+**Who it is for.** Engineers with a slow program that runs from one command and gives a result that can be compared. It does not promise a speedup.
 
 ## Install
 
@@ -15,15 +17,15 @@ claude plugin marketplace add umairjavaid/ai-perf-harness#v0.3.0-beta.1
 claude plugin install aiperf@aiperf
 ```
 
-Then start a new Claude Code session. To remove it, see [Uninstall](docs/GETTING_STARTED.md#uninstall).
+Then start a new Claude Code session. [INSTALL.md](docs/INSTALL.md) has updating, uninstalling and an install without the plugin system.
 
 ## Your first optimization
 
-In the project you want to speed up, with your work committed to git:
+[The sample program](examples/first_run/README.md) needs only Python. Or use your own project, committed to git:
 
 ```
 claude --permission-mode default
-> /aiperf:perf "generate.py takes 7 seconds, make it faster with the same output"
+> /aiperf:perf "python3 report.py is slow, make it faster, report.json must stay the same"
 ```
 
 The option matters: Claude Code now starts in auto mode, which runs commands without asking you, and AIPERF refuses to run a mission that way. In an open session, press Shift+Tab until it says manual mode.
@@ -33,43 +35,23 @@ The option matters: Claude Code now starts in auto mode, which runs commands wit
 3. Claude measures, changes code and measures again. A version that is not faster, or gives another answer, is undone.
 4. You get a report in `.perf/reports/report.md`. Nothing is committed or pushed.
 
-No project at hand? [The sample workload](examples/first_run/README.md) is a small PyTorch text generator with real problems. [GETTING_STARTED.md](docs/GETTING_STARTED.md) has a first-run checklist.
+[GETTING_STARTED.md](docs/GETTING_STARTED.md) has a checklist for your own project.
 
-## Example results
+## What a result looks like
 
-**A real run of the sample workload.** Every number was measured on a 4-core CPU cloud machine. The changes were scripted in advance, so this shows how AIPERF measures and decides, not what Claude finds by itself. You can [repeat it](examples/first_run/README.md) in about four minutes.
+A real run of the sample program on a 4-core cloud machine. Its waste was planted and the changes were written beforehand, so this shows how AIPERF measures and decides, not what Claude finds. [Repeat it](examples/first_run/README.md) in under a minute, without a model.
 
-| Version | Before | After | Decision |
+| Change | Before | After | Decision |
 | --- | --- | --- | --- |
-| Look only at the last 64 characters | 7.45 s | 6.23 s | dropped: faster, but the text changed |
-| Keep keys and values of earlier characters | 7.45 s | 3.72 s | kept: same text |
-| Run the eight prompts as one batch | 3.72 s | 1.92 s | kept: same text |
-| One matrix for all attention heads | 1.96 s | 1.75 s | dropped: over 12 rounds the gain was not certain. A close call: three later runs of the demo kept it |
+| Look visitors up in a set | 2.99 s | 0.82 s | kept: same report |
+| Take percentiles from every tenth request | 0.82 s | 0.58 s | dropped: faster, but the answer changed |
+| Group the response times once | 0.82 s | 0.54 s | kept: same report |
+| Cut the hour out of the time stamp | 0.54 s | 0.15 s | kept: same report |
+| Read the file in one go | 0.15 s | 0.16 s | dropped: not faster |
 
-Timed again without AIPERF, 8 runs each in turn: 7.05 s before, 1.88 s after, with identical output. The [full report](examples/first_run/RESULT.md) is in the repository.
+Timed again without AIPERF, 8 runs each in turn: 3.11 s before, 0.15 s after, with identical output. [Full report](examples/first_run/RESULT.md).
 
 **Compared with plain Claude Code: not shown to be better.** In the last finished round, an earlier version ran five small CPU programs once each with Claude Haiku. Every session of both gave a faster program with the right answer. AIPERF's program was faster on one, level on one and slower on three. In total it used 4.1 times the tokens, and the typical session took 3.4 times as long. AIPERF had been tuned on these programs, and one session each is too few to conclude anything. What you get today is the measuring, the answer check and the record. [VALIDATION.md](docs/VALIDATION.md) has all the evidence.
-
-## What works where
-
-| | Status |
-| --- | --- |
-| **Supported:** one program on one Linux machine, CPU, through `/aiperf:perf` | tested, and used in real sessions |
-| **Experimental:** one NVIDIA GPU | used on one laptop GPU (RTX 3050) |
-| **Experimental:** the team of specialist agents (`/aiperf:perf-team`, `/aiperf:perf-mission`) | tested without a model; its benefit is unknown |
-| **Not validated:** A100 or H100, several GPUs or nodes, TPU, AMD GPUs, Jetson and Android, Kubernetes | code exists, never run on the real hardware |
-| **Not tested:** macOS, Windows, WSL | the resource guard relies on Linux |
-| **Not supported:** unattended runs, production systems | do not use it there |
-
-[EARLY_ACCESS.md](docs/EARLY_ACCESS.md) has the details.
-
-## Know before you start
-
-- **The hooks are not a security boundary.** They catch common accidents, such as `sudo`, a `kubectl` change or a model server started without a memory limit. They cannot see inside a program Claude writes and runs. Read a command before you approve it.
-- **Programs run as you.** They can read your files. Use a machine, container or user account without production credentials.
-- **The answer check compares the output you name.** It cannot notice work that was skipped without changing that output. Read the diff.
-- **It costs tokens.** The plugin adds about 3,600 tokens to each session, and a mission uses more than asking Claude directly.
-- **Nothing is sent anywhere by AIPERF.** Records stay in `.perf/` in your project and `~/.aiperf`. Claude Code itself talks to its model as usual.
 
 ## How it works
 
@@ -82,7 +64,32 @@ Timed again without AIPERF, 8 runs each in turn: 7.05 s before, 1.88 s after, wi
   close    original and best timed once more in turn, then the report
 ```
 
-Claude reasons and edits. `perfctl` measures and decides; it uses only the Python standard library. Hooks keep the two apart, so that Claude cannot edit a result or confirm its own goal. Specialist agents and playbooks for GPU kernels, serving, data loading and more are there when a problem needs them. [REFERENCE.md](docs/REFERENCE.md) explains all of it.
+Claude reasons and edits. `perfctl` measures and decides; it uses only the Python standard library. Hooks keep the two apart, so that Claude cannot edit a result or confirm its own goal. [REFERENCE.md](docs/REFERENCE.md) explains all of it.
+
+**How improvements are measured.** The same command runs several times before and after, under a memory limit. When the gain is small, both versions run in turn, up to 12 rounds, until it is clear whether the gain is real. The original and the best version are timed once more at the end. Two missions on one machine take turns, but other programs can still disturb a result.
+
+**How correctness is checked.** After every run `perfctl` compares the output you named with the original's: exact bytes, text, or JSON with a tolerance. If it differs, the version is dropped, however fast it is. This cannot notice work that was skipped without changing that output, so read the diff.
+
+## What works where
+
+| | Status |
+| --- | --- |
+| **Enabled:** one program on one Linux machine, on the CPU, through `/aiperf:perf`: timing, answer check, rollback, report, local history, CPU profiling with py-spy | tested, and used in real sessions |
+| **Experimental:** one NVIDIA GPU, CUDA, PyTorch and other frameworks | used on one laptop GPU (RTX 3050) and a CPU sample |
+| **Experimental:** the specialist agents (`/aiperf:perf-team`, `/aiperf:perf-mission`) | tested without a model; their benefit is unknown |
+| **Not validated:** A100 or H100, several GPUs or nodes, distributed training, TPU, AMD GPUs, Jetson and Android, Kubernetes | code exists, never run on the real hardware |
+| **Disabled:** unattended runs | refused, but by a rule, not a sandbox |
+| **Off limits:** production systems, untrusted code | nothing isolates a program AIPERF runs |
+| **Not tested:** macOS, Windows, WSL | the resource guard relies on Linux |
+
+[EARLY_ACCESS.md](docs/EARLY_ACCESS.md) has the details.
+
+## Known limitations
+
+- **The hooks are not a security sandbox.** They catch common accidents, such as `sudo`, a `kubectl` change or a model server started without a memory limit. They cannot see inside a program Claude writes and runs. Read a command before you approve it.
+- **Programs run as you.** They can read your files and use the network. Use a machine, container or user account without production credentials.
+- **It costs tokens.** The plugin adds about 3,600 tokens to each session, and a mission uses more than asking Claude directly.
+- **Nothing is sent anywhere by AIPERF.** Records stay in `.perf/` in your project and `~/.aiperf`. Claude Code itself talks to its model as usual.
 
 ## Something wrong?
 

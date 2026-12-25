@@ -2,22 +2,24 @@
 
 Version 0.3.0-beta.1 is for engineers who want to try AIPERF on a development machine and say what happened. It may change in ways that break old missions. The evidence behind each line is in [VALIDATION.md](VALIDATION.md).
 
-## Supported
+## Enabled
 
-Problems here are bugs, and we want to hear about them.
+Problems here are bugs, and we want to hear about them. All of it is for one program on one Linux machine, on the CPU, through `/aiperf:perf`.
 
-- One program on one Linux machine, on the CPU, through `/aiperf:perf`.
-- Timing before and after with the same command, in turn when the gain is small.
-- Comparing the output you name: exact bytes, text, or JSON with a tolerance.
-- Putting the best version back when a change is dropped, for files in the project.
+- **Measuring:** the original first, then before and after with the same command, in turn when the gain is small.
+- **Checking the answer** you name: exact bytes, text, or JSON with a tolerance.
+- **Putting the best version back** when a change is dropped, for files in the project.
+- **Profiling** Python programs with py-spy, when timings do not show where the time goes. Other profilers are tested on recorded output only.
+- **The report**, and the history of what was tried, on your machine.
 - Installing, updating and uninstalling.
 
 ## Experimental
 
 Expect rough edges.
 
-- One NVIDIA GPU. It was used on one laptop GPU.
-- The team routes, `/aiperf:perf-team` and `/aiperf:perf-mission`, and the 43 agents behind them. Whether they beat one agent is not known.
+- One NVIDIA GPU, and work on CUDA kernels. Used on one laptop GPU.
+- PyTorch and other frameworks. A [PyTorch sample](../examples/pytorch_text/README.md) runs on the CPU.
+- The team routes, `/aiperf:perf-team` and `/aiperf:perf-mission`, and the 43 agents behind them. They accept nothing without a check of the answer. Whether they beat one agent is not known.
 - `/aiperf:perf-deploy`, `/aiperf:perf-incident`, `/aiperf:perf-estimate`, `/aiperf:perf-regression` and `/aiperf:perf-improve`.
 - Everything behind a flag in `config/flags.json`.
 
@@ -25,18 +27,19 @@ Expect rough edges.
 
 There is code, tested on recorded or made-up output only. It has never run on the real thing.
 
-- A100 and H100 class GPUs, several GPUs, several nodes.
+- A100 and H100 class GPUs, several GPUs, several nodes, distributed training.
 - TPU, AMD GPUs, Jetson and Android devices.
 - Kubernetes, vLLM and SGLang on datacenter GPUs.
 - LoRA serving, structured output, RL post-training, EFA, Trainium and Gaudi: written advice only.
 
 macOS, Windows and WSL are not tested at all.
 
-## Not supported
+## Disabled or restricted
 
 - **Unattended runs.** AIPERF refuses to run missions in auto mode, with skipped permissions, and in `claude -p` or the Agent SDK. This is a rule, not a sandbox: if you have allowed Bash commands without questions in your settings, it cannot tell. Do not leave it alone overnight.
-- **Production systems.** Do not run it where it can reach production services, clusters or credentials.
-- **Untrusted code or repositories.**
+- **Production systems.** Do not run it where it can reach production services, clusters or credentials. Changes to clusters and other shared systems are refused until you state `--not-production` with your approval; AIPERF believes what you state.
+- **Untrusted code or repositories.** AIPERF cannot recognise them, so this rule is yours to keep. Nothing isolates a program it runs.
+- **Measuring where missions cannot take turns:** on Windows, or in containers that do not share the lock folder. Results there are not to be trusted.
 
 ## Isolation: what protects you and what does not
 
@@ -61,8 +64,9 @@ Changes to live systems, `sudo`, and confirming a goal always need you. AIPERF g
 ## Known problems
 
 - AIPERF is not shown to beat plain Claude Code, and it uses more tokens and time.
-- Run one mission at a time per machine. Missions wait for each other's measurements, but AIPERF cannot stop other programs, containers or users from disturbing them. Containers share the wait only if they share the lock folder (`AIPERF_LOCK_DIR`).
+- AIPERF does not isolate measurements. Missions on the same machine take turns, but there is no lock on Windows, containers take turns only if they share the lock folder (`AIPERF_LOCK_DIR`), and other programs can still disturb a result. Run one mission at a time, on a quiet machine.
 - If a session dies while a result is recorded, the next `perfctl` command finishes the record. That was tested by killing the process, not with a power cut. If `perfctl` says the records disagree, look at them and run `perfctl verify --accept --by <name> --reason "<why>"` yourself.
 - The team route accepts nothing without a check of the answer. If your program has no answer to compare, only you can waive the check, with `perfctl confirm-slo --by <name> --no-answer-check "<reason>"`, and the report says so. When a guard is marked as the check, `perfctl` cannot tell whether it really measures the answer.
-- The resource guard holds the jobs it starts and their child processes. It does not hold a program that calls Docker by its full path or through its API, or a job that asks systemd for a scope of its own. Several containers get the whole memory cap each, and a container that a script starts in the background stays after a normal end: check `docker ps`. It keeps jobs to the allowed CPU cores, but does not limit files or the network, and its current version was not tried on a GPU.
+- The resource guard limits a job's memory and processes and keeps it on the allowed CPU cores. A job's containers must fit its memory limit together, and what it leaves running is stopped. But its own processes and its containers count separately, so together they can take twice the limit. A program written to open Docker's socket, to use `at` or to reset its CPU cores gets past the guard. The current version was not tried on a GPU.
+- Programs that use Docker's API (Docker SDKs, testcontainers) cannot be measured. The `docker` command works, also inside scripts.
 - The words "same work" are Claude's statement. The output comparison is the only automatic check.

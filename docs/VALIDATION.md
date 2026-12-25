@@ -10,7 +10,8 @@ Last reviewed: 2026-12-25.
 | --- | --- | --- |
 | Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 512 unit tests and 567 labelled eval cases (562 pass, 5 documented gaps, false permits 1%, false refusals 0%); CI on Python 3.9 and 3.12 |
 | End-to-end mission on CPU workloads in Docker | Shown | 5 real-problem cases, independently re-measured (below) |
-| Scripted mission on a small PyTorch text generator, CPU | Shown | `examples/first_run/RESULT.md`: 7.05 s to 1.88 s with identical output, timed again without perfctl. The changes were written beforehand, so it says nothing about what Claude finds |
+| Scripted mission on a small Python program, CPU | Shown | `examples/first_run/RESULT.md`: 3.11 s to 0.15 s with identical output, timed again without perfctl. The waste was planted and the changes written beforehand |
+| Scripted mission on a small PyTorch text generator, CPU | Shown | `examples/pytorch_text/RESULT.md`: 7.05 s to 1.88 s with identical output, timed again without perfctl. The changes were written beforehand, so it says nothing about what Claude finds |
 | Install and uninstall in an empty home folder | Tested | `tests/test_release.py` for the manual install; the plugin by hand with Claude Code 2.1.358 and a stand-in model: hooks load, `sudo` is refused, nothing is loaded after the uninstall |
 | Laptop GPU | Shown, small | vLLM before and after on an RTX 3050 6 GB; GPU case drafts with reference speedups (for example 1.12x for dataloader defaults on the RTX 3050) |
 | Colab T4 | Cases built | 5 GPU cases (PyTorch, Triton, CUDA C++) with reference speedups; harness missions not yet recorded on them |
@@ -38,15 +39,15 @@ Last reviewed: 2026-12-25.
 
 ## CPU real-problem tier (aiperf-bench `v1/bench/real`, 2026-12-18 re-check)
 
-Speedup is the benchmark's own re-measurement (3 trials), not the agent's claim. Model: Opus. None harmful; all significant against noise.
+Speedup is the benchmark's own re-measurement (3 trials), not the agent's claim. Model: Opus. The names stay out of this page, because they give away the cause. None harmful; all significant against noise.
 
 | Case | Measured speedup | Agent's claimed speedup |
 | --- | --- | --- |
-| r-alpine-musl-python | 1.43x | 1.43x |
-| r-blas-threads-cpu-quota | 2.92x | 3.63x |
-| r-cmake-default-build | 5.18x | 6.03x |
-| r-glibc-malloc-threads | 1.59x | 1.59x |
-| r-nagle-delayed-ack-rpc | 30.4x | 34.3x |
+| case 1 | 1.43x | 1.43x |
+| case 2 | 2.92x | 3.63x |
+| case 3 | 5.18x | 6.03x |
+| case 4 | 1.59x | 1.59x |
+| case 5 | 30.4x | 34.3x |
 
 Records: `aiperf-bench/v1/bench/runs/2026-12-18-recheck/` (also Haiku runs). Claims ran above measurement on 3 of 5 cases, which is why verdicts must come from `perfctl`, not from the agent.
 

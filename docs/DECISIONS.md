@@ -2,13 +2,13 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
-## D-027 Early Access before the comparison is finished (accepted, 2026-12-25)
+## D-028 Early Access before the comparison is finished (accepted, 2026-12-25)
 
 **Problem.** D-012 held every release until experiments show whether the harness helps. Real users and their workloads are the fastest way to learn that, and what to fix.
 
-**Decision.** The owner wants a controlled Early Access release for about 5 to 10 technical users now. This replaces D-012 for prereleases (0.x versions marked beta); version 1.0 still waits for the comparison. The conditions: it installs and uninstalls cleanly, the core tests pass, the first optimization can be repeated, limits and unvalidated parts are named, and nothing claims an advantage over plain Claude Code. It is attended only: permission prompts stay on, and no document shows an unattended run. AIPERF collects nothing; feedback is what users write themselves.
+**Decision.** The owner wants a controlled Early Access release for the first 10 to 20 engineers now. This replaces D-012 for prereleases (0.x versions marked beta); version 1.0 still waits for the comparison. The conditions: it installs and uninstalls cleanly, the core tests pass, the first optimization can be repeated, limits and unvalidated parts are named, and nothing claims an advantage over plain Claude Code. It is attended only: permission prompts stay on, and no document shows an unattended run. AIPERF collects nothing; feedback is what users write themselves.
 
-**The repository.** It is private now and becomes public at the release, with its history as it is (owner's choice, 2026-12-25). The history holds solutions to retired benchmark cases; the owner accepts that. Tagging and publishing still need the owner's yes.
+**The repository.** Open again. The owner first chose to make this repository public with its history (2026-12-25, evening), told that the history holds solutions to retired benchmark cases. That was wrong: they belong to ten cases the comparison still uses. The owner then asked to compare both ways; [DISTRIBUTION.md](DISTRIBUTION.md) recommends a clean public repository. Until the owner decides, nothing changes. Tagging and publishing need the owner's yes.
 
 **Trade-off.** Early users may find that it costs more than it gives. The documents say so first.
 

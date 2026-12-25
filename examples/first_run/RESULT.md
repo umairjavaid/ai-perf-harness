@@ -1,78 +1,75 @@
 # Result of one real run
 
-`demo.py`, run on 2026-12-25 on a cloud machine: 4 cores of an Intel Xeon at 2.30 GHz, 15 GB of memory, no GPU, Python 3.12, PyTorch 2.15.0 (CPU build). The program and the timings are real. The changes were written beforehand; no model was involved. Where the report says "as Claude stated", the script stated it.
+`demo.py`, run on 2026-12-25 on a cloud machine: 4 cores of an Intel Xeon at 2.30 GHz, no GPU, Python 3.13. The program and the timings are real. The waste in the program was put there on purpose and the changes were written beforehand; no model was involved. Where the report says "as Claude stated", the script stated it.
 
-**Checked without AIPERF:** the original and the final version were then run 8 times each, in turn, by a separate small script. Medians: 7.05 s (6.54 to 8.17) and 1.88 s (1.61 to 2.33), 3.9 times faster. All 16 runs wrote the same bytes.
+**Checked without AIPERF:** the original and the final version were then run 8 times each, in turn, by a separate small script. Medians: 3.11 s (2.99 to 3.38) and 0.15 s (0.15 to 0.16), about 20 times faster. All 16 runs wrote the same bytes.
 
-What limited the program, by timing its parts:
+**Repeated:** five more complete runs the same day, one of them on Python 3.9, made the same five decisions. They ended 16 to 23 times faster than the original.
 
-| Version | Generating | Starting Python and PyTorch | Loading |
-| --- | --- | --- | --- |
-| original | 5.63 s | 1.39 s | 0.03 s |
-| with keys and values kept | 2.24 s | 1.66 s | 0.04 s |
-| and prompts in one batch | 0.48 s | 1.47 s | 0.03 s |
-
-Generating did the same work again for every character: the whole text so far went through the model each time. In the end most of the time is importing PyTorch, which this program cannot change.
-
-**Repeated:** three more complete runs the same day made the same decisions on the first three changes. They kept the fourth, which this run dropped: its gain is close to the smallest that counts. They ended 4.1 to 5.3 times faster than the original.
+A gain this large comes from the planted waste. It says nothing about your program.
 
 Below is the report as `perfctl` wrote it.
 
 ---
 
-## generate the same texts faster
+## write the same report faster
 
 ### Result
 
-- **wall_seconds**: 7.454 s before, 1.917 s after (+74.3% better; run-to-run noise 5.2% before, 5.0% after).
-- **Target**: 3.727 s (lower is better): met.
-- **Closing comparison**: the original and the final version ran once more in turn: 8.376 s and 2.091 s, 4.01 times better.
-- **What is left**: start-up 77%; generate 25%; load 2%
+- **wall_seconds**: 2.992 s before, 0.1535 s after (+94.9% better; run-to-run noise 1.0% before, 0.2% after).
+- **Target**: 1.496 s (lower is better): met.
+- **Closing comparison**: the original and the final version ran once more in turn: 3.029 s and 0.1579 s, 19.18 times better.
+- **What is left**: parse 57% (the script has no further change prepared); visitors 14% (the script has no further change prepared); start-up 11% (the script has no further change prepared); latency 10% (the script has no further change prepared); rest 6% (the script has no further change prepared)
 - **Status**: done.
-- **Cost of the work**: 4 iteration(s), 0.00 GPU-hours.
+- **Cost of the work**: 5 iteration(s), 0.00 GPU-hours.
 
 ### Every version
 
-#### 1. only look at the last 64 characters, so each step has less to compute
+#### 1. keep each page's visitors in a set, so a lookup does not walk through a list
+
+- Decision: kept: clearly faster than the best version so far
+- Measured before the change: visitors 2.241 s (75%)
+- Before: 2.992 s (3 runs, 2.972 to 3.024). After: 0.8229 s (4 runs, 0.8095 to 0.9149). +72.5%
+- Check output_match: identical bytes (held)
+- Work still done, as Claude stated: reads every request in access.log
+- Files: report.py. `perfctl use 1` puts this version in place
+
+#### 2. take the percentiles from every tenth request, so there is less to sort
 
 - Decision: dropped, the best version was put back: the result is not the same any more: output_match: the bytes differ
-- Measured before the change: generate 5.625 s (75%)
-- Before: 7.454 s (5 runs, 6.899 to 7.756). After: 6.234 s (3 runs, 6.151 to 6.435). +16.4%
+- Measured before the change: latency 0.3035 s (37%)
+- Before: 0.8229 s (4 runs, 0.8095 to 0.9149). After: 0.5751 s (3 runs, 0.57 to 0.702). +30.1%
 - Check output_match: the bytes differ (BROKEN)
-- Work still done, as Claude stated: continues all eight prompts by 120 characters
-- Files: generate.py. `perfctl use 1` puts this version in place
+- Work still done, as Claude stated: reads every request in access.log
+- Files: report.py. `perfctl use 2` puts this version in place
 
-#### 2. keep the keys and values of earlier characters, so each step computes only the new one
-
-- Decision: kept: clearly faster than the best version so far
-- Measured before the change: generate 5.625 s (75%)
-- Before: 7.454 s (5 runs, 6.899 to 7.756). After: 3.723 s (3 runs, 3.441 to 3.742). +50.0%
-- Check output_match: identical bytes (held)
-- Work still done, as Claude stated: continues all eight prompts by 120 characters
-- Files: generate.py. `perfctl use 2` puts this version in place
-
-#### 3. run prompts of one length as one batch, so eight prompts share each step
+#### 3. group the response times by page once and sort each group once
 
 - Decision: kept: clearly faster than the best version so far
-- Measured before the change: generate 2.24 s (60%)
-- Before: 3.723 s (3 runs, 3.441 to 3.742). After: 1.917 s (5 runs, 1.805 to 2.48). +48.5%
+- Measured before the change: latency 0.3035 s (37%)
+- Before: 0.8229 s (4 runs, 0.8095 to 0.9149). After: 0.5443 s (3 runs, 0.5318 to 0.5466). +33.9%
 - Check output_match: identical bytes (held)
-- Work still done, as Claude stated: continues all eight prompts by 120 characters
-- Files: generate.py. `perfctl use 3` puts this version in place
+- Work still done, as Claude stated: reads every request in access.log
+- Files: report.py. `perfctl use 3` puts this version in place
 
-#### 4. compute all six heads with one matrix and PyTorch's own attention, so each step makes fewer calls
+#### 4. cut the hour out of the time stamp instead of parsing the whole date
 
-- Decision: dropped, the best version was put back: not shown to be faster by 5.0% or more: the gain per round lies between -2.2% and 16.3% over 12 rounds in turn
-- Measured before the change: generate 0.4788 s (25%)
-- Before: 1.957 s (12 runs, 1.84 to 2.247). After: 1.751 s (12 runs, 1.634 to 2.355). +10.5%
+- Decision: kept: clearly faster than the best version so far
+- Measured before the change: parse 0.4673 s (86%)
+- Before: 0.5443 s (3 runs, 0.5318 to 0.5466). After: 0.1535 s (3 runs, 0.152 to 0.1537). +71.8%
 - Check output_match: identical bytes (held)
-- Work still done, as Claude stated: continues all eight prompts by 120 characters
-- Files: generate.py. `perfctl use 4` puts this version in place
+- Work still done, as Claude stated: reads every request in access.log
+- Files: report.py. `perfctl use 4` puts this version in place
 
-### Attempts in a scratch copy
+#### 5. read the file in one go instead of line by line
 
-- start PyTorch without looking for extra device backends: start-up 77% to 88% of the time, not faster
+- Decision: dropped, the best version was put back: slower than the best version so far
+- Measured before the change: parse 0.0868 s (57%)
+- Before: 0.1535 s (3 runs, 0.152 to 0.1537). After: 0.1632 s (3 runs, 0.1631 to 0.1658). -6.3%
+- Check output_match: identical bytes (held)
+- Work still done, as Claude stated: reads every request in access.log
+- Files: report.py. `perfctl use 5` puts this version in place
 
 ### Where the numbers come from
 
-Every number above is read from `.perf/ledger.jsonl`, `.perf/verdicts/` and `.perf/baseline.json`, which only `perfctl` writes. Each version ran with the identical recipe under the resource guard.
+Every number above is read from `.perf/ledger.jsonl`, `.perf/verdicts/` and `.perf/baseline.json`, which only `perfctl` writes. Each version ran with the identical recipe under the resource guard. `perfctl reproduce N` shows what experiment N ran on and how to run it again.

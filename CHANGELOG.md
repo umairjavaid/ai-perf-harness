@@ -5,8 +5,8 @@
 The first version meant for people outside the project. It is experimental and attended only: [what is supported](docs/EARLY_ACCESS.md). It is not shown to beat plain Claude Code.
 
 ### For new users
-- A README for users, [getting started](docs/GETTING_STARTED.md), [troubleshooting](docs/TROUBLESHOOTING.md), [support](SUPPORT.md), and forms for bugs, ideas and feedback. What the old README explained is in [REFERENCE.md](docs/REFERENCE.md).
-- `examples/first_run/`: a small PyTorch text generator to try AIPERF on, and `demo.py`, which runs a whole mission on it with real timings and no model.
+- A README for users, an [install and uninstall guide](docs/INSTALL.md), [getting started](docs/GETTING_STARTED.md), [release notes](docs/RELEASE_NOTES.md), [troubleshooting](docs/TROUBLESHOOTING.md), [support](SUPPORT.md), and forms for bugs, ideas and feedback. What the old README explained is in [REFERENCE.md](docs/REFERENCE.md).
+- `examples/first_run/`: a small Python program to try AIPERF on, and `demo.py`, which runs a whole mission on it with real timings and no model. `examples/pytorch_text/` does the same with a small PyTorch text generator (experimental).
 - **Uninstalling a manual install removes everything it installed**: agents, skills, commands and the `perfctl` program too. Before, about 100 files stayed. Files you changed are kept and named, and settings return to what they were.
 - An update of a manual install replaces files you did not change. Before, it skipped every file that differed, so an update without `--force` left old agents and skills in place.
 - The manual install no longer overwrites another program called `perfctl`, and stops with a clear message when `settings.json` is not valid JSON.

@@ -238,10 +238,10 @@ Each mission publishes its whole ledger, rejected changes and an honest stop inc
 - **Open:** none.
 
 ### PROD-2 Repository history before going public
-- **Priority:** P0. **Status:** Implemented. **Depends on:** nothing.
-- **Accept:** decided and recorded in DECISIONS (D-027: public at the Early Access release, history unchanged).
+- **Priority:** P0. **Status:** In progress. **Depends on:** the owner's choice.
+- **Accept:** decided and recorded in DECISIONS (D-028; the way is open again, see below).
 - **Tests:** none.
-- **Open:** older commits hold early benchmark files with solutions.
+- **Open:** older commits hold the solutions of ten benchmark cases that are still in use. Recommended: a clean public repository, with this one kept private ([DISTRIBUTION.md](DISTRIBUTION.md)).
 
 ### PROD-3 Published records anyone can repeat
 - **Priority:** P0. **Status:** Not started. **Depends on:** REL-4, REAL-2 to REAL-5.
@@ -258,7 +258,7 @@ Each mission publishes its whole ledger, rejected changes and an honest stop inc
 ### PROD-5 Easy start
 - **Priority:** P1. **Status:** In progress. **Depends on:** nothing.
 - **Accept:** one install command, a quick start on a laptop GPU and on CPU, one example per priority workload, issue templates, an uninstall that leaves nothing behind.
-- **Tests:** `tests/test_release.py`; `examples/first_run/demo.py` runs by hand, because CI has no PyTorch.
+- **Tests:** `tests/test_release.py`; `examples/first_run/demo.py` runs in CI; `examples/pytorch_text/demo.py` runs by hand, because CI has no PyTorch.
 - **Open:** a quick start on a laptop GPU, and examples for training, CUDA kernels and data pipelines.
 
 ### PROD-6 Telemetry readers

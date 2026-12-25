@@ -22,7 +22,7 @@ class VersionTest(unittest.TestCase):
         self.assertRegex((ROOT / "CHANGELOG.md").read_text(), rf"(?m)^## {re.escape(__version__)}\b")
         r = subprocess.run([sys.executable, str(ROOT / "scripts/perfctl.py"), "--version"], capture_output=True, text=True)
         self.assertEqual(r.stdout.strip(), f"aiperf {__version__}")
-        for doc in ("README.md", "docs/GETTING_STARTED.md"):
+        for doc in ("README.md", "docs/INSTALL.md", "docs/GETTING_STARTED.md"):
             for pinned in re.findall(r"ai-perf-harness#v(\S+)", (ROOT / doc).read_text()):
                 self.assertEqual(pinned.strip("`"), __version__, doc)
 

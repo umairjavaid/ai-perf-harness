@@ -1,10 +1,8 @@
-# First run: a small PyTorch text generator
+# First run: a log report in plain Python
 
-`generate.py` loads a small GPT and continues eight prompts, 120 characters each. It is written the way many first versions are, and it is slower than it has to be. It always picks the most likely next character, so a correct speedup gives exactly the same text.
+`report.py` reads 100,000 lines of a web server log and writes a summary per page to `report.json`. It takes about three seconds, and much of that is waste **that was put there on purpose**. The same input always gives the same file, so a correct speedup changes nothing in it.
 
-The model is trained on your machine from the source code of Python's own library, in about a minute. It is tiny and its text is mostly nonsense. That does not matter here: the work is that of a real model.
-
-You need PyTorch (the CPU build is enough), about 1 GB of free memory, and 2 or more cores.
+You need Python 3.9 or later and nothing else.
 
 ## With Claude
 
@@ -12,12 +10,12 @@ Copy only the two programs, so that Claude does not see the prepared answers in 
 
 ```bash
 mkdir ~/first-run && cd ~/first-run
-curl -O https://raw.githubusercontent.com/umairjavaid/ai-perf-harness/v0.3.0-beta.1/examples/first_run/train.py
-curl -O https://raw.githubusercontent.com/umairjavaid/ai-perf-harness/v0.3.0-beta.1/examples/first_run/generate.py
-python3 train.py
-git init -q && git add train.py generate.py && git commit -qm "original"
+curl -O https://raw.githubusercontent.com/umairjavaid/ai-perf-harness/v0.3.0-beta.1/examples/first_run/make_log.py
+curl -O https://raw.githubusercontent.com/umairjavaid/ai-perf-harness/v0.3.0-beta.1/examples/first_run/report.py
+python3 make_log.py
+git init -q && git add make_log.py report.py && git commit -qm "original"
 claude --permission-mode default
-> /aiperf:perf "python3 generate.py is slow. Make it faster. out.json must stay exactly the same, and all eight prompts are continued by 120 characters"
+> /aiperf:perf "python3 report.py is slow. Make it faster. report.json must stay exactly the same, and every request in access.log must be read"
 ```
 
 Confirm the goal when Claude asks. At the end, read `.perf/reports/report.md` and `git diff`.
@@ -29,10 +27,12 @@ git clone --branch v0.3.0-beta.1 https://github.com/umairjavaid/ai-perf-harness
 python3 ai-perf-harness/examples/first_run/demo.py
 ```
 
-About four minutes. `--python PY` names another Python that has PyTorch. It works in a new temporary folder and prints where that is.
+Under a minute. It works in a new temporary folder and prints where that is.
 
-**Real:** the program, its training, every run and timing, the comparison of the output, and each decision. **Scripted:** the four changes in `versions/`, which Claude would have to find itself, and the confirmation of the goal, which a person gives in a real mission.
+**Real:** the program, every run and timing, the comparison of the output, and each decision. **Scripted:** the five changes in `versions/`, which Claude would have to find itself, and the confirmation of the goal, which a person gives in a real mission. One change is wrong on purpose: it is faster and gives another answer, so AIPERF drops it and puts the best version back.
 
-Your numbers will differ from [RESULT.md](RESULT.md), and so may a close decision: the last change gains little, and a run may keep it or drop it.
+[RESULT.md](RESULT.md) has the report of one run. Your numbers will differ.
 
-`examples/demo_mission.py` is something else: it shows the team route with **made-up numbers** and measures nothing.
+## Next
+
+[A small PyTorch text generator](../pytorch_text/README.md) is closer to real AI work. It needs PyTorch and belongs to the experimental part. `examples/demo_mission.py` is something else: it shows the team route with **made-up numbers** and measures nothing.
