@@ -87,9 +87,9 @@ def contain(cmd: list, b: dict, detached_ok: bool = False) -> tuple[list, str | 
     return list(cmd), None
 
 
-def _ask(argv: list[str], timeout: int = 60) -> str | None:
+def _ask(argv: list[str], timeout: int = 60, cwd: str | None = None) -> str | None:
     try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, cwd=cwd)
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout if r.returncode == 0 else None
@@ -139,7 +139,8 @@ def _compose(head: list[str], rest: list[str], b: dict, detached_ok: bool) -> li
         raise GuardRefused("a detached deployment (up -d) outlives the guard: run it in the foreground so the guard can stop it")
     if not detached_ok and rest[0] in ("start", "restart", "unpause"):
         raise GuardRefused("`compose " + rest[0] + "` leaves its containers running after the guard: use `compose up` in the foreground")
-    text = _ask([*head, "--profile", "*", "config", "--format", "json"]) or _ask([*head, "config", "--format", "json"])
+    at = os.path.abspath(b.get("cwd") or os.getcwd())  # where the job starts: the compose file is found from there
+    text = _ask([*head, "--profile", "*", "config", "--format", "json"], cwd=at) or _ask([*head, "config", "--format", "json"], cwd=at)
     try:
         doc = json.loads(text or "")
         services = doc["services"]
@@ -173,7 +174,7 @@ def _compose(head: list[str], rest: list[str], b: dict, detached_ok: bool) -> li
         i += 1
     named = any(x in ("-p", "--project-name") or x.startswith("--project-name=") for x in keep)
     where = any(x == "--project-directory" or x.startswith("--project-directory=") for x in keep)
-    out = [*keep, *([] if named or not doc.get("name") else ["-p", doc["name"]]), *([] if where else ["--project-directory", os.getcwd()]), "-f", path]
+    out = [*keep, *([] if named or not doc.get("name") else ["-p", doc["name"]]), *([] if where else ["--project-directory", at]), "-f", path]
     if b.get("ids"):
         Path(b["ids"], "compose-" + Path(path).name).write_text(json.dumps(out))  # how to stop it
     return [*out, *rest]

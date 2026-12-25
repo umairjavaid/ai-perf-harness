@@ -134,6 +134,11 @@ def oom_kills(cgroup: Path | None) -> int:
     return 0
 
 
+def user_manager() -> Path:
+    """The cgroup of systemd's user session. A scope is gone as soon as it is empty; its count stays here."""
+    return Path(f"/sys/fs/cgroup/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service")
+
+
 def _stat(pid: int) -> tuple[str, int, int] | None:
     """(state, parent, session) of a process."""
     try:
@@ -187,6 +192,7 @@ class Job:
 
     def __init__(self):
         self.id, self.pid, self.cgroup = secrets.token_hex(8), None, None
+        self.lost, self.oom0 = 0, oom_kills(user_manager())  # orphans that something ended with SIGKILL
         me = os.getpid()
         with Job.lock:
             self.adopts = _adopt(True)
@@ -217,7 +223,8 @@ class Job:
                 continue
             if state == "Z":
                 try:
-                    os.waitpid(pid, os.WNOHANG)
+                    _, how = os.waitpid(pid, os.WNOHANG)
+                    self.lost += os.WIFSIGNALED(how) and os.WTERMSIG(how) == signal.SIGKILL
                 except ChildProcessError:
                     pass
             elif not others or self._whose(pid) not in others:  # one that hides its mark counts for every running job
@@ -235,6 +242,10 @@ class Job:
                 out[q] = procs[q][0]
                 stack.extend(kids.get(q, []))
         return [q for q, state in out.items() if state != "Z"]
+
+    def hit_the_cap(self) -> bool:
+        """The kernel killed part of the job at its cgroup's memory limit, perhaps an orphan after the main process had ended."""
+        return bool(oom_kills(self.cgroup) or self.lost and oom_kills(user_manager()) > self.oom0)
 
     def kill(self, grace: float = 5.0) -> None:
         """Ask every process to end, then make them. New ones are looked for until none is left."""
@@ -312,7 +323,7 @@ class Watchdog(threading.Thread):
         if used > b["memory_cap_gb"] * GIB:
             return f"job memory {used / GIB:.2f} GB exceeded its cap {b['memory_cap_gb']} GB"
         # The kernel can kill a worker at the cap between two checks while its parent lives on.
-        if self.cgroup and oom_kills(self.job.cgroup):
+        if self.cgroup and self.job.hit_the_cap():
             return f"the kernel killed part of the job: it exceeded its cap {b['memory_cap_gb']} GB"
         avail = hwprobe.mem_available_bytes()
         if avail < b["min_available_gb"] * GIB:
@@ -385,10 +396,12 @@ class Watchdog(threading.Thread):
             self._done.wait(self.interval)
         # The main process ended. What it left behind may be about to finish; after a moment it is ended with the run.
         end = time.time() + self.LINGER
-        while time.time() < end and self.job.pids():
+        while self.job.pids() and time.time() < end:
             if self._look():
                 return
             time.sleep(0.05)
+        if self._look():  # the last one may have been ended by the kernel just now
+            return
         left = self.job.pids()
         if left:
             self.left_behind = len(left)
@@ -434,7 +447,7 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
         cmd = [shutil.which(str(cmd[0]), path=env.get("PATH")) or str(cmd[0]), *cmd[1:]]
     ids = containers.wrappers(env.get("PATH") or os.defpath, b)
     try:
-        cmd, cidfile = containers.contain(cmd, dict(b, ids=ids and str(Path(ids) / "ids")))
+        cmd, cidfile = containers.contain(cmd, dict(b, cwd=cwd and str(cwd), ids=ids and str(Path(ids) / "ids")))
     except GuardRefused:
         shutil.rmtree(ids or "", ignore_errors=True)
         raise

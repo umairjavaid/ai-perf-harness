@@ -70,6 +70,22 @@ class EscapeTest(unittest.TestCase):
             self.assertTrue(g["killed"], (then, g))
             self.assertFalse(alive(pid))
 
+    def test_an_orphan_the_kernel_killed_is_reported(self):
+        body = "os.kill(os.getpid(), 9)"  # stands in for the kernel, which kills it before the guard looks
+        for grew in (True, False):  # without a kill at a memory limit, the job ended the process itself
+            count = iter([4])
+            with mock.patch.object(guard, "oom_kills", lambda cg: next(count, 5 if grew else 4) if cg else 0), \
+                    mock.patch.object(guard, "wrap_command", lambda cmd, b: cmd):
+                w = mock.patch.object(guard.Watchdog, "__init__", autospec=True, side_effect=self.as_if_in_a_cgroup(guard.Watchdog.__init__))
+                with w:
+                    r = guard.run([sys.executable, "-c", DETACH.format(pid=str(self.dir / "pid"), body=body, then=0.3, hide="pass")],
+                                  guard.budget(None, 0.5), timeout=40)
+            self.assertEqual(r["guard"]["killed"], grew)
+
+    @staticmethod
+    def as_if_in_a_cgroup(init):
+        return lambda self, *a, **kw: init(self, *a, **dict(kw, cgroup=True))
+
     def test_a_process_that_ignores_the_first_signal(self):
         _, pid = self.job("import signal; signal.signal(15, signal.SIG_IGN); time.sleep(60)", 0.5)
         self.assertFalse(alive(pid))
@@ -155,6 +171,12 @@ if 'SLEEP' in a:
             (self.dir / "calls").unlink(missing_ok=True)
             _, calls = self.run_job(["bash", "-c", "docker " + " ".join(line)])
             self.assertEqual(calls, [line])
+
+    def test_the_compose_file_is_found_where_the_job_starts(self):
+        with mock.patch.object(containers, "_ask", return_value='{"services": {"web": {}}}') as ask, tempfile.TemporaryDirectory() as d:
+            cmd, _ = containers.contain(["docker", "compose", "up"], dict(guard.budget(None, 1.0), cwd=d))
+            self.addCleanup(os.unlink, cmd[cmd.index("-f") + 1])
+            self.assertEqual((ask.call_args[1]["cwd"], cmd[cmd.index("--project-directory") + 1]), (d, d))
 
     def test_compose_services_get_the_cap(self):
         for cmd in (["docker", "compose", "up"], ["bash", "-c", "docker compose -f a.yaml up -d"], ["bash", "-c", "docker compose run --rm web"]):
