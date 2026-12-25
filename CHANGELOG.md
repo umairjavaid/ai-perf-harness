@@ -24,6 +24,7 @@ The first version meant for people outside the project. It is experimental and a
 
 ### Changed
 - **Real gains on uneven programs are kept** (D-016, D-019). After runs in turn, the gain per round decides, in both routes. `check`, `try` and `capture-pair` look after 3, 5, 8 and 12 rounds and stop as soon as it is clear. A slow program goes on when the same command is run again. `--rounds N` still runs exactly N.
+- A verdict is recorded whole or not at all (D-020). When perfctl is killed in the middle, the next command finishes the record and puts the files back. `perfctl verify` also reports verdicts, ledgers and a baseline that disagree. The memory shared by missions no longer loses entries when two missions write at once.
 - Two commands that judge one mission at the same moment no longer count a change twice: the second waits, and is refused after ten seconds. Rounds no longer count twice against the GPU-hour budget.
 - Part times are recorded, not typed. `perfctl time -- <command>` runs a scratch copy with timers and stores its `<part>=<seconds>` lines; `where` stores its profile. `check --part` and `left` then take part names without a number. A typed number is stored and reported as claimed, and one as long as the whole run is refused.
 - An attempt in a scratch copy can be recorded (`perfctl time --tried`), and a version that changed several parts at once counts as an attempt on each, so `close` can be reached.

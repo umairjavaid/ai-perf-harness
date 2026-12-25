@@ -449,7 +449,7 @@ class Mission:
             }, "draft")
         gi = self.root / ".gitignore"
         if not gi.exists():
-            gi.write_text("profiles/\nsnapshots/\noutputs/\naudit.jsonl\n.audit-here\n.integrity.lock\n.stop-reminder\n*.nsys-rep\n*.ncu-rep\n")
+            gi.write_text("profiles/\nsnapshots/\noutputs/\naudit.jsonl\n.audit-here\n.integrity.lock\n.mission.lock\nintent.json\n.stop-reminder\n*.nsys-rep\n*.ncu-rep\n")
 
 
 def iter_numbers(values: Iterable) -> list[float]:

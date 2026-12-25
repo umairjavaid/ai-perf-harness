@@ -62,6 +62,5 @@ Changes to live systems, `sudo`, and confirming a goal always need you. AIPERF g
 
 - AIPERF is not shown to beat plain Claude Code, and it uses more tokens and time.
 - Two measurements at the same time disturb each other, without a warning. Run one mission per machine.
-- If `perfctl` is killed while it records a verdict, that mission may need a new start. Your files are not lost: `perfctl snapshot list` shows the copies.
 - The team route can accept a change without an answer check when the recipe names no output. It warns.
 - The words "same work" are Claude's statement. The output comparison is the only automatic check.

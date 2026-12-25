@@ -12,6 +12,18 @@ Newest first. Each entry: date, decision, why, status. "Proposed" means waiting 
 
 **Trade-off.** Early users may find that it costs more than it gives. The documents say so first.
 
+## D-020 A verdict is one step on disk (accepted, 2026-12-25)
+
+**Problem.** A verdict writes its own file, both ledgers and the baseline, and then puts files back. A process killed in between left a verdict that said "accept" without a ledger row, a retry that was refused, and nothing in `perfctl verify`. On the light route a dropped version could stay in the project as if it were the best one. The memory shared by all missions lost entries when two missions wrote at once.
+
+**Decision.** perfctl first writes everything it is about to do to `.perf/intent.json` and records that file's digest in the integrity chain. That record is the moment of decision. After it, the next perfctl command writes what is missing and puts the files into the state the verdict asks for. Before it, nothing has been written and the verdict can simply be asked for again. An intent that was edited, or an old one that was put back, is not carried out. `perfctl verify` now also compares the verdict files, both ledgers and the baseline with each other. The shared memory takes a lock for each change.
+
+**Alternatives.** SQLite for the mission would lose the files that people and agents read. A lock alone does not survive a kill. Undoing instead of finishing would throw away a result that was already decided.
+
+**Trade-off.** Each verdict writes a little more. A mission whose records disagree, for example from the earlier double recording, is refused until a person accepts it with `perfctl verify --accept`. A power cut can still tear the last line of a file; it is reported as damage.
+
+**Result.** The process was killed after every write of an accepted and a rejected verdict, in both routes, and each time the next command ended with the whole record or none of it. 100 pairs of verdicts at the same moment left 100 records. 8 writers with 100 rounds each lost no memory entry.
+
 ## D-019 Slow programs get as many rounds as quick ones, and one command judges at a time (accepted, 2026-12-25)
 
 **Problem.** (1) Rounds past the fifth had to fit in 400 seconds, so a program of more than about 25 seconds got five at most, and the team route always did. In the simulation a true 10% gain at 5% noise was then missed about half the time. (2) Two verdicts at the same moment were both recorded, in 10 of 10 tries.
