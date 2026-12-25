@@ -28,6 +28,7 @@ perfctl session -- claude
 | Hooks | 7 hook scripts on 5 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules (always-follow) | 7 rule files | `rules/aiperf/` |
 | Quick-win checklist | 32 items | `spec/checklist.json` |
+| Scenario cards | 56 scenarios and a general method | `spec/scenarios.json` |
 | State engine | `perfctl` | `scripts/perfctl.py`, `scripts/aiperf/` |
 | Hand-off and recipe schemas | 7 | `schemas/` |
 | Tests | unit tests + labelled engine evals | `tests/`, `evals/` |
@@ -178,6 +179,7 @@ Single stages (inventory, baseline, profile, diagnose, plan, verify, one kernel)
 | `perfctl measure` | the baseline if there is none, the before profile and its breakdown, in one command |
 | `perfctl try [--judge]` | before and after runs in turn, the after profile, the mechanism metric and the verdict, in one command |
 | `perfctl close` | end a finished mission: status, memory and report |
+| `perfctl scenario [id]` | what to measure first for a symptom, how the result separates the causes, and the method for a problem that is not listed ([docs/SCENARIOS.md](docs/SCENARIOS.md)) |
 | `perfctl checklist [--set id=met\|unmet\|na]` | quick wins for this machine and task |
 | `perfctl roster --applicable` | the agents that fit this machine and task |
 | `perfctl contract check`, `sweep`, `verdict [--before baseline --check-run F]`, `stop-check` | the experiment: one change, an optional one-parameter sweep, the verdict, the stop rules |

@@ -304,8 +304,11 @@ class LightMissionTest(unittest.TestCase):
 
 class SpecialistsTest(unittest.TestCase):
     def test_every_specialist_exists(self):
-        from aiperf import roster
-        self.assertLessEqual(set(light.SPECIALISTS), roster.agent_ids())
+        from aiperf import roster, scenarios
+        asks = scenarios.specialists()
+        self.assertLessEqual(set(asks), roster.agent_ids())
+        self.assertIn("research-scout", asks)
+        self.assertTrue(all(asks.values()))
 
     def test_commands_that_belong_to_light_say_so_elsewhere(self):
         from helpers import Project

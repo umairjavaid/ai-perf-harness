@@ -1062,6 +1062,14 @@ def cmd_checklist(a, m: Mission):
               "Record each with: perfctl checklist --set <id>=met|unmet|na. Every unmet item gets its own contract, before and after.")
 
 
+def cmd_scenario(a, m: Mission):
+    from aiperf import scenarios
+    if a.json:
+        out(scenarios.load(), True)
+    else:
+        print(scenarios.markdown() if a.markdown else scenarios.answer(a.id))
+
+
 def cmd_report(a, m: Mission):
     from aiperf import report
     text = report.build(m)
@@ -2358,6 +2366,9 @@ def main(argv=None):
     s = sub.add_parser("checklist", help="quick wins that apply to this machine and task and are not yet checked")
     s.add_argument("--set", action="append", metavar="ID=met|unmet|na"); s.add_argument("--full", action="store_true", help="also how to check each item")
     s.set_defaults(f=cmd_checklist)
+    s = sub.add_parser("scenario", help="what to measure first, and how the result splits the causes: lists the scenarios; with an id prints that card; 'general' for any other problem")
+    s.add_argument("id", nargs="?", default=""); s.add_argument("--markdown", action="store_true", help="the text of docs/SCENARIOS.md")
+    s.set_defaults(f=cmd_scenario)
     s = sub.add_parser("report", help="write .perf/reports/report.md from the ledger, verdicts and baseline")
     s.add_argument("--out"); s.add_argument("--print", action="store_true"); s.set_defaults(f=cmd_report)
     s = sub.add_parser("sweep", help="try the values of a contract's change.sweep (one parameter, at most six values) and name the best")
@@ -2502,7 +2513,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     tools.add_to_path()
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model") and not m.exists():
+    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     a.f(a, m)
 

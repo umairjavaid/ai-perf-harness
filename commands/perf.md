@@ -36,7 +36,7 @@ You do the work yourself, freely. perfctl times each version, checks that the an
 
 **Profile only when you need to:** your timings do not show where the time goes, a change gained less than you expected, or what is left is unclear. Then `perfctl where` lists the largest parts.
 
-**If you are stuck** (two versions in a row not kept, after a look with `perfctl where`): `perfctl stuck` lists the specialists that fit and the one situation for each. Ask one, only if its situation is yours. If much time is still unexplained after that, tell the user and go to `/perf-team`.
+**If you are stuck** (two versions in a row not kept, after a look with `perfctl where`): `perfctl scenario` lists known situations; read the card of the one you measured and do its first test. If that does not help, ask the one agent it names, no other (`perfctl stuck` lists those that fit this machine). If much time is still unexplained after that, tell the user and go to `/perf-team`.
 
 If the user is away and something is refused, do what the message says you can do yourself. End with a result, not only a question: what you measured, the cause, and the one command they need to run.
 

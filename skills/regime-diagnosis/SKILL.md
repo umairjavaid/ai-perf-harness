@@ -39,6 +39,8 @@ The usual kernel path is underutilized, then latency bound, then memory bound, t
 
 ## Discriminating experiments (cheapest first)
 
+`perfctl scenario <id>` prints the first measurement for one situation and what each result means. The general ones:
+
 - **Communication vs compute**: halve the batch size per GPU. If step time barely drops, communication or fixed overhead dominates; if it halves, compute dominates.
 - **I/O**: replace the data loader with a cached in-memory batch. The gain is the I/O ceiling.
 - **Host/launch**: compare GPU busy time to wall time; try CUDA Graphs or `torch.compile(mode="reduce-overhead")` on a slice.

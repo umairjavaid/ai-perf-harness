@@ -198,25 +198,8 @@ def advise(m: Mission) -> dict:
             "stays>\"`. " + WHERE}
 
 
-# No agent is part of the route. When the main agent is stuck, one specialist may help, chosen by where the time is.
-SPECIALISTS = {
-    "kernel-analyst": "one GPU kernel holds most of the time and you cannot tell why it is slow",
-    "pytorch-hygiene": "PyTorch code waits on hidden syncs, Python overhead or small ops, and your fix did not help",
-    "compiler": "torch.compile or XLA recompiles, breaks the graph or gains nothing",
-    "memory-manager": "the model or batch does not fit in GPU memory at a good speed",
-    "data-pipeline": "the accelerator waits for data loading or storage",
-    "engine-tuning": "the time is inside an LLM serving engine and its settings did not help",
-    "classic-model-serving": "the time is inside Triton, TorchServe or ONNX Runtime and its settings did not help",
-    "recommender-systems": "embedding table lookups hold most of the time",
-    "generative-media": "denoising steps or the decoder of an image, video or audio model hold most of the time",
-    "quantization": "the arithmetic itself is the limit and the user accepts a measured accuracy change",
-    "os-host-tuning": "timings jump between runs, or threads and memory placement hold the program back",
-    "correctness-numerics": "the change is faster but its numbers differ and you cannot tell whether that is acceptable",
-    "research-scout": "you measured where the time goes and have no idea left to try",
-}
-
-
+# No agent is part of the route. When the main agent is stuck, one specialist may help: the one named by the scenario that was measured.
 def specialists(m: Mission) -> list[dict]:
-    from . import roster
+    from . import roster, scenarios
     ok = {a["id"] for a in roster.applicable(m)["applicable"]}
-    return [{"agent": f"aiperf:{k}", "call_when": v} for k, v in SPECIALISTS.items() if k in ok]
+    return [{"agent": f"aiperf:{k}", "call_when": v} for k, v in scenarios.specialists().items() if k in ok]

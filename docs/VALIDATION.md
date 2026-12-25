@@ -8,7 +8,7 @@ Last reviewed: 2026-12-25.
 
 | Area | Status | Evidence |
 | --- | --- | --- |
-| Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 394 unit tests and 404 labelled eval cases (399 pass, 5 documented gaps, false permits 2%, false refusals 0%); CI on Python 3.9 and 3.12 |
+| Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 403 unit tests and 404 labelled eval cases (399 pass, 5 documented gaps, false permits 2%, false refusals 0%); CI on Python 3.9 and 3.12 |
 | End-to-end mission on CPU workloads in Docker | Shown | 5 real-problem cases, independently re-measured (below) |
 | Laptop GPU | Shown, small | vLLM before and after on an RTX 3050 6 GB; GPU case drafts with reference speedups (for example 1.12x for dataloader defaults on the RTX 3050) |
 | Colab T4 | Cases built | 5 GPU cases (PyTorch, Triton, CUDA C++) with reference speedups; harness missions not yet recorded on them |
@@ -30,6 +30,7 @@ Last reviewed: 2026-12-25.
 | Fixes from the first session on the version of PR 23 (invalid contracts open nothing, goal and workload checks, quieter Stop hook, fewer agents in a quick mission) | **Not validated** | unit tests and labelled cases; that session made its test app 2.65x faster with the right output, for 4.8 million tokens against 0.7 million for plain Claude Code; no model run on this version yet |
 | Light route (`perfctl start`, `check`, `close`; default of `/perf` on one machine) | **Not validated** | `tests/test_light.py` runs whole missions on small programs through the hooks, without a model; labelled cases for keeping or dropping a version. No model has used it yet, so nothing shows that it closes the gap to plain Claude Code |
 | Automatic undo, output comparison, `capture-pair` | Tested, not used in a real mission yet | unit tests on a small real program and eval cases; `capture-pair` against drift only in simulation (`evals/ab_pairs.py`) |
+| Scenario cards and general method (`perfctl scenario`) | **Not validated** | 56 cards checked for structure only (`tests/test_scenarios.py`); no session has used one. [SCENARIOS.md](SCENARIOS.md) says for each scenario whether that kind of problem was ever solved in a real session (7), has only tested code (15) or neither (34) |
 | LoRA, structured output, RL post-training, EFA, Trainium, Gaudi, agents and retrieval, CPU LLM serving (skills only) | **Not validated** | written from public documentation; no platform adapter for Trainium or Gaudi |
 | TPU (JAX, PyTorch/XLA) through the `tpu-vm` platform | **Not validated** | implemented and tested on recorded `tpu-info`, JAX device list, XProf trace and metrics-report samples; `examples/tpu/` is ready for a free Colab TPU check |
 

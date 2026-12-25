@@ -4,7 +4,7 @@
 
 ### Added
 - **The light route**, now the default of `/perf` on one machine. Claude works alone and freely. `perfctl start` opens the mission in one command, the user confirms the goal once, `perfctl measure` times the original, `perfctl check` times each version, compares its answer with the original's and keeps the best one in place, and `perfctl close` runs the original and the best version once more in turn. There are no contracts, hand-offs or required agents, and changes that only work together are judged together.
-- `perfctl where` profiles in one command, only when it is needed, and says so when the program mostly waits for a child process, a container or a server. `perfctl use best|N` puts a version in place. `perfctl stuck` names the specialists that fit and the one situation for each. `perfctl mode quick` hands a light mission to the team.
+- `perfctl where` profiles in one command, only when it is needed, and says so when the program mostly waits for a child process, a container or a server. `perfctl use best|N` puts a version in place. `perfctl stuck` names the specialists that fit this machine and the scenarios in which to ask each, taken from the scenario cards. `perfctl mode quick` hands a light mission to the team.
 - `/perf-team`: the small team loop that `/perf` used before.
 - A recipe can time the whole command (`parse.format: wall`) and compare what a program prints (`outputs.file: "-"`), so most programs need no benchmark script.
 
@@ -42,6 +42,7 @@
 - The Stop hook is on in the default `standard` profile: in an active mission a turn cannot end while a contract waits for its verdict. Set `AIPERF_HOOK_PROFILE=minimal` to turn it off. `strict` now equals `standard`. (D-010)
 
 ### Added
+- `perfctl scenario`: 56 situations from the whole stack, each with the first cheap measurement, what each result means, the kind of fix, the proof and the one agent to call when stuck, plus a general method for everything else. Nothing is added to a request until it is asked for. `docs/SCENARIOS.md` says which were used in a real session, `docs/BOOK_COVERAGE.md` where each topic of the book leads. The `symptom-tables` skill now points to it.
 - `perfctl measure`, `perfctl try`, `perfctl breakdown`, `perfctl close` and `perfctl snapshot reapply`.
 - `tests/test_walkthrough.py`: a whole quick mission without a model, every command and edit passed through the hooks.
 - Flag `mission_gate` (off by default): after a performance request, the first project edit without a mission is refused once.
