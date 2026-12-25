@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from aiperf import contract as C  # noqa: E402
 from aiperf import failures, guard, hwprobe, integrity, light, livecheck, memory, metrics, nextstep, outputs, preflight, snapshot, stats, stoprules, tools  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
-from aiperf.state import confirmed_hash, Mission, append_jsonl, goal_problems, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, write_json  # noqa: E402
+from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, write_json  # noqa: E402
 
 
 def out(obj, as_json: bool) -> None:
@@ -556,12 +556,22 @@ def cmd_capture_pair(a, m: Mission):
              "ran with them as they are"}} if others else {})), True)
 
 
+def _refuse_live(m: Mission, command, what: str) -> None:
+    """The live-change gate for a command that the Bash hook did not see, or saw only as an option of perfctl."""
+    d = livecheck.decide_argv(command, m)
+    if not d["allow"]:
+        sys.exit(f"perfctl: refused to run {what}: live-change gate: {', '.join(h['what'] for h in d['hits'])}. {d['reason']}")
+
+
 def _build(m: Mission, command: str, recipe_file: str) -> None:
     import os
     import shlex
     from aiperf import platforms
     recipe = load(recipe_file)
+    _refuse_live(m, command, "--build")
     pf = preflight.check(m, recipe, Path(recipe_file))
+    if not pf["ok"]:
+        sys.exit("perfctl: preflight refused to build:\n  - " + "\n  - ".join(pf["failures"]))
     g = platforms.get(pf["budget"].get("platform")).run(shlex.split(command), pf["budget"], cwd=snapshot.project(m), env=dict(os.environ), timeout=3600)
     if g["guard"]["killed"] or g["returncode"] != 0:
         sys.exit(f"perfctl: --build failed: {g['guard'].get('reason') or g['stderr'][-1500:]}")
@@ -1152,6 +1162,9 @@ def cmd_search(a, m: Mission):
     if need_check and not rs.get("check"):
         sys.exit(f"perfctl: a {layer} search needs recipe.search.check: a command that exits 0 only when the candidate matches "
                  "the reference (torch.testing.assert_close or exact tokens). A fast wrong candidate must never be timed")
+    for key in ("fingerprint", "check"):
+        if rs.get(key):
+            _refuse_live(m, rs[key], f"recipe.search.{key}")
     n = int(c["iteration"])
     spath = m.root / "searches" / f"{n:03d}.json"
     state = read_json(spath) or {"iteration": n, "layer": layer, "beam": sr.get("beam", 3), "change_key": c["change"]["key"]}
@@ -2597,7 +2610,11 @@ def main(argv=None):
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
     if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
-    a.f(a, m)
+    try:
+        a.f(a, m)
+    except Damaged as e:
+        sys.exit(f"perfctl: {e}. Nothing was judged on top of it. A crash can cut off the last line of a file. mission.json may be written again as valid JSON; "
+                 "any other file is the user's to repair: restore it, for example from git, or remove the damaged line, then run `perfctl verify`")
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ import sys
 from _common import at_least, block, disabled, mission_for, read_input, stop_first_edit
 
 from aiperf import heavycheck, livecheck, shellwrite, snapshot
+from aiperf.state import Damaged
 
 
 def main():
@@ -16,6 +17,14 @@ def main():
     cmd = (data.get("tool_input") or {}).get("command", "")
     if not cmd:
         return
+    try:
+        gates(cmd, data)
+    except Damaged:
+        if not livecheck.only_reads(cmd):
+            raise  # refused, with the way to repair the file
+
+
+def gates(cmd: str, data: dict) -> None:
     m = mission_for(data)
     why = shellwrite.decide(cmd, m, data.get("cwd") or os.getcwd(), method_gate=at_least("standard"))
     if why:

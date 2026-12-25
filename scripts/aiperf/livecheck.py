@@ -24,7 +24,7 @@ LIVE_PATTERNS = [
     (r"\bscontrol\b.*\b(update|create|delete|reconfigure)\b", "cluster", "SLURM control change"),
     (r"\bnvidia-smi\b.*(\s-pl\b|--power-limit|\s-lgc\b|--lock-gpu-clocks|\s-rgc\b|\s-lmc\b|\s-ac\b|\s-rac\b|\s-pm\b|--persistence-mode|\s-e\b|--ecc-config|\s-c\b|--compute-mode|\s-mig\b|\bmig\b\s+-(cgi|dgi|cci|dci)|\s-r\b|--gpu-reset)", "host", "nvidia-smi device setting"),
     (r"\bnvidia-cuda-mps-control\b", "host", "MPS daemon control"),
-    (r"\bsysctl\b.*(\s-w\b|\s--write\b|\s-p\b)", "host", "kernel parameter write"),
+    (r"\bsysctl\b.*(\s-w\b|\s--write\b|\s-p\b|\s--(?:system|load)\b)|\bsysctl\b(?:\s+(?:-\S+|[\w./][\w./-]*))*\s+[A-Za-z_]\w*[./][\w./-]*=", "host", "kernel parameter write"),
     (r"(>|\btee\b)\s*/(proc|sys)/", "host", "write to /proc or /sys"),
     (r"\bsystemctl\b.*\b(start|stop|restart|reload|enable|disable|mask|isolate)\b", "host", "service change"),
     (r"\b(cpupower|tuned-adm)\b.*\b(frequency-set|idle-set|set|profile)\b", "host", "CPU power policy"),
@@ -35,7 +35,7 @@ LIVE_PATTERNS = [
     (r"(^|[;&|(]\s*|\bsudo\s+|\bsystemctl\s+)(reboot|shutdown|poweroff|halt|kexec)\b", "system", "reboot or shutdown"),
     (r"\b(modprobe|rmmod|insmod)\b", "system", "kernel module change"),
     (r"\b(ubuntu-drivers|nvidia-installer|dkms)\b\s+(install|autoinstall|remove|uninstall|add|build)", "system", "GPU driver install"),
-    (r"\b(apt|apt-get|dnf|yum|zypper|pacman|snap)\b\s+(install|remove|purge|upgrade|dist-upgrade|-S|refresh)", "system", PACKAGES),
+    (r"\b(apt|apt-get|dnf|yum|zypper|pacman|snap)\b(?:\s+-\S+(?:\s+[\w:.-]+=\S+)?)*\s+(install|reinstall|autoremove|remove|purge|upgrade|dist-upgrade|-S|refresh)", "system", PACKAGES),
     (r"\bupdate-initramfs\b|\bgrub-(install|mkconfig)\b|\bupdate-grub\b", "system", "boot configuration change"),
     (r"\bperfctl(\.py)?\b.*\s(approve(-fallback)?|confirm-slo|sandbox|pause|resume)\b", "approval", HUMAN_ONLY),
     (r"\bperfctl(\.py)?\b.*\sverify\b.*\s--accept\b", "approval", "accepting protected files changed outside perfctl is decided by a human only"),
@@ -59,7 +59,7 @@ ACTING_PATTERNS = [
      r"set-[\w-]+|add-[\w-]+|remove-[\w-]+)(\s|$)", "cluster", "Google Cloud change"),
     (r"\b(gsutil|gcloud\s+storage)\b.*\s(rm|rb|mb)\s", "cluster", "deleting from or creating a storage bucket"),
     (r"\baz\b\s+(?!(login|account\s+(show|list|set))\b)(?:[\w-]+\s+)+?(create|delete|update|start|stop|restart|deallocate|scale|upgrade)(\s|$)", "cluster", "Azure change"),
-    (r"\bgit\b(?:\s+-C\s+\S+)?\s+push\b", "cluster", "publishing commits to a shared repository"),
+    (r"\bgit\b(?:\s+(?:-[cC]|--(?:git-dir|work-tree|namespace|exec-path))\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+push\b", "cluster", "publishing commits to a shared repository"),
 ]
 READERS = {"grep", "egrep", "fgrep", "rg", "cat", "echo", "printf", "less", "head", "tail", "man", "jq", "wc", "ls", "which"}
 HUMAN_COMMANDS = {"approve", "approve-fallback", "confirm-slo", "sandbox", "pause", "resume"}
@@ -309,6 +309,26 @@ def _exempt(s: dict, cmd: str, env: dict, m: Mission) -> str | None:
             return f"kube context {ctx[0]} is a sandbox context"
     a = approved(s, cmd, m) if m.exists() else None
     return f"approved by {a.get('approved_by')} in {Path(a['file']).name}" if a else None
+
+
+READS = {"cat", "head", "tail", "ls", "wc", "pwd", "cd", "grep", "jq"}
+
+
+def only_reads(cmd: str) -> bool:
+    """Plain reading, or perfctl's own look at the mission: what stays possible while a mission file is damaged."""
+    def reads(s: dict) -> bool:
+        t = s["tokens"]
+        if s["nested"] or any(set(x) & set("<>$`") for x in t):
+            return False
+        if re.match(r"python[\d.]*$", t[0].rsplit("/", 1)[-1]):
+            t = t[1:]
+        return bool(t) and (t[0] in READS or (len(t) == 2 and t[0].rsplit("/", 1)[-1] in ("perfctl", "perfctl.py") and t[1] in ("verify", "next", "status")))
+    return all(reads(s) for s in segments(cmd))
+
+
+def decide_argv(cmd, m: Mission | None = None) -> dict:
+    """The same decision for a command that perfctl is about to start itself, from a recipe or an option."""
+    return decide(cmd if isinstance(cmd, str) else shlex.join(str(t) for t in cmd), m)
 
 
 def human_only_reason(cmd: str, m: Mission | None) -> str:

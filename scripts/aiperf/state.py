@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from . import integrity
+from .integrity import Damaged  # noqa: F401
 
 DEFAULT_THRESHOLDS = {
     "max_noise_pct": 3.0,          # refuse a baseline noisier than this (design: noise under ~2-3%)
@@ -61,6 +62,8 @@ def read_json(path: Path, default: Any = None) -> Any:
             return json.load(f)
     except FileNotFoundError:
         return default
+    except ValueError as e:
+        raise Damaged(path, None, e) from e
 
 
 def write_json(path: Path, data: Any) -> None:
@@ -78,12 +81,17 @@ def read_jsonl(path: Path) -> list[dict]:
     out = []
     try:
         with open(path, encoding="utf-8") as f:
-            for line in f:
+            for i, line in enumerate(f, start=1):
                 line = line.strip()
                 if line:
-                    out.append(json.loads(line))
+                    try:
+                        out.append(json.loads(line))
+                    except ValueError as e:
+                        raise Damaged(path, i, e) from e
     except FileNotFoundError:
         pass
+    except UnicodeDecodeError as e:
+        raise Damaged(path, None, e) from e
     return out
 
 

@@ -25,6 +25,14 @@ FILES = {"baseline.json", "baselines.jsonl", "ledger.jsonl", "tried.jsonl", "del
 DIRS = ("approvals", "verdicts", "inventory")
 
 
+class Damaged(ValueError):
+    """A mission file that exists but cannot be read, such as one cut off by a crash. Nobody may act as if it were empty."""
+
+    def __init__(self, path, line: int | None, why):
+        self.path = Path(path)
+        super().__init__(f"{path}{f', line {line}' if line else ''} is damaged ({why})")
+
+
 def _now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat()
 
@@ -73,9 +81,12 @@ def _link(prev: str, row: dict) -> str:
 def _rows(root: Path) -> list[dict]:
     out = []
     try:
-        for line in (root / LOG).read_text(encoding="utf-8").splitlines():
+        for i, line in enumerate((root / LOG).read_text(encoding="utf-8").splitlines(), start=1):
             if line.strip():
-                out.append(json.loads(line))
+                try:
+                    out.append(json.loads(line))
+                except ValueError as e:
+                    raise Damaged(root / LOG, i, e) from e
     except FileNotFoundError:
         pass
     return out
@@ -159,7 +170,10 @@ def verify(root: Path) -> dict:
 
 
 def _verify(root: Path) -> dict:
-    rows = _rows(root)
+    try:
+        rows = _rows(root)
+    except Damaged as e:
+        return {"tracked": True, "problems": [str(e)]}
     files = protected_files(root)
     if not rows:
         if (root / LOG).exists():
@@ -194,8 +208,11 @@ def accept(root: Path, by: str, reason: str) -> dict:
     """HUMAN ONLY (perfctl verify --accept): a person looked at the problems and takes the files as they stand now."""
     root = Path(root)
     with lock(root):
-        rows = _rows(root)
         found = _verify(root)["problems"]
+        try:
+            rows = _rows(root)
+        except Damaged:
+            rows = []
         if not rows or "integrity.jsonl" in " ".join(found):
             # A broken or emptied log cannot be extended: start a new chain and keep the old log beside it.
             if (root / LOG).exists():

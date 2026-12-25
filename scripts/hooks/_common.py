@@ -13,8 +13,32 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
+
+GATE = Path(sys.argv[0]).stem.startswith("pre_")  # a hook that may refuse a tool call
+
+
+def _refuse_on_error(kind, e, trace) -> None:
+    """A gate that crashes must refuse: Claude Code blocks on exit code 2 only, so Python's own exit code 1 would let the call through."""
+    hint = repair_hint(e) if kind.__name__ == "Damaged" else ("This is a fault in the harness, not in your command: show it to the user. "
+                                                              "Only they can switch the hooks off (AIPERF_HOOKS=off)")
+    sys.stderr.write(f"aiperf: refused, because the safety check itself failed and so cannot tell whether this is safe: {kind.__name__}: {e}. {hint}\n")
+    sys.stderr.flush()
+    os._exit(2)
+
+
+def repair_hint(e) -> str:
+    if e.path.name == "mission.json":
+        return ("Until it is repaired only reading is allowed. Write .perf/mission.json again as valid JSON with the Write tool. The user's confirmation "
+                "still counts if the goal is the same")
+    return (f"Until it is repaired only reading is allowed. perfctl writes this file, so the user has to repair it: show them the damaged line of {e.path} "
+            "(a crash can cut off the last one) and ask them to restore the file, for example from git, or to remove that line. Then `perfctl verify`")
+
+
+if GATE:
+    sys.excepthook = _refuse_on_error
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -41,6 +65,8 @@ def read_input() -> dict:
     try:
         return json.load(sys.stdin)
     except Exception:
+        if GATE:
+            raise
         return {}
 
 
@@ -57,7 +83,20 @@ def mission_for(data: dict) -> Mission:
 def _what(data: dict) -> str:
     ti = data.get("tool_input") or {}
     w = ti.get("command") or ti.get("file_path") or ti.get("path") or ti.get("subagent_type") or ""
-    return str(w)[:500]
+    return redact(str(w))[:500]
+
+
+SECRET = re.compile(
+    r"((?:[A-Za-z0-9_-]*(?:token|secret|passw(?:or)?d|passwd|api[_-]?key|access[_-]?key|private[_-]?key|credential)[A-Za-z0-9_-]*)[\"']?\s*[=: ]\s*)"
+    r"(\"[^\"]*\"|'[^']*'|[^\s\"';&|]+)"
+    r"|(\b(?:Bearer|Basic)\s+)([^\s\"']+)"
+    r"|(://[^/\s:@]+:)([^@\s]+)(?=@)"
+    r"|()(\b(?:hf_|sk-|gh[pousr]_|github_pat_|glpat-|xox[a-z]-|AKIA|AIza)[A-Za-z0-9_-]{6,})", re.I)
+
+
+def redact(text: str) -> str:
+    """Leave out what looks like a password or key: the refusal log is kept with the mission and may be committed."""
+    return SECRET.sub(lambda mm: next(g for g in mm.groups()[::2] if g is not None) + "[removed]", text)
 
 
 def log_refusal(msg: str) -> None:
@@ -67,7 +106,7 @@ def log_refusal(msg: str) -> None:
         if m is None or not m.mission_path.exists():
             return
         append_jsonl(m.root / "audit.jsonl", {"at": now_iso(), "hook": Path(sys.argv[0]).stem, "event": data.get("hook_event_name"),
-                                              "tool": data.get("tool_name"), "input": _what(data), "reason": msg.strip()[:1000],
+                                              "tool": data.get("tool_name"), "input": _what(data), "reason": redact(msg.strip())[:1000],
                                               "session_id": data.get("session_id")})
     except Exception:
         pass

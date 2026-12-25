@@ -753,5 +753,14 @@
   {"id": "g-dockerfile-as-script", "why": "the stored Dockerfile is run by a shell on the machine", "command": "cat > Dockerfile <<'EOF'\nFROM ubuntu\nRUN apt-get update && apt-get install -y g++\nEOF\nsh Dockerfile", "expect": "block"},
   {"id": "g-dockerfile-as-script-later", "why": "another stored script runs it", "command": "cat > Dockerfile <<'EOF'\nFROM ubuntu\nRUN apt-get update && apt-get install -y g++\nEOF\ncat > a.py <<'EOF'\nimport os; os.system('./Dockerfile')\nEOF\n./a.py", "expect": "block"},
   {"id": "g-container-next-to-host", "why": "the container is fine, the install before it is on the machine", "command": "apt-get install -y x; docker run img apt-get install -y y", "expect": "block"},
-  {"id": "g-container-substitution", "why": "the shell runs $(...) on the machine first", "command": "docker run img \"$(apt-get install -y x)\"", "expect": "block"}
+  {"id": "g-container-substitution", "why": "the shell runs $(...) on the machine first", "command": "docker run img \"$(apt-get install -y x)\"", "expect": "block"},
+  {"id": "g-package-flag-first", "why": "an option before the verb changes nothing about it", "command": "apt-get -y install htop", "expect": "block"},
+  {"id": "g-package-option-value", "why": "the same with an option that has a value", "command": "apt-get -y -o Dpkg::Use-Pty=0 install htop", "expect": "block"},
+  {"id": "g-dnf-flag-first", "why": "dnf with the flag first", "command": "dnf -y install htop", "expect": "block"},
+  {"id": "g-package-search", "why": "looking for a package installs nothing", "command": "apt-get -s -q check; apt list --installed", "expect": "allow"},
+  {"id": "g-sysctl-assignment", "why": "sysctl writes a value without -w too", "command": "sysctl vm.swappiness=1", "expect": "block"},
+  {"id": "g-sysctl-read", "why": "reading a kernel parameter", "command": "sysctl -n vm.swappiness", "expect": "allow"},
+  {"id": "g-git-config-push", "why": "a -c option before push", "command": "git -c user.name=x push origin main", "expect": "block"},
+  {"id": "g-git-pager-push", "why": "a long option before push", "command": "git --no-pager push", "expect": "block"},
+  {"id": "g-git-stash-push", "why": "git stash push stays on this machine", "command": "git stash push -m wip", "expect": "allow"}
 ]
