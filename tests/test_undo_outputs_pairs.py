@@ -2,6 +2,7 @@
 import json
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -190,7 +191,30 @@ class Outputs(unittest.TestCase):
         p.capture(1, "before")
         p.knob(80, 95)
         p.capture(1, "after")
-        self.assertTrue(any("same answer" in w for w in p.verdict()["warnings"]))
+        res = p.verdict()  # the fixture's user decided to go without the check, with a reason
+        self.assertEqual((res["verdict"], res["answer"]["by"]), ("accept", "nobody"))
+        self.assertTrue(any("answer was not checked" in w for w in res["warnings"]))
+        perfctl(p.perf, "report")
+        self.assertIn("Answer: **not checked**; test decided to go without: test: made-up runs", (p.perf / "reports/report.md").read_text())
+
+    def test_nothing_is_accepted_without_a_check_of_the_answer(self):
+        p = Loop(outputs_rule=False)
+        mission = p.perf / "mission.json"
+        p.put_mission(json.loads(mission.read_text()), waive=False)
+        p.open()
+        r = perfctl(p.perf, "capture-pair", "--contract", p.perf / "contracts/001.json", "--recipe", p.perf / "recipes/main.json", check=False)
+        self.assertIn("same answer", r.stderr)  # before the time is spent
+        p.capture(1, "before")
+        p.knob(80, 95)
+        p.capture(1, "after")
+        res = p.verdict()
+        self.assertEqual(res["verdict"], "void")
+        self.assertIn("same answer", res["reason"])
+        self.assertFalse((p.perf / "ledger.jsonl").exists() and (p.perf / "ledger.jsonl").read_text().strip())
+        self.assertNotEqual(perfctl(p.perf, "confirm-slo", "--by", "me", "--no-answer-check", " ", check=False).returncode, 0)
+        perfctl(p.perf, "confirm-slo", "--by", "me", "--no-answer-check", "random by design")
+        res = p.verdict()  # the same two runs, now that a person has decided
+        self.assertEqual((res["verdict"], res["answer"]["reason"]), ("accept", "random by design"))
 
     def test_rules(self):
         p = Project()
@@ -248,6 +272,30 @@ class Pairs(unittest.TestCase):
             for _ in range(2):
                 res = json.loads(self.pair(p).stdout)
         self.assertNotIn("open", res)
+        self.assertEqual(len(res["rounds"]), 3)
+        self.assertEqual(p.verdict()["verdict"], "accept")
+
+    def test_rounds_so_far_are_kept_when_another_measurement_holds_the_machine(self):
+        import perfctl as engine
+        p = Loop(rows=5)
+        p.open()
+        p.knob(80, 95)
+        real, calls = engine.do_capture, []
+
+        def busy(*args, **kw):  # the machine is taken in the middle of the second round
+            calls.append(1)
+            if len(calls) == 4:
+                raise engine.window.Busy("perfctl: not measured: another run is measuring")
+            return real(*args, **kw)
+        argv = ["--perf-dir", str(p.perf), "capture-pair", "--contract", str(p.perf / "contracts/001.json"), "--recipe", str(p.recipe)]
+        with mock.patch.object(engine, "do_capture", busy), mock.patch.object(engine, "STARTED", time.monotonic()), \
+                mock.patch("builtins.print") as said:  # STARTED: the engine may have been imported long ago by another test
+            engine.main(argv)
+        res = json.loads(said.call_args_list[-1].args[0])
+        self.assertEqual((res["open"]["rounds_done"], len(res["rounds"])), (1, 1))
+        self.assertIn("another run", res["open"]["waits_for"])
+        self.assertIn("MS = 80", (p.dir / "knob.py").read_text())
+        res = json.loads(self.pair(p).stdout)  # goes on with the second round
         self.assertEqual(len(res["rounds"]), 3)
         self.assertEqual(p.verdict()["verdict"], "accept")
 

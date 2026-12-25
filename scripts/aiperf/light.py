@@ -155,7 +155,8 @@ def record(m: Mission, n: int, change: str, parts: dict, timed: set, keep: list,
     was = m.baseline()["median"]
     rows = {k: {"part": k, "share": round(v, 4), **({"time": round(v * was, 4)} if d == "lower" else {})} for k, v in parts.items()}
     res = dict(res, light=True, iteration=n, change=change, files=files, work_kept=keep, measured=[r for k, r in rows.items() if k in timed],
-               claimed=[r for k, r in rows.items() if k not in timed], judged_at=now_iso(), before_run=before_path, after_run=after_path, traced=True)
+               claimed=[r for k, r in rows.items() if k not in timed], judged_at=now_iso(), before_run=before_path, after_run=after_path, traced=True,
+               **({"provenance": {"before": before["provenance"], "after": after.get("provenance")}} if before.get("provenance") else {}))
     writes, what = [(m.verdict_path(n), res, False)], f"the verdict on version {n}"
     if res["verdict"] == "void":
         journal.commit(m.root, what, [*writes, (m.voids_path, {"iteration": n, "reason": res["reason"], "at": now_iso(), "gpu_hours": hours}, True)], then)

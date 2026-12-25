@@ -61,6 +61,7 @@ Changes to live systems, `sudo`, and confirming a goal always need you. AIPERF g
 ## Known problems
 
 - AIPERF is not shown to beat plain Claude Code, and it uses more tokens and time.
-- Two measurements at the same time disturb each other, without a warning. Run one mission per machine.
-- The team route can accept a change without an answer check when the recipe names no output. It warns.
+- Run one mission at a time per machine. Missions wait for each other's measurements, but AIPERF cannot stop other programs, containers or users from disturbing them. Containers share the wait only if they share the lock folder (`AIPERF_LOCK_DIR`).
+- If a session dies while a result is recorded, the next `perfctl` command finishes the record. That was tested by killing the process, not with a power cut. If `perfctl` says the records disagree, look at them and run `perfctl verify --accept` yourself.
+- The team route accepts nothing without a check of the answer. If your program has no answer to compare, only you can waive the check, with `perfctl confirm-slo --by <name> --no-answer-check "<reason>"`, and the report says so. When a guard is marked as the check, `perfctl` cannot tell whether it really measures the answer.
 - The words "same work" are Claude's statement. The output comparison is the only automatic check.

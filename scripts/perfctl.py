@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import __version__  # noqa: E402
 from aiperf import contract as C  # noqa: E402
-from aiperf import failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, outputs, preflight, redact, snapshot, stats, stoprules, tools  # noqa: E402
+from aiperf import failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, outputs, preflight, provenance, redact, snapshot, stats, stoprules, tools, window  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, keep_out_of_git, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, stable_hash, write_json  # noqa: E402
 
@@ -241,7 +241,7 @@ def _merge_telemetry(rows: list) -> dict | None:
             "thermal_throttle_likely": any(r["thermal_throttle_likely"] for r in rows)}
 
 
-def _telemetry_void(runs: dict) -> tuple[str | None, list[str]]:
+def _telemetry_void(runs: dict, m: Mission | None = None) -> tuple[str | None, list[str]]:
     """A GPU run that never used the GPU, or a pair where only one side ran hot, is not a fair before/after."""
     warnings, tel = [], {}
     for name, (_, run) in runs.items():
@@ -270,6 +270,15 @@ def _telemetry_void(runs: dict) -> tuple[str | None, list[str]]:
                 "have the same clocks. Let the machine cool and capture both again"), warnings
     if all(hot.values()) and hot:
         warnings.append("both runs ran hot enough to throttle; the result holds for a throttled machine only")
+    apart = provenance.differences(*(provenance.read(m, run.get("provenance")) for _, run in runs.values())) if m else []
+    if apart:
+        warnings.append("the two runs did not have the same environment, so the gain may not come from the change alone: " + "; ".join(apart[:5]))
+    for name, (_, run) in runs.items():
+        if (run.get("machine") or {}).get("exclusive") is False:
+            warnings.append(f"{name} run: another measurement may have run at the same time ({run['machine'].get('why', 'no lock was possible')})")
+        crowded = window.crowded(run.get("machine"))
+        if crowded:
+            warnings.append(f"{name} run: {crowded}")
     return None, warnings
 
 
@@ -289,8 +298,26 @@ def _said(g: dict) -> str:
     return "\n".join(["", *tails]) if tails else "it printed nothing. Run it by hand to see why"
 
 
+def _window(m: Mission, device: str | None, env: dict):
+    """The machine, or the devices, for one measurement alone. Waits a while for another one to end, also one of another project."""
+    inv = m.inventory() if m.exists() else {}
+    platform = inv.get("platform")
+    left = _call_seconds() - (time.monotonic() - STARTED)
+    return window.alone(window.needs(device, platform, env, json.dumps(inv.get("edge" if platform == "edge-remote" else "cluster"), sort_keys=True)),
+                        f"`perfctl {COMMAND}` in {m.root.resolve().parent.name}", min(window.LONGEST_WAIT_S, max(30, left)))
+
+
 def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = None, extra_env: dict | None = None, each=None,
                repeat: int | None = None, snap: bool = True, retry: bool = False) -> dict:
+    """Run a recipe while nothing else is measured on the same hardware, and write a run capture. Returns the summary perfctl prints."""
+    recipe = load(recipe_file)
+    env = dict(jobenv.build(recipe), **{k: str(v) for k, v in (extra_env or {}).items()})
+    with _window(m, recipe.get("device"), env) as alone:
+        return _capture(m, recipe_file, out_file, label, extra_env, each, repeat, snap, retry, alone)
+
+
+def _capture(m: Mission, recipe_file: str, out_file: str, label: str | None, extra_env: dict | None, each, repeat: int | None, snap: bool,
+             retry: bool, alone: dict) -> dict:
     """Run a recipe under preflight and the guard and write a run capture. Returns the summary perfctl prints."""
     import os
     import shlex
@@ -343,7 +370,12 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
     started = _snapshot_at_capture(m, out_file) if snap else None
     printed = m.root / "outputs" / "printed.txt" if keeps and keeps["file"] == outputs.PRINTED else None  # the program prints its answer
     out_was = outputs.stamp(outputs.path_of(keeps, cwd)) if keeps and not printed else None
-    t0 = time.time()
+    try:
+        made_in = provenance.record(m, recipe, recipe_path.parent, cmd, cwd, env, extra_env)
+    except OSError as e:  # the measurement is still good, but it cannot be repeated from its record
+        made_in = None
+        print(f"perfctl: warning: the environment of this run was not stored: {e}", file=sys.stderr)
+    t0, before = time.time(), window.load()
     for _ in range(int(repeat or recipe.get("repeat", 1))):
         try:
             g = plat.run(cmd, pf["budget"], cwd=cwd, env=env, timeout=recipe.get("timeout_s"))
@@ -381,7 +413,10 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
                     mech.setdefault(name, []).append(float(mv))
         if each and each(values):
             break
-    wall = time.time() - t0
+    wall, busy = time.time() - t0, window.others(before)
+    machine = dict(alone, **({} if busy is None else {"other_cpus": busy}))
+    if window.crowded(machine):
+        print(f"perfctl: warning: {window.crowded(machine)}", file=sys.stderr)
     agg = parse.get("aggregate", "median")
 
     def picker(name):
@@ -391,7 +426,8 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
            "outcome": {"metric": recipe.get("outcome_metric", okey), "unit": recipe.get("unit"), "values": values},
            "mechanism": {k: picker(k)(v) for k, v in mech.items()}, "guards": {k: picker(k)(v) for k, v in guards.items()},
            "gpu_hours": round(wall * float(recipe.get("gpus", 0)) / 3600, 4), "wall_seconds": round(wall, 1), "starts": len(reports),
-           "label": label, "captured_at": now_iso(), "device": pf["device"], "accelerator": pf["accelerator"],
+           "label": label, "captured_at": now_iso(), "device": pf["device"], "accelerator": pf["accelerator"], "machine": machine,
+           "provenance": made_in,
            "guard": {"peak_rss_gb": max(r["peak_rss_gb"] for r in reports), "memory_cap_gb": reports[0]["memory_cap_gb"],
                      "peak_gpu_used_gb": max((r.get("peak_gpu_used_gb") or 0) for r in reports) or None,
                      "cpus": reports[0]["cpus"], "cgroup": reports[0]["cgroup"]},
@@ -468,6 +504,7 @@ def cmd_capture(a, m: Mission):
 
 
 STARTED = time.monotonic()  # when this command began
+COMMAND = ""  # its name; main() sets it
 
 
 def _call_seconds() -> float:
@@ -514,6 +551,10 @@ def _pool(m: Mission, n: int, rows: dict, looks: str | None) -> tuple[dict, list
                    interleaved=True, label=f"{len(rounds)} alternating rounds", telemetry=_merge_telemetry([x.get("telemetry") for x in rs]),
                    gpu_hours=round(sum(x["gpu_hours"] for x in rs), 4), wall_seconds=round(sum(x["wall_seconds"] for x in rs), 1),
                    **({"looks": looks} if looks else {}))
+        seen = [x.get("machine") or {} for x in rs]
+        run["machine"] = dict(seen[-1], exclusive=all(s.get("exclusive") for s in seen))
+        if any(s.get("other_cpus") is not None for s in seen):
+            run["machine"]["other_cpus"] = st.median([s["other_cpus"] for s in seen if s.get("other_cpus") is not None])
         for part in ("mechanism", "guards"):
             names = {name for x in rs for name in x[part]}
             run[part] = {name: st.median([x[part][name] for x in rs if name in x[part]]) for name in names}
@@ -562,12 +603,21 @@ def _in_turn(m: Mission, n: int, recipe_file: str, count: int, per: int, build: 
                 for to in (("before", "after") if r % 2 == 0 else ("after", "before")):
                     go(to)
                     f = _round_file(m, n, to, r)
-                    do_capture(m, recipe_file, str(f), f"round {r + 1}", repeat=per, snap=False, retry=True)
+                    try:
+                        do_capture(m, recipe_file, str(f), f"round {r + 1}", repeat=per, snap=False, retry=True)
+                    except window.Busy as e:
+                        if not (enough and r):
+                            raise
+                        going = {"rounds_done": r, "rounds_at_most": count, "waits_for": str(e)}  # the rounds so far count when the command is run again
+                        break
                     rows[to].append(load(str(f)))
                     touched = named & set(snapshot.edited(m, n, to))
                     if touched:
                         sys.exit(f"perfctl: {', '.join(sorted(touched))} was edited while capture-pair ran, so the rounds measured different "
                                  "versions and are not used. Leave the change's files alone during a capture, then run it again")
+                if going:
+                    rows = {k: v[:r] for k, v in rows.items()}
+                    break
                 if enough:
                     if decided():
                         break
@@ -618,6 +668,8 @@ def cmd_capture_pair(a, m: Mission):
     n = c.get("iteration")
     if errs:
         sys.exit("perfctl: contract invalid: " + "; ".join(errs))
+    if not outputs.checked_by(m, bool(recipe.get("outputs"))):  # before the time is spent
+        sys.exit("perfctl: refused: " + outputs.NO_CHECK)
     if n not in m.open_contracts() and (read_json(m.verdict_path(n)) or {}).get("verdict") != "void":  # a void one is measured again
         sys.exit(f"perfctl: capture-pair needs an open contract; iteration {n} is not open")
     rh = recipe_hash(recipe, Path(a.recipe))
@@ -942,13 +994,17 @@ def cmd_verdict(a, m: Mission):
     th = m.mission()["thresholds"]
     runs = {"before": (a.before, before), "after": (a.after, after)}
     void, warnings = _integrity(m, c, runs)
-    tvoid, twarn = _telemetry_void(runs)
+    tvoid, twarn = _telemetry_void(runs, m)
     match, ovoid = outputs.guard(m.root, before, after)
     void, warnings = void or tvoid or ovoid, warnings + twarn
     res = {"verdict": "void", "reason": void} if void else V.judge(c, before, after, th, rerun=a.rerun, baseline=m.baseline(), output=match)
-    if after.get("recipe_file") and not match and not void:
-        warnings.append("the recipe has no `outputs`, so perfctl cannot tell whether the program still gives the same answer: only the guards "
-                        "speak for correctness")
+    answer = outputs.checked_by(m, bool(match))
+    if res["verdict"] in ("accept", "suspicious") and not answer:  # void, not reject: the same runs can be judged once a check or a waiver is there
+        res = {"verdict": "void", "reason": f"faster, but {outputs.NO_CHECK}", "measured_gain_pct": res["outcome"]["gain_pct"]}
+    if answer and not void:
+        res["answer"] = answer
+        if answer["by"] == "nobody":
+            warnings.append(f"the answer was not checked: {answer['waived_by']} decided to go without ({answer['reason']})")
     if res["verdict"] == "accept" and not after.get("rounds") and res["outcome"]["gain_pct"] < SMALL_GAIN_PCT:
         warnings.append(f"a gain under {SMALL_GAIN_PCT:g}% from runs taken one after the other can be drift: `perfctl capture-pair` alternates them")
     if loosened(th):
@@ -997,6 +1053,31 @@ def cmd_confirm(a, m: Mission):
            "meets_target": meets, "digest": digest, "at": now_iso()}
     append_jsonl(m.confirmations_path, row)
     out(row, True)
+
+
+def cmd_reproduce(a, m: Mission):
+    """What experiment N ran on, with what result, and the commands that run it again."""
+    try:
+        x = provenance.experiment(m, a.iteration)
+        env, now = x["environment"]["after"], None
+        left = provenance.write_copy(m, x, Path(a.to)) if a.to and env and x["environment"]["before"] else None
+        if a.to and left is None:
+            raise ValueError("the environment of this experiment was not stored, or its record was changed")
+    except (ValueError, OSError) as e:
+        sys.exit(f"perfctl: refused: {e}")
+    if env:
+        recipe, folder = env["recipe"], Path(env["recipe_folder"])
+        cmd = recipe["command"] if isinstance(recipe["command"], list) else shlex.split(recipe["command"])
+        now = provenance.describe(m, recipe, folder, cmd, (folder / recipe.get("cwd", ".")).resolve(), jobenv.build(recipe), hwprobe.probe())
+    folder = Path(a.to).resolve() if a.to else None
+    text = provenance.steps(m, x, f"python3 {shlex.quote(str(Path(__file__).resolve()))}", folder, left, now)
+    if folder:
+        (folder / "README.md").write_text(text)
+        write_json(folder / "experiment.json", {k: x[k] for k in ("iteration", "verdict", "contract", "runs", "environment")})
+    if a.json:
+        out(dict(x, files=None, missing=provenance.missing(env) if env else None, now_differs=provenance.differences(env, now), folder=str(folder) if folder else None), True)
+    else:
+        print(text)
 
 
 def cmd_stop_check(a, m):
@@ -1102,6 +1183,10 @@ def cmd_confirm_slo(a, m: Mission):
               "it must be changed before the baseline", file=sys.stderr)
     row = {"by": a.by, "at": now_iso(), "hash": confirmed_hash(raw), "slo": slo, "guards": raw.get("guards") or [],
            "budget": raw.get("budget") or {}}
+    if a.no_answer_check is not None:
+        if not a.no_answer_check.strip():
+            sys.exit("perfctl: --no-answer-check needs a reason: the report shows it next to every accepted change")
+        row["no_answer_check"] = redact.clean(a.no_answer_check.strip())
     _switch(m, slo_confirmed=row)
     raw.pop("confirmed_by_user", None)
     m.set_status(raw, m.status() if m.status() in ("done", "stopped") else "active")
@@ -1729,6 +1814,7 @@ def cmd_mechanism(a, m):
          "note": "" if hit else "no frame matched: the share is 0 (check the frame names in the .top.json)"}, True)
 
 
+NOT_FOUND = "No python processes found"  # what py-spy says when it was not ready before the program ended, or when the program is not Python
 FAST_RATE = 1000  # py-spy samples per second when the usual rate caught nothing
 
 
@@ -1782,9 +1868,12 @@ def cmd_profile(a, m):
         with open(log if quiet else os.devnull, "w") as f:
             go = lambda c: guard.run(c, pf["budget"], cwd=(Path(a.recipe).parent / where["cwd"]).resolve() if recipe else None, env=env, timeout=a.timeout,  # noqa: E731
                                      stdout=f if quiet else None, stderr=f if quiet else None)
-            g = go(full)
-            if quiet and a.tool == "py-spy" and a.rate < FAST_RATE and g["returncode"] == 0 and out.is_file() and not out.stat().st_size:
-                g = go(profiler.WRAPPED[a.tool][1](out, FAST_RATE) + cmd)  # over before the first sample, as a fixed program can be
+            with _window(m, a.device, env):
+                g = go(full)
+                if quiet and a.tool == "py-spy" and g["returncode"] != 0 and not g["guard"]["killed"] and NOT_FOUND in log.read_text(errors="replace"):
+                    g = go(full)  # the program was over before py-spy had read a large Python for the first time; now it is in memory
+                if quiet and a.tool == "py-spy" and a.rate < FAST_RATE and g["returncode"] == 0 and out.is_file() and not out.stat().st_size:
+                    g = go(profiler.WRAPPED[a.tool][1](out, FAST_RATE) + cmd)  # over before the first sample, as a fixed program can be
     except guard.GuardRefused as e:
         sys.exit(f"perfctl profile: refused: {e}")
     if quiet and log.is_file():
@@ -1908,6 +1997,8 @@ def cmd_measure(a, m: Mission):
         sys.exit(f"perfctl: refused: contract {m.open_contracts()[0]:03d} is open. Finish it with `perfctl try`; the next profile comes after its verdict")
     if not m.mission().get("confirmed_by_user"):
         sys.exit("perfctl: refused: " + _unconfirmed(m.mission()) + " Requirements come before measurement.")
+    if not outputs.checked_by(m, bool(load(recipe).get("outputs"))):
+        sys.exit("perfctl: refused: " + outputs.NO_CHECK)
     tool = _tool(a, m, recipe)
     if tools.which(tool) is None:  # before the baseline's time is spent
         sys.exit(f"perfctl: {tool} is not installed: run `perfctl tools --install`, or name another profiler with --tool")
@@ -2068,7 +2159,7 @@ def _light_goal(a) -> tuple[dict, list]:
         name, _, limit = g.partition("=")
         kind, _, number = limit.partition(":")
         try:
-            guards.append({"name": name, "kind": kind, "limit": float(number)})
+            guards.append({"name": name, "kind": kind, "limit": float(number), **({} if a.output else {"checks_answer": True})})
         except ValueError:
             kind = ""
         if not name or kind not in C.GUARD_KINDS:
@@ -2458,7 +2549,8 @@ def cmd_time(a, m: Mission):
     n = m.next_iteration()
     was = snapshot.scan(m, n, keep=False) if snapshot.manifest(m, n, "before") else None
     try:
-        g = platforms.get(pf["budget"].get("platform")).run(cmd, pf["budget"], cwd=Path.cwd(), env=env, timeout=main_recipe.get("timeout_s"))
+        with _window(m, main_recipe.get("device"), env):
+            g = platforms.get(pf["budget"].get("platform")).run(cmd, pf["budget"], cwd=Path.cwd(), env=env, timeout=main_recipe.get("timeout_s"))
     except guard.GuardRefused as e:
         sys.exit(f"perfctl: the resource guard refused this command: {e}")
     if g["guard"]["killed"]:
@@ -2650,6 +2742,7 @@ ONE_AT_A_TIME = {"baseline", "capture-pair", "check", "close", "confirm", "measu
 
 
 def main(argv=None):
+    global COMMAND
     from aiperf import recipes
     p = argparse.ArgumentParser(prog="perfctl", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--perf-dir", help="path to the .perf directory (default: nearest .perf upward, or $PERF_DIR)")
@@ -2691,6 +2784,8 @@ def main(argv=None):
     s = sub.add_parser("confirm", help="record a confirming run of the baseline recipe (needed for target_met)")
     s.add_argument("--run", help="a run already captured; without it, perfctl captures one now"); s.add_argument("--recipe", help="default .perf/recipes/main.json")
     s.set_defaults(f=cmd_confirm)
+    s = sub.add_parser("reproduce", help="print what experiment N ran on, its result, and the commands that run it again; --to also writes both versions into a new folder")
+    s.add_argument("iteration", type=int); s.add_argument("--to", metavar="FOLDER", help="a new folder outside the project"); s.set_defaults(f=cmd_reproduce)
     s = sub.add_parser("escalate", help="record an escalation")
     s.add_argument("--type", required=True, choices=["guard_conflict", "ideas_exhausted", "budget", "other"])
     s.add_argument("--bottleneck", default=None); s.add_argument("--note", required=True); s.set_defaults(f=cmd_escalate)
@@ -2700,7 +2795,9 @@ def main(argv=None):
     s.add_argument("--last", action="store_true", help="show the newest request in .perf/approval-requests/ and ask y/N on the terminal")
     s.set_defaults(f=cmd_approve)
     s = sub.add_parser("confirm-slo", help="HUMAN ONLY: confirm the SLO, guards, budget and thresholds in mission.json and activate the mission")
-    s.add_argument("--by", required=True); s.add_argument("--revoke", action="store_true"); s.set_defaults(f=cmd_confirm_slo)
+    s.add_argument("--by", required=True); s.add_argument("--revoke", action="store_true")
+    s.add_argument("--no-answer-check", metavar="REASON", help="accept faster versions without any check that the answer is still right; the report says so")
+    s.set_defaults(f=cmd_confirm_slo)
     s = sub.add_parser("sandbox", help="HUMAN ONLY: mark this host or a kube context as a sandbox where live changes may run")
     s.add_argument("--host", choices=["on", "off"]); s.add_argument("--kube-context", action="append"); s.add_argument("--clear", action="store_true")
     s.add_argument("--by", required=True); s.set_defaults(f=cmd_sandbox)
@@ -2874,6 +2971,7 @@ def main(argv=None):
     if "--json" in argv and not {"guard", "profile", "session", "cluster"} & set(argv):  # accept it after the subcommand too
         argv = ["--json", *[x for x in argv if x != "--json"]]
     a = p.parse_args(argv)
+    COMMAND = COMMAND or a.cmd  # the command that was typed, not the steps it runs
     tools.add_to_path()
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
     if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario") and not m.exists():

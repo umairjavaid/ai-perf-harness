@@ -11,6 +11,20 @@ def _fmt(x, unit=""):
     return f"{x:.4g}{' ' + unit if unit else ''}"
 
 
+def _answer(v: dict) -> str:
+    """How an accepted change was shown to keep the answer right."""
+    how = v.get("answer") or {}
+    if how.get("by") == "nobody":
+        return f"**not checked**; {how.get('waived_by')} decided to go without: {how.get('reason')}"
+    if how.get("by") == "guards":
+        return f"checked by {', '.join(how['guards'])}"
+    if how.get("by") == "outputs" or any(g.get("name") == "output_match" for g in v.get("guards") or []):
+        return "the outputs before and after were compared and match"
+    if v.get("light") and v.get("guards"):
+        return f"checked by {', '.join(g['name'] for g in v['guards'])}"
+    return "**not checked**"
+
+
 def _profile(bd: dict) -> str:
     items = sorted(bd.get("items") or [], key=lambda i: -float(i.get("share", 0)))[:4]
     tools = sorted({i.get("source_tool") for i in items if i.get("source_tool")})
@@ -19,7 +33,7 @@ def _profile(bd: dict) -> str:
 
 def _footer(m: Mission, more: str) -> list:
     return ["## Where the numbers come from", "", "Every number above is read from `.perf/ledger.jsonl`, `.perf/verdicts/` and `.perf/baseline.json`, "
-            f"which only `perfctl` writes. {more}", ""]
+            f"which only `perfctl` writes. {more} `perfctl reproduce N` shows what experiment N ran on and how to run it again.", ""]
 
 
 def _versions(m: Mission, unit: str) -> list:
@@ -122,6 +136,7 @@ def build(m: Mission) -> str:
             L.append(f"- Why it worked: {mech['name']} moved from {_fmt(mech.get('before'))} to {_fmt(mech.get('after'))}")
         for g in v.get("guards") or []:
             L.append(f"- Guard {g['name']}: {g.get('check')} ({'held' if g.get('held') else 'BROKEN'})")
+        L.append(f"- Answer: {_answer(v)}")
         rb = c.get("rollback")
         if rb:
             L.append(f"- To undo: {rb}")

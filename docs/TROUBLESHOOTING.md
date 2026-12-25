@@ -15,6 +15,8 @@
 | "not shown to be faster" though one run was | runs differ by more than the gain | close other programs, use a larger input, try again |
 | "no cgroup cap" from `perfctl doctor` | there is no systemd user session, as in many containers | fine for small jobs: a watchdog limits memory instead |
 | A run is refused for memory | the job's limit does not fit beside what is running | free memory, or give the job a smaller `--memory-gb` |
+| A command waits, or stops and says who is measuring | another mission on this machine is timing something | let it finish. Run one mission at a time |
+| "accepted without a check of the answer" or a void verdict in the team route | nothing says that the answer is still right | name the output, or waive the check yourself as [EARLY_ACCESS.md](EARLY_ACCESS.md#known-problems) says |
 | A GPU is there but the mission stops | the driver does not work. AIPERF does not quietly use the CPU | run `nvidia-smi`, repair the driver, start again |
 | A program cannot find its API key or a variable | jobs get only a part of your environment | name the variable: `--pass-env HF_TOKEN` |
 | "changed outside perfctl" | a record in `.perf/` was edited or restored by something else | `perfctl verify` names it and shows how to accept it |

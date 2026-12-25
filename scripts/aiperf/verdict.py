@@ -160,7 +160,8 @@ def record(m: Mission, contract: dict, before: dict, after: dict, result: dict, 
     """Persist the verdict, ratchet the baseline on accept, and append both ledgers, as one step (journal.py; `then` as there)."""
     n = int(contract["iteration"])
     mission = m.mission()
-    result = dict(result, iteration=n, judged_at=now_iso(), before_run=before_path, after_run=after_path)
+    result = dict(result, iteration=n, judged_at=now_iso(), before_run=before_path, after_run=after_path,
+                  **({"provenance": {"before": before["provenance"], "after": after.get("provenance")}} if before.get("provenance") else {}))
     writes = [(m.verdict_path(n), result, False)]
     what = f"the verdict on iteration {n}"
     if result["verdict"] == "void":

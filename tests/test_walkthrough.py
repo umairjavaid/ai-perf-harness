@@ -130,6 +130,7 @@ class WalkthroughTest(unittest.TestCase):
             # A shared CI machine can slow down by a tenth for minutes. The drift rule is right to refuse that and has its own cases; this is about the steps.
             mission["thresholds"] = dict(mission.get("thresholds") or {}, max_noise_pct=30)
             mission["slo"] = {"outcome_metric": "wall_seconds", "direction": "lower", "target_ratio_to_baseline": 0.5, "unit": "s"}
+            mission["guards"] = [{"name": "distinct", "kind": "max_increase", "limit": 0, "checks_answer": True}]
             sentence = dict(mission["slo"], outcome_metric="wall seconds of `python3 app.py` (median of 5 trials)")
             self.assertIn("bare name", s.write(".perf/mission.json", dict(mission, slo=sentence), told=True))
             s.write(".perf/mission.json", mission)

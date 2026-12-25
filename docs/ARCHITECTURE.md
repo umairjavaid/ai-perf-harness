@@ -51,6 +51,8 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | One-shot regression check (exit 3) | `perfctl regress` | Implemented, must be called by a person or an outside scheduler |
 | Memory-capped Claude session | `perfctl session` | Implemented |
 | Tamper evidence for ledgers, verdicts, baseline, approvals, inventory (SHA-256 per write in a hash-chained `integrity.jsonl`; verdicts refused until a human accepts) | `aiperf/integrity.py`, `perfctl verify` | Implemented; evidence, not a lock: a process that recomputes the chain can still forge it |
+| What each experiment ran on, and the steps to run it again: `perfctl reproduce N` (D-025) | `aiperf/provenance.py` | Implemented; one iteration repeated from its record alone in a test |
+| One measurement at a time per machine or device, across projects; load of other programs noted in each run (D-024) | `aiperf/window.py` | Implemented; tested with CPU jobs |
 | A verdict as one step on disk: intent record first, finished by the next command after a kill (D-020); one judging command per mission at a time (D-019) | `aiperf/journal.py`, `aiperf/integrity.py: alone, record_problems` | Implemented; tested with a kill after every write |
 | Audit log of every hook refusal, without what looks like a password or key | `scripts/hooks/_common.py: log_refusal, redact` (`.perf/audit.jsonl`) | Tested; an unusual kind of secret can still get through |
 | Gates that fail closed: a hook that crashes, or cannot read a mission file, refuses the call (D-015) | `scripts/hooks/_common.py: _refuse_on_error`, `onFailure: block` in `hooks/hooks.json` and `scripts/install.py` | Tested, also with the real client and a stand-in model; a hook that times out is refused only by Claude Code 2.1.295 or later |
@@ -75,7 +77,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 - **Commands:** 11 in `commands/`, with `/perf` as the front door.
 - **Rules:** 8 files in `rules/aiperf/` (a manual install loads only `always.md` into every session; the team commands read the rest). **Schemas:** 8 (breakdown, contract, hand-off, mission, proposal, recipe, run, work order) in `schemas/`. **Contexts:** 3 in `contexts/`.
 - **MCP servers:** none. `.claude-plugin/plugin.json` declares skills and commands; agents and hooks load by convention.
-- **Tests:** 490 unit tests, 536 labelled engine eval cases (531 pass; the 5 failures are documented gaps: 3 in the heavy-job gate, 2 in recognising a request), a demo mission, CI on Python 3.9 and 3.12.
+- **Tests:** 507 unit tests, 543 labelled engine eval cases (538 pass; the 5 failures are documented gaps: 3 in the heavy-job gate, 2 in recognising a request), a demo mission, CI on Python 3.9 and 3.12.
 - **Benchmark:** lives in the separate repo `umairjavaid/aiperf-bench` and drives this harness from outside.
 
 ## A mission
