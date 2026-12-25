@@ -95,8 +95,14 @@ class RoundsTest(unittest.TestCase):
         self.assertGreater(self.tries(0.10), 0.9)  # the old rule dropped about 7 of 10 of these
         self.assertLess(self.tries(0), 0.05)
 
-    def test_the_last_look_is_fixed_by_the_time_a_round_takes(self):
-        self.assertEqual([light.most_rounds(s) for s in (1, 40, 60, 500)], [12, 8, 5, 5])
+        self.assertLess(self.tries(0, noise=0.08, n=1500), 0.03)
+
+    def test_rounds_that_a_call_ended_early_keep_nothing(self):
+        rounds = [{"before": 10, "after": 8}] * 4
+        runs = [{"outcome": {"values": [r[k] for r in rounds]}, "guards": {}, "rounds": rounds, "looks": "open"} for k in ("before", "after")]
+        res = light.judge(*runs, TH, "lower", [], None)
+        self.assertEqual((res["verdict"], res["flags"]), ("reject", ["undecided"]))
+        self.assertIn("given up", res["reason"])
 
 
 class ReadTimesTest(unittest.TestCase):
@@ -382,6 +388,45 @@ class LightMissionTest(unittest.TestCase):
         s.run("use best")
         self.assertTrue(mine.exists() and (s.dir / "other.json").exists())
         self.assertEqual(self.app.read_text(), app(0.1, 0.3))
+
+    def test_a_slow_program_goes_on_in_the_next_call(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        s.write("app.py", app(0.42, 0.3))
+        check = 'check "a little less" --part load=0.5 --less none'
+        with mock.patch.dict("os.environ", AIPERF_CALL_SECONDS="0"):  # one round in each call
+            res = s.run(check)
+            self.assertEqual((res["verdict"], res["rounds_done"], res["rounds_at_most"]), ("not decided yet", 1, 12), res)
+            self.assertIn("run the same `perfctl check` again", res["next"])
+            self.assertEqual(self.app.read_text(), app(0.42, 0.3))
+            self.assertIn("not decided yet", s.run("next")["why"])
+            self.assertIn("not measured", s.run("close", ok=False))
+            f = s.dir / ".perf/rounds.json"  # as a killed call leaves it
+            f.write_text(json.dumps({k: v for k, v in json.loads(f.read_text()).items() if k != "tree"}))
+            self.assertEqual(s.run(check)["rounds_done"], 2)
+            for _ in range(10):
+                res = s.run(check)
+                if res["verdict"] != "not decided yet":
+                    break
+        self.assertEqual(res["verdict"], "kept", res)
+        self.assertIn(len(s.read(".perf/verdicts/001.json")["outcome"]["round_gains_pct"]), light.LOOKS)
+        self.assertFalse((s.dir / ".perf/rounds.json").exists())
+        self.assertEqual(len((s.dir / ".perf/ledger.jsonl").read_text().splitlines()), 1)
+
+        # Another version, or `use best`, gives the undecided one up; the record keeps it.
+        with mock.patch.dict("os.environ", AIPERF_CALL_SECONDS="0"):
+            s.write("app.py", app(0.42, 0.29))
+            self.assertEqual(s.run('check "score a bit" --part score=0.3 --less none')["verdict"], "not decided yet")
+            s.write("app.py", app(0.42, 0.28))
+            res = s.run('check "score a bit more" --part score=0.3 --less none')
+            self.assertEqual((res["verdict"], res["version"], res["rounds_done"]), ("not decided yet", 3, 1))
+            s.run("use best")
+        self.assertEqual(self.app.read_text(), app(0.42, 0.3))
+        rows = [json.loads(x) for x in (s.dir / ".perf/ledger.jsonl").read_text().splitlines()]
+        self.assertEqual([(r["change"], r["verdict"], r["flags"]) for r in rows[1:]],
+                         [("score a bit", "reject", ["undecided"]), ("score a bit more", "reject", ["undecided"])])
 
     def test_one_passing_failure_does_not_end_the_rounds(self):
         s = self.s
