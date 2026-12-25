@@ -84,7 +84,7 @@ The light route has no such gate.
 
 **F13.** Guard and telemetry follow one GPU index. A job on 8 GPUs is protected and measured on one.
 
-**F14.** Without `outputs` in the recipe, a contract verdict only warns. The comparisons available are exact, text and JSON with a tolerance, plus token or class probabilities behind a flag. Nothing covers retrieval quality, training convergence or image quality.
+**F14.** (Closed by COR-1, D-021, for the missing check; the types of checks remain.) Without `outputs` in the recipe, a contract verdict only warned. The comparisons available are exact, text and JSON with a tolerance, plus token or class probabilities behind a flag. Nothing covers retrieval quality, training convergence or image quality.
 
 **F15.** Only refusals are logged. There is no record of agents finishing, tool calls, tokens or cost, and `perfctl metrics` scores agents by the owner named in the contract.
 

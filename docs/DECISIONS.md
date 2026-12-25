@@ -2,6 +2,18 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-021 Nothing is accepted without a check of the answer (accepted, 2026-12-25)
+
+**Problem.** In the team route a recipe without `outputs` got only a warning, so a faster program with a wrong answer could be accepted (F14).
+
+**Decision.** `perfctl verdict` accepts only when the answer was checked in one of two ways: the outputs before and after were compared, or a guard that the user confirmed with `"checks_answer": true` holds. Otherwise the verdict is void, and the same two runs can be judged again once the gap is closed. A person can go without: `perfctl confirm-slo --no-answer-check "<reason>"`. Every verdict and the report then say "not checked", with the name and the reason. Going without never excuses a check that failed. `measure` and `capture-pair` refuse before any time is spent. A change that is not faster can still be rejected.
+
+**Alternatives.** A reject would undo a change that may be right, and would block it from being tried again. Counting every guard as a check would let a memory limit speak for the answer. A waiver in the recipe or contract could be written by an agent.
+
+**Trade-off.** Recipes without `outputs` need one more line or a person's decision. Whether a marked guard really measures the answer is for the user to judge when they confirm the goal. perfctl cannot tell.
+
+**Not changed.** The light route already asks for `--output` or `--guard` at the start. Guards given there without an output are now marked as the check of the answer, so a hand-over to the team keeps working.
+
 ## D-021 The guard adopts what a job detaches, and wraps `docker` (accepted, 2026-12-25)
 
 **Problem.** A process that detached from its job left the guard's view: it was not counted, and it outlived the run. A container got its cap only when the recipe's own command was literally `docker run`.

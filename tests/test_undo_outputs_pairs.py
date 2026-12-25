@@ -190,7 +190,30 @@ class Outputs(unittest.TestCase):
         p.capture(1, "before")
         p.knob(80, 95)
         p.capture(1, "after")
-        self.assertTrue(any("same answer" in w for w in p.verdict()["warnings"]))
+        res = p.verdict()  # the fixture's user decided to go without the check, with a reason
+        self.assertEqual((res["verdict"], res["answer"]["by"]), ("accept", "nobody"))
+        self.assertTrue(any("answer was not checked" in w for w in res["warnings"]))
+        perfctl(p.perf, "report")
+        self.assertIn("Answer: **not checked**; test decided to go without: test: made-up runs", (p.perf / "reports/report.md").read_text())
+
+    def test_nothing_is_accepted_without_a_check_of_the_answer(self):
+        p = Loop(outputs_rule=False)
+        mission = p.perf / "mission.json"
+        p.put_mission(json.loads(mission.read_text()), waive=False)
+        p.open()
+        r = perfctl(p.perf, "capture-pair", "--contract", p.perf / "contracts/001.json", "--recipe", p.perf / "recipes/main.json", check=False)
+        self.assertIn("same answer", r.stderr)  # before the time is spent
+        p.capture(1, "before")
+        p.knob(80, 95)
+        p.capture(1, "after")
+        res = p.verdict()
+        self.assertEqual(res["verdict"], "void")
+        self.assertIn("same answer", res["reason"])
+        self.assertFalse((p.perf / "ledger.jsonl").exists() and (p.perf / "ledger.jsonl").read_text().strip())
+        self.assertNotEqual(perfctl(p.perf, "confirm-slo", "--by", "me", "--no-answer-check", " ", check=False).returncode, 0)
+        perfctl(p.perf, "confirm-slo", "--by", "me", "--no-answer-check", "random by design")
+        res = p.verdict()  # the same two runs, now that a person has decided
+        self.assertEqual((res["verdict"], res["answer"]["reason"]), ("accept", "random by design"))
 
     def test_rules(self):
         p = Project()

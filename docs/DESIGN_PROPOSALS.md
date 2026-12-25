@@ -103,6 +103,8 @@ perfctl writes the settings from the mission: only the project and the client's 
 
 ## DP-4 Correctness checks per workload (COR-1, COR-2)
 
+**Status.** The rule itself is built (COR-1, D-021): no accept without compared outputs, a guard the user confirmed as the check of the answer, or a recorded waiver. The checks per workload type below are not built.
+
 **Problem.** A faster result can be accepted without a check of its answer (F14).
 
 **Existing behavior.** An optional comparison of output files.

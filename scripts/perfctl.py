@@ -617,6 +617,8 @@ def cmd_capture_pair(a, m: Mission):
     n = c.get("iteration")
     if errs:
         sys.exit("perfctl: contract invalid: " + "; ".join(errs))
+    if not outputs.checked_by(m, bool(recipe.get("outputs"))):  # before the time is spent
+        sys.exit("perfctl: refused: " + outputs.NO_CHECK)
     if n not in m.open_contracts() and (read_json(m.verdict_path(n)) or {}).get("verdict") != "void":  # a void one is measured again
         sys.exit(f"perfctl: capture-pair needs an open contract; iteration {n} is not open")
     rh = recipe_hash(recipe, Path(a.recipe))
@@ -945,9 +947,13 @@ def cmd_verdict(a, m: Mission):
     match, ovoid = outputs.guard(m.root, before, after)
     void, warnings = void or tvoid or ovoid, warnings + twarn
     res = {"verdict": "void", "reason": void} if void else V.judge(c, before, after, th, rerun=a.rerun, baseline=m.baseline(), output=match)
-    if after.get("recipe_file") and not match and not void:
-        warnings.append("the recipe has no `outputs`, so perfctl cannot tell whether the program still gives the same answer: only the guards "
-                        "speak for correctness")
+    answer = outputs.checked_by(m, bool(match))
+    if res["verdict"] in ("accept", "suspicious") and not answer:  # void, not reject: the same runs can be judged once a check or a waiver is there
+        res = {"verdict": "void", "reason": f"faster, but {outputs.NO_CHECK}", "measured_gain_pct": res["outcome"]["gain_pct"]}
+    if answer and not void:
+        res["answer"] = answer
+        if answer["by"] == "nobody":
+            warnings.append(f"the answer was not checked: {answer['waived_by']} decided to go without ({answer['reason']})")
     if res["verdict"] == "accept" and not after.get("rounds") and res["outcome"]["gain_pct"] < SMALL_GAIN_PCT:
         warnings.append(f"a gain under {SMALL_GAIN_PCT:g}% from runs taken one after the other can be drift: `perfctl capture-pair` alternates them")
     if loosened(th):
@@ -1101,6 +1107,10 @@ def cmd_confirm_slo(a, m: Mission):
               "it must be changed before the baseline", file=sys.stderr)
     row = {"by": a.by, "at": now_iso(), "hash": confirmed_hash(raw), "slo": slo, "guards": raw.get("guards") or [],
            "budget": raw.get("budget") or {}}
+    if a.no_answer_check is not None:
+        if not a.no_answer_check.strip():
+            sys.exit("perfctl: --no-answer-check needs a reason: the report shows it next to every accepted change")
+        row["no_answer_check"] = redact.clean(a.no_answer_check.strip())
     _switch(m, slo_confirmed=row)
     raw.pop("confirmed_by_user", None)
     m.set_status(raw, m.status() if m.status() in ("done", "stopped") else "active")
@@ -1907,6 +1917,8 @@ def cmd_measure(a, m: Mission):
         sys.exit(f"perfctl: refused: contract {m.open_contracts()[0]:03d} is open. Finish it with `perfctl try`; the next profile comes after its verdict")
     if not m.mission().get("confirmed_by_user"):
         sys.exit("perfctl: refused: " + _unconfirmed(m.mission()) + " Requirements come before measurement.")
+    if not outputs.checked_by(m, bool(load(recipe).get("outputs"))):
+        sys.exit("perfctl: refused: " + outputs.NO_CHECK)
     tool = _tool(a, m, recipe)
     if tools.which(tool) is None:  # before the baseline's time is spent
         sys.exit(f"perfctl: {tool} is not installed: run `perfctl tools --install`, or name another profiler with --tool")
@@ -2067,7 +2079,7 @@ def _light_goal(a) -> tuple[dict, list]:
         name, _, limit = g.partition("=")
         kind, _, number = limit.partition(":")
         try:
-            guards.append({"name": name, "kind": kind, "limit": float(number)})
+            guards.append({"name": name, "kind": kind, "limit": float(number), **({} if a.output else {"checks_answer": True})})
         except ValueError:
             kind = ""
         if not name or kind not in C.GUARD_KINDS:
@@ -2698,7 +2710,9 @@ def main(argv=None):
     s.add_argument("--last", action="store_true", help="show the newest request in .perf/approval-requests/ and ask y/N on the terminal")
     s.set_defaults(f=cmd_approve)
     s = sub.add_parser("confirm-slo", help="HUMAN ONLY: confirm the SLO, guards, budget and thresholds in mission.json and activate the mission")
-    s.add_argument("--by", required=True); s.add_argument("--revoke", action="store_true"); s.set_defaults(f=cmd_confirm_slo)
+    s.add_argument("--by", required=True); s.add_argument("--revoke", action="store_true")
+    s.add_argument("--no-answer-check", metavar="REASON", help="accept faster versions without any check that the answer is still right; the report says so")
+    s.set_defaults(f=cmd_confirm_slo)
     s = sub.add_parser("sandbox", help="HUMAN ONLY: mark this host or a kube context as a sandbox where live changes may run")
     s.add_argument("--host", choices=["on", "off"]); s.add_argument("--kube-context", action="append"); s.add_argument("--clear", action="store_true")
     s.add_argument("--by", required=True); s.set_defaults(f=cmd_sandbox)

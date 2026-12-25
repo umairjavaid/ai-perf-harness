@@ -122,10 +122,10 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Open:** built as D-016 and D-019 and simulated; equal versions are kept in 0.5 to 2.1% of tries at 3 to 12% noise. A program that runs for minutes needs several calls, and the first three runs of `measure` and `check` must still fit in one. The smallest gain on an uneven program (5%) held on 15 real pairs of equal programs from one laptop; GPU programs are not measured yet.
 
 ### COR-1 No accept without an answer check (F14)
-- **Priority:** P0. **Status:** Not started. **Depends on:** nothing. **Design:** DP-4.
+- **Priority:** P0. **Status:** Tested (D-021). **Depends on:** nothing. **Design:** DP-4.
 - **Accept:** a verdict cannot be "accept" unless a check ran and passed, or a person waived it with a reason that the report shows.
 - **Tests:** labelled cases for missing, failed, passed and waived.
-- **Open:** changes the team route for recipes without `outputs`, so it needs a note in the changelog.
+- **Open:** perfctl cannot tell whether a guard marked `checks_answer` really measures the answer; the user confirms it. Not run with a model yet.
 
 ### COR-2 Checks per workload type
 - **Priority:** P1. **Status:** Not started. **Depends on:** COR-1. **Design:** DP-4.

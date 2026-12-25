@@ -63,11 +63,11 @@ class Project:
         write(self.perf / "workload.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6", "gpus": 8, "nodes": 2})
         perfctl(self.perf, "inventory", check=False)
 
-    def put_mission(self, m, confirm=True):
+    def put_mission(self, m, confirm=True, waive=True):
         """Write mission.json and, as the human would, confirm it."""
         path = write(self.perf / "mission.json", m)
         if confirm:
-            perfctl(self.perf, "confirm-slo", "--by", "test")
+            perfctl(self.perf, "confirm-slo", "--by", "test", *(["--no-answer-check", "test: made-up runs"] if waive else []))
         return path
 
     def run(self, name, values, mech=None, guards=None, recipe="r1", gpu_hours=0.5):
