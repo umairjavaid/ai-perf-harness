@@ -75,7 +75,7 @@ class EscapeTest(unittest.TestCase):
         for grew in (True, False):  # without a kill at a memory limit, the job ended the process itself
             count = iter([4])
             with mock.patch.object(guard, "oom_kills", lambda cg: next(count, 5 if grew else 4) if cg else 0), \
-                    mock.patch.object(guard, "wrap_command", lambda cmd, b: cmd):
+                    mock.patch.object(guard, "wrap_command", lambda cmd, b, before=(): cmd):
                 w = mock.patch.object(guard.Watchdog, "__init__", autospec=True, side_effect=self.as_if_in_a_cgroup(guard.Watchdog.__init__))
                 with w:
                     r = guard.run([sys.executable, "-c", DETACH.format(pid=str(self.dir / "pid"), body=body, then=0.3, hide="pass")],
@@ -94,6 +94,12 @@ class EscapeTest(unittest.TestCase):
         g, _ = self.job(f"time.sleep(0.8); open({str(self.dir / 'done')!r}, 'w').write('x')", 0.1)
         self.assertEqual(g["left_behind"], 0)
         self.assertTrue((self.dir / "done").exists())
+
+    def test_a_job_that_keeps_starting_processes_is_stopped(self):
+        many = "import subprocess, sys, time\nps = [subprocess.Popen(['sleep', '30'], start_new_session=True) for _ in range(60)]\ntime.sleep(30)"
+        r = guard.run([sys.executable, "-c", many], dict(guard.budget(None, 1.0), max_processes=40), timeout=25)
+        self.assertIn("processes", r["guard"]["reason"])
+        self.assertLess(r["guard"]["seconds"], 15)
 
     def test_two_jobs_at_once_keep_their_own(self):
         got = {}
@@ -134,6 +140,16 @@ class EscapeTest(unittest.TestCase):
 class EscapeInAScopeTest(EscapeTest):
     CGROUP = "auto"
 
+    def test_a_job_cannot_ask_systemd_for_a_service(self):
+        with tempfile.TemporaryDirectory() as d:
+            made, tool = Path(d) / "made", guard.shutil.which("systemd-run")
+            line = [tool, "--user", "--quiet", "--wait", "touch", str(made)]
+            self.assertEqual(subprocess.run(line).returncode, 0)  # it works outside the guard
+            made.unlink()
+            r = guard.run(line, guard.budget(None, 0.5), timeout=40)
+            self.assertNotEqual(r["returncode"], 0, r)
+            self.assertFalse(made.exists())
+
 
 class WrapperTest(unittest.TestCase):
     """With a stub `docker`: nothing is started."""
@@ -147,13 +163,15 @@ class WrapperTest(unittest.TestCase):
         self.bin.mkdir()
         stub = self.bin / "docker"
         stub.write_text(f"""#!{sys.executable}
-import json, re, sys, time
+import json, os, re, sys, time
 a = sys.argv[1:]
 open({str(self.dir / 'calls')!r}, 'a').write(json.dumps(a) + '\\n')
 if 'config' in a:
     print(json.dumps({{'name': 'shop', 'services': {{'web': {{'image': 'x'}}, 'db': {{'image': 'y', 'mem_limit': '536870912'}}}}}}))
 elif 'inspect' in a:
-    print({{'small': 536870912, 'huge': 99 * 1024 ** 3}}.get(a[-1], 0))
+    memory = {{'small': 536870912, 'huge': 99 * 1024 ** 3, 'cid-1': 1536 * 1024 ** 2}}.get(a[-1], 0)
+    print(a[2].replace('{{{{.State.Running}}}}', 'true' if a[-1] == 'cid-1' else 'false').replace('{{{{.HostConfig.Memory}}}}', str(memory)))
+open({str(self.dir / 'daemon')!r}, 'w').write(json.dumps([os.environ.get('DOCKER_HOST'), os.environ.get('XDG_RUNTIME_DIR')]))
 for x in a:
     if x.startswith('--cidfile='):
         open(x.split('=', 1)[1], 'w').write('cid-1')
@@ -163,13 +181,45 @@ if 'SLEEP' in a:
     time.sleep(30)
 """)
         stub.chmod(0o755)
-        self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}")
+        self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", DOCKER_HOST="unix:///real.sock", XDG_RUNTIME_DIR="/run/me")
 
     def run_job(self, cmd, timeout=20):
         b = dict(guard.budget(None, 2.0), memory_cap_gb=2.0)
         r = guard.run(cmd, b, env=self.env, timeout=timeout)
         calls = [json.loads(x) for x in (self.dir / "calls").read_text().splitlines()] if (self.dir / "calls").exists() else []
-        return r, calls
+        return r, [c for c in calls if "inspect" not in c and c[0] != "stop" and c[-2:] != ["ps", "--quiet"]]
+
+    def test_only_the_docker_command_finds_the_daemon(self):
+        ask = f"{sys.executable} -c \"import os; print(os.environ.get('DOCKER_HOST'), os.environ.get('XDG_RUNTIME_DIR'), os.environ.get('DBUS_SESSION_BUS_ADDRESS'))\""
+        r, _ = self.run_job(["bash", "-c", f"{ask}; docker run img"])
+        self.assertEqual(r["stdout"].split(), [containers.NOBODY, "None", "None"])  # what a program with Docker's API sees
+        self.assertEqual(json.loads((self.dir / "daemon").read_text()), ["unix:///real.sock", "/run/me"])
+        self.run_job(["bash", "-c", f"{self.bin}/docker run img"])  # the full path goes past the wrapper, to nobody
+        self.assertEqual(json.loads((self.dir / "daemon").read_text()), [containers.NOBODY, None])
+        self.run_job(["docker", "run", "img"])  # the recipe's own command is rewritten and keeps its daemon
+        self.assertEqual(json.loads((self.dir / "daemon").read_text())[0], "unix:///real.sock")
+
+    def test_the_containers_of_a_job_share_its_budget(self):
+        r, calls = self.run_job(["bash", "-c", "docker run -d -m 1536m img; docker run img; echo $?; docker run -m 512m img; echo $?"])
+        self.assertEqual(r["stdout"].split(), ["125", "0"], r["stderr"])
+        self.assertIn("fit together", r["stderr"])
+        r, _ = self.run_job(["bash", "-c", "docker compose --scale web=9 up; docker compose up --scale web=9"])
+        self.assertIn("--scale", r["stderr"])
+
+    def test_what_a_job_leaves_running_is_stopped(self):
+        (self.dir / "calls").unlink(missing_ok=True)
+        r, _ = self.run_job(["bash", "-c", "docker run -d -m 512m img"])
+        self.assertEqual(r["returncode"], 0, r["stderr"])
+        self.assertIn(["stop", "--time", "10", "cid-1"], [json.loads(x) for x in (self.dir / "calls").read_text().splitlines()])
+
+    def test_options_that_lift_the_limits_are_refused(self):
+        for opts in ("--privileged", "--cap-add ALL", "--cap-add=CAP_SYS_ADMIN", "--cgroup-parent /", "--oom-kill-disable", "-v /:/host", "-v /var/run/docker.sock:/d",
+                     "--mount type=bind,src=/,dst=/h", "--volume=/etc:/e", "--cpuset-cpus 0-999"):
+            r, _ = self.run_job(["bash", "-c", f"docker run {opts} img"])
+            self.assertEqual(r["returncode"], 125, opts)
+        r, calls = self.run_job(["bash", "-c", f"docker run --cap-add SYS_PTRACE -v {self.dir}:/w -v data:/d --privileged=false img"])
+        self.assertEqual(r["returncode"], 0, r["stderr"])
+        self.assertIn(f"--pids-limit={containers.MOST_PROCESSES}", calls[-1])
 
     def test_a_start_hidden_in_a_shell_gets_the_cap(self):
         for line in ("docker run --rm img", "docker run -dit img app", "docker container run --rm img", "docker --context x run img", "docker create img",
@@ -197,7 +247,7 @@ if 'SLEEP' in a:
             r, calls = self.run_job(cmd)
             self.assertEqual(r["returncode"], 0, r["stderr"])
             doc = json.loads((self.dir / "compose.json").read_text())["services"]
-            self.assertEqual((doc["web"]["mem_limit"], doc["web"]["memswap_limit"], doc["db"]["mem_limit"]), (str(2 * guard.GIB), str(2 * guard.GIB), "536870912"))
+            self.assertEqual((doc["web"]["mem_limit"], doc["web"]["memswap_limit"], doc["db"]["mem_limit"]), (str(3 * guard.GIB // 2), str(3 * guard.GIB // 2), "536870912"))  # together 2 GB
             self.assertNotIn("a.yaml", calls[-1])
             self.assertIn("shop", calls[-1])
 
@@ -238,6 +288,30 @@ class RealDockerTest(unittest.TestCase):
                 self.assertEqual(r["returncode"], 0, r["stderr"])
                 self.assertIn(str(512 * 1024 ** 2), r["stdout"], cmd)
             subprocess.run(["docker", "compose", "down"], cwd=d, capture_output=True)
+
+    def test_nothing_starts_past_the_guard_or_stays(self):
+        b, docker = dict(guard.budget(None, 0.5), memory_cap_gb=0.5), guard.shutil.which("docker")
+        r = guard.run(["bash", "-c", f"{docker} run --rm {self.IMAGE} true"], b, timeout=60)
+        self.assertNotEqual(r["returncode"], 0)
+        self.assertIn("aiperf-guard-allows-containers-only", r["stderr"])
+        api = "import socket, os; h = os.environ['DOCKER_HOST']; s = socket.socket(socket.AF_UNIX); s.connect(h[7:])"  # what docker.from_env() does
+        self.assertNotEqual(guard.run([sys.executable, "-c", api], b, timeout=60)["returncode"], 0)
+        name = f"aiperf-test-{os.getpid()}"
+        r = guard.run(["bash", "-c", f"docker run -d --name {name} -m 300m {self.IMAGE} sleep 300 && docker run --rm -m 300m {self.IMAGE} true; echo $?; "
+                                     f"docker run --rm -m 100m {self.IMAGE} true; echo $?"], b, timeout=120)
+        self.addCleanup(lambda: subprocess.run([docker, "rm", "-f", name], capture_output=True))
+        self.assertEqual(r["stdout"].split()[1:], ["125", "0"], r["stderr"])
+        state = subprocess.run([docker, "inspect", "-f", "{{.State.Running}}", name], capture_output=True, text=True).stdout.strip()
+        self.assertEqual(state, "false")
+
+    def test_compose_services_left_running_are_stopped(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "compose.yaml").write_text(f"services:\n  a:\n    image: {self.IMAGE}\n    command: sleep 300\n  b:\n    image: {self.IMAGE}\n    command: sleep 300\n")
+            b = dict(guard.budget(None, 0.5), memory_cap_gb=0.5)
+            r = guard.run(["bash", "-c", "docker compose up -d && docker compose exec -T a cat /sys/fs/cgroup/memory.max"], b, cwd=d, timeout=120)
+            left = subprocess.run(["docker", "compose", "ps", "-q"], cwd=d, capture_output=True, text=True).stdout
+            subprocess.run(["docker", "compose", "down", "-t", "0"], cwd=d, capture_output=True)
+            self.assertEqual((r["returncode"], r["stdout"].strip(), left), (0, str(256 * 1024 ** 2), ""), r["stderr"])
 
 
 if __name__ == "__main__":

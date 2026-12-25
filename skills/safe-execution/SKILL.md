@@ -65,7 +65,7 @@ Peak GPU memory of the job: weights (params x bytes/param) + KV cache or activat
 ## 3. Run inside the guard
 
 `perfctl capture` (recipes) and `perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- <cmd>` (anything else heavy: smoke tests, profilers, sanitizers) run the
-same preflight and then the job. `perfctl guard` needs a fresh `perfctl inventory` even without a mission. Containers: the guard adds `--memory`, `--memory-swap`, `--cpuset-cpus` and `--cidfile` to `docker run` / `podman run`, refuses `-d`, and stops the container by id. The job runs:
+same preflight and then the job. `perfctl guard` needs a fresh `perfctl inventory` even without a mission. Containers: the guard adds `--memory`, `--memory-swap`, `--cpuset-cpus` and `--cidfile` to `docker run` / `podman run`, refuses `-d`, and stops the container by id. Inside a script the `docker` command works the same way; Docker's API (testcontainers, SDKs) and systemd services do not. Give several containers their own `--memory`, so that they fit the budget together. What a job leaves running is stopped. The job runs:
 
 - in its own process group, `nice 10`, with `oom_score_adj 800` so the job, not the desktop, is the OOM killer's first choice;
 - pinned to all CPUs except reserved ones (2 on a desktop, 1 on a server);
