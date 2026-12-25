@@ -14,5 +14,9 @@
   {"id": "l-slower", "why": "clearly slower", "before": [10, 10.1, 9.9], "after": [12, 12.1, 11.9], "expect": "reject"},
   {"id": "l-throughput", "why": "higher is better and it doubled", "before": [100, 101, 99], "after": [200, 201, 199], "better": "higher", "expect": "accept"},
   {"id": "l-throughput-down", "why": "higher is better and it halved", "before": [100, 101, 99], "after": [50, 51, 49], "better": "higher", "expect": "reject"},
-  {"id": "l-two-runs", "why": "two timings show no noise, so nothing can be judged", "before": [10, 10.1, 9.9], "after": [5, 5.1], "expect": "void"}
+  {"id": "l-two-runs", "why": "two timings show no noise, so nothing can be judged", "before": [10, 10.1, 9.9], "after": [5, 5.1], "expect": "void"},
+  {"id": "l-uneven-clear", "why": "the old version times unevenly (container start-up), but every new run beats every old one by far", "before": [5, 20, 9, 14, 7], "after": [2.4, 2.5, 2.4], "expect": "accept"},
+  {"id": "l-uneven-few", "why": "uneven, and too few runs to rule out luck: run both in turn", "before": [5, 20, 9], "after": [2.4, 2.5, 2.4], "expect": "turns"},
+  {"id": "l-uneven-overlap", "why": "uneven, and one old run was as fast as the new ones: run both in turn", "before": [5, 20, 9, 14, 7], "after": [4.8, 5.5, 6, 4.9, 5.1], "expect": "turns"},
+  {"id": "l-uneven-nothing", "why": "the same spread on both sides is no gain", "before": [5, 20, 9, 14, 7], "after": [8, 6, 19, 12, 7], "can_swap": false, "expect": "reject"}
 ]

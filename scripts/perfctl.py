@@ -1836,6 +1836,20 @@ def cmd_close(a, m: Mission):
          "remembered": kept.get("added")}, True)
 
 
+def _closing_done(m: Mission) -> None:
+    """The closing comparison lends the before copy to the original's files; give it back to the best version, also after a cut-off."""
+    n = m.next_iteration()
+    lent = snapshot.manifest(m, n, "before") or {}
+    if "best_files" in lent:
+        lent["files"] = lent.pop("best_files")
+        write_json(snapshot.store(m) / f"{n:03d}-before.json", lent)
+        (snapshot.store(m) / f"{n:03d}-after.json").unlink(missing_ok=True)
+
+
+RATE = 100  # samples per second of `perfctl where`
+UNEVEN_PCT = 10  # from here one number for a version's time says too much
+
+
 def _shown(m: Mission, **more) -> None:
     """What a light command prints: its result, where the mission stands and the next step."""
     out({**more, **light.progress(m), "next": light.advise(m)["why"]}, True)
@@ -1987,6 +2001,7 @@ def _light_only(m: Mission) -> None:
         if res["left_alone"]:
             sys.exit(f"perfctl: an earlier check was cut off and {res['left_alone'][0]['file']} could not be put back: {res['left_alone'][0]['why']}")
         print(f"perfctl: an earlier check was cut off; the files of version {n} are back in place", file=sys.stderr)
+    _closing_done(m)
 
 
 def _carry(m: Mission, n: int, files: dict) -> None:
@@ -2008,7 +2023,7 @@ def cmd_check(a, m: Mission):
     recipe = load(str(recipe_file))
     if recipe_hash(recipe, recipe_file) != base["recipe_hash"]:
         sys.exit("perfctl: refused: the recipe or the benchmark script changed since the original was measured, so the timings would not compare. Put it "
-                 "back. If it was wrong and no version has been checked yet, take your change out (`perfctl use best`) and run `perfctl measure --again`")
+                 "back. A fix that is a setting of the command belongs in a project file it reads, not in the recipe. If the recipe was wrong and no version has been checked yet, take your change out (`perfctl use best`) and run `perfctl measure --again`")
     n, best = m.next_iteration(), load(base["source_run"])
     copied = bool(snapshot.manifest(m, n, "before"))
     if copied:
@@ -2041,7 +2056,7 @@ def cmd_check(a, m: Mission):
 
     res = judged(best, after)
     if res["verdict"] == "turns":
-        pair, rounds, _ = _in_turn(m, n, str(recipe_file), 3, 1, a.build, set())
+        pair, rounds, _ = _in_turn(m, n, str(recipe_file), light.rounds_needed(res["outcome"]), 1, a.build, set())
         before_path, after_path = pair["before"]["out"], pair["after"]["out"]
         res = judged(load(before_path), load(after_path))
     before, after = load(before_path), load(after_path)
@@ -2070,7 +2085,9 @@ def cmd_check(a, m: Mission):
         more["undo"] = "perfctl has no copy of the files, so take the change out yourself"
     o = res["outcome"] or {}
     _shown(m, version=n, verdict={"accept": "kept", "reject": "not kept", "void": "not judged"}[res["verdict"]], reason=res["reason"],
-           **({"before": o["before"]["median"], "after": o["after"]["median"], "gain_pct": round(o["gain_pct"], 1)} if o else {}), **more)
+           **({"before": o["before"]["median"], "after": o["after"]["median"], "gain_pct": round(o["gain_pct"], 1)} if o else {}),
+           **({"uneven_runs": {k: [o[k]["min"], o[k]["max"]] for k in ("before", "after")}, "tell_the_user": "a range, not one number: the runs differ a lot"}
+              if o and o["noise_pct"] > UNEVEN_PCT else {}), **more)
 
 
 def cmd_use(a, m: Mission):
@@ -2108,7 +2125,7 @@ def cmd_where(a, m: Mission):
     n, changed = m.next_iteration(), light.edits(m)
     phase = "after" if changed else "before"
     was = snapshot.scan(m, n, keep=False) if snapshot.manifest(m, n, "before") else None
-    _step(m, "profile", "--iteration", str(n), "--phase", phase, "--tool", tool, "--recipe", recipe)
+    _step(m, "profile", "--iteration", str(n), "--phase", phase, "--tool", tool, "--rate", str(RATE), "--recipe", recipe)
     if was is not None:
         snapshot.note_generated(m, n, was)
     entry = profiler.find(m.root, n, phase)[-1]
@@ -2117,13 +2134,21 @@ def cmd_where(a, m: Mission):
         sys.exit(f"perfctl: the profile {entry['file']} holds no table perfctl can read: open it with {tool}")
     rows = profiler.shares(top)
     per_run = base["median"] if not changed and base["metric"] == "wall_seconds" else None
+    # py-spy samples only running code, so a program that waits shows far fewer samples than its time.
+    ran = top["samples"] / RATE if tool == "py-spy" and per_run else None
+    waits = ran is not None and per_run > 0.5 and ran < per_run / 2
+    if waits:
+        waited, per_run = round(per_run - ran, 1), ran
     timed = lambda r: dict(part=r["name"], share=r["share"], **({"seconds": round(r["share"] * per_run, 3)} if per_run else {}))  # noqa: E731
     if phase == "before" and top.get("unit") != "ns":
         write_json(m.root / "breakdowns" / f"{n:03d}.json", {
             "iteration": n, "attributed_share": round(sum(r["share"] for r in rows), 4), "method": f"perfctl where from {entry['file']}",
             "items": [dict(r, regime="compute_bound", source_tool=entry["tool"], evidence_file=entry["file"]) for r in rows]})
-    whole = profiler.shares({"self": top.get("inclusive") or []}, most=15)
+    whole = [r for r in profiler.shares({"self": top.get("inclusive") or []}, most=15) if not r["name"].startswith("process ")]
     out({"of": "the version in place now" if changed else "the best version", "tool": tool, "own_time": [timed(r) for r in rows[:8]],
+         **({"waits": f"about {waited} s of the {base['median']:.3g} s are not in this list: the program waited then, for a child process, a container, a "
+                      "server, a lock, the disk or the network. Find what it waits for and time or profile that. In a container, "
+                      "`python -m cProfile -s tottime <script>` needs nothing installed"} if waits else {}),
          **({"with_what_it_calls": [timed(r) for r in whole]} if whole else {}), "profile": entry["file"],
          "note": "shares of accelerator time only; time in which the accelerator waits is not in them" if top.get("unit") == "ns" else
                  "share of samples over the whole run, start-up included"}, True)
@@ -2159,20 +2184,23 @@ def _light_close(a, m: Mission):
     final, n = {}, m.next_iteration()
     first, now = snapshot.manifest(m, 1, "before"), snapshot.manifest(m, n, "before")
     if any(r["verdict"] == "accept" for r in m.ledger()) and first and now and not a.stopped:
-        write_json(snapshot.store(m) / f"{n:03d}-before.json", dict(now, files=first["files"], note="the original, for the closing comparison"))
+        write_json(snapshot.store(m) / f"{n:03d}-before.json", dict(now, files=first["files"], best_files=now["files"]))
         snapshot.take(m, n, "after")
         built = any(Path(f).suffix in snapshot.BUILT_FROM for f in snapshot.changed(m, n))
         if snapshot.changed(m, n) and (a.build or not built):
-            pair, _, _ = _in_turn(m, n, str(m.root / "recipes" / "main.json"), 1, 1, a.build, set())
+            uneven = [r["noise_pct"] for r in (read_jsonl(m.baselines_history_path)[0], base)]
+            pair, _, _ = _in_turn(m, n, str(m.root / "recipes" / "main.json"),
+                                  light.MIN_TRIALS if max(uneven) > UNEVEN_PCT else 1, 1, a.build, set())
             b, x = pair["before"]["median"], pair["after"]["median"]
             final = {"original": b, "best": x, "times_better": light.times(b, x, base["direction"])}
+            if max(uneven) > UNEVEN_PCT:
+                final["ranges"] = {k: [pair[p]["min"], pair[p]["max"]] for k, p in (("original", "before"), ("best", "after"))}
             slo = m.mission()["slo"]
             t = slo.get("target")
             append_jsonl(m.confirmations_path, {"run": pair["after"]["out"], "median": x, "noise_pct": None, "baseline_iteration": base["iteration"],
                                                 "meets_target": None if t is None else (x <= t if base["direction"] == "lower" else x >= t),
                                                 "digest": run_digest(load(pair["after"]["out"])), "at": now_iso()})
-        write_json(snapshot.store(m) / f"{n:03d}-before.json", now)
-        (m.root / "snapshots" / f"{n:03d}-after.json").unlink(missing_ok=True)
+        _closing_done(m)
     stand = light.progress(m)
     raw = read_json(m.mission_path)
     why = a.stopped or a.left or light.advise(m)["why"].split(". ")[0]

@@ -20,6 +20,7 @@ MIN_TRIALS, MAX_TRIALS = 3, 5
 QUIET_PCT = 2.0      # with MIN_TRIALS runs this close together, more of them say nothing new
 CLEAR_GAIN_PCT = 20  # from here a gain may be judged against the earlier runs; below it the two versions run in turn
 FRESH_MINUTES = 60   # how long earlier runs stand for the machine as it is now
+NOISY_ROUNDS = 5     # rounds in turn when the spread between runs is larger than the gain
 STALLED = 3          # versions in a row that were not kept
 
 WHERE = ("If your own timings do not show where the time goes, a change gained less than you expected, or what is left is unclear, "
@@ -59,6 +60,19 @@ def fresh(run: dict, base: dict) -> bool:
     return bool(base.get("boot_id")) and base["boot_id"] == hwprobe.boot_id() and age < _dt.timedelta(minutes=FRESH_MINUTES)
 
 
+def beyond_noise(o: dict, before: list, after: list, lower: bool) -> bool:
+    """A gain above the noise bar, or a program that times unevenly while every new run beats every old one.
+
+    With 8 runs in all, equal versions fall apart like that by chance less than once in 50 times."""
+    apart = max(after) < min(before) if lower else min(after) > max(before)
+    return o["moved"] or (apart and o["gain_pct"] >= CLEAR_GAIN_PCT and min(len(before), len(after)) >= MIN_TRIALS
+                          and len(before) + len(after) >= MIN_TRIALS + MAX_TRIALS)
+
+
+def rounds_needed(o: dict) -> int:
+    return MIN_TRIALS if o["gain_pct"] > o["bar_pct"] else NOISY_ROUNDS
+
+
 def judge(before: dict, after: dict, th: dict, direction: str, guards: list, output: dict | None, is_fresh: bool = True,
           turns: bool = True) -> dict:
     """accept, reject, or `turns`: too close, or too long ago, to tell without running both versions in turn.
@@ -75,12 +89,12 @@ def judge(before: dict, after: dict, th: dict, direction: str, guards: list, out
     if min(len(b), len(a)) < MIN_TRIALS:
         return dict(res, verdict="void", reason=f"each version needs at least {MIN_TRIALS} timed runs")
     if after.get("rounds"):
-        if o["moved"]:
+        if beyond_noise(o, b, a, direction == "lower"):
             return dict(res, verdict="accept", reason="faster in every round, beyond noise")
         return dict(res, verdict="reject", reason="not faster beyond noise when both versions ran in turn")
     lower = direction == "lower"
     apart = max(a) < min(b) if lower else min(a) > max(b)
-    if is_fresh and o["moved"] and o["gain_pct"] >= CLEAR_GAIN_PCT and apart:
+    if is_fresh and beyond_noise(o, b, a, lower) and o["gain_pct"] >= CLEAR_GAIN_PCT and apart:
         return dict(res, verdict="accept", reason="clearly faster than the best version so far")
     if is_fresh and o["gain_pct"] < -o["bar_pct"]:
         return dict(res, verdict="reject", reason="slower than the best version so far")

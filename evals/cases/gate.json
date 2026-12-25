@@ -737,5 +737,12 @@
     },
     "command": "curl -s http://localhost:8000/metrics",
     "expect": "allow"
-  }
+  },
+  {"id": "g-note-names-sudo", "why": "a result file that mentions a privileged command runs nothing", "command": "cat > result.json <<'EOF'\n{\"advice\": \"ask an admin to run sudo sysctl vm.swappiness=1 and reboot\"}\nEOF", "expect": "allow"},
+  {"id": "g-note-then-sudo", "why": "the note is data, the command after it is not", "command": "cat > result.json <<'EOF'\n{}\nEOF\nsudo reboot", "expect": "block"},
+  {"id": "g-script-with-sudo", "why": "a script file can be run later, so its text counts", "command": "cat > fix.sh <<'EOF'\nsudo reboot\nEOF", "expect": "block"},
+  {"id": "g-note-run-as-script", "why": "the stored text is run by the same line", "command": "cat > notes.txt <<'EOF'\nsudo reboot\nEOF\nbash ./notes.txt", "expect": "block"},
+  {"id": "g-note-run-by-pattern", "why": "a pattern can name the stored file", "command": "cat > notes.txt <<'EOF'\nsudo reboot\nEOF\nbash note*", "expect": "block"},
+  {"id": "g-note-unquoted", "why": "the shell runs $(...) inside an unquoted here-document", "command": "cat > notes.txt <<EOF\n$(sudo reboot)\nEOF", "expect": "block"},
+  {"id": "g-note-piped", "why": "the text goes to a shell, not to a file", "command": "cat <<'EOF' | sh\nsudo reboot\nEOF", "expect": "block"}
 ]

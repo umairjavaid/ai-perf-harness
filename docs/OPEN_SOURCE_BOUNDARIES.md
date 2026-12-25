@@ -47,7 +47,7 @@ A dashboard that only shows local mission history is NOT NECESSARY as a paid fea
 | --- | --- | --- |
 | 39 agents and 4 leads (`spec/roster.json`, `agents/`) | Open source core | all have a caller |
 | 45 skills, 7 rule files, 3 contexts | Open source core | |
-| 10 commands, `/perf` front door | Open source core | |
+| 11 commands, `/perf` front door | Open source core | |
 | 7 hooks (`scripts/hooks/`, `hooks/hooks.json`) | Open source core | safety gates stay free |
 | `perfctl` and `scripts/aiperf/` | Open source core | including memory, metrics, regress, session |
 | `perfctl --json` output, `.perf/` layout, `schemas/`, exit codes | Shared interface | not yet versioned; see [COMPATIBILITY.md](COMPATIBILITY.md) |

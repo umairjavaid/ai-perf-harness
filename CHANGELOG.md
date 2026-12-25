@@ -4,11 +4,12 @@
 
 ### Added
 - **The light route**, now the default of `/perf` on one machine. Claude works alone and freely. `perfctl start` opens the mission in one command, the user confirms the goal once, `perfctl measure` times the original, `perfctl check` times each version, compares its answer with the original's and keeps the best one in place, and `perfctl close` runs the original and the best version once more in turn. There are no contracts, hand-offs or required agents, and changes that only work together are judged together.
-- `perfctl where` profiles in one command, only when it is needed. `perfctl use best|N` puts a version in place. `perfctl stuck` names the specialists that fit and the one situation for each. `perfctl mode quick` hands a light mission to the team.
+- `perfctl where` profiles in one command, only when it is needed, and says so when the program mostly waits for a child process, a container or a server. `perfctl use best|N` puts a version in place. `perfctl stuck` names the specialists that fit and the one situation for each. `perfctl mode quick` hands a light mission to the team.
 - `/perf-team`: the small team loop that `/perf` used before.
 - A recipe can time the whole command (`parse.format: wall`) and compare what a program prints (`outputs.file: "-"`), so most programs need no benchmark script.
 
 ### Changed
+- Text that a line only stores in a notes or data file (`cat > result.json <<'EOF'`) may mention sudo or a reboot. Scripts, and anything the same line could run, are judged as before.
 - `perfctl init` picks light mode on one machine; `--mode quick` gives the small team.
 - A machine reached over ssh no longer counts as a desktop in use because of `XDG_SESSION_TYPE=tty` or a forwarded `DISPLAY`, which kept 6 GB free and refused every run on a small server. A desktop used by someone else is now found through systemd's logins too. Run `perfctl inventory` again on such a machine. The reserves themselves are unchanged.
 - A run refused for memory says what Claude can settle without the user, and what to report when it cannot.

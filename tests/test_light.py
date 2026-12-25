@@ -227,6 +227,23 @@ class LightMissionTest(unittest.TestCase):
         self.assertEqual(s.run('check "both"')["verdict"], "kept")
         self.assertEqual(self.app.read_text(), app(0.1, 0.1))
 
+    def test_a_closing_comparison_that_was_cut_off_keeps_the_best_version(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        s.write("app.py", app(0.1, 0.1))
+        s.run('check "both"')
+        m = Mission(s.dir / ".perf")
+        path = snapshot.store(m) / "002-before.json"  # as `close` leaves it when it is killed in the middle
+        now, first = (json.loads((path.parent / f).read_text()) for f in ("002-before.json", "001-before.json"))
+        path.write_text(json.dumps(dict(now, files=first["files"], best_files=now["files"])))
+        snapshot.take(m, 2, "after")
+        snapshot.swap(m, 2, "before")
+        self.assertEqual(self.app.read_text(), app(0.5, 0.3))
+        s.run('close --left "nothing"')
+        self.assertEqual(self.app.read_text(), app(0.1, 0.1))
+
     @unittest.skipUnless(shutil.which("cc"), "no C compiler")
     def test_a_compiled_program_is_rebuilt_for_every_swap(self):
         s = self.s
@@ -260,6 +277,29 @@ class LightMissionTest(unittest.TestCase):
         res = s.run("where")
         self.assertIn("app.py", res["own_time"][0]["part"])
         self.assertIn("seconds", res["own_time"][0])
+        self.assertNotIn("waits", res)
+
+    @unittest.skipUnless(shutil.which("py-spy"), "py-spy is not installed")
+    def test_where_says_when_the_program_only_waits(self):
+        s = self.s
+        self.app.write_text("import subprocess\n\nn = sum(i * i for i in range(3000000))\nsubprocess.run(['sleep', '1.5'])\nprint(n)\n")
+        self.start(more="--output -")
+        self.confirm()
+        s.run("measure")
+        res = s.run("where")
+        self.assertIn("child process", res["waits"])
+        self.assertLess(sum(r["seconds"] for r in res["own_time"]), 1)
+
+    def test_an_uneven_program_can_still_be_judged(self):
+        s = self.s
+        uneven = "import os\nimport time\n\nk = len(os.listdir('.perf/runs')) + int(time.time() * 10) % 4\ntime.sleep(0.4 + 0.2 * (k % 4))\nprint(7)\n"
+        self.app.write_text(uneven)
+        self.start(more="--output -")
+        self.confirm()
+        s.run("measure")
+        self.app.write_text("print(7)\n")
+        res = s.run('check "no waiting"')
+        self.assertEqual(res["verdict"], "kept", res)
 
 
 class SpecialistsTest(unittest.TestCase):
