@@ -41,10 +41,12 @@ def main():
         if shellwrite.is_project_code(Path(path), m):
             block(shellwrite.unconfirmed(path, mi))
         return
-    if not m.open_contracts():
+    if not m.open_contracts() and not shellwrite.scratch(Path(path), m) and not shellwrite.new_note(Path(path), m):
+        if snapshot.lost(m):
+            block(f"aiperf method gate: {snapshot.lost_text(m)}.")
         block("aiperf method gate: this mission is active and no experiment contract is open, so no change may be made yet. "
               "Run the loop: baseline -> profile -> diagnose -> plan (write .perf/contracts/NNN.json) -> then change one thing. "
-              "To edit outside the loop, ask the user to run `perfctl pause` (a human-only switch).")
+              "A benchmark or measuring script goes in `.perf/bench/`, which needs no contract. To edit outside the loop, ask the user to run `perfctl pause` (a human-only switch).")
     snapshot.ensure_before(m, deadline_s=5)  # a contract written from the shell has no copy yet; take it before the first edit
 
 

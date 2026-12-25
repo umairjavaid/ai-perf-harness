@@ -5,9 +5,11 @@ import sys
 
 from _common import at_least, block, disabled, mission_for, read_input
 
+from aiperf import snapshot
 
-def first_stop_since_confirmation(m) -> bool:
-    at = str((m.switches().get("slo_confirmed") or {}).get("at"))
+
+def first_stop_since_confirmation(m, about: str = "") -> bool:
+    at = str((m.switches().get("slo_confirmed") or {}).get("at")) + about
     seen = m.root / ".stop-reminder"
     try:
         if seen.exists() and seen.read_text() == at:
@@ -25,7 +27,13 @@ def main():
     if data.get("stop_hook_active"):
         return
     m = mission_for(data)
-    if not m.exists() or m.mission().get("status") != "active":
+    status = m.mission().get("status") if m.exists() else None
+    if status in ("active", "done", "stopped") and at_least("standard"):
+        gone = snapshot.lost_text(m)
+        # once per loss: after the reminder it is the user's choice, for example to go back to the old version
+        if gone and first_stop_since_confirmation(m, " " + ",".join(sorted(snapshot.lost(m)))):
+            block(f"aiperf: {gone}. If the user asked for the old version, say so and stop again; this reminder comes once.")
+    if status != "active":
         return
     oc = m.open_contracts()
     if not at_least("standard"):

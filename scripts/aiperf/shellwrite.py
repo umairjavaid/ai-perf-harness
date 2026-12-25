@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
 from pathlib import Path
 
 from .livecheck import program, segments
@@ -15,7 +16,7 @@ from .state import Mission
 
 PROTECTED_FILES = {"baseline.json", "baselines.jsonl", "ledger.jsonl", "tried.jsonl", "delegations.jsonl", "confirmations.jsonl",
                    "captures.jsonl", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "integrity.jsonl", "audit.jsonl"}
-PROTECTED_DIRS = ("approvals", "verdicts", "inventory", "snapshots", "outputs")
+PROTECTED_DIRS = ("approvals", "verdicts", "inventory", "snapshots", "outputs", "history")
 
 HARNESS = Path(__file__).resolve().parents[2]
 HARNESS_PARTS = {"scripts", "spec", "agents", "hooks", "rules", "skills", "commands", "schemas", "evals", "config"}
@@ -279,6 +280,22 @@ def protected(path: Path, m: Mission) -> str | None:
     return None
 
 
+def scratch(path: Path, m: Mission) -> bool:
+    """A file in the system's temporary folder and outside the project: not a change to what is measured."""
+    return rel_to(path, Path(tempfile.gettempdir())) is not None and rel_to(path, m.root.parent) is None
+
+
+def new_note(path: Path, m: Mission) -> bool:
+    """A Markdown file that does not exist yet, in the project's root, docs/ or notes/: it cannot change what the program does.
+
+    Elsewhere a new .md can be input (a prompt folder), and CLAUDE.md or AGENTS.md would change what Claude does.
+    """
+    root = m.root.resolve().parent
+    p = Path(path)
+    return (p.suffix.lower() == ".md" and not os.path.lexists(p) and p.stem.upper() not in ("CLAUDE", "CLAUDE.LOCAL", "AGENTS")
+            and p.parent.resolve() in (root, root / "docs", root / "notes"))
+
+
 def judges_the_mission(path: Path, m: Mission) -> bool:
     """True for the harness's own files: an agent may not rewrite what judges or limits it mid-mission."""
     r = rel_to(path, HARNESS)
@@ -318,7 +335,8 @@ def unconfirmed(path: str | Path, mission: dict) -> str:
            else "the user has not confirmed its goal")
     return (f"aiperf method gate: a mission is open and {why}, so {path} may not change yet. Show the user the target, guards and budget and "
             "ask them to run `perfctl confirm-slo --by <name>` (you cannot run it). `perfctl next` shows whether they have; check it once, "
-            "do not wait in a loop. To edit outside the mission, ask them to run `perfctl pause`.")
+            "do not wait in a loop. A benchmark or measuring script goes in `.perf/bench/`, which needs no contract. "
+            "To edit outside the mission, ask them to run `perfctl pause`.")
 
 
 def decide(cmd: str, m: Mission, cwd: str | os.PathLike, method_gate: bool = True) -> str | None:
@@ -344,9 +362,13 @@ def decide(cmd: str, m: Mission, cwd: str | os.PathLike, method_gate: bool = Tru
         if hit and draft:
             return unconfirmed(hit, mi)
         if hit:
+            from . import snapshot
+            if snapshot.lost(m):
+                return f"aiperf method gate: {snapshot.lost_text(m)}."
             return (f"aiperf method gate: this command changes {hit}, and no experiment contract is open, so no change may be made yet. "
                     "Run the loop: baseline -> profile -> diagnose -> plan (write .perf/contracts/NNN.json) -> then change one thing. "
-                    "After a reject, perfctl puts the files back itself. To edit outside the loop, ask the user to run `perfctl pause`.")
+                    "After a reject, perfctl puts the files back itself. A benchmark or measuring script goes in `.perf/bench/`, which needs no contract. "
+                    "To edit outside the loop, ask the user to run `perfctl pause`.")
     return None
 
 

@@ -63,6 +63,16 @@ def pyspy_top(raw_file: Path, top: int = 400) -> dict:
     return {"samples": total, "self": share(self_n) if total else [], "inclusive": share(incl_n) if total else []}
 
 
+def shares(top: dict, scale: float = 1.0, floor: float = 0.01, most: int = 12) -> list[dict]:
+    """Rows of a profile table as breakdown shares: lines of one function are added up, small rows are left out."""
+    total: dict = {}
+    for r in top.get("self") or []:
+        name = re.sub(r":\d+\)$", ")", r["frame"])
+        total[name] = total.get(name, 0) + float(r["share"]) * scale
+    ranked = sorted(total.items(), key=lambda kv: -kv[1])[:most]
+    return [{"name": k, "share": round(v, 4)} for k, v in ranked if v >= floor]
+
+
 def callgrind_top(annotate_file: Path, top: int = 400) -> dict:
     """Instruction (Ir) counts and shares per function from callgrind_annotate text output.
 

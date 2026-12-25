@@ -15,11 +15,12 @@ def main():
         return
     data = read_input()
     prompt = str(data.get("prompt") or "").lstrip()
-    if prompt.startswith("/") or mission_for(data).exists():  # a command already chose its path; an open mission has its own gates
-        return
+    m = mission_for(data)
+    if prompt.startswith("/") or (m.exists() and m.mission().get("status") not in ("done", "stopped")):
+        return  # a command already chose its path; an open mission has its own gates
     if intent.performance_request(prompt):
         print(intent.note(ROOT))
-        if flags.on("mission_gate"):
+        if flags.on("mission_gate") and not m.exists():
             intent.remember(data.get("session_id"))
 
 

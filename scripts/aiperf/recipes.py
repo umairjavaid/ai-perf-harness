@@ -10,8 +10,9 @@ HELP = """a recipe (.perf/recipes/main.json; `perfctl recipe init --kind script`
   {
     "device": "cpu",
     "limits": {"memory_gb": 4},
-    "command": ["python3", "measure.py"],
-    "cwd": "../..",
+    "command": ["python3", ".perf/bench/measure.py"],
+    "cwd": "../..", "env": {"PYTHONPATH": "."},
+    "hash_files": ["../bench/measure.py"],
     "outcome_metric": "seconds", "unit": "s",
     "parse": {"outcome": "seconds", "guards": {"errors": "errors"}}
   }
@@ -20,6 +21,8 @@ HELP = """a recipe (.perf/recipes/main.json; `perfctl recipe init --kind script`
   command  prints one JSON line per trial, here {"seconds": 1.9, "errors": 0}; parse names the keys to read
   cwd      where the command starts, relative to THIS FILE: "../.." is the project root for a recipe in .perf/recipes/
 
+Keep benchmark scripts in .perf/bench/: project files stay closed until a contract is open. PYTHONPATH "." lets such a script import
+the project's modules. hash_files (relative to this file) makes a changed benchmark count as another recipe.
 A baseline needs at least 5 trials: print 5 lines, or set "repeat": 5. Every field: schemas/recipe.schema.json in the harness."""
 
 KINDS = ("vllm", "sglang", "train", "script", "jax", "torch_xla", "trtexec", "tflite", "triton", "torchserve", "onnxruntime")
@@ -154,8 +157,10 @@ def build(kind: str, inv: dict, model: str | None = None, port: int | None = Non
                      "prints one JSON line per trial with latency percentiles, items_per_s and an output checksum (a guard that "
                      "catches changed outputs). Execution provider, graph optimization level and thread counts are what a contract changes.")
     else:
-        cmd = ["python3", "bench.py"]
+        cmd = ["python3", ".perf/bench/measure.py"]
         parse = {"outcome": "seconds", "aggregate": "median"}
+        notes.append("Write the benchmark to .perf/bench/measure.py: project files stay closed until a contract is open, .perf/bench/ does not. "
+                     "PYTHONPATH lets it import the project's modules.")
         notes.append("The command prints one JSON line per trial, or writes a result file named in parse.file "
                      "(parse.format json, jsonl, csv or regex).")
     if kind in EDGE_KINDS:
@@ -166,6 +171,8 @@ def build(kind: str, inv: dict, model: str | None = None, port: int | None = Non
     recipe = {"_notes": notes, "name": f"{kind}-main", "device": device, "limits": limits, "timeout_s": d["timeout_s"],
               "command": cmd, "cwd": "../..", "env": {}, "outcome_metric": d["metric"], "unit": d["unit"],
               "gpus": 1 if device in ("gpu", "tpu", "edge") else 0, "parse": parse}
+    if kind == "script":
+        recipe.update(env={"PYTHONPATH": "."}, hash_files=["../bench/measure.py"])
     if ports:
         recipe["ports"] = ports
     recipe.update(recipe_extra)

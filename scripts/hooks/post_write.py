@@ -32,9 +32,17 @@ def main():
             errs.append(f"iteration field ({doc.get('iteration')}) must match the file number ({Path(path).stem})")
         if errs:
             block("aiperf: experiment contract rejected:\n- " + "\n- ".join(errs))
+        shares = [i.get("name") for i in (read_json(m.root / "breakdowns" / f"{doc['iteration']:03d}.json") or {}).get("items") or []]
+        if shares and doc["bottleneck"].get("name") not in shares and doc.get("change_type") != "correctness":
+            sys.stderr.write(f"aiperf: bottleneck.name '{doc['bottleneck'].get('name')}' is not a share in breakdown {doc['iteration']:03d}, so the "
+                             f"verdict will be refused. Use one of its names, letter for letter: {', '.join(map(repr, shares[:8]))}\n")
         why = snapshot.ensure_before(m, doc["iteration"], deadline_s=5) if doc["iteration"] in m.open_contracts() else None
         if why:
             sys.stderr.write(f"aiperf: {why}\n")
+    elif rel.startswith("recipes/"):
+        wants, has = (m.mission().get("slo") or {}).get("outcome_metric"), doc.get("outcome_metric") or (doc.get("parse") or {}).get("outcome")
+        if wants and has and wants != has:
+            sys.stderr.write(f"aiperf: this recipe measures '{has}' but the goal's metric is '{wants}': a baseline from it will be refused\n")
     elif rel.startswith("runs/"):
         errs = []
         if not doc.get("recipe_hash"):
@@ -55,7 +63,7 @@ def main():
             if not i.get("source_tool"):
                 errs.append(f"'{name}': source_tool missing (the profiler that measured this share: "
                             + ", ".join(stoprules.PROFILE_SOURCES) + "; a verdict needs at least the targeted share from one)")
-            elif tools.get(i["source_tool"]) is False:
+            elif tools.get(stoprules.profiler_of(i) or i["source_tool"]) is False:
                 errs.append(f"'{name}': source_tool {i['source_tool']} is not installed on this machine (perfctl inventory); "
                             "a share cannot come from a tool that did not run")
             if not stoprules.evidence_path(i, m.root):

@@ -57,6 +57,8 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | File snapshots per contract and automatic undo on a reject | `aiperf/snapshot.py`, `perfctl snapshot` | Implemented for project files (git or not; files over 10 MB are not copied). Moves only `change.files` when the contract names them, lists the rest, and keeps a copy of whatever it replaces. Services, kernel settings and containers still need the contract's rollback step |
 | Output comparison: the recipe's result file, before against after (exact, text, JSON with tolerance) | `aiperf/outputs.py`, `output_match` guard in `perfctl verdict` | Implemented; opt-in per recipe, the verdict warns without it |
 | Alternating before and after runs (ABBA order, every round must agree) | `perfctl capture-pair` | Implemented; for recipes that start from the project's files |
+| Accepted changes kept in place | `snapshot.lost`, `perfctl snapshot reapply` | Implemented for project files: a file that went back to a version before an accept is reported by `perfctl next`, the edit gate and the Stop hook; a file edited into something new is left to its author |
+| One command per stage of the quick loop | `perfctl measure`, `try`, `confirm`, `close` | Implemented; they call the single-step commands, so every gate applies. The verdict still needs the diagnosis, planner and verification agents |
 | Plain-words performance requests pointed to `/perf` when no mission is open; optional one-time stop of the first edit (flag `mission_gate`) | `aiperf/intent.py`, `prompt_submit` hook | Implemented; English word list, advice only by default; effect on a model not measured yet |
 | No project change while a mission is open and its goal is unconfirmed or changed after confirmation | `pre_edit` and `pre_bash` hooks, `aiperf/shellwrite.py: unconfirmed` | Implemented |
 | Shell writes held to the edit rules | `aiperf/shellwrite.py`, `pre_bash` hook | Implemented, including git commands that change the working tree, downloads and archives; cannot see writes made inside a program |
@@ -69,7 +71,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 - **Commands:** 10 in `commands/`, with `/perf` as the front door.
 - **Rules:** 7 files in `rules/aiperf/`. **Schemas:** 7 (6 hand-offs and the recipe) in `schemas/`. **Contexts:** 3 in `contexts/`.
 - **MCP servers:** none. `.claude-plugin/plugin.json` declares skills and commands; agents and hooks load by convention.
-- **Tests:** 350 unit tests, 360 labelled engine eval cases (355 pass; the 5 failures are documented gaps: 3 in the heavy-job gate, 2 in recognising a request), a demo mission, CI on Python 3.9 and 3.12.
+- **Tests:** 363 unit tests, 368 labelled engine eval cases (363 pass; the 5 failures are documented gaps: 3 in the heavy-job gate, 2 in recognising a request), a demo mission, CI on Python 3.9 and 3.12.
 - **Benchmark:** lives in the separate repo `umairjavaid/aiperf-bench` and drives this harness from outside.
 
 ## A mission

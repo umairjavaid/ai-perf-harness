@@ -5,7 +5,7 @@ level. Effort only changes how many specialists and rival ideas surround them.
 """
 from __future__ import annotations
 
-from . import roster, stats, stoprules
+from . import contract, roster, stats, stoprules
 from .preflight import inventory_path
 from .state import Mission, read_json
 
@@ -76,6 +76,19 @@ def _flag_hints(m: Mission) -> dict:
     return extra
 
 
+def _mechanism_unmeasured(m: Mission, n: int) -> str | None:
+    """How to add the mechanism metric when the runs do not carry it: judged without it, a real gain comes out `suspicious`."""
+    name = ((read_json(m.contract_path(n)) or {}).get("mechanism_metric") or {}).get("name")
+    lacking = [p for p in ("before", "after")
+               if ((read_json(m.root / "runs" / f"{n:03d}-{p}.json") or {}).get("mechanism") or {}).get(name) is None]
+    if not name or not lacking:
+        return None
+    return (f"the {' and '.join(lacking)} run does not carry the contract's mechanism metric `{name}`, and without it a gain is judged suspicious. "
+            f"If a profile can show it, take the after profile (`perfctl profile --iteration {n} --phase after ...`, same tool as before), then for each "
+            f"run `perfctl mechanism --run .perf/runs/{n:03d}-<phase>.json --name {name} --iteration {n} --phase <phase> --kind self "
+            "--frame '<function name>'`; `predicted_after` is then a share of samples from 0 to 1")
+
+
 def decide(m: Mission) -> dict:
     mission = m.mission()
     th = mission["thresholds"]
@@ -92,8 +105,14 @@ def decide(m: Mission) -> dict:
             return step("intake", "the SLO, guards, budget or thresholds changed after the user confirmed them: "
                                   "show the change and ask the user to run `perfctl confirm-slo` again" + LOOK_AGAIN)
         return step("intake", "the user has not confirmed the SLO: show it and ask them to run `perfctl confirm-slo --by <name>`" + LOOK_AGAIN)
+    from . import snapshot
+    lost = snapshot.lost_text(m) if mission.get("status") != "paused" else None
+    if lost:
+        return step("reapply", lost)
     if mission.get("status") in ("done", "stopped", "paused"):
-        return step("none", f"the mission is {mission['status']}")
+        again = (". For a new goal run `perfctl init --title \"<goal>\"`: it keeps this mission under .perf/history/ and starts a fresh one"
+                 if mission["status"] != "paused" else "")
+        return step("none", f"the mission is {mission['status']}{again}")
     if not inventory_path(m).exists():
         return step("inventory", "the hardware has not been studied: run `perfctl inventory`")
     if not m.inventory():
@@ -104,7 +123,7 @@ def decide(m: Mission) -> dict:
                                  "`perfctl model detect`, or have context-inventory write \"model_type\" in .perf/workload.json "
                                  f"(one of {', '.join(modeltypes.TYPES)})")
     if not m.baseline():
-        return step("baseline", "there is no baseline")
+        return step("baseline", "there is no baseline: write the recipe and the benchmark script, then `perfctl measure` sets the baseline, profiles and writes the breakdown")
 
     numbers = [int(p.stem) for p in (m.root / "contracts").glob("*.json") if p.stem.isdigit()]
     n = max(numbers, default=0)
@@ -116,14 +135,21 @@ def decide(m: Mission) -> dict:
         v = read_json(m.verdict_path(n))
         tag = f"{n:03d}"
         if not v:
+            errs = contract.check(read_json(m.contract_path(n)) or {}, m) if not (m.root / "runs" / f"{tag}-after.json").exists() else []
+            if errs:
+                return step("fix_contract", f"contract {tag} is not valid, so no verdict can be given on it: " + "; ".join(errs), iteration=n)
             for name, action, why in (("before", "capture_before", "the contract is open and nothing has been measured. If the recipe starts "
-                                       "the program from the project's files, make the change and run `perfctl capture-pair` instead: it alternates before and after"),
+                                       "the program from the project's files, make the change and have verification run `perfctl try --judge` instead: "
+                                       "before and after in turn, the after profile, the mechanism metric and the verdict"),
                                       ("after", "change_and_capture_after", "the before run exists. Each file is copied before the change, so a reject is undone by perfctl")):
                 if not (m.root / "runs" / f"{tag}-{name}.json").exists():
                     return step(action, why, iteration=n)
-            return step("verdict", "both runs exist", iteration=n)
+            hint = _mechanism_unmeasured(m, n)
+            return step("verdict", "both runs exist", iteration=n, **({"hint": hint} if hint else {}))
         if v.get("verdict") == "suspicious":
-            return step("rerun_after", "the gain is unexplained: capture the after run once more and judge with --rerun", iteration=n)
+            hint = _mechanism_unmeasured(m, n)
+            return step("rerun_after", "the gain is unexplained: capture the after run once more and judge with --rerun (`perfctl try --judge` does both)", iteration=n,
+                        **({"hint": "try this first, then judge without --rerun: " + hint} if hint else {}))
         if v.get("verdict") == "void":
             return step("recapture", f"the last verdict was void: {v.get('reason')}", iteration=n)
 
@@ -132,13 +158,13 @@ def decide(m: Mission) -> dict:
     if stop["stop"] and ledger and ledger[-1].get("verdict") == "accept" and not started:
         # The book's loop ends with a profile of what was shipped: the before/after is shown in profiles, not only timings.
         return step("profile", "take the after profile of the accepted deployment (same profiler, same load) before closing, "
-                               f"as .perf/breakdowns/{new}.json, so the report shows the bottleneck before and after",
+                               f"as .perf/breakdowns/{new}.json, so the report shows the bottleneck before and after: `perfctl measure`",
                     iteration=int(new), final=True)
     if stop["stop"]:
-        return step("close", "; ".join(f"{f['rule']}: {f['detail']}" for f in stop["fired"]))
+        return step("close", "; ".join(f"{f['rule']}: {f['detail']}" for f in stop["fired"]) + ". Run `perfctl close`")
     confirm = [x for x in stop["notes"] if "not yet confirmed" in x]
     if confirm:
-        return step("confirm", confirm[0])
+        return step("confirm", confirm[0] + ". In one command: `perfctl confirm`")
 
     extra: dict = {"iteration": int(new)}
     if not started:
@@ -180,14 +206,18 @@ def decide(m: Mission) -> dict:
                          hint="first ask code-intelligence to map the top breakdown items to source lines, config keys or flags")
         return step("diagnose", "the breakdown is ready", **extra)
     rt = roster.route(m, order.get("owning_division"))
-    if rt:
+    solo = extra["effort"]["tier"] == "solo"
+    if rt and not solo:
         extra["route"] = rt
     rejected = len(_rejects(m, top["name"]))
     if rejected >= max(1, int(th["attempt_limit"]) - 1):
         extra.update(also_call=["research-scout"],
                      hint=f"{rejected} fixes were already rejected on this bottleneck: add research-scout for ideas outside the playbook")
     if not list((m.root / "proposals").glob(f"{new}-*.json")):
+        if solo:
+            extra.setdefault("hint", f"quick mode: `diagnosis` writes the proposal itself, in .perf/proposals/{new}-diagnosis.json; no specialist is needed")
         return step("propose", "the cause is confirmed", **extra)
     if extra["effort"]["lead_merge"] and (not rt or rt["lead"]) and not (m.root / "proposals" / f"{new}-lead.json").exists():
         return step("merge", "specialist proposals are waiting for the division lead", **extra)
+    extra.pop("route", None)  # nobody is left to call but the planner
     return step("plan", "proposals are ready for a contract", **extra)

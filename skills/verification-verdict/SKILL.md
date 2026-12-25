@@ -9,6 +9,8 @@ Your worst failure is a false accept. Judge against the contract and nothing els
 
 ## Steps
 
+When the change is in the project's files and the contract is open, one command does all of it: `perfctl try --judge` runs before and after in turn, takes the after profile, fills in the mechanism metric and records the verdict. Read its output, check point 3 below, and report. Otherwise:
+
 1. Confirm `runs/NNN-before.json` and `runs/NNN-after.json` carry the contract's `recipe.hash`. A different setup voids the run.
 2. Confirm both runs captured the mechanism metric and every guard. Missing guard = broken guard.
 3. If the change touched numerics (precision, fusion, compile, kernel), get a Correctness & Numerics report and put its pass/fail into a guard (for example `max_abs_err` or `eval_accuracy`).

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import re
 
 from . import stats
 from .state import Mission
@@ -122,6 +123,13 @@ CEILING_SOURCES = ("ncu", "ceiling-benchmark")
 # Tools whose output is a profile (where the time went), as the book uses them. Timings plus arithmetic are a model,
 # not a profile: on the laptop vLLM run a diagnosis built its "breakdown" from benchmark numbers and bytes per step.
 PROFILE_SOURCES = ("nsys", "ncu", "torch-profiler", "py-spy", "perf", "callgrind", "rocprof", "rocprofv3")
+
+
+def profiler_of(item: dict) -> str | None:
+    """The profiler a share came from, read from how people write it: "nsys", "nsys stats (kernel table)", "PyTorch profiler"."""
+    text = " ".join(str(item.get("source_tool") or "").lower().replace("_", "-").split())
+    text = re.sub(r"^(py)?torch[ .-]?profiler\b", "torch-profiler", text)
+    return next((t for t in sorted(PROFILE_SOURCES, key=len, reverse=True) if re.match(re.escape(t) + r"(?![\w-])", text)), None)
 
 
 def evidence_path(item: dict, root) -> "Path | None":
