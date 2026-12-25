@@ -22,6 +22,47 @@ NOUVEAU_LAPTOP = {
     "cpu": {"governor": "powersave"}, "numa": {"count": 1}, "storage": {"filesystems": []}, "host": {}}
 
 
+class DesktopTest(unittest.TestCase):
+    """The 6 GB reserve is for a screen someone uses on this machine, not for whoever came in over ssh."""
+
+    def test_an_ssh_login_is_not_a_desktop(self):
+        self.assertEqual(hwprobe.desktop_env({"XDG_SESSION_TYPE": "tty", "SSH_TTY": "/dev/pts/0"}), {})
+        for d in ("localhost:10.0", "10.0.0.5:0"):
+            self.assertEqual(hwprobe.desktop_env({"DISPLAY": d, "XDG_SESSION_TYPE": "tty"}), {})
+
+    def test_a_local_desktop_is_still_found(self):
+        for env in ({"DISPLAY": ":0"}, {"DISPLAY": "unix:1"}, {"WAYLAND_DISPLAY": "wayland-0"}, {"XDG_SESSION_TYPE": "x11"},
+                    {"XDG_SESSION_TYPE": "wayland"}, {"XDG_CURRENT_DESKTOP": "GNOME", "XDG_SESSION_TYPE": "tty"}):
+            self.assertTrue(hwprobe.desktop_env(env), env)
+
+    def test_a_desktop_used_by_someone_else_is_found_over_ssh(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "1").write_text("UID=1000\nACTIVE=1\nTYPE=tty\nCLASS=user\n")
+            self.assertEqual(hwprobe.desktop_logins(d), [])
+            (Path(d) / "2").write_text("UID=1000\nACTIVE=1\nTYPE=wayland\nCLASS=user\n")
+            self.assertEqual(hwprobe.desktop_logins(d), ["wayland"])
+        self.assertEqual(hwprobe.desktop_logins("/nonexistent"), [])
+        with mock.patch.object(hwprobe, "desktop_logins", return_value=["wayland"]):
+            self.assertTrue(hwprobe.display_info()["graphical_session"])
+
+    def test_a_small_server_can_measure_and_a_small_desktop_keeps_its_reserve(self):
+        five = {"MemTotal": 5 * guard.GIB, "MemAvailable": int(4.32 * guard.GIB), "SwapTotal": 0, "SwapFree": 0}
+        host = {"cgroup_limits": {}, "x": 1}
+        with mock.patch.object(hwprobe, "meminfo", return_value=five), mock.patch.object(hwprobe, "host_info", return_value=host):
+            server = guard.budget({"display": {"graphical_session": False}})
+            self.assertEqual((server["reserve_gb"], server["memory_cap_gb"]), (2.0, 2.32))
+            desk = guard.budget({"display": {"graphical_session": True}})
+            self.assertEqual((desk["reserve_gb"], desk["memory_cap_gb"]), (6.0, 0.0))
+
+    def test_a_memory_refusal_says_what_claude_can_do_alone(self):
+        some, none = preflight.memory_ways(2.32), preflight.memory_ways(0.0)
+        self.assertIn("without the user", some)
+        self.assertIn("at most 2.32", some)
+        self.assertNotIn("without the user", none)
+        self.assertIn("tell the user", none)
+
+
 class InventoryTest(unittest.TestCase):
     def test_probe_runs_here_and_has_every_section(self):
         inv = hwprobe.probe()

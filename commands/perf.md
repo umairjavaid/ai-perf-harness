@@ -55,6 +55,8 @@ If the user named no number, propose one. Show the target, the guards and the bu
 
 You cannot run this for them. While you wait, do what needs no confirmation: read the code, write the recipe and the benchmark script. The user may confirm at any moment and nothing tells you, so **just before you end a turn to wait, run `perfctl next` once more, in a command of its own**. End the turn only if it still says `intake`; otherwise carry on. Never wait in a loop.
 
+If the user said they are away, do not end on a question alone. When a step is refused, first do what the refusal says you can do yourself. If only the user can unblock it, end with a result: what you measured or read, the likely cause, the change you would make, and the one command they need to run.
+
 ## 5. The quick loop
 
 Run `perfctl next` whenever you are unsure: it reads the files and names the step. Give each agent the iteration number and the `.perf/` paths it reads and writes. You run `perfctl` and apply the change; the agents profile, diagnose, plan and judge, and `perfctl verdict` refuses if they did not.

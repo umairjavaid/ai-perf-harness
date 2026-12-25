@@ -74,7 +74,7 @@ same preflight and then the job. `perfctl guard` needs a fresh `perfctl inventor
 
 The budget keeps max(6 GB, 20% of RAM) free on a machine with a desktop session, max(2 GB, 8%) on a
 headless one. A guard kill is reported with the reason and the peak; shrink the job and try again.
-Never raise `limits.memory_gb` just to get past the guard.
+Never raise `limits.memory_gb` just to get past the guard. When preflight refuses because the number was a guess, lowering it to what the job really needs is yours to decide; the reserve is not.
 
 The pre-Bash hook blocks unguarded model servers, training launchers, GPU containers and the bundled
 benchmark workloads, and blocks backgrounding a guarded job (`&`, `nohup`): an orphan escapes the

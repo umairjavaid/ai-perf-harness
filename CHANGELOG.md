@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Changed
+- A machine reached over ssh no longer counts as a desktop in use because of `XDG_SESSION_TYPE=tty` or a forwarded `DISPLAY`, which kept 6 GB free and refused every run on a small server. A desktop used by someone else is now found through systemd's logins too. Run `perfctl inventory` again on such a machine. The reserves themselves are unchanged.
+- A run refused for memory says what Claude can settle without the user, and what to report when it cannot.
 - A contract that fails its check opens nothing: no project edit and no capture. The refusal says what is wrong with it. Before, the file alone opened the gate.
 - A mechanism metric the recipe does not print must say `"source": "profile"` in the contract; `perfctl try` then takes it from the before and after profiles.
 - The goal's `outcome_metric` must be a bare field name, and its numbers must be numbers, checked when `mission.json` is written and at `perfctl confirm-slo`.
