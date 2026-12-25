@@ -107,7 +107,7 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Priority:** P0. **Status:** Tested. **Depends on:** nothing.
 - **Accept:** detached and doubly forked children count towards the cap and end with the run. Without cgroups, the guard says that its limit is weaker, and unattended mode refuses. Container caps apply to every form of container start, or that start is refused.
 - **Tests:** `tests/test_guard_tree.py`: the two escapes from the audit without cgroups and, in CI, in a systemd scope; container starts with a stub and, in CI, with a real Docker daemon.
-- **Open:** unattended missions are refused everywhere for now (D-026); the check for a missing cgroup comes with SAFE-6. A program that calls Docker by its full path or through its API is not seen, and neither is a job that asks systemd for a scope of its own. Each container gets the whole cap, so several together are held only by the watchdog's check of the machine's free memory. A container that a script starts detached keeps its cap and stays when the run ends normally. On macOS only the job's process group is held.
+- **Open:** unattended missions are refused everywhere for now (D-026); the check for a missing cgroup comes with SAFE-6. Jobs get no address of Docker's daemon or of systemd (D-027), but a program written to open the daemon's socket, to use `at` or to reset its CPU cores still can. The containers of a job and its own processes hold the cap separately, so both together can take twice as much; the watchdog's floor for the machine's free memory still applies. On macOS only the job's process group is held.
 
 ### SAFE-8 Agent permission labels are enforced or dropped (F11)
 - **Priority:** P1. **Status:** Not started. **Depends on:** VAL-3.

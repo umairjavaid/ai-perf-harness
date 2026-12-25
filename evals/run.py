@@ -230,7 +230,7 @@ def solve_contract(tmp: Path, case: dict) -> str:
 def solve_gate(tmp: Path, case: dict) -> str:
     perf = setup(tmp, dict(case, baseline=None))
     if case.get("approved"):
-        must(ctl(perf, "approve", "--iteration", 1, "--command", case["approved"], "--by", "human", "--rollback", "undo"))
+        must(ctl(perf, "approve", "--iteration", 1, "--command", case["approved"], "--by", "human", "--rollback", "undo", "--not-production"))
     if case.get("recipe"):
         write_json(perf / "recipes/main.json", case["recipe"])
     if case.get("edit"):  # the Edit or Write tool on one file, through the real hook

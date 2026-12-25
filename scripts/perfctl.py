@@ -1558,6 +1558,11 @@ def cmd_platform(a, m: Mission):
     out("\n".join(lines), False)
 
 
+def _shared(cmds: list, m: Mission) -> bool:
+    """True when a command changes a cluster or another system that more than this machine depends on."""
+    return any(h["scope"] == "cluster" for c in cmds for h in livecheck.classify(c, m.root.parent).get("hits", []))
+
+
 def cmd_approve(a, m: Mission):
     if a.last:
         # The newest request an agent wrote. The human reads it here and answers on the keyboard; a pipe cannot answer.
@@ -1579,14 +1584,19 @@ def cmd_approve(a, m: Mission):
                      "or use the explicit form: perfctl approve --iteration N --command \"...\" --by NAME --rollback \"...\"")
         if input("Approve exactly this? [y/N] ").strip().lower() not in ("y", "yes"):
             sys.exit("not approved")
+        if _shared(cmds, m) and not a.not_production:
+            a.not_production = input("Is the target free of production traffic and data? [y/N] ").strip().lower() in ("y", "yes")
         a.iteration = int(req.get("iteration") or (reqs[-1].stem if reqs[-1].stem.isdigit() else 0))
         a.command, a.rollback = cmds, req["rollback"]
     if a.iteration is None or not a.command or not a.rollback:
         sys.exit("perfctl: approve needs --iteration, --command and --rollback (or --last to approve the newest request)")
+    if _shared(a.command, m) and not a.not_production:
+        sys.exit("perfctl: refused: this changes a cluster or another shared system. AIPERF does not change production systems in this release (D-027). If the target "
+                 "serves no production traffic and holds no production data, say so with --not-production")
     n = a.iteration
     path = m.root / "approvals" / f"{n:03d}.json"
     row = {"iteration": n, "command_prefixes": a.command, "approved_by": a.by, "rollback": a.rollback,
-           "approved_at": now_iso(), "revoked": False}
+           "approved_at": now_iso(), "revoked": False, **({"not_production": True} if a.not_production else {})}
     write_json(path, row)
     out(row, True)
 
@@ -2793,6 +2803,7 @@ def main(argv=None):
     s.add_argument("--iteration", type=int); s.add_argument("--command", action="append")
     s.add_argument("--by", required=True); s.add_argument("--rollback")
     s.add_argument("--last", action="store_true", help="show the newest request in .perf/approval-requests/ and ask y/N on the terminal")
+    s.add_argument("--not-production", action="store_true", help="the target serves no production traffic and holds no production data (needed for clusters)")
     s.set_defaults(f=cmd_approve)
     s = sub.add_parser("confirm-slo", help="HUMAN ONLY: confirm the SLO, guards, budget and thresholds in mission.json and activate the mission")
     s.add_argument("--by", required=True); s.add_argument("--revoke", action="store_true")

@@ -56,8 +56,8 @@ def refusal(cmd: str, mode: str | None, project: Path) -> str | None:
 
 def record(m: Mission, mode: str | None, session: str | None, project: Path) -> None:
     """The person who starts Claude Code can switch the refusal off with AIPERF_UNATTENDED. Then the mission says so."""
-    on = switched_on(project) and os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") != "1"
-    if (alone(mode) or on) and m.exists() and m.raw().get("status") not in ("done", "stopped"):
+    nobody = alone(mode) or os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") != "1"  # with the switch on, a client that does not say counts as alone
+    if nobody and switched_on(project) and m.exists() and m.raw().get("status") not in ("done", "stopped"):
         path = m.root / LOG
         row = {"session_id": session, "mode": mode or "unknown"}
         if not any({k: r.get(k) for k in row} == row for r in read_jsonl(path)):

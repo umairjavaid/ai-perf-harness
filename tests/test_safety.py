@@ -242,7 +242,7 @@ class GuardTest(unittest.TestCase):
         job = [sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"]
         b = guard.budget(None, 0.5)
         popen = guard.subprocess.Popen
-        with mock.patch.object(guard, "wrap_command", lambda cmd, b: ["systemd-run", *cmd]), \
+        with mock.patch.object(guard, "wrap_command", lambda cmd, b, before=(): ["systemd-run", *cmd]), \
                 mock.patch.object(guard.subprocess, "Popen", side_effect=lambda full, **kw: popen(full[1:], **kw)):
             r = guard.run(job, b, timeout=30)["guard"]
         self.assertTrue(r["killed"])
@@ -552,7 +552,7 @@ class LiveCommandInARecipeTest(unittest.TestCase):
         self.assertFalse(self.ran.exists())
 
     def test_a_human_approval_still_counts(self):
-        perfctl(self.p.perf, "approve", "--iteration", "1", "--command", "kubectl delete deploy prod", "--by", "human", "--rollback", "none")
+        perfctl(self.p.perf, "approve", "--iteration", "1", "--command", "kubectl delete deploy prod", "--by", "human", "--rollback", "none", "--not-production")
         r = self.capture(["kubectl", "delete", "deploy", "prod"])
         self.assertEqual((r.returncode, self.ran.exists()), (0, True), r.stderr)
 

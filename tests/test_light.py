@@ -213,13 +213,24 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("load once", " ".join(self.start()["tried_here_before"]))  # the next goal, in the same project
         self.assertEqual(s.run("next")["action"], "intake")
 
-    def test_a_mission_keeps_its_records_where_names_begin_like_a_key(self):
-        s = Session(self, str(Path(self.s.dir) / "hf_inference_server" / "sk-learn-pipeline-with-a-very-long-name-v2"))
+    def test_a_mission_keeps_its_records_in_a_folder_named_like_a_key(self):
+        self.whole_mission("hf_inference_server")
+
+    def test_a_mission_keeps_its_records_in_an_ordinary_folder(self):
+        self.whole_mission("inference_server")
+
+    def test_a_mission_keeps_its_records_below_two_such_folders(self):
+        self.whole_mission("npm_server/sk-learn-pipeline-with-a-very-long-name-v2")
+
+    def whole_mission(self, folder):
+        s = Session(self, str(Path(self.s.dir) / folder))
         s.dir.mkdir(parents=True)
         self.s, name = s, "hf_generate_benchmark.py"
         prog, helper = s.dir / name, s.dir / "npm_install_all_packages.py"
+        other = s.dir / "sk-FlashAttention2-Llama-3-8B-results-2026.py"
         prog.write_text(app(0.5, 0.3))
         helper.write_text("x = 1\n")
+        other.write_text("y = 1\n")
         self.start(run=f"python3 {name}")
         self.confirm()
         s.run("measure")
@@ -229,10 +240,11 @@ class LightMissionTest(unittest.TestCase):
         for text, why in ((app(0.05, 0.01).replace("sum(xs)", "sum(xs) + 1"), "result is not the same"), (app(0.05, 0.6), "")):  # wrong, then slower
             s.write(name, text)
             s.write(helper.name, "x = 2\n")
+            s.write(other.name, "y = 2\n")
             res = s.run('check "score" --part score=0.1 --less none')
-            self.assertEqual((res["verdict"], sorted(res["put_back"])), ("not kept", [name, helper.name]))
+            self.assertEqual((res["verdict"], sorted(res["put_back"])), ("not kept", sorted([name, helper.name, other.name])))
             self.assertIn(why, res["reason"])
-            self.assertEqual((prog.read_text(), helper.read_text()), (good, "x = 1\n"))
+            self.assertEqual((prog.read_text(), helper.read_text(), other.read_text()), (good, "x = 1\n", "y = 1\n"))
         s.run("use 2")
         self.assertIn("+ 1", prog.read_text())
         s.run("use best")
@@ -242,7 +254,11 @@ class LightMissionTest(unittest.TestCase):
         self.assertEqual(s.run("close")["status"], "done")
         self.assertIn("ok", s.run("verify"))
         self.assertEqual(s.read(".perf/verdicts/001.json")["files"], {name: "modified"})
-        self.assertIn(name, (s.dir / ".perf/reports/report.md").read_text())
+        report = (s.dir / ".perf/reports/report.md").read_text()
+        self.assertIn(name, report)
+        rows = [s.read(f".perf/verdicts/00{n}.json")["files"] for n in (2, 3)]
+        self.assertEqual([set(r) for r in rows], [{name, helper.name, other.name}] * 2)
+        self.assertEqual(s.read(".perf/recipes/main.json")["command"][-1], name)
         for f in (s.dir / ".perf").rglob("*"):
             if f.is_file():
                 self.assertNotIn(b"[removed]", f.read_bytes(), f)
