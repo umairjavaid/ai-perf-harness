@@ -17,7 +17,7 @@ import datetime as _dt
 import json
 import re
 
-from . import hwprobe, snapshot, stats
+from . import hwprobe, journal, snapshot, stats
 from . import verdict as V
 from .state import Mission, append_jsonl, now_iso, read_json, read_jsonl, write_json
 
@@ -147,7 +147,7 @@ def judge(before: dict, after: dict, th: dict, direction: str, guards: list, out
 
 
 def record(m: Mission, n: int, change: str, parts: dict, timed: set, keep: list, files: dict, res: dict, before: dict, after: dict, before_path: str,
-           after_path: str) -> dict:
+           after_path: str, then: dict | None = None) -> dict:
     """The verdict file and ledger row, in the form the other modes use; an accept moves the baseline."""
     slo, base = m.mission().get("slo") or {}, m.baseline()
     d, o = slo.get("direction", "lower"), res["outcome"]
@@ -156,24 +156,24 @@ def record(m: Mission, n: int, change: str, parts: dict, timed: set, keep: list,
     rows = {k: {"part": k, "share": round(v, 4), **({"time": round(v * was, 4)} if d == "lower" else {})} for k, v in parts.items()}
     res = dict(res, light=True, iteration=n, change=change, files=files, work_kept=keep, measured=[r for k, r in rows.items() if k in timed],
                claimed=[r for k, r in rows.items() if k not in timed], judged_at=now_iso(), before_run=before_path, after_run=after_path, traced=True)
-    write_json(m.verdict_path(n), res)
+    writes, what = [(m.verdict_path(n), res, False)], f"the verdict on version {n}"
     if res["verdict"] == "void":
-        append_jsonl(m.voids_path, {"iteration": n, "reason": res["reason"], "at": now_iso(), "gpu_hours": hours})
+        journal.commit(m.root, what, [*writes, (m.voids_path, {"iteration": n, "reason": res["reason"], "at": now_iso(), "gpu_hours": hours}, True)], then)
         return res
     part = ", ".join(parts)
     key = re.sub(r"[^a-z0-9]+", "-", change.lower()).strip("-")[:60] or f"version-{n}"
-    append_jsonl(m.tried_path, {"iteration": n, "change_key": key, "bottleneck": part, "verdict": res["verdict"], "flags": res.get("flags") or [],
-                                "context_hash": m.context_hash(), "context": m.context(), "at": now_iso()})
+    writes.append((m.tried_path, {"iteration": n, "change_key": key, "bottleneck": part, "verdict": res["verdict"], "flags": res.get("flags") or [],
+                                "context_hash": m.context_hash(), "context": m.context(), "at": now_iso()}, True))
     if res["verdict"] == "accept":
         base = {**base, "values": after["outcome"]["values"], "median": o["after"]["median"], "noise_pct": o["after"]["noise_pct"], "source_run": after_path,
                 "iteration": n, "boot_id": hwprobe.boot_id(), "set_at": now_iso(), "reason": "faster version kept", "guards": after.get("guards") or {}}
-        write_json(m.baseline_path, base)
-        append_jsonl(m.baselines_history_path, base)
+        writes += [(m.baseline_path, base, False), (m.baselines_history_path, base, True)]
     gap = None if slo.get("target") is None else round(stats.gain_pct(base["median"], slo["target"], d), 3)
-    append_jsonl(m.ledger_path, {
+    writes.append((m.ledger_path, {
         "iteration": n, "bottleneck": part, "regime": None, "share": round(min(1.0, sum(parts.values())), 4), "change": change, "change_key": key, "owner_agent": "main",
         "before": o["before"]["median"], "after": o["after"]["median"], "gain_pct": round(o["gain_pct"], 3), "verdict": res["verdict"], "flags": res.get("flags") or [],
-        "predicted_mid_pct": None, "baseline_after": base["median"], "remaining_gap_pct": gap, "gpu_hours": hours, "at": now_iso()})
+        "predicted_mid_pct": None, "baseline_after": base["median"], "remaining_gap_pct": gap, "gpu_hours": hours, "at": now_iso()}, True))
+    journal.commit(m.root, what, writes, then)
     return res
 
 

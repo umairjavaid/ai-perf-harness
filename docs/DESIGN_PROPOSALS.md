@@ -44,6 +44,8 @@ Controls at level 1:
 
 ## DP-2 Transactional mission storage (REL-1, REL-2)
 
+**Status.** Step 1 is built (D-019, D-020). Step 2 is not needed for now: the lock alone lost no entry.
+
 **Problem.** A verdict touches several files. A stop in the middle leaves a state no command repairs (F7), and memory loses entries (F8).
 
 **Existing behavior.** JSON and JSONL files; a lock only in `integrity.py`.

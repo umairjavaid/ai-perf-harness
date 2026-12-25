@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 
 LOG = "integrity.jsonl"
+INTENT = "intent.json"  # a step over several files that is under way (journal.py)
 STATUS = "status.jsonl"  # every status perfctl gave the mission
 ENDED = ("done", "stopped")
 AUDIT = "audit.jsonl"  # not committed: refused commands are nobody else's business
@@ -130,8 +131,8 @@ _ALONE: dict = {}  # missions this process already holds: one command may run ot
 
 
 @contextlib.contextmanager
-def alone(root: Path, what: str, wait_s: float = 10.0):
-    """One judging command per mission at a time. The system drops the lock when its process ends, also when it is killed."""
+def alone(root: Path, what: str, wait_s: float = 10.0, name: str = ".mission.lock"):
+    """One judging command per mission at a time (or one writer of the folder that `name` guards). The system drops the lock when its process ends, also when it is killed."""
     key = str(Path(root).resolve())
     try:
         import fcntl
@@ -140,7 +141,7 @@ def alone(root: Path, what: str, wait_s: float = 10.0):
     if key in _ALONE or fcntl is None or not Path(root).is_dir():
         yield
         return
-    with open(Path(root) / ".mission.lock", "a+", encoding="utf-8") as fh:
+    with open(Path(root) / name, "a+", encoding="utf-8") as fh:
         end = time.monotonic() + wait_s
         while True:
             try:
@@ -251,8 +252,55 @@ def _verify(root: Path) -> dict:
     for f, sha in last.items():
         if sha is not None and f not in files and not (f == AUDIT and not (root / AUDIT_HERE).exists()):
             problems.append(f"{f} was removed outside perfctl")
+    doc, problem = open_intent(root, rows)
+    if doc:
+        problems.append(f"{doc['what']} was interrupted; the next perfctl command that works on the mission, such as `perfctl next`, finishes it")
+    problems += [problem] if problem else []
     problems += status_problems(root)
+    if not doc:
+        seen = {p for row in rows if row.get("event") == "accepted" for p in row.get("problems") or []}
+        problems += [p for p in record_problems(root) if p not in seen]  # a human may have taken an old record as it is
     return {"tracked": True, "problems": problems}
+
+
+def open_intent(root: Path, rows: list[dict]) -> tuple[dict | None, str | None]:
+    """(the step that was decided and not finished, a problem with its file)."""
+    said = next((row for row in reversed(rows) if row.get("event") in ("intent", "done", "accepted", "start")), {})
+    if said.get("event") != "intent":
+        return None, None
+    if digest(root / INTENT) != said["sha256"]:
+        return None, f"{said['what']} was interrupted and {INTENT}, which says how to finish it, was changed or removed outside perfctl"
+    return json.loads((root / INTENT).read_text(encoding="utf-8")), None
+
+
+def record_problems(root: Path) -> list[str]:
+    """Do the verdicts, both ledgers and the baseline tell the same story? Files that cannot be read are reported elsewhere."""
+    def lines(name):
+        try:
+            return [json.loads(x) for x in (root / name).read_text(encoding="utf-8").splitlines() if x.strip()]
+        except FileNotFoundError:
+            return []
+    try:
+        final = {int(p.stem): json.loads(p.read_text(encoding="utf-8")).get("verdict") for p in sorted((root / "verdicts").glob("*.json")) if p.stem.isdigit()}
+        final = {n: v for n, v in final.items() if v in ("accept", "reject")}
+        out = []
+        for name in ("ledger.jsonl", "tried.jsonl"):
+            got: dict = {}
+            for row in lines(name):
+                got.setdefault(row.get("iteration"), []).append(row.get("verdict"))
+            for n in sorted(set(final) | {n for n in got if isinstance(n, int)}):
+                rows = got.get(n, [])
+                if rows != [final[n]] if n in final else rows:
+                    out.append(f"iteration {n}: the verdict file says {final.get(n, 'nothing final')}, {name} says {', '.join(map(str, rows)) or 'nothing'}")
+        history = lines("baselines.jsonl")
+        base = json.loads((root / "baseline.json").read_text(encoding="utf-8")) if (root / "baseline.json").exists() else None
+        if base and history and any(base.get(k) != history[-1].get(k) for k in ("iteration", "median", "source_run")):
+            out.append("baseline.json is not the last row of baselines.jsonl")
+        if base and base.get("iteration") and final.get(base["iteration"]) != "accept":
+            out.append(f"the baseline comes from iteration {base['iteration']}, which was not accepted")
+        return out
+    except (ValueError, AttributeError, TypeError, OSError):
+        return []
 
 
 def status_problems(root: Path) -> list[str]:

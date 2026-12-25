@@ -5,8 +5,8 @@ contract and the mission thresholds, which were fixed before the change ran.
 """
 from __future__ import annotations
 
-from . import hwprobe, stats
-from .state import Mission, append_jsonl, now_iso, write_json
+from . import hwprobe, journal, stats
+from .state import Mission, now_iso
 
 
 SAME_CODE_PCT = 5.0  # two copies of the same code differed by up to 3.6% on average, in every one of five rounds (one real session)
@@ -156,23 +156,26 @@ def judge(contract: dict, before: dict, after: dict, th: dict, rerun: bool = Fal
                            "within_range": pe["outcome_gain_pct_low"] <= o["gain_pct"] <= pe["outcome_gain_pct_high"]}}
 
 
-def record(m: Mission, contract: dict, before: dict, after: dict, result: dict, before_path: str, after_path: str) -> dict:
-    """Persist the verdict, ratchet the baseline on accept, and append both ledgers."""
+def record(m: Mission, contract: dict, before: dict, after: dict, result: dict, before_path: str, after_path: str, then: dict | None = None) -> dict:
+    """Persist the verdict, ratchet the baseline on accept, and append both ledgers, as one step (journal.py; `then` as there)."""
     n = int(contract["iteration"])
     mission = m.mission()
     result = dict(result, iteration=n, judged_at=now_iso(), before_run=before_path, after_run=after_path)
-    write_json(m.verdict_path(n), result)
+    writes = [(m.verdict_path(n), result, False)]
+    what = f"the verdict on iteration {n}"
     if result["verdict"] == "void":
         # A void run still cost time and GPU-hours. Count it, so a broken measurement setup cannot loop for free.
-        append_jsonl(m.voids_path, {"iteration": n, "reason": result.get("reason"), "at": now_iso(),
-                                    "gpu_hours": float(before.get("gpu_hours") or 0) + float(after.get("gpu_hours") or 0)})
+        writes.append((m.voids_path, {"iteration": n, "reason": result.get("reason"), "at": now_iso(),
+                                      "gpu_hours": float(before.get("gpu_hours") or 0) + float(after.get("gpu_hours") or 0)}, True))
     if result["verdict"] in ("suspicious", "void"):
+        journal.commit(m.root, what, writes, then)
         return result
 
     ctx = m.context_hash()
-    append_jsonl(m.tried_path, {"iteration": n, "change_key": contract["change"]["key"], "bottleneck": contract["bottleneck"]["name"],
-                                "verdict": result["verdict"], "flags": result.get("flags", []), "context_hash": ctx, "context": m.context(), "at": now_iso()})
+    writes.append((m.tried_path, {"iteration": n, "change_key": contract["change"]["key"], "bottleneck": contract["bottleneck"]["name"],
+                                "verdict": result["verdict"], "flags": result.get("flags", []), "context_hash": ctx, "context": m.context(), "at": now_iso()}, True))
 
+    base = m.baseline() or {}
     if result["verdict"] == "accept":
         o = contract["outcome_metric"]
         new_base = {"metric": o["name"], "direction": o["direction"], "unit": o.get("unit"),
@@ -180,28 +183,28 @@ def record(m: Mission, contract: dict, before: dict, after: dict, result: dict, 
                     "noise_pct": result["outcome"]["after"]["noise_pct"], "recipe_hash": contract["recipe"]["hash"],
                     "source_run": after_path, "iteration": n, "set_at": now_iso(), "reason": "accepted change (ratchet)",
                     "boot_id": hwprobe.boot_id()}
-        old = m.baseline()
+        old = base
         if old:
             better = stats.gain_pct(old["median"], new_base["median"], o["direction"]) > 0
             if not better:
                 # ratchet: never move the baseline backwards, even on an accept
                 new_base = None
         if new_base:
-            write_json(m.baseline_path, new_base)
-            append_jsonl(m.baselines_history_path, new_base)
+            writes += [(m.baseline_path, new_base, False), (m.baselines_history_path, new_base, True)]
+            base = new_base
 
-    base = m.baseline() or {}
     slo = mission.get("slo") or {}
     gap = None
     if slo.get("target") is not None and base.get("median") is not None:
         gap = stats.gain_pct(base["median"], slo["target"], slo.get("direction", "lower"))
     gpu_hours = float(before.get("gpu_hours") or 0) + float(after.get("gpu_hours") or 0)
-    append_jsonl(m.ledger_path, {
+    writes.append((m.ledger_path, {
         "iteration": n, "bottleneck": contract["bottleneck"]["name"], "regime": contract["bottleneck"]["regime"],
         "share": contract["bottleneck"]["share"], "change": contract["change"]["summary"], "change_key": contract["change"]["key"],
         "owner_agent": contract["owner_agent"], "before": result["outcome"]["before"]["median"], "after": result["outcome"]["after"]["median"],
         "gain_pct": round(result["outcome"]["gain_pct"], 3), "verdict": result["verdict"], "flags": result.get("flags", []),
         "predicted_mid_pct": round((contract["predicted_effect"]["outcome_gain_pct_low"] + contract["predicted_effect"]["outcome_gain_pct_high"]) / 2, 3),
         "baseline_after": base.get("median"), "remaining_gap_pct": None if gap is None else round(gap, 3),
-        "gpu_hours": gpu_hours, "at": now_iso()})
+        "gpu_hours": gpu_hours, "at": now_iso()}, True))
+    journal.commit(m.root, what, writes, then)
     return result

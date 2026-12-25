@@ -10,7 +10,7 @@ import os
 import re
 from pathlib import Path
 
-from . import redact
+from . import integrity, redact
 from .state import Mission, now_iso, read_json, read_jsonl, stable_hash
 
 
@@ -31,6 +31,12 @@ def _save(entries: list[dict], path: Path) -> None:
     os.replace(tmp, path)
 
 
+def _alone(path: Path):
+    """One writer of the store at a time: it is read, changed and written back whole, and every project of this user shares it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return integrity.alone(path.parent, "memory", wait_s=60, name=".experience.lock")
+
+
 def mission_id(m: Mission) -> str:
     mi = m.mission()
     return stable_hash([mi.get("title"), mi.get("created")])
@@ -38,6 +44,11 @@ def mission_id(m: Mission) -> str:
 
 def promote(m: Mission, include_untraced: bool = False) -> dict:
     """Copy this mission's judged iterations into the store. Safe to repeat."""
+    with _alone(store_path()):
+        return _promote(m, include_untraced)
+
+
+def _promote(m: Mission, include_untraced: bool) -> dict:
     path, mid = store_path(), mission_id(m)
     known = {e["id"]: e for e in load(path)}
     inv, ctx_now = m.context(), m.context_hash()
@@ -79,10 +90,11 @@ def promote(m: Mission, include_untraced: bool = False) -> dict:
 
 def forget(mid: str) -> dict:
     path = store_path()
-    entries = load(path)
-    keep = [e for e in entries if e["mission_id"] != mid]
-    if len(keep) != len(entries):
-        _save(keep, path)
+    with _alone(path):
+        entries = load(path)
+        keep = [e for e in entries if e["mission_id"] != mid]
+        if len(keep) != len(entries):
+            _save(keep, path)
     return {"store": str(path), "removed": len(entries) - len(keep)}
 
 
