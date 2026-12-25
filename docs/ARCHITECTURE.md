@@ -1,11 +1,11 @@
 # Architecture
 
-State described: `main` with the release-readiness PR of 2026-12-24, checked by reading the code and running the test suite. Labels: **Implemented** (code and tests), **Partial** (some code, gaps named), **Planned** (no code).
+State described: `main` at PR 31, 2026-12-25, checked by reading the code and running the test suite. Known defects are in [AUDIT.md](AUDIT.md). Labels: **Implemented** (code and tests), **Partial** (some code, gaps named), **Planned** (no code).
 
 ## The three parts
 
 1. **Agents (reasoning).** 39 agents plus 4 division leads, each a Markdown subagent generated from `spec/roster.json` by `scripts/build_agents.py`. They profile, diagnose, plan and change code, and write hand-offs into `.perf/`. They are granted Claude Code's built-in tools only; specialised tools are shell commands listed in the roster. Each agent file preloads its skills and carries the resolved path of the engine and the hand-off rules (`tests/test_agent_context.py`). The main session starts every agent, so delegations are logged and gated in one place, and every agent has a named caller (a repo test enforces it).
-2. **perfctl (deterministic engine).** `scripts/perfctl.py` plus `scripts/aiperf/*.py`, standard library Python 3.9+, about 4,800 lines. It never picks a fix. It keeps mission state, checks contracts, judges runs, ratchets the baseline, applies stop rules and names the next step. `perfctl scenario` (`spec/scenarios.json`) says what to measure first for a symptom; it holds candidates, not decisions.
+2. **perfctl (deterministic engine).** `scripts/perfctl.py` plus `scripts/aiperf/*.py`, standard library Python 3.9+, about 11,400 lines with the hooks and platform adapters. It never picks a fix. It keeps mission state, checks contracts, judges runs, ratchets the baseline, applies stop rules and names the next step. `perfctl scenario` (`spec/scenarios.json`) says what to measure first for a symptom; it holds candidates, not decisions.
 3. **Hooks (enforcement).** `hooks/hooks.json` registers 7 hook scripts on 5 events (`PreToolUse` Bash, Write/Edit and Agent; `PostToolUse` Write/Edit; `UserPromptSubmit`; `SessionStart`; `Stop`). They refuse what the rules forbid, and log each refusal to `.perf/audit.jsonl`. The Stop hook (no turn ends while a contract waits for its verdict) is on in the default `standard` profile.
 
 The orchestrator is the engineer's own Claude Code session playing the Chief Performance Engineer through `/perf` or `/perf-mission`. There is no running service.
@@ -16,8 +16,8 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | --- | --- | --- | --- |
 | L0 Intake | 2 | intake, explainer-report | `/perf` |
 | L1 Orchestrator | 1 | chief-performance-engineer | the main session |
-| L2 Method engine | 7 | context-inventory, baseline-benchmark, profiling-triage, diagnosis, optimization-planner, verification, recorder | loop steps; `perfctl verdict` refuses unless profiling, diagnosis, planning and verification ran as separate agents |
-| L3 Specialists | 19 in 7 divisions | capacity, power, OS/host, GPU driver, container/cluster, collectives, data pipeline, 3 kernel, 4 framework, 5 inference | division leads or `perfctl next` |
+| L2 Method engine | 7 | context-inventory, baseline-benchmark, profiling-triage, diagnosis, optimization-planner, verification, recorder | loop steps; `perfctl verdict` refuses unless profiling, diagnosis, planning and verification agents were started since the last final verdict (quick mode: the last three). It does not check that they finished |
+| L3 Specialists | 22 in 7 divisions | capacity, power, OS/host, GPU driver, container/cluster, collectives, data pipeline, 3 kernel, 4 framework, 8 inference and model types | division leads or `perfctl next` |
 | L4 Cross-cutting | 3 | guardrails-governance, correctness-numerics, code-intelligence | named loop steps |
 | L5 On demand | 4 | regression-sentinel, incident-troubleshooter, autotuning-loop, research-scout | commands or loop conditions |
 
@@ -60,7 +60,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | Output comparison: the recipe's result file, before against after (exact, text, JSON with tolerance) | `aiperf/outputs.py`, `output_match` guard in `perfctl verdict` | Implemented; opt-in per recipe, the verdict warns without it |
 | Alternating before and after runs (ABBA order, every round must agree) | `perfctl capture-pair` | Implemented; for recipes that start from the project's files |
 | Accepted changes kept in place | `snapshot.lost`, `perfctl snapshot reapply` | Implemented for project files: a file that went back to a version before an accept is reported by `perfctl next`, the edit gate and the Stop hook; a file edited into something new is left to its author |
-| Light route, the default on one machine: free edits after the first measurement, every version timed and its answer compared with the original, best version kept, closing comparison in turn; profiler and specialists only on request | `aiperf/light.py`, `perfctl start`, `measure`, `check`, `use`, `where`, `stuck`, `mode`, `close` | Implemented; not run with a model yet. Changes outside the project's files are measured but cannot be put back |
+| Light route, the default on one machine: free edits after the first measurement, every version timed and its answer compared with the original, best version kept, closing comparison in turn; profiler and specialists only on request | `aiperf/light.py`, `perfctl start`, `measure`, `check`, `use`, `where`, `stuck`, `mode`, `close` | Implemented; earlier versions were used in real sessions on two small apps and trailed plain Claude Code (D-014). Changes outside the project's files are measured but cannot be put back |
 | One command per stage of the quick loop | `perfctl measure`, `try`, `confirm`, `close` | Implemented; they call the single-step commands, so every gate applies. The verdict still needs the diagnosis, planner and verification agents |
 | Plain-words performance requests pointed to `/perf` when no mission is open; optional one-time stop of the first edit (flag `mission_gate`) | `aiperf/intent.py`, `prompt_submit` hook | Implemented; English word list, advice only by default; effect on a model not measured yet |
 | No project change while a mission is open and its goal is unconfirmed or changed after confirmation | `pre_edit` and `pre_bash` hooks, `aiperf/shellwrite.py: unconfirmed` | Implemented |
@@ -72,9 +72,9 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 
 - **Skills:** 45 playbooks in `skills/` (method loop plus domain playbooks such as NCCL, KV cache, storage and dataloader).
 - **Commands:** 11 in `commands/`, with `/perf` as the front door.
-- **Rules:** 8 files in `rules/aiperf/` (a manual install loads only `always.md` into every session; the team commands read the rest). **Schemas:** 7 (6 hand-offs and the recipe) in `schemas/`. **Contexts:** 3 in `contexts/`.
+- **Rules:** 8 files in `rules/aiperf/` (a manual install loads only `always.md` into every session; the team commands read the rest). **Schemas:** 8 (breakdown, contract, hand-off, mission, proposal, recipe, run, work order) in `schemas/`. **Contexts:** 3 in `contexts/`.
 - **MCP servers:** none. `.claude-plugin/plugin.json` declares skills and commands; agents and hooks load by convention.
-- **Tests:** 415 unit tests, 432 labelled engine eval cases (427 pass; the 5 failures are documented gaps: 3 in the heavy-job gate, 2 in recognising a request), a demo mission, CI on Python 3.9 and 3.12.
+- **Tests:** 416 unit tests, 432 labelled engine eval cases (427 pass; the 5 failures are documented gaps: 3 in the heavy-job gate, 2 in recognising a request), a demo mission, CI on Python 3.9 and 3.12.
 - **Benchmark:** lives in the separate repo `umairjavaid/aiperf-bench` and drives this harness from outside.
 
 ## A mission

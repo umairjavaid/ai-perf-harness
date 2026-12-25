@@ -30,7 +30,7 @@ perfctl session -- claude
 | Quick-win checklist | 32 items | `spec/checklist.json` |
 | Scenario cards | 56 scenarios and a general method | `spec/scenarios.json` |
 | State engine | `perfctl` | `scripts/perfctl.py`, `scripts/aiperf/` |
-| Hand-off and recipe schemas | 7 | `schemas/` |
+| Hand-off and recipe schemas | 8 | `schemas/` |
 | Tests | unit tests + labelled engine evals | `tests/`, `evals/` |
 
 ## Project documents

@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- `docs/AUDIT.md` (engineering audit of 2026-12-25), `docs/DESIGN_PROPOSALS.md` (five proposed designs, none built) and a roadmap ordered by the audit's findings, with one status per task.
 - **The light route**, now the default of `/perf` on one machine. Claude works alone and freely. `perfctl start` opens the mission in one command, the user confirms the goal once, `perfctl measure` times the original, `perfctl check` times each version, compares its answer with the original's and keeps the best one in place, and `perfctl close` runs the original and the best version once more in turn. There are no contracts, hand-offs or required agents, and changes that only work together are judged together.
 - `perfctl where` profiles in one command, only when it is needed, and says so when the program mostly waits for a child process, a container or a server. `perfctl use best|N` puts a version in place. `perfctl stuck` names the specialists that fit this machine and the scenarios in which to ask each, taken from the scenario cards. `perfctl mode quick` hands a light mission to the team.
 - `/perf-team`: the small team loop that `/perf` used before.
