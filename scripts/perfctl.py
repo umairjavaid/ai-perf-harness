@@ -11,14 +11,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import contract as C  # noqa: E402
-from aiperf import failures, guard, hwprobe, integrity, livecheck, memory, metrics, nextstep, outputs, preflight, snapshot, stats, stoprules  # noqa: E402
+from aiperf import failures, guard, hwprobe, integrity, livecheck, memory, metrics, nextstep, outputs, preflight, snapshot, stats, stoprules, tools  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import confirmed_hash, Mission, append_jsonl, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, write_json  # noqa: E402
 
@@ -58,23 +60,25 @@ def _profile_missing(m: Mission, c: dict) -> str | None:
     bad = [i.get("name", "?") for i in bd["items"] if not i.get("source_tool") or not stoprules.evidence_path(i, m.root)]
     if bad:
         return f"breakdown {n:03d} has shares with no measuring tool or evidence file: {', '.join(bad)}"
-    if not any(i.get("source_tool") in stoprules.PROFILE_SOURCES for i in bd["items"]):
+    if not any(stoprules.profiler_of(i) for i in bd["items"]):
         return (f"breakdown {n:03d} was not measured by a profiler (source_tool one of {', '.join(stoprules.PROFILE_SOURCES)}): "
                 "benchmark timings and arithmetic say how fast, not where the time goes. Profile the deployment under the "
                 "recipe's load (for vLLM: its torch profiler, VLLM_TORCH_PROFILER_DIR); `perfctl tools --install` sets up "
                 "missing profilers without sudo")
     target = (c.get("bottleneck") or {}).get("name") if isinstance(c.get("bottleneck"), dict) else c.get("bottleneck")
     hit = next((i for i in bd["items"] if i.get("name") == target), None)
-    if hit and hit.get("source_tool") not in stoprules.PROFILE_SOURCES:
+    if hit and not stoprules.profiler_of(hit):
         return f"the targeted share '{target}' in breakdown {n:03d} comes from {hit.get('source_tool')}, not a profiler"
     target = (c.get("bottleneck") or {}).get("name") if isinstance(c.get("bottleneck"), dict) else c.get("bottleneck")
     if target and target not in {i.get("name") for i in bd["items"]}:
-        return f"the contract targets '{target}', which is not a measured share in breakdown {n:03d}"
+        return (f"the contract targets '{target}', which is not a measured share in breakdown {n:03d}. Its shares are named: "
+                + ", ".join(f"'{i.get('name')}'" for i in bd["items"][:8]))
     return None
 
 
 def cmd_init(a, m: Mission):
     from aiperf import doctor
+    past = m.archive()
     fresh = not m.mission_path.exists()
     m.init(a.title)
     mode = a.mode
@@ -90,7 +94,12 @@ def cmd_init(a, m: Mission):
         if mode == "quick":
             raw["thresholds"]["required_delegations"] = list(QUICK_DELEGATIONS)
         write_json(m.mission_path, raw)
-    out(f"initialized {m.root} (mission status: draft, mode: {mode}). "
+    kept = f"The finished mission is kept in {past}. " if past else ""
+    if not fresh:
+        mi = m.mission()
+        out(f"{m.root} already holds a mission, {mi.get('title')!r} (status: {mi.get('status')}): nothing was changed. Run `perfctl next` to continue it.", a.json)
+        return
+    out(f"{kept}initialized {m.root} (mission status: draft, mode: {mode}). "
         + ("Quick mode: one GPU or none on one machine, so `diagnosis` profiles, confirms and proposes in one call; the planner and "
            "verification stay separate. Quick mode still profiles: no verdict without a measured profile. " if mode == "quick" else "Full mode: the whole team. ")
         + "Next: fill mission.json with the SLO, guards and budget, then the user confirms it with `perfctl confirm-slo --by <name>`.",
@@ -288,6 +297,14 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
         n = snapshot.swapped(m)
         sys.exit(f"perfctl: an earlier `capture-pair` was cut off, so the files of iteration {n} are in their before state. "
                  f"Run `perfctl snapshot restore --iteration {n} --to after` first")
+    if snap and snapshot.lost(m):
+        print(f"perfctl: warning: this run does not measure the accepted version: {snapshot.lost_text(m)}", file=sys.stderr)
+    wants, has = ((m.mission() or {}).get("slo") or {}).get("outcome_metric"), recipe.get("outcome_metric", okey)
+    if snap and wants and wants != has:  # known before anything runs, so say it before the time is spent
+        why = f"the recipe measures '{has}' but the goal's metric is '{wants}': set outcome_metric (and parse.outcome) in {recipe_path}"
+        if Path(out_file).stem.startswith("base"):
+            sys.exit(f"perfctl: refused before running: {why}")
+        print(f"perfctl: warning: {why}", file=sys.stderr)
     env = dict(os.environ, **{k: str(v) for k, v in (recipe.get("env") or {}).items()})
     pf = preflight.check(m, recipe, recipe_path)
     for w in pf["warnings"]:
@@ -428,7 +445,7 @@ def cmd_capture_pair(a, m: Mission):
     n = c.get("iteration")
     if errs:
         sys.exit("perfctl: contract invalid: " + "; ".join(errs))
-    if n not in m.open_contracts():
+    if n not in m.open_contracts() and (read_json(m.verdict_path(n)) or {}).get("verdict") != "void":  # a void one is measured again
         sys.exit(f"perfctl: capture-pair needs an open contract; iteration {n} is not open")
     rh = recipe_hash(recipe, Path(a.recipe))
     if rh != c["recipe"]["hash"]:
@@ -523,6 +540,13 @@ def _build(m: Mission, command: str, recipe_file: str) -> None:
 
 def cmd_snapshot(a, m: Mission):
     n = a.iteration
+    if a.action == "reapply":
+        res = snapshot.reapply(m)
+        out(res if any(res.values()) else dict(res, note="every accepted change is in place" if not m.open_contracts()
+                                               else "a contract is open: finish it first"), True)
+        if res["left_alone"]:
+            sys.exit(3)
+        return
     if a.action == "list":
         out(snapshot.render(m, n), True)
         return
@@ -544,7 +568,8 @@ def cmd_snapshot(a, m: Mission):
         kept = (read_json(m.verdict_path(n)) or {}).get("verdict") == "accept"
         if m.mission().get("status") == "active" and not is_open and (a.to == "after" or kept):
             sys.exit(f"perfctl: refused: {'iteration ' + str(n) + ' was accepted' if kept else 'the contract is closed'}, so moving its files now "
-                     "would be a change without a contract. Open a new contract (change.reverts names the change it undoes)")
+                     "would be a change without a contract. Open a new contract (change.reverts names the change it undoes). "
+                     "To put accepted changes back in place, run `perfctl snapshot reapply`")
         if not snapshot.manifest(m, n, "after"):  # never captured: what is there now is the after state
             snapshot.take(m, n, "after")
         res = snapshot.swap(m, n, "after") if snapshot.swapped(m) == n and a.to == "after" else snapshot.restore(m, n, a.to, everything=a.all)
@@ -698,6 +723,20 @@ def cmd_verify(a, m: Mission):
 SMALL_GAIN_PCT = 5.0
 
 
+def _refuse_without_roles(m: Mission) -> None:
+    req = list(m.mission()["thresholds"].get("required_delegations") or [])
+    if not req:
+        return
+    prev = [read_json(p) or {} for p in sorted((m.root / "verdicts").glob("*.json"))]
+    since = max([v.get("judged_at", "") for v in prev if v.get("verdict") in ("accept", "reject")] or [""])
+    done = {d.get("subagent_type", "").split(":")[-1] for d in m.delegations() if d.get("at", "") >= since}
+    missing = [r for r in req if r not in done]
+    if missing:
+        sys.exit("perfctl: refused: these method-engine roles have not run as separate agents since the last verdict: "
+                 + ", ".join(missing) + ". Delegate them with the Agent tool (subagent_type aiperf:<role>); the "
+                 "orchestrator may not do diagnosis, planning or verification itself. (thresholds.required_delegations)")
+
+
 def cmd_verdict(a, m: Mission):
     _refuse_if_tampered(m, "verdict")
     c = load(a.contract)
@@ -709,16 +748,7 @@ def cmd_verdict(a, m: Mission):
         sys.exit(f"perfctl: iteration {c['iteration']} already has a final verdict ({prior['verdict']}); open a new contract")
     if a.rerun and not (prior and prior.get("verdict") == "suspicious"):
         sys.exit("perfctl: --rerun is only valid after a 'suspicious' verdict on this iteration")
-    req = list(m.mission()["thresholds"].get("required_delegations") or [])
-    if req:
-        prev = [read_json(p) or {} for p in sorted((m.root / "verdicts").glob("*.json"))]
-        since = max([v.get("judged_at", "") for v in prev if v.get("verdict") in ("accept", "reject")] or [""])
-        done = {d.get("subagent_type", "").split(":")[-1] for d in m.delegations() if d.get("at", "") >= since}
-        missing = [r for r in req if r not in done]
-        if missing:
-            sys.exit("perfctl: refused: these method-engine roles have not run as separate agents since the last verdict: "
-                     + ", ".join(missing) + ". Delegate them with the Agent tool (subagent_type aiperf:<role>); the "
-                     "orchestrator may not do diagnosis, planning or verification itself. (thresholds.required_delegations)")
+    _refuse_without_roles(m)
     # Every mode profiles (book: measure before you change). No threshold turns this off.
     why = _profile_missing(m, c)
     if why:
@@ -769,6 +799,11 @@ def cmd_verdict(a, m: Mission):
 
 def cmd_confirm(a, m: Mission):
     """Record a confirming run of the current baseline's recipe (stop rule: the SLO must hold across repeated runs)."""
+    if not a.run:
+        if snapshot.lost(m):
+            sys.exit(f"perfctl: refused: {snapshot.lost_text(m)}")
+        a.run = str(m.root / "runs" / f"confirm-{len(m.confirmations()) + 1}.json")
+        do_capture(m, a.recipe or str(m.root / "recipes" / "main.json"), a.run, "confirming run")
     run = load(a.run)
     base = m.baseline()
     if not base:
@@ -884,6 +919,11 @@ def cmd_confirm_slo(a, m: Mission):
         _switch(m, slo_confirmed=None)
         out("SLO confirmation withdrawn; the mission is a draft again.", a.json)
         return
+    main_recipe = read_json(m.root / "recipes" / "main.json") or {}
+    has = main_recipe.get("outcome_metric") or (main_recipe.get("parse") or {}).get("outcome")
+    if has and has != slo["outcome_metric"]:
+        print(f"perfctl: note: the recipe .perf/recipes/main.json measures '{has}', not the goal's metric '{slo['outcome_metric']}'; "
+              "it must be changed before the baseline", file=sys.stderr)
     row = {"by": a.by, "at": now_iso(), "hash": confirmed_hash(raw), "slo": slo, "guards": raw.get("guards") or [],
            "budget": raw.get("budget") or {}}
     _switch(m, slo_confirmed=row)
@@ -951,11 +991,20 @@ def cmd_recipe(a, m: Mission):
     if inv is None:
         sys.exit("perfctl: no hardware inventory. Run `perfctl doctor` or `perfctl inventory` first: the limits come from it.")
     recipe = recipes.build(a.kind, inv, model=a.model, port=a.port)
+    slo = m.mission().get("slo") or {} if m.exists() else {}
+    if a.kind == "script" and slo.get("outcome_metric"):  # the script prints whatever it is told to, so it prints the goal's metric
+        recipe["outcome_metric"] = recipe["parse"]["outcome"] = slo["outcome_metric"]
+        recipe["unit"] = slo.get("unit") or recipe["unit"]
     path = Path(a.out) if a.out else m.root / "recipes" / "main.json"
     if path.exists() and not a.force:
         sys.exit(f"perfctl: {path} exists; pass --force to replace it, or --out for another file")
     write_json(path, recipe)
     pf = preflight.check(m, recipe, path)
+    if a.kind == "script" and not (m.root / "bench" / "measure.py").exists():
+        out({"written": str(path), "device": recipe["device"], "limits": recipe["limits"], "next": "write .perf/bench/measure.py: it prints one JSON "
+             f"line per trial (at least 5) with the key '{recipe['parse']['outcome']}', plus the keys you name in parse.guards. "
+             "Give each trial about a second of work, so a much faster version can still be measured and profiled. Then `perfctl measure`"}, True)
+        return
     out({"written": str(path), "device": recipe["device"], "limits": recipe["limits"], "preflight_ok": pf["ok"],
          "preflight_failures": pf["failures"], "next": "edit `command` and `parse` for your workload, then `perfctl preflight --recipe "
          + str(path) + "`"}, True)
@@ -975,11 +1024,14 @@ def cmd_checklist(a, m: Mission):
     print(f"quick wins to check ({len(res['todo'])} open, {len(res['done'])} done, {len(res['not_applicable_here'])} not for this machine or task):")
     for it in res["todo"]:
         tag = " [outside the book]" if it.get("outside_book") else f" [{it.get('book_ref')}]"
-        print(f"- {it['id']} ({it['state']}): {it['title']}{tag}\n    check: {it['how_to_check']}\n    change_key: {it['change_key']}")
+        print(f"- {it['id']} ({it['state']}): {it['title']}{tag}")
+        if a.full:
+            print(f"    check: {it['how_to_check']}\n    change_key: {it['change_key']}")
     if not res["todo"]:
         print("nothing open: go on to profiling-led iterations")
     else:
-        print("record each with: perfctl checklist --set <id>=met|unmet|na. Every unmet item gets its own contract, before and after.")
+        print(("" if a.full else "how to check them: perfctl checklist --full. ") + "Ignore what does not fit this program. "
+              "Record each with: perfctl checklist --set <id>=met|unmet|na. Every unmet item gets its own contract, before and after.")
 
 
 def cmd_report(a, m: Mission):
@@ -1491,16 +1543,29 @@ def cmd_mechanism(a, m):
          "note": "" if hit else "no frame matched: the share is 0 (check the frame names in the .top.json)"}, True)
 
 
+FAST_RATE = 1000  # py-spy samples per second when the usual rate caught nothing
+
+
 def cmd_profile(a, m):
     """Run a profiler under preflight and the guard, and register what it wrote (iteration, phase, SHA-256)."""
     import os
     import time
     from aiperf import profiler
     cmd = a.cmd_args[1:] if a.cmd_args[:1] == ["--"] else a.cmd_args
+    recipe = load(a.recipe) if a.recipe else {}
+    rlimits = recipe.get("limits") or {}
+    if recipe and not cmd and not a.out:
+        cmd = recipe["command"] if isinstance(recipe.get("command"), list) else shlex.split(recipe.get("command") or "")
     if not cmd:
-        sys.exit("perfctl profile: give the workload command (or, with --out, the full profiler command) after --")
+        sys.exit("perfctl profile: name the recipe (--recipe .perf/recipes/main.json), or give the workload command (with --out, the full "
+                 "profiler command) after --")
+    a.memory_gb = a.memory_gb if a.memory_gb is not None else rlimits.get("memory_gb")
+    a.vram_gb = a.vram_gb if a.vram_gb is not None else rlimits.get("vram_gb")
+    a.cpus = a.cpus if a.cpus is not None else rlimits.get("cpus")
+    a.device = a.device or recipe.get("device")
+    a.timeout = a.timeout if a.timeout is not None else recipe.get("timeout_s")
     if a.memory_gb is None or a.device is None:
-        sys.exit("perfctl profile: --memory-gb and --device gpu|tpu|edge|cpu are required, as for `perfctl guard`")
+        sys.exit("perfctl profile: --recipe, or --memory-gb and --device gpu|tpu|edge|cpu, are required, as for `perfctl guard`")
     if a.tool in profiler.WRAPPED and not a.out:
         out = profiler.output_path(m.root, a.iteration, a.phase, a.tool)
         full = profiler.WRAPPED[a.tool][1](out, a.rate) + cmd
@@ -1517,12 +1582,24 @@ def cmd_profile(a, m):
     limits = {"memory_gb": a.memory_gb, "cpus": a.cpus}
     if a.vram_gb is not None:
         limits["vram_gb"] = a.vram_gb
-    pf = preflight.check(m, {"device": a.device, "limits": limits, "ports": [], "command": full})
+    where = {"cwd": recipe.get("cwd", ".")} if recipe else {}
+    if recipe:
+        limits = dict(rlimits, **{k: v for k, v in limits.items() if v is not None})
+    pf = preflight.check(m, dict({"device": a.device, "limits": limits, "ports": recipe.get("ports") or [], "command": full}, **where),
+                         Path(a.recipe) if recipe else None)
     if not pf["ok"]:
         sys.exit("perfctl profile: refused:\n  - " + "\n  - ".join(pf["failures"]))
     started = time.time()
     try:
-        g = guard.run(full, pf["budget"], env=dict(os.environ, **_budget_env(pf)), timeout=a.timeout, stdout=None, stderr=None)
+        env = dict(os.environ, **{k: str(v) for k, v in (recipe.get("env") or {}).items()}, **_budget_env(pf))
+        quiet = a.tool in profiler.WRAPPED and not a.out  # what the program and the profiler print is no part of the profile
+        log = out.with_suffix(".log")
+        with open(log if quiet else os.devnull, "w") as f:
+            go = lambda c: guard.run(c, pf["budget"], cwd=(Path(a.recipe).parent / where["cwd"]).resolve() if recipe else None, env=env, timeout=a.timeout,  # noqa: E731
+                                     stdout=f if quiet else None, stderr=f if quiet else None)
+            g = go(full)
+            if quiet and a.tool == "py-spy" and a.rate < FAST_RATE and g["returncode"] == 0 and out.is_file() and not out.stat().st_size:
+                g = go(profiler.WRAPPED[a.tool][1](out, FAST_RATE) + cmd)  # over before the first sample, as a fixed program can be
     except guard.GuardRefused as e:
         sys.exit(f"perfctl profile: refused: {e}")
     if a.tool == "jax-profiler" and out.is_dir():
@@ -1562,8 +1639,168 @@ def cmd_profile(a, m):
     print(json.dumps(out_obj, indent=2))
     if not entry["ok"]:
         why = (f"exit {g['returncode']}" if g["returncode"] or g["guard"]["killed"]
-               else "it wrote no samples: the run was too short to profile, so profile a longer run or more trials")
-        sys.exit(f"perfctl profile: no usable profile ({why}); recorded as not ok")
+               else "it wrote no samples: the run was too short to profile. Profile a longer run of the same code: a script in .perf/bench/ that repeats "
+                    f"it, with `perfctl profile --iteration {a.iteration} --phase {a.phase} --tool {a.tool} --memory-gb ... --device ... -- <command>`; "
+                    "`perfctl measure` and `perfctl try` then use that profile")
+        said = f". Last lines of {log}:\n" + "\n".join(log.read_text(errors="replace").splitlines()[-12:]) if quiet else ""
+        sys.exit(f"perfctl profile: no usable profile ({why}); recorded as not ok{said}")
+
+
+def cmd_breakdown(a, m: Mission):
+    """Write the time breakdown of an iteration from its registered profile, so tool, file, names and shares are right by construction."""
+    from aiperf import profiler
+    path = m.root / "breakdowns" / f"{a.iteration:03d}.json"
+    if path.exists() and not a.force:
+        sys.exit(f"perfctl: {path} exists; pass --force to replace it")
+    entry = next((e for e in reversed(profiler.find(m.root, a.iteration, a.phase)) if (m.root / profiler.top_path(Path(e["file"]))).is_file()), None)
+    if not entry:
+        sys.exit(f"perfctl: no registered profile with a readable table for iteration {a.iteration} phase {a.phase}: run `perfctl profile` first")
+    top = read_json(m.root / profiler.top_path(Path(entry["file"])))
+    if top.get("unit") == "ns" and a.busy is None:
+        sys.exit("perfctl: this table holds shares of accelerator time, and a breakdown needs shares of the whole step: pass --busy, "
+                 "the measured fraction of the step in which the accelerator runs kernels (0 to 1)")
+    if a.busy is not None and not 0 < a.busy <= 1:
+        sys.exit("perfctl: --busy is a fraction from 0 to 1")
+    items = profiler.shares(top, a.busy or 1.0)
+    if not items:
+        sys.exit("perfctl: the profile's table has no row of 1% or more")
+    doc = {"iteration": a.iteration, "attributed_share": round(sum(i["share"] for i in items), 4), "method": f"perfctl breakdown from {entry['file']}",
+           "items": [dict(i, regime=a.regime, source_tool=entry["tool"], evidence_file=entry["file"]) for i in items]}
+    write_json(path, doc)
+    out({"written": str(path), "items": [{"name": i["name"], "share": i["share"]} for i in items], "note": f"every regime is set to {a.regime}: change the "
+         "ones that wait rather than compute (io_bound, communication_bound, ...). A contract's bottleneck.name must be one of these names"}, True)
+
+
+def _step(m: Mission, *argv: str) -> dict:
+    """Run another perfctl command in this process and return what it printed. Its refusals end the whole command."""
+    import contextlib
+    import io
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            main(["--perf-dir", str(m.root), "--json", *argv])
+    except SystemExit as e:
+        if e.code:
+            if not isinstance(e.code, str):  # its reason went to stdout
+                print(buf.getvalue())
+            print(f"perfctl: stopped at `perfctl {' '.join(argv[:2])}`", file=sys.stderr)
+            raise
+    try:
+        return json.loads(buf.getvalue())
+    except ValueError:
+        return {}
+
+
+def _profile_and_table(m: Mission, n: int, phase: str, tool: str, recipe: str) -> None:
+    """Profile the recipe, unless this phase has a usable profile: any for before; for after only one of a command given by hand,
+    since the code may have changed between two tries."""
+    from aiperf import profiler
+    cmd = load(recipe).get("command")
+    cmd = cmd if isinstance(cmd, list) else shlex.split(cmd or "")
+    if not any(e.get("tool") == tool and (phase == "before" or e.get("command") != cmd) for e in profiler.find(m.root, n, phase)):
+        _step(m, "profile", "--iteration", str(n), "--phase", phase, "--tool", tool, "--recipe", recipe)
+
+
+def _main_recipe(a, m: Mission) -> str:
+    return a.recipe or str(m.root / "recipes" / "main.json")
+
+
+def _tool(a, m: Mission, recipe: str) -> str:
+    return a.tool or ("nsys" if load(recipe).get("device") == "gpu" else "py-spy")
+
+
+def cmd_measure(a, m: Mission):
+    """The baseline (if there is none), the before profile of the next iteration and its breakdown, in one command."""
+    recipe = _main_recipe(a, m)
+    if snapshot.lost(m):
+        sys.exit(f"perfctl: refused: {snapshot.lost_text(m)}")
+    if m.open_contracts():
+        sys.exit(f"perfctl: refused: contract {m.open_contracts()[0]:03d} is open. Finish it with `perfctl try`; the next profile comes after its verdict")
+    if not m.mission().get("confirmed_by_user"):
+        sys.exit("perfctl: refused: " + _unconfirmed(m.mission()) + " Requirements come before measurement.")
+    tool = _tool(a, m, recipe)
+    if tools.which(tool) is None:  # before the baseline's time is spent
+        sys.exit(f"perfctl: {tool} is not installed: run `perfctl tools --install`, or name another profiler with --tool")
+    res: dict = {}
+    if not m.baseline():
+        base = str(m.root / "runs" / "base.json")
+        _step(m, "capture", "--recipe", recipe, "--out", base)
+        b = _step(m, "baseline", "set", "--run", base, *(["--allow-noisy"] if a.allow_noisy else []))
+        res["baseline"] = {k: b.get(k) for k in ("metric", "median", "unit", "noise_pct", "guards")}
+        res["target"] = (m.mission().get("slo") or {}).get("target")
+    n = m.next_iteration()
+    _profile_and_table(m, n, "before", tool, recipe)
+    if not (m.root / "breakdowns" / f"{n:03d}.json").exists():
+        gpu = ["--busy", str(a.busy)] if a.busy is not None else []
+        if tool != "py-spy" and not gpu:
+            out(dict(res, iteration=n, next=f"the profile is registered. `perfctl breakdown --iteration {n} --busy <fraction of the step the accelerator is busy>` writes the breakdown"), True)
+            return
+        _step(m, "breakdown", "--iteration", str(n), *gpu)
+    res["iteration"] = n
+    res["breakdown"] = [{"name": i["name"], "share": i["share"]} for i in read_json(m.root / "breakdowns" / f"{n:03d}.json")["items"][:8]]
+    step = nextstep.decide(m)
+    res["next"] = {k: step[k] for k in ("action", "why", "hint") if k in step}
+    out(res, True)
+
+
+def cmd_try(a, m: Mission):
+    """Measure the open contract's change: alternating runs, the after profile, the mechanism metric, and with --judge the verdict."""
+    void = [int(p.stem) for p in sorted((m.root / "verdicts").glob("*.json")) if (read_json(p) or {}).get("verdict") == "void"]
+    n = a.iteration or next(iter(m.open_contracts()), None) or (void[-1] if void else None)
+    if n is None:
+        sys.exit("perfctl: no contract is open: write .perf/contracts/NNN.json and make its change first")
+    recipe, contract = _main_recipe(a, m), str(m.contract_path(n))
+    c = load(contract)
+    if a.judge:  # what the verdict will refuse is known before the runs
+        _refuse_without_roles(m)
+        why = _profile_missing(m, c)
+        if why:
+            sys.exit("perfctl: refused: " + why)
+    runs = {p: str(m.root / "runs" / f"{n:03d}-{p}.json") for p in ("before", "after")}
+    again = (read_json(m.verdict_path(n)) or {}).get("verdict") == "suspicious"
+    res: dict = {"iteration": n}
+    if again:  # the rule for an unexplained gain: one fresh after run, judged with --rerun
+        runs["after"] = str(m.root / "runs" / f"{n:03d}-after-rerun.json")
+        res["after"] = _step(m, "capture", "--recipe", recipe, "--out", runs["after"], "--label", "rerun")["median"]
+    else:
+        pair = _step(m, "capture-pair", "--contract", contract, "--recipe", recipe, "--rounds", str(a.rounds), *(["--build", a.build] if a.build else []))
+        res.update(before=pair["before"]["median"], after=pair["after"]["median"], round_gains_pct=[r["gain_pct"] for r in pair["rounds"]])
+    tool, mech = _tool(a, m, recipe), c["mechanism_metric"]
+    _profile_and_table(m, n, "after", tool, recipe)
+    lacking = {p: f for p, f in runs.items() if (load(f).get("mechanism") or {}).get(mech["name"]) is None}
+    if lacking and tool == "py-spy" and 0 <= float(mech["predicted_after"]) <= 1:
+        args = [x for f in a.frame or [c["bottleneck"]["name"].rstrip(")")] for x in ("--frame", f)]
+        res["mechanism"] = {p: _step(m, "mechanism", "--run", f, "--name", mech["name"], "--iteration", str(n), "--phase", p, "--kind", "self", *args)
+                            ["mechanism"][mech["name"]] for p, f in lacking.items()}
+    elif lacking:
+        why = "a kernel table" if tool != "py-spy" else "a predicted_after that is not a share from 0 to 1"
+        res["mechanism"] = (f"not measured, and not judged: the runs do not print '{mech['name']}', and it cannot be filled in from {why}. Add it with "
+                            "`perfctl mechanism` for each run, then run `perfctl verdict`")
+    if a.judge and not isinstance(res.get("mechanism"), str):
+        v = _step(m, "verdict", "--contract", contract, "--before", runs["before"], "--after", runs["after"], *(["--rerun"] if again else []))
+        res.update({k: v[k] for k in ("verdict", "reason", "flags", "warnings", "undo") if v.get(k)}, gain_pct=v.get("outcome", {}).get("gain_pct"),
+                   guards={g["name"]: g["held"] for g in v.get("guards") or []}, verdict_file=str(m.verdict_path(n)))
+    step = nextstep.decide(m)
+    res["next"] = {k: step[k] for k in ("action", "why", "hint") if k in step}
+    out(res, True)
+
+
+def cmd_close(a, m: Mission):
+    """End the mission when a stop rule (or the user) says so: status, cross-mission memory and the report."""
+    step = nextstep.decide(m)
+    if step["action"] == "none":
+        sys.exit(f"perfctl: {step['why']}")
+    if step["action"] == "reapply" or m.open_contracts() or (step["action"] != "close" and not a.stopped):
+        sys.exit(f"perfctl: refused: the mission is not finished. Next step: {step['action']}: {step['why']}"
+                 + ("" if step["action"] == "reapply" or m.open_contracts() else ". If the user wants to end it here, pass --stopped \"<reason>\""))
+    done = step["action"] == "close" and any(f["outcome"] == "done" for f in stoprules.evaluate(m)["fired"])
+    raw = read_json(m.mission_path)
+    raw.update(status="done" if done else "stopped", **({"stopped_because": a.stopped} if a.stopped else {}))
+    write_json(m.mission_path, raw)
+    kept = _step(m, "memory", "promote")
+    _step(m, "report")
+    out({"status": raw["status"], "why": step["why"] if step["action"] == "close" else a.stopped, "report": str(m.root / "reports" / "report.md"),
+         "remembered": kept.get("added")}, True)
 
 
 def cmd_session(a, m):
@@ -1658,8 +1895,8 @@ def main(argv=None):
     s = sub.add_parser("capture-pair", help="alternate before and after runs of an open contract by swapping the changed files, so drift hits both alike")
     s.add_argument("--contract", required=True); s.add_argument("--recipe", required=True); s.add_argument("--rounds", type=int, default=3)
     s.add_argument("--build", help="command that rebuilds the program after each swap (needed for compiled sources)"); s.set_defaults(f=cmd_capture_pair)
-    s = sub.add_parser("snapshot", help="the before and after copies of the project's files for a contract: list, diff, take, restore")
-    s.add_argument("action", choices=["list", "diff", "take", "restore"]); s.add_argument("--iteration", type=int)
+    s = sub.add_parser("snapshot", help="the before and after copies of the project's files for a contract: list, diff, take, restore; reapply puts back accepted changes that were lost")
+    s.add_argument("action", choices=["list", "diff", "take", "restore", "reapply"]); s.add_argument("--iteration", type=int)
     s.add_argument("--to", choices=["before", "after"], default="before")
     s.add_argument("--all", action="store_true", help="restore: also files that changed meanwhile but that change.files does not name")
     s.set_defaults(f=cmd_snapshot)
@@ -1675,7 +1912,8 @@ def main(argv=None):
     s = sub.add_parser("stop-check", help="evaluate the seven stop rules (exit 3 with --exit-code when the mission should stop)")
     s.add_argument("--exit-code", action="store_true"); s.set_defaults(f=cmd_stop_check)
     s = sub.add_parser("confirm", help="record a confirming run of the baseline recipe (needed for target_met)")
-    s.add_argument("--run", required=True); s.set_defaults(f=cmd_confirm)
+    s.add_argument("--run", help="a run already captured; without it, perfctl captures one now"); s.add_argument("--recipe", help="default .perf/recipes/main.json")
+    s.set_defaults(f=cmd_confirm)
     s = sub.add_parser("escalate", help="record an escalation")
     s.add_argument("--type", required=True, choices=["guard_conflict", "ideas_exhausted", "budget", "other"])
     s.add_argument("--bottleneck", default=None); s.add_argument("--note", required=True); s.set_defaults(f=cmd_escalate)
@@ -1702,7 +1940,8 @@ def main(argv=None):
     s.add_argument("--model"); s.add_argument("--port", type=int); s.add_argument("--out"); s.add_argument("--force", action="store_true")
     s.set_defaults(f=cmd_recipe)
     s = sub.add_parser("checklist", help="quick wins that apply to this machine and task and are not yet checked")
-    s.add_argument("--set", action="append", metavar="ID=met|unmet|na"); s.set_defaults(f=cmd_checklist)
+    s.add_argument("--set", action="append", metavar="ID=met|unmet|na"); s.add_argument("--full", action="store_true", help="also how to check each item")
+    s.set_defaults(f=cmd_checklist)
     s = sub.add_parser("report", help="write .perf/reports/report.md from the ledger, verdicts and baseline")
     s.add_argument("--out"); s.add_argument("--print", action="store_true"); s.set_defaults(f=cmd_report)
     s = sub.add_parser("sweep", help="try the values of a contract's change.sweep (one parameter, at most six values) and name the best")
@@ -1749,7 +1988,8 @@ def main(argv=None):
     s.add_argument("--device", choices=["gpu", "tpu", "cpu"]); s.add_argument("--vram-gb", type=float); s.add_argument("--disk-gb", type=float)
     s.add_argument("--port", type=int, action="append")
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_guard)
-    s = sub.add_parser("profile", help="run a profiler under the guard and register its output: perfctl profile --iteration N --phase before|after --tool py-spy --memory-gb M --device cpu -- cmd ...")
+    s = sub.add_parser("profile", help="run a profiler under the guard and register its output: perfctl profile --iteration N --phase before|after --tool py-spy --recipe .perf/recipes/main.json")
+    s.add_argument("--recipe", help="profile this recipe's command, with its cwd, env, device and limits (then nothing else is needed after --)")
     s.add_argument("--iteration", type=int, required=True); s.add_argument("--phase", choices=["before", "after"], required=True)
     s.add_argument("--tool", required=True, choices=["py-spy", "nsys", "ncu", "torch-profiler", "perf", "callgrind", "rocprof", "rocprofv3",
                                                     "jax-profiler", "torch-xla-metrics", "trtexec", "tflite-benchmark"])
@@ -1758,6 +1998,22 @@ def main(argv=None):
     s.add_argument("--memory-gb", type=float); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
     s.add_argument("--device", choices=["gpu", "tpu", "edge", "cpu"]); s.add_argument("--vram-gb", type=float)
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_profile)
+    s = sub.add_parser("breakdown", help="write .perf/breakdowns/NNN.json from the registered profile of an iteration")
+    s.add_argument("--iteration", type=int, required=True); s.add_argument("--phase", choices=["before", "after"], default="before")
+    s.add_argument("--regime", default="compute_bound", choices=list(C.REGIMES)); s.add_argument("--force", action="store_true")
+    s.add_argument("--busy", type=float, help="GPU or TPU tables: the measured fraction of the step in which the accelerator runs kernels")
+    s.set_defaults(f=cmd_breakdown)
+    s = sub.add_parser("measure", help="one command: the baseline if there is none, the before profile of the next iteration, and its breakdown")
+    s.add_argument("--recipe", help="default .perf/recipes/main.json"); s.add_argument("--tool", choices=["py-spy", "nsys"], help="default nsys for a gpu recipe, else py-spy")
+    s.add_argument("--allow-noisy", action="store_true", help="as for `baseline set`"); s.add_argument("--busy", type=float, help="as for `breakdown`")
+    s.set_defaults(f=cmd_measure)
+    s = sub.add_parser("try", help="one command: alternating before/after runs of the open contract, the after profile and the mechanism metric; --judge adds the verdict")
+    s.add_argument("--iteration", type=int); s.add_argument("--recipe", help="default .perf/recipes/main.json"); s.add_argument("--tool", choices=["py-spy", "nsys"])
+    s.add_argument("--rounds", type=int, default=3); s.add_argument("--build", help="as for `capture-pair`")
+    s.add_argument("--frame", action="append", help="function whose share of samples is the mechanism metric (default: the contract's bottleneck)")
+    s.add_argument("--judge", action="store_true", help="also run the verdict (for the verification agent)"); s.set_defaults(f=cmd_try)
+    s = sub.add_parser("close", help="end a finished mission: status, memory and the report")
+    s.add_argument("--stopped", metavar="REASON", help="the user ends it before a stop rule does"); s.set_defaults(f=cmd_close)
     s = sub.add_parser("mechanism", help="set a run's mechanism metric from a registered profile (py-spy, callgrind, nsys or torch profiler kernel table): perfctl mechanism --run runs/001-before.json --name hot_share --iteration 1 --phase before --frame 'fn (file.py'")
     s.add_argument("--run", required=True); s.add_argument("--name", required=True)
     s.add_argument("--iteration", type=int, required=True); s.add_argument("--phase", choices=["before", "after"], required=True)
@@ -1800,7 +2056,11 @@ def main(argv=None):
     s.add_argument("--by"); s.add_argument("--reason"); s.set_defaults(f=cmd_verify)
     s = sub.add_parser("status", help="mission summary"); s.set_defaults(f=cmd_status)
 
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--json" in argv and not {"guard", "profile", "session", "cluster"} & set(argv):  # accept it after the subcommand too
+        argv = ["--json", *[x for x in argv if x != "--json"]]
     a = p.parse_args(argv)
+    tools.add_to_path()
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
     if a.cmd not in ("init", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")

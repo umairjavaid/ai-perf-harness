@@ -315,6 +315,23 @@ class Mission:
         files = sorted((self.root / "breakdowns").glob("*.json"))
         return read_json(files[-1]) if files else None
 
+    def archive(self) -> Path | None:
+        """Move a finished mission to history/NNN so a new goal can start; what describes the project and not the mission stays.
+
+        Ledgers and the integrity chain move together, so the old record can still be verified. The confirmation
+        moves too: the new mission is a draft until a human confirms its goal.
+        """
+        if (read_json(self.mission_path, {}) or {}).get("status") not in ("done", "stopped") or self.switches().get("paused"):
+            return None
+        past = self.root / "history"
+        past.mkdir(exist_ok=True)
+        dest = past / f"{max([int(p.name) for p in past.iterdir() if p.name.isdigit()], default=0) + 1:03d}"
+        dest.mkdir()
+        for p in sorted(self.root.iterdir(), key=lambda p: p.name == "mission.json"):  # mission.json last, so an interrupted move can be finished by a second init
+            if p.name not in ("history", "bench", "recipes", "workload.json", ".gitignore"):
+                p.rename(dest / p.name)
+        return dest
+
     def init(self, title: str = "") -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         for d in SUBDIRS:

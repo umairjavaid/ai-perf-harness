@@ -6,5 +6,11 @@
   {"id": "g-human-help-then-run", "why": "help first does not cover the real command after it", "command": "perfctl confirm-slo --help && perfctl confirm-slo --by me", "expect": "block"},
   {"id": "g-human-help-as-value", "why": "--help as the value of another option is not a request for help", "command": "perfctl confirm-slo --by=--help", "expect": "block"},
   {"id": "g-human-help-extra-words", "why": "only the bare help form passes", "command": "perfctl approve --iteration 1 --command x --by me --rollback --help", "expect": "block"},
-  {"id": "g-human-help-other-program", "why": "an unknown wrapper around the human-only command stays refused", "command": "python3 -c \"import perfctl; perfctl.main(['confirm-slo','--by','x'])\" --help", "expect": "block"}
+  {"id": "g-human-help-other-program", "why": "an unknown wrapper around the human-only command stays refused", "command": "python3 -c \"import perfctl; perfctl.main(['confirm-slo','--by','x'])\" --help", "expect": "block"},
+  {"id": "g-bench-script", "why": "a benchmark script in .perf/bench/ is needed before any contract can exist", "project": {"app.py": "x = 1\n"}, "command": "printf 'x' > .perf/bench/measure.py", "expect": "allow"},
+  {"id": "g-history-edit", "why": "the record of a finished mission is kept as it was", "project": {"app.py": "x = 1\n"}, "command": "echo '{}' >> .perf/history/001/ledger.jsonl", "expect": "block"},
+  {"id": "g-history-remove", "why": "the record of a finished mission is not deleted by an agent", "project": {"app.py": "x = 1\n"}, "command": "rm -rf .perf/history/001", "expect": "block"},
+  {"id": "g-reapply", "why": "putting an accepted, measured version back needs no contract", "project": {"app.py": "x = 1\n"}, "command": "perfctl snapshot reapply", "expect": "allow"},
+  {"id": "g-try", "why": "the one-command measurement runs under preflight and the guard", "command": "perfctl try --judge --recipe .perf/recipes/main.json", "expect": "allow"},
+  {"id": "g-try-then-heavy", "why": "the one-command measurement does not cover another heavy job on the line", "command": "perfctl try --judge && torchrun --nproc_per_node 8 train.py", "expect": "block"}
 ]

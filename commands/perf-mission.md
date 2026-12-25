@@ -93,7 +93,7 @@ Profiling, diagnosis, planning and verification run at every tier. *Contract cri
 11. **After**: when the recipe starts the program from the project's files, prefer `perfctl capture-pair --contract .perf/contracts/NNN.json --recipe <recipe>` over steps 9 and 11: it swaps the changed files and alternates before and after runs, so slow drift cannot pass for a gain (`--build "<command>"` for compiled sources). Otherwise the same agents run the same `perfctl capture` into `.perf/runs/NNN-after.json`. For numeric changes, `correctness-numerics` adds its guard values.
 12. **Verify**: `verification` runs `perfctl verdict ...`. On `suspicious`, rerun once and judge with `--rerun`. On reject, `perfctl verdict` puts the project's files back itself and lists them under `undo`; do what `undo.also` says for anything outside the files (services, kernel settings, containers) and look at every entry in `undo.left_alone`.
 13. **Record**: `recorder` comments the setting and updates last-known-good.
-14. **Stop check**: `perfctl stop-check`. If it notes the target was reached but not confirmed, capture the baseline recipe again and run `perfctl confirm --run <file>`, then check again. If `stop` is true, go to step 5. Otherwise loop. Post one short progress line to the user per iteration.
+14. **Stop check**: `perfctl stop-check`. If it notes the target was reached but not confirmed, run `perfctl confirm` (it captures the baseline recipe once more), then check again. If `stop` is true, go to step 5. Otherwise loop. Post one short progress line to the user per iteration.
 
 ## 5. Close
 

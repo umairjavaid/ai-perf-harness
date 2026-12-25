@@ -157,6 +157,10 @@ Single stages (inventory, baseline, profile, diagnose, plan, verify, one kernel)
 | `perfctl capture`, `guard`, `baseline`, `confirm` | run under the guard; set and confirm the baseline. `parse.file` reads a tool's own result file (json, jsonl, csv, regex) |
 | `perfctl capture-pair --contract C --recipe R` | alternate before and after runs by swapping the changed files |
 | `perfctl snapshot list\|diff\|restore --iteration N` | the file copies behind the automatic undo |
+| `perfctl snapshot reapply` | put back accepted changes that are no longer in the project |
+| `perfctl measure` | the baseline if there is none, the before profile and its breakdown, in one command |
+| `perfctl try [--judge]` | before and after runs in turn, the after profile, the mechanism metric and the verdict, in one command |
+| `perfctl close` | end a finished mission: status, memory and report |
 | `perfctl checklist [--set id=met\|unmet\|na]` | quick wins for this machine and task |
 | `perfctl roster --applicable` | the agents that fit this machine and task |
 | `perfctl contract check`, `sweep`, `verdict [--before baseline --check-run F]`, `stop-check` | the experiment: one change, an optional one-parameter sweep, the verdict, the stop rules |

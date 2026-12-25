@@ -709,5 +709,7 @@
         }
       ]
     }
-  }
+  },
+  {"id": "v-profile-tool-wording", "why": "nsys measured the share and the entry says which of its reports was read", "profile": {"source_tool": "nsys stats (cuda_gpu_kern_sum)"}, "expect": "accept"},
+  {"id": "v-profile-like-a-profiler", "why": "an estimate that only borrows a profiler's name is still an estimate", "profile": {"source_tool": "nsys-like estimate from timings"}, "expect": "refused"}
 ]

@@ -283,6 +283,63 @@ def restore(m: Mission, n: int, to: str = "before", force: bool = False, everyth
     return res
 
 
+def lost(m: Mission) -> dict:
+    """{path: iteration} of accepted changes that are no longer in the project: the file is back to what it was before one.
+
+    A file edited into something else since is not listed, and nothing is while a contract is open: then the files may differ.
+    """
+    if m.open_contracts():
+        return {}
+    final, older = {}, {}
+    for r in m.ledger():
+        n = int(r["iteration"])
+        b, a = manifest(m, n, "before"), manifest(m, n, "after")
+        if r.get("verdict") != "accept" or not b or not a or b.get("project") != str(project(m)):
+            continue
+        for f in ours(m, n)[0]:
+            older.setdefault(f, set()).add((b["files"].get(f) or {}).get("sha"))
+            final[f] = (n, (a["files"].get(f) or {}).get("sha"))
+    out = {}
+    for f, (n, want) in final.items():
+        now = _current(project(m) / f)
+        if now != want and now in older[f]:
+            out[f] = n
+    return out
+
+
+def reapply(m: Mission) -> dict:
+    """Put accepted changes that were lost back, byte for byte as they were measured and accepted. Nothing else is touched."""
+    res: dict = {"restored": [], "removed": [], "left_alone": []}
+    for f, n in lost(m).items():
+        p, want = project(m) / f, manifest(m, n, "after")["files"].get(f)
+        try:
+            if project(m) not in p.parent.resolve().parents and p.parent.resolve() != project(m):
+                raise OSError("its folder now points outside the project")
+            if want and want["sha"].startswith("unstored:"):
+                raise OSError(f"larger than {MAX_FILE // 2**20} MB, so no copy was kept")
+            if _current(p) is not None:
+                _keep(m, n, f, p)
+            if want:
+                _put(m, p, want)
+            else:
+                p.unlink()
+            res["restored" if want else "removed"].append(f)
+            _forget_bytecode(p)
+        except OSError as e:
+            res["left_alone"].append({"file": f, "why": str(e)})
+    if any(Path(f).suffix in BUILT_FROM for f in res["restored"] + res["removed"]):
+        res["rebuild"] = "source of a compiled program was put back: rebuild it before the next run"
+    return res
+
+
+def lost_text(m: Mission) -> str | None:
+    gone = lost(m)
+    if not gone:
+        return None
+    return (f"the accepted change of iteration {', '.join(str(n) for n in sorted(set(gone.values())))} is not in the project any more "
+            f"({', '.join(sorted(gone)[:5])} went back to the version before it): run `perfctl snapshot reapply`, which needs no contract")
+
+
 # A pair capture swaps the files back and forth. The marker says a run died while the before files were in place.
 
 def swap_marker(m: Mission) -> Path:

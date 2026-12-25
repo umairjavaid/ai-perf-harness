@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Changed
+- The quick loop in `/perf` uses one command per stage (`perfctl measure`, `perfctl try --judge`, `perfctl confirm`, `perfctl close`) instead of about fifteen. The gates inside them are the same.
+- An accepted change stays in the project: when its files went back to an older version, `perfctl next`, the edit gate and the Stop hook name `perfctl snapshot reapply`, and the mission cannot be measured on or closed before that.
+- `perfctl init` in a project whose mission is done or stopped keeps the old one in `.perf/history/` and starts a new, unconfirmed one. Before, it changed nothing and said it had.
+- Benchmark scripts go in `.perf/bench/`, and every refusal and help text says so. Files in the system's temporary folder are not held to the edit gate.
+- A breakdown's `source_tool` may say more than the tool's name (`nsys stats (kernel table)`). A bottleneck name that is not in the breakdown is reported when the contract is written, and a recipe that measures another metric than the goal is refused before it runs.
+- `perfctl next` reports an invalid contract, names the missing mechanism metric before the verdict, and no longer lists specialists in quick mode.
+- `perfctl profile` finds profilers installed by `perfctl tools --install`, takes `--recipe`, keeps the program's output in a log, and samples faster when a program ends before the first sample. `--json` also works after the subcommand. `perfctl checklist` is short unless `--full`.
+- A void verdict can be measured again with `perfctl capture-pair`.
 - Help on a human-only command (`perfctl confirm-slo --help`) passes the Bash gate. Refusals of human-only commands name that reason once, say that nothing in the line ran, and say so when the goal is already confirmed.
 - The Stop hook asks once, per confirmation, to run `perfctl next` when Claude ends its turn after the user confirmed the goal and before any change was judged.
 - Preflight reports a script that is not in the recipe's `cwd`, with the folder it looked in. `perfctl capture --help` shows a whole recipe, and `schemas/recipe.schema.json` lists every field.
@@ -17,6 +25,8 @@
 - The Stop hook is on in the default `standard` profile: in an active mission a turn cannot end while a contract waits for its verdict. Set `AIPERF_HOOK_PROFILE=minimal` to turn it off. `strict` now equals `standard`. (D-010)
 
 ### Added
+- `perfctl measure`, `perfctl try`, `perfctl breakdown`, `perfctl close` and `perfctl snapshot reapply`.
+- `tests/test_walkthrough.py`: a whole quick mission without a model, every command and edit passed through the hooks.
 - Flag `mission_gate` (off by default): after a performance request, the first project edit without a mission is refused once.
 - MIT license, CONTRIBUTING and SECURITY.
 - Skills for LoRA serving, structured output, RL post-training, cloud fabrics and accelerators (EFA, Trainium, Gaudi), agent and retrieval workloads, and CPU inference. All outside the book and not yet validated on real deployments.

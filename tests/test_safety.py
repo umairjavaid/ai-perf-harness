@@ -136,10 +136,11 @@ class PreflightTest(unittest.TestCase):
         props = json.loads((ROOT / "schemas/recipe.schema.json").read_text())["properties"]
         self.assertLessEqual(set(doc), set(props))
         self.assertLessEqual(set(recipes.build("train", {})) - {"_notes", "name"}, set(props))
-        (self.m.root.parent / "measure.py").write_text("print('{\"seconds\": 1.0, \"errors\": 0}')\n")
+        (self.m.root / "bench").mkdir()
+        (self.m.root / "bench/measure.py").write_text("print('{\"seconds\": 1.0, \"errors\": 0}')\n")
         write(self.m.root / "recipes/main.json", dict(doc, limits={"memory_gb": 0.2}))
-        perfctl(self.m.root, "capture", "--recipe", str(self.m.root / "recipes/main.json"), "--out", str(self.m.root / "runs/base.json"))
-        self.assertEqual(json.loads((self.m.root / "runs/base.json").read_text())["guards"], {"errors": 0.0})
+        perfctl(self.m.root, "capture", "--recipe", str(self.m.root / "recipes/main.json"), "--out", str(self.m.root / "runs/try.json"))
+        self.assertEqual(json.loads((self.m.root / "runs/try.json").read_text())["guards"], {"errors": 0.0})
 
     def test_capture_refuses_on_preflight(self):
         rp = write(self.p.perf / "recipes" / "x.json", {"command": ["python3", "-c", "print('{\"step_time_ms\": 1}')"],

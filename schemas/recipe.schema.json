@@ -161,9 +161,10 @@
       },
       "command": [
         "python3",
-        "measure.py"
+        ".perf/bench/measure.py"
       ],
       "cwd": "../..",
+      "env": {"PYTHONPATH": "."},
       "repeat": 5,
       "outcome_metric": "seconds",
       "unit": "s",

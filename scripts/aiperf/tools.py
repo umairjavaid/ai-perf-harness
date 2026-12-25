@@ -34,6 +34,14 @@ def which(name: str) -> str | None:
     return str(own) if own.exists() and os.access(own, os.X_OK) else None
 
 
+def add_to_path() -> None:
+    """Let this process and what it starts find the profilers `perfctl tools --install` set up. Last, so nothing is shadowed."""
+    own = str(tools_dir() / "bin")
+    parts = (os.environ.get("PATH") or os.defpath).split(os.pathsep)
+    if own not in parts and os.path.isdir(own):
+        os.environ["PATH"] = os.pathsep.join([*parts, own])
+
+
 def required(inv: dict) -> list[str]:
     """Profilers the book's method uses on this machine."""
     acc = inv.get("accelerator") or {}

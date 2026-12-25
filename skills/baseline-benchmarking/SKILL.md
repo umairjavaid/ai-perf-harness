@@ -89,6 +89,7 @@ Capture every mechanism and guard metric named in the contract in both the befor
 ```bash
 perfctl stats 101.2 100.8 100.9 101.5 100.7      # median and robust noise
 perfctl baseline set --run .perf/runs/base.json  # refuses noisy or duplicate baselines
+perfctl measure                                  # one machine: capture, baseline set, profile and breakdown in one command
 ```
 
 ## When noise is too high
