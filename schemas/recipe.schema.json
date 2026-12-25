@@ -127,12 +127,13 @@
         },
         "format": {
           "type": "string",
-          "description": "Format of the rows",
+          "description": "Format of the rows; wall takes no rows and times the whole command",
           "enum": [
             "json",
             "jsonl",
             "csv",
-            "regex"
+            "regex",
+            "wall"
           ]
         },
         "pattern": {

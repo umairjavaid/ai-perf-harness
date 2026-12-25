@@ -2,6 +2,14 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-013 A light route by default; a profiler only when it is needed (accepted, 2026-12-25)
+
+Real sessions showed plain Claude Code ahead of the harness on small apps: both found the same fix, but about 80% of the harness's calls served its own process, and it stopped after one change. The owner approved making it much lighter, and relaxed the profiling rule: a systematic search for the cause and a before and after comparison stay compulsory, a profiler runs only when it is needed.
+
+On one machine `/perf` now takes one agent that works freely. perfctl times each version with the identical recipe, compares its answer with the original's and keeps the best. "Needed" means: timings do not show where the time goes, a change gained less than expected, or what is left is unclear. No agent is called by default, and at most one specialist when the main session is stuck in its field. The user still confirms the goal once, and every safety gate stays. The team routes keep contracts and D-003, because they are for the cases where timings did not explain the time.
+
+This is not proven better yet. The comparison with plain Claude Code in `umairjavaid/aiperf-bench` decides whether it stays.
+
 ## D-012 No release before the experiments (accepted, 2026-12-24)
 
 The owner decided that the harness does not go public until experiments show whether it helps compared with Claude Code without it, and the owner has seen the results. No version is tagged and no release notes are published before that. The experiments live in `umairjavaid/aiperf-bench`.
@@ -38,7 +46,7 @@ The open engine does single-workload optimization, including one distributed wor
 
 Agents without a caller were removed (73 to 40 files). The reason given then was that Claude Code subagents could not start subagents; newer versions allow it. The rule stays because starting every agent from the main session keeps delegations logged and gated in one place. A repo test enforces it.
 
-## D-003 No verdict without a profile (on main)
+## D-003 No verdict without a profile (on main; since D-013 for the team routes only)
 
 Every mode profiles before a change and again after an accepted one; breakdowns must cite real profiler files.
 

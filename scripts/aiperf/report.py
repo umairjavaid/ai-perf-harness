@@ -40,6 +40,12 @@ def build(m: Mission) -> str:
             L.append(f"- **Target**: {_fmt(slo['target'], unit)} ({d} is better): {'met' if met else 'not met'}.")
     else:
         L.append("- No baseline was set, so there is no before and after to report.")
+    check = mi.get("final_check")
+    if check:
+        L.append(f"- **Closing comparison**: the original and the final version ran once more in turn: {_fmt(check['original'], unit)} and "
+                 f"{_fmt(check['best'], unit)}, {check['times_better']} times better.")
+    if mi.get("mode") == "light" and mi.get("stopped_because"):
+        L.append(f"- **What is left**: {mi['stopped_because']}")
     fired = stop.get("fired") or []
     if fired:
         L.append("- **Why it stopped**: " + "; ".join(f"{f['rule'].replace('_', ' ')} ({f['detail']})" for f in fired) + ".")
@@ -58,14 +64,17 @@ def build(m: Mission) -> str:
         L.append(f"### {r['iteration']}. {r['change']}")
         L.append("")
         L.append(f"- Setting: `{r['change_key']}`")
-        L.append(f"- Bottleneck: {r['bottleneck']} ({r['regime']}, {float(r['share']) * 100:.0f}% of the time)")
-        L.append(f"- Measured: {_fmt(r['before'], unit)} to {_fmt(r['after'], unit)}, {r['gain_pct']:+.1f}% "
-                 f"(predicted {r.get('predicted_mid_pct', 0):+.1f}%)")
+        about = [str(r["regime"])] if r.get("regime") else []
+        about += [f"{float(r['share']) * 100:.0f}% of the time"] if r.get("share") is not None else []
+        L.append(f"- Bottleneck: {r['bottleneck']}" + (f" ({', '.join(about)})" if about else ""))
+        guess = r.get("predicted_mid_pct", 0)
+        L.append(f"- Measured: {_fmt(r['before'], unit)} to {_fmt(r['after'], unit)}, {r['gain_pct']:+.1f}%"
+                 + (f" (predicted {guess:+.1f}%)" if guess is not None else ""))
         before_bd = read_json(m.root / "breakdowns" / f"{int(r['iteration']):03d}.json")
         after_bd = read_json(m.root / "breakdowns" / f"{int(r['iteration']) + 1:03d}.json")
         if before_bd:
             L.append("- Profile before: " + _profile(before_bd))
-            L.append("- Profile after: " + (_profile(after_bd) if after_bd else "**not taken** (the harness asks for it before closing)"))
+            L.append("- Profile after: " + (_profile(after_bd) if after_bd else "not taken" if v.get("light") else "**not taken** (the harness asks for it before closing)"))
         elif c.get("change_type") == "correctness":
             L.append(f"- Correctness fix, evidence: `{c.get('evidence_file')}` (no profile needed to judge a defect)")
         mech = v.get("mechanism") or {}

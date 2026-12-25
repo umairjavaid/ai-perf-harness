@@ -435,6 +435,7 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
         kill_tree(proc)
         out, err = proc.communicate()
     finally:
+        t1 = time.time()
         wd.stop()
         wd.join(timeout=5)
         for sig, h in old_handlers.items():
@@ -452,5 +453,6 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
             pass
     report = {"memory_cap_gb": b["memory_cap_gb"], "cpus": b["cpu_count"], "cgroup": in_cgroup, "container": bool(cidfile),
               "peak_rss_gb": round(wd.peak_rss / GIB, 3), "peak_gpu_used_gb": round(wd.peak_vram, 3) if wd.vram else None, "killed": wd.killed or timed_out, "telemetry": wd.telemetry(),
-              "reason": wd.reason or ("timeout" if timed_out else None), "wall_seconds": round(time.time() - t0, 1)}
+              "reason": wd.reason or ("timeout" if timed_out else None), "wall_seconds": round(time.time() - t0, 1),
+              "seconds": round(t1 - t0, 4)}
     return {"returncode": proc.returncode, "stdout": out or "", "stderr": err or "", "guard": report}

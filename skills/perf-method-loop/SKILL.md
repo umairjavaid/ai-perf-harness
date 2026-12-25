@@ -64,7 +64,7 @@ No agent runs in the background and none can be called by another agent, so each
 
 ## Quick mode
 
-On one GPU (or none) and one node, `perfctl init` sets quick mode: `diagnosis` profiles, confirms the cause and proposes in one call (effort tier `solo`), then the planner and verification run as separate agents. The hygiene pass comes first. After a reject on a bottleneck, the normal tiers apply to it.
+One GPU (or none) and one node start in light mode, where one agent works freely and `perfctl check` decides (`/perf`). Quick mode is the small team for a problem that route did not solve (`/perf-team`, `perfctl mode quick`): `diagnosis` profiles, confirms the cause and proposes in one call (effort tier `solo`), then the planner and verification run as separate agents. The hygiene pass comes first. After a reject on a bottleneck, the normal tiers apply to it.
 
 ## Running one stage alone
 

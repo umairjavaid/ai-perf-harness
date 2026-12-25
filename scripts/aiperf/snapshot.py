@@ -288,7 +288,8 @@ def lost(m: Mission) -> dict:
 
     A file edited into something else since is not listed, and nothing is while a contract is open: then the files may differ.
     """
-    if m.open_contracts():
+    mi = read_json(m.mission_path, {}) or {}
+    if m.open_contracts() or mi.get("mode") == "light" and mi.get("status") not in ("done", "stopped"):  # there the files may change freely
         return {}
     final, older = {}, {}
     for r in m.ledger():

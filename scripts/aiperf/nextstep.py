@@ -121,6 +121,10 @@ def decide(m: Mission) -> dict:
         return step("verify", "protected mission files were changed outside perfctl, so nothing can be measured or judged on top of them: "
                               + "; ".join(damaged) + ". Tell the user now; only they can accept the files as they stand, with "
                               "`perfctl verify --accept --by NAME --reason \"...\"`")
+    if mode == "light":
+        from . import light
+        res = light.advise(m)
+        return step(res["action"], res["why"])
     if not m.inventory():
         return step("inventory", "the workload fingerprint is missing: write .perf/workload.json (in full mode context-inventory does it)")
     from . import flags, modeltypes

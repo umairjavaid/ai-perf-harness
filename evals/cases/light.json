@@ -1,0 +1,22 @@
+[
+  {"id": "l-clear", "why": "twice as fast, far outside noise, the same answer", "before": [10, 10.1, 9.9], "after": [5, 5.1, 4.9], "expect": "accept"},
+  {"id": "l-wrong-answer", "why": "twice as fast with another answer is not an optimisation", "before": [10, 10.1, 9.9], "after": [5, 5.1, 4.9], "same_answer": false, "expect": "reject"},
+  {"id": "l-guard", "why": "faster, but the benchmark now reports errors", "before": [10, 10.1, 9.9], "after": [5, 5.1, 4.9], "guards": [{"name": "errors", "kind": "max", "limit": 0}], "guard_values": {"before": {"errors": 0}, "after": {"errors": 2}}, "expect": "reject"},
+  {"id": "l-guard-unmeasured", "why": "a guard the run no longer prints counts as broken", "before": [10, 10.1, 9.9], "after": [5, 5.1, 4.9], "guards": [{"name": "errors", "kind": "max", "limit": 0}], "guard_values": {"before": {"errors": 0}, "after": {}}, "expect": "reject"},
+  {"id": "l-guard-held", "why": "faster and the guard holds", "before": [10, 10.1, 9.9], "after": [5, 5.1, 4.9], "guards": [{"name": "errors", "kind": "max", "limit": 0}], "guard_values": {"before": {"errors": 0}, "after": {"errors": 0}}, "expect": "accept"},
+  {"id": "l-small", "why": "10% against runs taken earlier can be drift: run both in turn", "before": [10, 10.1, 9.9], "after": [9, 9.1, 8.9], "expect": "turns"},
+  {"id": "l-small-no-swap", "why": "10% and the versions cannot be swapped: not proven, so not kept", "before": [10, 10.1, 9.9], "after": [9, 9.1, 8.9], "can_swap": false, "expect": "reject"},
+  {"id": "l-old-baseline", "why": "a clear gain against runs from another boot or hours ago is checked in turn", "before": [10, 10.1, 9.9], "after": [5, 5.1, 4.9], "fresh": false, "expect": "turns"},
+  {"id": "l-overlap", "why": "one run of the old version was as fast as the new one", "before": [10, 10.1, 6.05], "after": [6, 6.1, 5.9], "expect": "turns"},
+  {"id": "l-same", "why": "no difference is not a gain, whatever the runs say in turn", "before": [10, 10.1, 9.9], "after": [10, 10.1, 9.9], "rounds": true, "expect": "reject"},
+  {"id": "l-rounds-agree", "why": "10% in every alternating round", "before": [10, 10.1, 9.9], "after": [9, 9.1, 8.9], "rounds": true, "expect": "accept"},
+  {"id": "l-rounds-split", "why": "faster in two rounds and slower in one", "before": [10, 10.1, 9.9], "after": [9, 10.4, 8.9], "rounds": true, "expect": "reject"},
+  {"id": "l-slower", "why": "clearly slower", "before": [10, 10.1, 9.9], "after": [12, 12.1, 11.9], "expect": "reject"},
+  {"id": "l-throughput", "why": "higher is better and it doubled", "before": [100, 101, 99], "after": [200, 201, 199], "better": "higher", "expect": "accept"},
+  {"id": "l-throughput-down", "why": "higher is better and it halved", "before": [100, 101, 99], "after": [50, 51, 49], "better": "higher", "expect": "reject"},
+  {"id": "l-two-runs", "why": "two timings show no noise, so nothing can be judged", "before": [10, 10.1, 9.9], "after": [5, 5.1], "expect": "void"},
+  {"id": "l-uneven-clear", "why": "the old version times unevenly (container start-up), but every new run beats every old one by far", "before": [5, 20, 9, 14, 7], "after": [2.4, 2.5, 2.4], "expect": "accept"},
+  {"id": "l-uneven-few", "why": "uneven, and too few runs to rule out luck: run both in turn", "before": [5, 20, 9], "after": [2.4, 2.5, 2.4], "expect": "turns"},
+  {"id": "l-uneven-overlap", "why": "uneven, and one old run was as fast as the new ones: run both in turn", "before": [5, 20, 9, 14, 7], "after": [4.8, 5.5, 6, 4.9, 5.1], "expect": "turns"},
+  {"id": "l-uneven-nothing", "why": "the same spread on both sides is no gain", "before": [5, 20, 9, 14, 7], "after": [8, 6, 19, 12, 7], "can_swap": false, "expect": "reject"}
+]

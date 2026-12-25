@@ -24,7 +24,7 @@ perfctl session -- claude
 | --- | --- | --- |
 | Agents (6 levels, 7 stack divisions) | 39 agents + 4 division leads | `agents/`, generated from `spec/roster.json` |
 | Skills (method loop + domain playbooks) | 45 skills | `skills/` |
-| Slash commands | 10 commands | `commands/` |
+| Slash commands | 11 commands | `commands/` |
 | Hooks | 7 hook scripts on 5 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules (always-follow) | 7 rule files | `rules/aiperf/` |
 | Quick-win checklist | 32 items | `spec/checklist.json` |
@@ -38,8 +38,24 @@ The product charter and the plan live in `docs/`: [charter](docs/CHARTER.md), [p
 
 ## How a mission runs
 
+On one machine, `/perf` takes the **light route**. Claude works alone and freely; perfctl measures, compares and keeps the best version:
+
 ```
-/perf "my training job is slow, find what is worst and fix it"
+/perf "this report takes a minute, make it faster"
+
+perfctl start (machine check, goal, recipe) -> you confirm the goal once -> perfctl measure (the original)
+   +--> find the largest part, change it -> perfctl check: timed again, answer compared with the original's
+   |    faster and the same: kept. Otherwise the best version is put back
+   +---- while a change could still cut the total by a tenth or more
+perfctl close: the original and the best version once more in turn, then the report
+```
+
+A profiler (`perfctl where`) runs only when timings do not show where the time goes. No agent is called unless Claude is stuck in a specialist's field (`perfctl stuck`).
+
+Several GPUs or nodes (`/perf-mission`), or a hard problem on one machine (`/perf-team`), get the team of agents:
+
+```
+/perf-mission "my training job is slow, find what is worst and fix it"
 
 perfctl doctor (machine check; `perfctl tools --install` sets up missing profilers) -> intake (one question at most) -> you run perfctl confirm-slo
    -> perfctl recipe init -> preflight -> baseline (in the resource guard)
@@ -54,11 +70,11 @@ perfctl doctor (machine check; `perfctl tools --install` sets up missing profile
    +---- loop until a stop rule fires -> perfctl report + explainer at the user's level
 ```
 
-On one GPU (or none) on one machine, `perfctl init` picks **quick mode**: three agent calls per iteration instead of eight (`diagnosis` profiles, confirms and proposes in one call; the planner and verification stay separate). After a rejected fix the full effort tiers apply to that bottleneck.
+`/perf-team` is **quick mode**, for one machine: three agent calls per iteration instead of eight (`diagnosis` profiles, confirms and proposes in one call; the planner and verification stay separate). After a rejected fix the full effort tiers apply to that bottleneck.
 
 ## The team, and who calls whom
 
-The main session starts every agent, so each delegation is logged and gated in one place. Every agent has a named caller, and a repo test fails if one does not:
+In the team routes the main session starts every agent, so each delegation is logged and gated in one place. Every agent has a named caller, and a repo test fails if one does not:
 
 - The method agents (inventory, baseline, profiling, diagnosis, planner, verification, recorder) are the steps of the loop.
 - Divisions with three or more specialists have a lead (platform, GPU kernel, framework, inference). The others are called directly; `perfctl next` returns the route.
@@ -136,7 +152,8 @@ Every refusal is logged to `.perf/audit.jsonl`. Ledgers, verdicts, the baseline,
 | Command | Does |
 | --- | --- |
 | `/perf` | the front door: machine check, pick the path, run it |
-| `/perf-mission` | the full loop, step by step (what `/perf` follows) |
+| `/perf-mission` | the full loop with the whole team, for several GPUs or nodes |
+| `/perf-team` | the small team on one machine, for a problem the light route did not solve |
 | `/perf-status`, `/perf-report` | where things stand; the report from the ledger plus a plain summary |
 | `/perf-deploy` | get a model serving for non-AI users, then tune |
 | `/perf-incident`, `/perf-regression` | triage a failure; check for and bisect a slowdown |

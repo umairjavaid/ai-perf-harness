@@ -25,6 +25,14 @@ Keep benchmark scripts in .perf/bench/: project files stay closed until a contra
 the project's modules. hash_files (relative to this file) makes a changed benchmark count as another recipe.
 A baseline needs at least 5 trials: print 5 lines, or set "repeat": 5. Every field: schemas/recipe.schema.json in the harness."""
 
+LIGHT_HELP = """examples:
+  perfctl start "faster report" --run "python3 report.py data.csv" --output out/report.json --compare json --rtol 1e-6
+  perfctl start "faster scoring" --run "python3 score.py" --output -            the answer is what it prints
+  perfctl start "lower p95" --run "python3 .perf/bench/load.py" --metric p95_ms --unit ms --guard errors=max:0
+
+Without --metric perfctl times the whole command itself. With --metric the command prints JSON lines such as
+{"p95_ms": 41.2, "errors": 0}: at least 3 lines, or one per run. A script in .perf/bench/ may be written any time."""
+
 KINDS = ("vllm", "sglang", "train", "script", "jax", "torch_xla", "trtexec", "tflite", "triton", "torchserve", "onnxruntime")
 EDGE_KINDS = ("trtexec", "tflite")  # run on the edge device of an edge-remote mission
 
@@ -176,4 +184,33 @@ def build(kind: str, inv: dict, model: str | None = None, port: int | None = Non
     if ports:
         recipe["ports"] = ports
     recipe.update(recipe_extra)
+    return recipe
+
+
+def light(a, slo: dict, guards: list, inv: dict, root) -> dict:
+    """The recipe of `perfctl start`. The limits are what the machine can give safely; the guard holds the job to them."""
+    import shlex
+    base = build("script", inv)
+    device = a.device or base["device"]
+    room = guard.budget(inv)["memory_cap_gb"]
+    limits = {"memory_gb": a.memory_gb or max(0.5, _floor_half(min(DEFAULTS["script"]["memory_gb"], room * 0.75)))}
+    if device != "cpu":
+        cap = (guard.vram_budget(inv, 0) or {}).get("vram_cap_gb") if device == "gpu" else None
+        limits["vram_gb"] = a.vram_gb or (max(0.5, _floor_half(cap * 0.9)) if cap else base["limits"].get("vram_gb", 4))
+    metric = slo["outcome_metric"]
+    parse = {"outcome": metric, "guards": {g["name"]: g["name"] for g in guards}} if a.metric else {"outcome": metric, "format": "wall"}
+    if guards and not a.metric:
+        raise SystemExit("perfctl: --guard reads a field the command prints as JSON, so it needs --metric too")
+    cmd = shlex.split(a.run)
+    recipe = {"name": "light-main", "device": device, "limits": limits, "timeout_s": a.timeout, "command": cmd, "cwd": "../..",
+              "env": {"PYTHONPATH": "."}, "outcome_metric": metric, "unit": slo.get("unit"), "gpus": 0 if device == "cpu" else 1, "parse": parse,
+              **({} if a.metric else {"repeat": 5})}
+    bench = [t for t in cmd if (root / t).is_file() and (root / ".perf" / "bench") in (root / t).resolve().parents]
+    named = [t for t in cmd if ".perf/bench/" in t]
+    if bench or named:  # a changed benchmark counts as another recipe
+        recipe["hash_files"] = [f"../../{t}" for t in dict.fromkeys(bench + named)]
+    if a.port:
+        recipe["ports"] = a.port
+    if a.output:
+        recipe["outputs"] = {"file": a.output, "compare": a.compare or ("json" if a.rtol else "exact"), **({"rtol": a.rtol} if a.rtol else {})}
     return recipe

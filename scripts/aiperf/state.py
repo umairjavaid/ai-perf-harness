@@ -265,7 +265,8 @@ class Mission:
         m["thresholds"] = th
         sw = self.switches()
         conf = sw.get("slo_confirmed") or {}
-        m["confirmed_by_user"] = bool(conf) and conf.get("hash") == confirmed_hash(m)
+        # A goal confirmed for a light mission also holds for the stricter modes it may be handed to, never the other way round.
+        m["confirmed_by_user"] = bool(conf) and conf.get("hash") in (confirmed_hash(m), confirmed_hash(dict(m, mode="light")))
         m["confirmation_stale"] = bool(conf) and not m["confirmed_by_user"]
         sb = sw.get("sandbox") or {}
         m["environment"] = dict(m.get("environment") or {}, sandbox_host=bool(sb.get("host")),

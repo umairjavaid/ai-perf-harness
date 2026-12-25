@@ -1,0 +1,320 @@
+"""The light route: a whole mission without a model (hooks included), and the rules that decide which version is kept."""
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import ROOT, perfctl
+from test_walkthrough import Session
+
+sys.path.insert(0, str(ROOT / "scripts"))
+from aiperf import light, snapshot  # noqa: E402
+from aiperf.state import Mission  # noqa: E402
+
+TH = {"noise_multiple": 2.0, "min_effect_pct": 1.0}
+APP = '''import json
+import time
+
+
+def load():
+    time.sleep(LOAD)
+    return list(range(100))
+
+
+def score(xs):
+    time.sleep(SCORE)
+    return sum(xs)
+
+
+with open("out.json", "w") as f:
+    json.dump({"total": score(load())}, f)
+'''
+
+
+def app(load, score):
+    return APP.replace("LOAD", str(load)).replace("SCORE", str(score))
+
+
+def judge(before, after, output_ok=True, **kw):
+    runs = [{"outcome": {"values": v}, "guards": {}} for v in (before, after)]
+    if kw.pop("rounds", False):
+        for r in runs:
+            r["rounds"] = [{"before": b, "after": a} for b, a in zip(before, after)]
+    out = {"name": "output_match", "held": output_ok, "check": "x"}
+    return light.judge(*runs, TH, kw.pop("direction", "lower"), [], out, **kw)["verdict"]
+
+
+class JudgeTest(unittest.TestCase):
+    def test_a_clear_gain_counts_only_with_the_same_answer(self):
+        self.assertEqual(judge([10, 10.1, 9.9], [5, 5.1, 4.9]), "accept")
+        self.assertEqual(judge([10, 10.1, 9.9], [5, 5.1, 4.9], output_ok=False), "reject")
+        self.assertEqual(judge([100, 101, 99], [200, 201, 199], direction="higher"), "accept")
+
+    def test_small_old_or_overlapping_gains_run_in_turn(self):
+        self.assertEqual(judge([10, 10.1, 9.9], [9, 9.1, 8.9]), "turns")
+        self.assertEqual(judge([10, 10.1, 9.9], [5, 5.1, 4.9], is_fresh=False), "turns")
+        self.assertEqual(judge([10, 10.1, 5], [6, 7.9, 5.9]), "turns")
+
+    def test_without_turns_only_a_clear_gain_counts(self):
+        self.assertEqual(judge([10, 10.1, 9.9], [9, 9.1, 8.9], turns=False), "reject")
+
+    def test_rounds_must_agree(self):
+        self.assertEqual(judge([10, 10.1, 9.9], [9, 9.1, 8.9], rounds=True), "accept")
+        self.assertEqual(judge([10, 10.1, 9.9], [9, 10.2, 8.9], rounds=True), "reject")
+
+    def test_slower_is_rejected_and_two_runs_are_not_enough(self):
+        self.assertEqual(judge([10, 10.1, 9.9], [12, 12.1, 11.9]), "reject")
+        self.assertEqual(judge([10, 10.1], [5, 5.1]), "void")
+
+
+class LightMissionTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.s = Session(self, tmp.name)
+        self.app = self.s.dir / "app.py"
+        self.app.write_text(app(0.5, 0.3))
+
+    def start(self, run="python3 app.py", more="--output out.json"):
+        return self.s.run(f'start "faster scoring" --run "{run}" {more} --device cpu --memory-gb 0.5')
+
+    def confirm(self):
+        self.s.run("confirm-slo --by tester", human=True)
+
+    def test_from_the_goal_to_the_report(self):
+        s = self.s
+        res = self.start()
+        self.assertIn("confirm-slo", res["ask_the_user_to_run"])
+        self.assertIn("2 times better", res["goal"])
+        self.assertEqual(s.run("next")["action"], "intake")
+        s.write("app.py", app(0, 0), refused=True)  # not before the goal is confirmed
+        self.assertIn("confirm", s.run("measure", ok=False))
+        self.confirm()
+        self.assertIn("perfctl measure", s.write("app.py", app(0, 0), refused=True))  # nor before the original is timed
+        self.assertIn("perfctl measure", s.run("check early", ok=False))
+        res = s.run("measure")
+        self.assertGreater(res["original"], 0.7)
+
+        self.assertEqual(s._hook("pre_bash", tool_input={"command": "time python3 app.py"}).returncode, 0)  # known to be small now
+
+        # Edits are free now: no contract, no agent, several files at once.
+        s.write("app.py", app(0.05, 0.3))
+        s.write("notes.py", "x = 1\n")
+        r = s.stop()
+        self.assertEqual((r.returncode, s.stop().returncode), (2, 0))
+        self.assertIn("perfctl check", r.stderr)
+        res = s.run('check "load once" --part load')
+        self.assertEqual(res["verdict"], "kept", res)
+        self.assertGreater(res["times_better"], 1.5)
+        v = s.read(".perf/verdicts/001.json")
+        self.assertEqual((v["verdict"], sorted(v["files"])), ("accept", ["app.py", "notes.py"]))
+
+        # A faster version with another answer is dropped, kept as a copy, and can be brought back for a repair.
+        wrong = app(0.05, 0.01).replace("sum(xs)", "sum(xs) + 1")
+        s.write("app.py", wrong)
+        res = s.run('check "score faster"')
+        self.assertEqual((res["verdict"], res["put_back"]), ("not kept", ["app.py"]))
+        self.assertIn("result is not the same", res["reason"])
+        self.assertEqual(self.app.read_text(), app(0.05, 0.3))
+        s.run("use 2")
+        self.assertEqual(self.app.read_text(), wrong)
+        s.write("app.py", app(0.05, 0.01))
+        self.assertEqual(s.run('check "score faster, sum repaired"')["verdict"], "kept")
+
+        # A crash judges nothing and leaves the files alone; `use best` drops them.
+        s.write("app.py", "raise SystemExit(1)\n")
+        self.assertIn("as you left them", s.run('check "broken"', ok=False))
+        self.assertEqual(self.app.read_text(), "raise SystemExit(1)\n")
+        self.assertIn("not measured", s.run("close --left x", ok=False))
+        s.run("use best")
+        self.assertEqual(self.app.read_text(), app(0.05, 0.01))
+        self.assertIn("no project file differs", s.run('check "nothing"', ok=False))
+
+        self.assertIn("--left", s.run("close", ok=False))
+        res = s.run('close --left "start-up of Python, 0.05 s, not ours"')
+        self.assertEqual(res["status"], "done")
+        self.assertGreater(res["original_and_best_in_turn"]["times_better"], 2)
+        self.assertEqual(self.app.read_text(), app(0.05, 0.01))
+        report = (s.dir / ".perf/reports/report.md").read_text()
+        for text in ("load once", "Closing comparison", "not ours"):
+            self.assertIn(text, report)
+        self.assertEqual(s.stop().returncode, 0)
+        self.assertIn("ok", s.run("verify"))
+        self.assertFalse((s.dir / ".perf/delegations.jsonl").exists())
+        self.assertFalse((s.dir / ".perf/profiles.jsonl").exists())  # nobody needed a profiler
+        self.start()  # the next goal, in the same project
+        self.assertEqual(s.run("next")["action"], "intake")
+
+    def test_a_small_gain_is_decided_in_turn_and_a_useless_change_is_dropped(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        s.write("app.py", app(0.42, 0.3))
+        res = s.run('check "a little less"')
+        self.assertEqual(res["verdict"], "kept", res)
+        self.assertEqual(len(s.read(".perf/verdicts/001.json")["outcome"]["round_gains_pct"]), 3)
+        same = app(0.42, 0.3)
+        s.write("app.py", same + "# nothing\n")
+        self.assertEqual(s.run('check "a comment"')["verdict"], "not kept")
+        self.assertEqual(self.app.read_text(), same)
+        s.write("app.py", same + "# still nothing\n")
+        res = s.run('check "another comment"')
+        self.assertIn("perfctl stuck", res["next"])
+        self.assertIn("aiperf:research-scout", [x["agent"] for x in s.run("stuck")["specialists"]])
+
+    def test_the_answer_can_be_what_the_program_prints(self):
+        s = self.s
+        self.app.write_text("import time\ntime.sleep(0.3)\nprint('total', 42)\n")
+        self.start(more="--output -")
+        self.confirm()
+        s.run("measure")
+        s.write("app.py", "import time\nprint('total', 41)\n")
+        self.assertEqual(s.run('check "guess"')["verdict"], "not kept")
+        s.write("app.py", "print('total', 42)\n")
+        self.assertEqual(s.run('check "no wait"')["verdict"], "kept")
+
+    def test_a_program_that_disagrees_with_itself_is_refused(self):
+        self.app.write_text("import time\nprint(time.time())\n")
+        self.start(more="--output -")
+        self.confirm()
+        self.assertIn("same answer twice", self.s.run("measure", ok=False))
+
+    def test_a_benchmark_with_its_own_metric_and_guard(self):
+        s = self.s
+        s.write(".perf/bench/load.py", "import json, app2\nfor i in range(3):\n    print(json.dumps({'ms': app2.MS + i / 100, 'errors': 0}))\n")
+        (s.dir / "app2.py").write_text("MS = 20\n")
+        self.start(run="python3 .perf/bench/load.py", more="--metric ms --unit ms --guard errors=max:0 --target 12")
+        self.confirm()
+        s.run("measure")
+        s.write("app2.py", "MS = 10\n")
+        res = s.run('check "halved"')
+        self.assertEqual((res["verdict"], res["target_met"]), ("kept", True), res)
+        s.write(".perf/bench/load.py", "print('{\"ms\": 1, \"errors\": 0}\\n' * 3)")  # a benchmark made easier does not count
+        s.write("app2.py", "MS = 9\n")
+        self.assertIn("benchmark script changed", s.run('check "cheat"', ok=False))
+
+    def test_an_answer_check_is_required(self):
+        self.assertIn("--output", self.s.run('start "x" --run "python3 app.py"', ok=False))
+
+    def test_handing_over_to_the_team_keeps_the_confirmation_but_not_the_other_way_round(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        s.run("mode quick")
+        self.assertTrue(Mission(s.dir / ".perf").mission()["confirmed_by_user"])
+        self.assertIn("no experiment contract is open", s.write("app.py", app(0, 0), refused=True))
+        doc = s.read(".perf/mission.json")
+        s.write(".perf/mission.json", dict(doc, mode="full"))
+        self.assertTrue(Mission(s.dir / ".perf").mission()["confirmed_by_user"])
+        self.s.run("confirm-slo --by tester", human=True)
+        s.write(".perf/mission.json", dict(doc, mode="light"), told=True)
+        self.assertTrue(Mission(s.dir / ".perf").mission()["confirmation_stale"])
+
+    def test_a_check_that_was_cut_off_is_repaired(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        s.write("app.py", app(0.1, 0.1))
+        m = Mission(s.dir / ".perf")
+        snapshot.take(m, 1, "after")
+        snapshot.swap(m, 1, "before")
+        self.assertEqual(self.app.read_text(), app(0.5, 0.3))
+        self.assertEqual(s.run('check "both"')["verdict"], "kept")
+        self.assertEqual(self.app.read_text(), app(0.1, 0.1))
+
+    def test_a_closing_comparison_that_was_cut_off_keeps_the_best_version(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        s.write("app.py", app(0.1, 0.1))
+        s.run('check "both"')
+        m = Mission(s.dir / ".perf")
+        path = snapshot.store(m) / "002-before.json"  # as `close` leaves it when it is killed in the middle
+        now, first = (json.loads((path.parent / f).read_text()) for f in ("002-before.json", "001-before.json"))
+        path.write_text(json.dumps(dict(now, files=first["files"], best_files=now["files"])))
+        snapshot.take(m, 2, "after")
+        snapshot.swap(m, 2, "before")
+        self.assertEqual(self.app.read_text(), app(0.5, 0.3))
+        s.run('close --left "nothing"')
+        self.assertEqual(self.app.read_text(), app(0.1, 0.1))
+
+    @unittest.skipUnless(shutil.which("cc"), "no C compiler")
+    def test_a_compiled_program_is_rebuilt_for_every_swap(self):
+        s = self.s
+        src = '#include <stdio.h>\n#include <unistd.h>\nint main(void){usleep(%d);puts("42");return 0;}\n'
+        (s.dir / "p.c").write_text(src % 500000)
+        build = "cc -o p p.c"
+        import subprocess
+        subprocess.run(build.split(), cwd=s.dir, check=True)
+        (s.dir / ".gitignore").write_text("p\n")
+        subprocess.run(["git", "init", "-q"], cwd=s.dir, check=True)
+        self.start(run="./p", more="--output -")
+        self.confirm()
+        s.run("measure")
+        s.write("p.c", src % 430000)
+        res = s.run(f'check "sleep less" --build "{build}"')
+        self.assertEqual(res["verdict"], "kept", res)
+        s.write("p.c", src % 800000)
+        res = s.run(f'check "sleep more" --build "{build}"')
+        self.assertEqual((res["verdict"], (s.dir / "p.c").read_text()), ("not kept", src % 430000))
+        t = __import__("time").perf_counter()
+        subprocess.run(["./p"], cwd=s.dir, check=True, capture_output=True)
+        self.assertLess(__import__("time").perf_counter() - t, 0.7)  # the program was rebuilt from the best source
+
+    @unittest.skipUnless(shutil.which("py-spy"), "py-spy is not installed")
+    def test_where_lists_the_largest_parts(self):
+        s = self.s
+        self.app.write_text("def hot():\n    return sum(i * i for i in range(6000000))\n\n\nprint(hot())\n")
+        self.start(more="--output -")
+        self.confirm()
+        s.run("measure")
+        res = s.run("where")
+        self.assertIn("app.py", res["own_time"][0]["part"])
+        self.assertIn("seconds", res["own_time"][0])
+        self.assertNotIn("waits", res)
+
+    @unittest.skipUnless(shutil.which("py-spy"), "py-spy is not installed")
+    def test_where_says_when_the_program_only_waits(self):
+        s = self.s
+        self.app.write_text("import subprocess\n\nn = sum(i * i for i in range(3000000))\nsubprocess.run(['sleep', '1.5'])\nprint(n)\n")
+        self.start(more="--output -")
+        self.confirm()
+        s.run("measure")
+        res = s.run("where")
+        self.assertIn("child process", res["waits"])
+        self.assertLess(sum(r["seconds"] for r in res["own_time"]), 1)
+
+    def test_an_uneven_program_can_still_be_judged(self):
+        s = self.s
+        uneven = "import os\nimport time\n\nk = len(os.listdir('.perf/runs')) + int(time.time() * 10) % 4\ntime.sleep(0.4 + 0.2 * (k % 4))\nprint(7)\n"
+        self.app.write_text(uneven)
+        self.start(more="--output -")
+        self.confirm()
+        s.run("measure")
+        self.app.write_text("print(7)\n")
+        res = s.run('check "no waiting"')
+        self.assertEqual(res["verdict"], "kept", res)
+
+
+class SpecialistsTest(unittest.TestCase):
+    def test_every_specialist_exists(self):
+        from aiperf import roster
+        self.assertLessEqual(set(light.SPECIALISTS), roster.agent_ids())
+
+    def test_commands_that_belong_to_light_say_so_elsewhere(self):
+        from helpers import Project
+        p = Project()
+        self.addCleanup(p.cleanup)
+        for cmd in (["check", "x"], ["use", "best"], ["where"], ["mode", "quick"]):
+            r = perfctl(p.perf, *cmd, check=False)
+            self.assertIn("full mode", r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
