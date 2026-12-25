@@ -34,7 +34,7 @@ macOS, Windows and WSL are not tested at all.
 
 ## Not supported
 
-- **Unattended runs.** Do not start it with automatic or skipped permissions, and do not leave it alone overnight.
+- **Unattended runs.** AIPERF refuses to run missions in auto mode, with skipped permissions, and in `claude -p` or the Agent SDK. This is a rule, not a sandbox: if you have allowed Bash commands without questions in your settings, it cannot tell. Do not leave it alone overnight.
 - **Production systems.** Do not run it where it can reach production services, clusters or credentials.
 - **Untrusted code or repositories.**
 
@@ -52,7 +52,7 @@ So:
 
 1. Work on a development machine, or in a container or virtual machine made for this.
 2. Use an account without production credentials. Jobs that `perfctl` starts do not receive keys from your environment, but they can still read your files.
-3. Keep permission prompts on, and read a command before you approve it.
+3. Start with `claude --permission-mode default`, and read a command before you approve it.
 4. Commit first. Undo covers files in the project under 10 MB, not databases, services or system settings.
 5. For a memory limit on the whole session, start it with `perfctl session -- claude`.
 

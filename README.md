@@ -22,9 +22,11 @@ Then start a new Claude Code session. To remove it, see [Uninstall](docs/GETTING
 In the project you want to speed up, with your work committed to git:
 
 ```
-claude
+claude --permission-mode default
 > /aiperf:perf "generate.py takes 7 seconds, make it faster with the same output"
 ```
+
+The option matters: Claude Code now starts in auto mode, which runs commands without asking you, and AIPERF refuses to run a mission that way. In an open session, press Shift+Tab until it says manual mode.
 
 1. Claude reads the program and proposes a goal: what gets timed and what must stay the same.
 2. You confirm the goal by running the one command it shows you. Claude cannot confirm it for you.
@@ -63,7 +65,7 @@ Timed again without AIPERF, 8 runs each in turn: 7.05 s before, 1.88 s after, wi
 
 ## Know before you start
 
-- **The hooks are not a security boundary.** They catch common accidents, such as `sudo`, a `kubectl` change or a model server started without a memory limit. They cannot see inside a program Claude writes and runs. Keep permission prompts on and do not use automatic permission modes.
+- **The hooks are not a security boundary.** They catch common accidents, such as `sudo`, a `kubectl` change or a model server started without a memory limit. They cannot see inside a program Claude writes and runs. Read a command before you approve it.
 - **Programs run as you.** They can read your files. Use a machine, container or user account without production credentials.
 - **The answer check compares the output you name.** It cannot notice work that was skipped without changing that output. Read the diff.
 - **It costs tokens.** The plugin adds about 3,600 tokens to each session, and a mission uses more than asking Claude directly.

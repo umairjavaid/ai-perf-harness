@@ -22,7 +22,7 @@ To have it in one project only, add `--scope local` to the install command.
 
 - [ ] Your project is committed to git, so that you can compare and go back.
 - [ ] This is a development machine without production credentials.
-- [ ] Permission prompts are on: you start `claude` without automatic permissions.
+- [ ] Claude Code asks before it runs commands. It starts in auto mode by default, so use `claude --permission-mode default`, or press Shift+Tab until the status line says manual mode. AIPERF refuses missions in auto mode and in `claude -p`.
 - [ ] The program runs from one command, takes seconds rather than milliseconds, and writes or prints its result.
 - [ ] The same input gives the same output. If it does not, fix the random seed or name a tolerance.
 - [ ] Nothing else heavy is running, since it would disturb the timings.
@@ -31,7 +31,7 @@ To have it in one project only, add `--scope local` to the install command.
 
 Use your own program, or [the sample workload](../examples/first_run/README.md).
 
-1. In the project folder, run `claude` and type `/aiperf:perf "<what is too slow, and what must stay the same>"`.
+1. In the project folder, run `claude --permission-mode default` and type `/aiperf:perf "<what is too slow, and what must stay the same>"`.
 2. Read the goal Claude proposes. Is the right command timed? Is the right output compared? Say so if not.
 3. Confirm it by typing the line Claude gives you, which starts with `! python3` and ends with `confirm-slo --by <name>`. Put your name there. The `!` runs it as you, not as Claude.
 4. Approve commands as they come. Claude times the original, times its parts, changes the largest one and has each version checked.

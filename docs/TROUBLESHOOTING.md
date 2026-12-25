@@ -8,6 +8,7 @@
 | No `aiperf` commands at all | the session started before the install, or the plugin is off | start a new session; `claude plugin list` must say enabled |
 | Adding the marketplace fails | git cannot reach the repository, or the version does not exist | run `git ls-remote https://github.com/umairjavaid/ai-perf-harness` and read git's own message |
 | Every command and edit is refused with a hook error | `python3` is missing or older than 3.9. A hook that cannot run refuses | install Python 3.9 or later, or turn the plugin off: `claude plugin disable aiperf@aiperf` |
+| "this session runs commands without asking a person" | Claude Code starts in auto mode by default, and AIPERF does not run missions unattended yet | press Shift+Tab until the status line says manual mode, then ask again. Or start with `claude --permission-mode default` |
 | "goal is not confirmed" | only you can confirm it | run the `confirm-slo` line Claude showed you, with your name |
 | Claude's edits are refused | a mission is open and its goal is unconfirmed, or the original is not timed yet | confirm the goal. `perfctl pause` lifts the gate, `perfctl resume` sets it again |
 | "the result is not the same" though it looks right | the output has a time stamp, random numbers or rounding in it | ask Claude to fix the seed, or to compare JSON with a tolerance |

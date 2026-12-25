@@ -16,7 +16,7 @@ curl -O https://raw.githubusercontent.com/umairjavaid/ai-perf-harness/v0.3.0-bet
 curl -O https://raw.githubusercontent.com/umairjavaid/ai-perf-harness/v0.3.0-beta.1/examples/first_run/generate.py
 python3 train.py
 git init -q && git add train.py generate.py && git commit -qm "original"
-claude
+claude --permission-mode default
 > /aiperf:perf "python3 generate.py is slow. Make it faster. out.json must stay exactly the same, and all eight prompts are continued by 120 characters"
 ```
 
