@@ -2,6 +2,16 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-021 Early Access before the comparison is finished (accepted, 2026-12-25)
+
+**Problem.** D-012 held every release until experiments show whether the harness helps. Real users and their workloads are the fastest way to learn that, and what to fix.
+
+**Decision.** The owner wants a controlled Early Access release for about 5 to 10 technical users now. This replaces D-012 for prereleases (0.x versions marked beta); version 1.0 still waits for the comparison. The conditions: it installs and uninstalls cleanly, the core tests pass, the first optimization can be repeated, limits and unvalidated parts are named, and nothing claims an advantage over plain Claude Code. It is attended only: permission prompts stay on, and no document shows an unattended run. AIPERF collects nothing; feedback is what users write themselves.
+
+**Not decided here.** Tagging, publishing, and how testers reach the private repository each need the owner's yes.
+
+**Trade-off.** Early users may find that it costs more than it gives. The documents say so first.
+
 ## D-019 Slow programs get as many rounds as quick ones, and one command judges at a time (accepted, 2026-12-25)
 
 **Problem.** (1) Rounds past the fifth had to fit in 400 seconds, so a program of more than about 25 seconds got five at most, and the team route always did. In the simulation a true 10% gain at 5% noise was then missed about half the time. (2) Two verdicts at the same moment were both recorded, in 10 of 10 tries.

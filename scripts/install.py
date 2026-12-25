@@ -9,10 +9,14 @@ replaced, everything else in settings.json is kept.
   python3 scripts/install.py --target project            # into ./.claude of the current project
   python3 scripts/install.py --target user --no-hooks    # agents/skills/commands only
   python3 scripts/install.py --uninstall --target project
+
+Every installed file is listed with its hash in <claude dir>/aiperf/installed.json. An update replaces files you did not
+change, and --uninstall removes them. Files you changed are kept and named.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -20,7 +24,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+from aiperf import __version__  # noqa: E402
+
 MARK = "aiperf-runtime"
+RECORD = "installed.json"
+SHIM = Path.home() / ".local" / "bin" / "perfctl"
 
 
 def claude_dir(target: str, project: Path) -> Path:
@@ -36,17 +45,35 @@ def rendered(f: Path, runtime: Path | None) -> bytes:
     return data
 
 
-def copy_tree(src: Path, dst: Path, force: bool, report: list, runtime: Path | None = None, skip: set = frozenset()):
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_record(runtime: Path) -> dict:
+    try:
+        return json.loads((runtime / RECORD).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def copy_tree(src: Path, dst: Path, force: bool, report: list, runtime: Path | None = None, skip: set = frozenset(),
+              before: dict | None = None, written: dict | None = None):
+    """`before` holds the hashes of the last install, `written` collects those of this one."""
     for f in sorted(src.rglob("*")):
         if f.is_dir() or "__pycache__" in f.parts or f.name in skip:
             continue
         out = dst / f.relative_to(src)
-        if out.exists() and not force and out.read_bytes() != rendered(f, runtime):
+        new = rendered(f, runtime)
+        old = out.read_bytes() if out.exists() else None
+        unchanged = old is not None and digest(old) == (before or {}).get(str(out.relative_to(dst.parent)))  # ours, and nobody edited it since
+        if old is not None and old != new and not force and not unchanged:
             report.append(f"skipped (exists, use --force): {out}")
             continue
         out.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(f, out)
-        out.write_bytes(rendered(f, runtime))
+        out.write_bytes(new)
+        if written is not None:
+            written[str(out.relative_to(dst.parent))] = digest(new)
 
 
 def hook_entries(runtime: Path, profile: str) -> dict:
@@ -113,6 +140,52 @@ def remove_retired(cdir: Path, report: list) -> None:
         report.append("removed retired agents and commands: " + ", ".join(sorted(gone)))
 
 
+def shipped(runtime: Path) -> dict:
+    """What an install without a record (before 0.3.0) would have written outside the runtime, as far as this version knows."""
+    return {str(f.relative_to(ROOT)): digest(rendered(f, runtime))
+            for d in ("agents", "skills", "commands") for f in (ROOT / d).rglob("*") if f.is_file() and "__pycache__" not in f.parts}
+
+
+def uninstall(cdir: Path, runtime: Path, settings: dict) -> None:
+    record = read_record(runtime)
+    kept, folders = [], set()
+    for name, sha in (record.get("files") or shipped(runtime)).items():
+        p = cdir / name
+        if not p.is_file():
+            continue
+        if digest(p.read_bytes()) != sha:
+            kept.append(name)
+            continue
+        p.unlink()
+        folders.update(q for q in p.parents if cdir in q.parents)
+    shutil.rmtree(cdir / "rules" / "aiperf", ignore_errors=True)
+    folders.add(cdir / "rules")
+    shutil.rmtree(runtime, ignore_errors=True)
+    for d in sorted(folders, key=lambda q: len(q.parts), reverse=True):
+        if d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
+    settings = strip_ours(settings)
+    drop_skill_overrides(settings)
+    settings_path = cdir / "settings.json"
+    if settings or not record.get("made_settings"):
+        if settings_path.exists():
+            settings_path.write_text(json.dumps(settings, indent=2) + "\n")
+    else:
+        settings_path.unlink(missing_ok=True)
+    try:
+        if str(runtime / "scripts" / "perfctl.py") in SHIM.read_text():  # another project's install may own it now
+            SHIM.unlink()
+    except OSError:
+        pass
+    if cdir.is_dir() and not any(cdir.iterdir()):
+        cdir.rmdir()
+    print(f"removed aiperf from {cdir}: hooks, settings, agents, skills, commands, rules, the runtime and the perfctl shim")
+    for name in kept:
+        print(f"  kept, because it was changed after the install: {name}")
+    print("Your records stay: .perf/ in each project, ~/.aiperf (results across projects) and ~/.cache/aiperf (profilers, if "
+          "you installed them). Delete them yourself if you do not want them.")
+
+
 LOADED_RULE = "always.md"
 
 
@@ -154,24 +227,24 @@ def main():
     cdir = claude_dir(a.target, Path(a.project_dir).resolve())
     runtime = cdir / "aiperf"
     settings_path = cdir / "settings.json"
-    settings = json.loads(settings_path.read_text()) if settings_path.exists() else {}
+    try:
+        settings = json.loads(settings_path.read_text()) if settings_path.exists() else {}
+    except ValueError as e:
+        sys.exit(f"{settings_path} is not valid JSON ({e}). Nothing was changed: repair the file and run this again.")
 
     if a.uninstall:
-        settings = strip_ours(settings)
-        drop_skill_overrides(settings)
-        settings_path.write_text(json.dumps(settings, indent=2) + "\n")
-        shutil.rmtree(runtime, ignore_errors=True)
-        shutil.rmtree(cdir / "rules" / "aiperf", ignore_errors=True)
-        print(f"removed aiperf hooks and runtime from {cdir}. Agents, skills and commands were left in place; "
-              "delete them by name if you want (the list: rules/aiperf/agents.md in the harness repository).")
+        uninstall(cdir, runtime, settings)
         return
 
     report: list[str] = []
-    copy_tree(ROOT / "agents", cdir / "agents", a.force, report, runtime)
-    copy_tree(ROOT / "skills", cdir / "skills", a.force, report, runtime)
-    copy_tree(ROOT / "commands", cdir / "commands", a.force, report, runtime)
+    old = read_record(runtime)
+    before, files = old.get("files") or {}, {}
+    made_settings = old.get("made_settings", not settings_path.exists())
+    copy_tree(ROOT / "agents", cdir / "agents", a.force, report, runtime, before=before, written=files)
+    copy_tree(ROOT / "skills", cdir / "skills", a.force, report, runtime, before=before, written=files)
+    copy_tree(ROOT / "commands", cdir / "commands", a.force, report, runtime, before=before, written=files)
     copy_tree(ROOT / "rules", cdir / "rules", a.force, report, runtime,
-              skip={f.name for f in (ROOT / "rules" / "aiperf").glob("*.md")} - {LOADED_RULE})
+              skip={f.name for f in (ROOT / "rules" / "aiperf").glob("*.md")} - {LOADED_RULE}, before=before, written=files)
     drop_team_rules(cdir)
     copy_tree(ROOT / "scripts", runtime / "scripts", True, report)
     copy_tree(ROOT / "schemas", runtime / "schemas", True, report)
@@ -189,16 +262,29 @@ def main():
     cdir.mkdir(parents=True, exist_ok=True)
     settings_path.write_text(json.dumps(settings, indent=2) + "\n")
 
-    shim = Path.home() / ".local" / "bin" / "perfctl"
+    for name, sha in before.items():
+        p = cdir / name
+        if name in files or not p.is_file():
+            continue
+        if digest(p.read_bytes()) == sha:
+            p.unlink()  # installed by an earlier version, not part of this one
+        else:
+            files[name] = sha  # changed by the user: --uninstall keeps and names it
+    (runtime / RECORD).write_text(json.dumps({"version": __version__, "made_settings": made_settings, "files": files}, indent=1) + "\n")
+
+    shim = SHIM
     try:
-        shim.parent.mkdir(parents=True, exist_ok=True)
-        shim.write_text(f"#!/bin/sh\nexec python3 \"{runtime / 'scripts' / 'perfctl.py'}\" \"$@\"\n")
-        shim.chmod(0o755)
-        report.append(f"perfctl shim: {shim} (make sure ~/.local/bin is on PATH)")
+        if shim.exists() and "perfctl.py" not in shim.read_text(errors="replace"):
+            report.append(f"skipped: {shim} is another program. Call python3 \"{runtime / 'scripts' / 'perfctl.py'}\" instead")
+        else:
+            shim.parent.mkdir(parents=True, exist_ok=True)
+            shim.write_text(f"#!/bin/sh\nexec python3 \"{runtime / 'scripts' / 'perfctl.py'}\" \"$@\"\n")
+            shim.chmod(0o755)
+            report.append(f"perfctl shim: {shim} (make sure ~/.local/bin is on PATH)")
     except OSError as e:
         report.append(f"could not write perfctl shim: {e}")
 
-    print(f"installed aiperf into {cdir} (hooks: {'off' if a.no_hooks else a.profile})")
+    print(f"installed aiperf {__version__} into {cdir} (hooks: {'off' if a.no_hooks else a.profile})")
     for r in report:
         print("  " + r)
 

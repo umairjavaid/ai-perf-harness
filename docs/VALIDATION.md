@@ -10,6 +10,8 @@ Last reviewed: 2026-12-25.
 | --- | --- | --- |
 | Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 448 unit tests and 536 labelled eval cases (531 pass, 5 documented gaps, false permits 1%, false refusals 0%); CI on Python 3.9 and 3.12 |
 | End-to-end mission on CPU workloads in Docker | Shown | 5 real-problem cases, independently re-measured (below) |
+| Scripted mission on a small PyTorch text generator, CPU | Shown | `examples/first_run/RESULT.md`: 7.05 s to 1.88 s with identical output, timed again without perfctl. The changes were written beforehand, so it says nothing about what Claude finds |
+| Install and uninstall in an empty home folder | Tested | `tests/test_release.py` for the manual install; the plugin by hand with Claude Code 2.1.358 and a stand-in model: hooks load, `sudo` is refused, nothing is loaded after the uninstall |
 | Laptop GPU | Shown, small | vLLM before and after on an RTX 3050 6 GB; GPU case drafts with reference speedups (for example 1.12x for dataloader defaults on the RTX 3050) |
 | Colab T4 | Cases built | 5 GPU cases (PyTorch, Triton, CUDA C++) with reference speedups; harness missions not yet recorded on them |
 | Simulated benchmark (aiperf-bench v2, 1000 cases) | Built, not run | no model runs yet; draft PR 1 there adds the agent-team experiment |
@@ -48,7 +50,7 @@ Speedup is the benchmark's own re-measurement (3 trials), not the agent's claim.
 
 Records: `aiperf-bench/v1/bench/runs/2026-12-18-recheck/` (also Haiku runs). Claims ran above measurement on 3 of 5 cases, which is why verdicts must come from `perfctl`, not from the agent.
 
-## Required for the first public release (P0)
+## Required for version 1.0 (P0)
 
 Three missions on datacenter GPUs, each with its full `.perf/` ledger, verdicts, profiles and hardware inventory published:
 

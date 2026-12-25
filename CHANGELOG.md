@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.3.0-beta.1 (Early Access, not released yet)
+
+The first version meant for people outside the project. It is experimental and attended only: [what is supported](docs/EARLY_ACCESS.md). It is not shown to beat plain Claude Code.
+
+### For new users
+- A README for users, [getting started](docs/GETTING_STARTED.md), [troubleshooting](docs/TROUBLESHOOTING.md), [support](SUPPORT.md), and forms for bugs, ideas and feedback. What the old README explained is in [REFERENCE.md](docs/REFERENCE.md).
+- `examples/first_run/`: a small PyTorch text generator to try AIPERF on, and `demo.py`, which runs a whole mission on it with real timings and no model.
+- **Uninstalling a manual install removes everything it installed**: agents, skills, commands and the `perfctl` program too. Before, about 100 files stayed. Files you changed are kept and named, and settings return to what they were.
+- An update of a manual install replaces files you did not change. Before, it skipped every file that differed, so an update without `--force` left old agents and skills in place.
+- The manual install no longer overwrites another program called `perfctl`, and stops with a clear message when `settings.json` is not valid JSON.
+- `perfctl --version`. The engine, the plugin and the marketplace now carry one version number.
+
+### Removed
+- The instructions for unattended runs with automatic permissions. Nothing isolates such a run yet.
 
 ### Added
 - `docs/AUDIT.md` (engineering audit of 2026-12-25), `docs/DESIGN_PROPOSALS.md` (five proposed designs, none built) and a roadmap ordered by the audit's findings, with one status per task.

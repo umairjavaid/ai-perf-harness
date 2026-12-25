@@ -8,7 +8,7 @@ Status labels: **Exists** (works today), **Unstable** (works, no compatibility p
 
 | Need (charter Part 4) | Interface | Status |
 | --- | --- | --- |
-| Start a mission | `perfctl init`, then `/perf "<goal>"` in Claude Code, or headless `perfctl session -- claude -p "/perf <goal>" --plugin-dir ... --permission-mode auto --max-turns N` | Exists, Unstable. SLO confirmation is human-only (`perfctl confirm-slo --by <name>`) and must stay so |
+| Start a mission | `perfctl init`, then `/perf "<goal>"` in Claude Code. A headless run without permission prompts is possible but **not supported in Early Access**: nothing isolates it yet (SAFE-6) | Exists, Unstable. SLO confirmation is human-only (`perfctl confirm-slo --by <name>`) and must stay so |
 | Read mission state | `perfctl --json status`; files in `.perf/` (`mission.json`, `ledger.jsonl`) | Exists, Unstable |
 | Read results and verdicts | `.perf/verdicts/`, `.perf/ledger.jsonl`, `.perf/tried.jsonl`; `perfctl report` writes Markdown only | Exists, Unstable |
 | Retrieve benchmark records | `.perf/runs/*.json` (captures with recipe hash and digests), `.perf/baseline.json`, `baselines.jsonl` | Exists, Unstable |
@@ -25,7 +25,7 @@ Status labels: **Exists** (works today), **Unstable** (works, no compatibility p
 2. Document exit codes for every command (today `regress` and `stop-check --exit-code` use 3; others are undocumented).
 3. Make every read command honour `--json`, with a test per command.
 4. Add a JSON form of `perfctl report`, and contract tests: a fixture `.perf/` directory and the expected JSON for `status`, `next`, `stop-check`, `report`, `metrics`.
-5. Semantic versioning for the plugin (`.claude-plugin/plugin.json` is at 0.2.0). A breaking change to a stable interface needs a major version and a note in [DECISIONS.md](DECISIONS.md).
+5. Semantic versioning for the plugin (now 0.3.0-beta.1). A breaking change to a stable interface needs a major version and a note in [DECISIONS.md](DECISIONS.md).
 
 ## Rules
 
