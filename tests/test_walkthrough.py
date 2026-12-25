@@ -62,7 +62,7 @@ class Session:
             return r.stderr
         return json.loads(r.stdout) if r.stdout.startswith("{") else r.stdout
 
-    def write(self, path, doc, refused=False):
+    def write(self, path, doc, refused=False, told=False):
         p = self.dir / path
         r = self._hook("pre_edit", tool_name="Write", tool_input={"file_path": str(p)})
         self.t.assertEqual(r.returncode, 2 if refused else 0, f"{path}: {r.stderr}")
@@ -71,7 +71,7 @@ class Session:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(doc if isinstance(doc, str) else json.dumps(doc))
         r = self._hook("post_write", tool_name="Write", tool_input={"file_path": str(p)})
-        self.t.assertEqual(r.returncode, 0, f"{path}: {r.stderr}")
+        self.t.assertEqual(r.returncode, 2 if told else 0, f"{path}: {r.stderr}")
         return r.stderr
 
     def agent(self, name):
@@ -106,10 +106,16 @@ class WalkthroughTest(unittest.TestCase):
             "iteration": n, "owner_agent": "diagnosis", "bottleneck": {"name": "main", "regime": "compute_bound", "share": bottleneck["share"]},
             "hypothesis": "membership on a list is quadratic", "change": {"key": key, "summary": key, "files": ["app.py"]},
             "outcome_metric": {"name": "wall_seconds", "direction": "lower", "unit": "s"},
-            "mechanism_metric": {"name": "hot_share", "direction": "decrease", "predicted_after": 0.5},
+            "mechanism_metric": {"name": "hot_share", "direction": "decrease", "predicted_after": 0.5, "source": "profile"},
             "predicted_effect": {"outcome_gain_pct_low": 50, "outcome_gain_pct_high": 99}, "guards": [{"name": "distinct", "kind": "max_increase", "limit": 0}],
             "recipe": {"hash": s.read(".perf/runs/base.json")["recipe_hash"], "trials": 5, "warmup": 0}, "acceptance_bar": {"noise_multiple": 2},
             "rollback": "restore app.py"}
+        # A mechanism metric nobody measures: the contract opens nothing, neither for an edit nor for a run.
+        unmeasured = dict(doc, mechanism_metric=dict(doc["mechanism_metric"], source="recipe"))
+        self.assertIn("not captured by the recipe", s.write(f".perf/contracts/{n:03d}.json", unmeasured, told=True))
+        self.assertIn("not valid", s.write("app.py", FAST, refused=True))
+        self.assertIn("not captured by the recipe", s.run(f"capture-pair --contract .perf/contracts/{n:03d}.json --recipe .perf/recipes/main.json", ok=False))
+        self.assertEqual(s.run("next")["action"], "fix_contract")
         self.assertIn("letter for letter", s.write(f".perf/contracts/{n:03d}.json", doc))  # told at once, not at the verdict
         doc["bottleneck"]["name"] = bottleneck["name"]
         self.assertEqual(s.write(f".perf/contracts/{n:03d}.json", doc), "")
@@ -122,6 +128,8 @@ class WalkthroughTest(unittest.TestCase):
             s.run("inventory")
             mission = s.read(".perf/mission.json")
             mission["slo"] = {"outcome_metric": "wall_seconds", "direction": "lower", "target_ratio_to_baseline": 0.5, "unit": "s"}
+            sentence = dict(mission["slo"], outcome_metric="wall seconds of `python3 app.py` (median of 5 trials)")
+            self.assertIn("bare name", s.write(".perf/mission.json", dict(mission, slo=sentence), told=True))
             s.write(".perf/mission.json", mission)
             s.write(".perf/workload.json", {"workload": "count distinct"})
             # Before the goal is confirmed: the benchmark can be written, the project cannot be changed.

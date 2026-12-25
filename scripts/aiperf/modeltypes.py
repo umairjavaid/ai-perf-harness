@@ -186,7 +186,7 @@ def effective(m, use_detected: bool | None = None) -> dict:
     declared = wl.get("model_type")
     if not m.exists():
         return {"type": None, "source": "no mission"}
-    if declared in TYPES:
+    if isinstance(declared, str) and declared in TYPES:
         return {"type": declared, "source": "declared in .perf/workload.json"}
     if use_detected is None:
         use_detected = flags.on("model_types")

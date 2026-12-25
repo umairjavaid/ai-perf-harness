@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from aiperf import contract as C  # noqa: E402
 from aiperf import failures, guard, hwprobe, integrity, livecheck, memory, metrics, nextstep, outputs, preflight, snapshot, stats, stoprules, tools  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
-from aiperf.state import confirmed_hash, Mission, append_jsonl, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, write_json  # noqa: E402
+from aiperf.state import confirmed_hash, Mission, append_jsonl, goal_problems, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, write_json  # noqa: E402
 
 
 def out(obj, as_json: bool) -> None:
@@ -297,6 +297,13 @@ def do_capture(m: Mission, recipe_file: str, out_file: str, label: str | None = 
         n = snapshot.swapped(m)
         sys.exit(f"perfctl: an earlier `capture-pair` was cut off, so the files of iteration {n} are in their before state. "
                  f"Run `perfctl snapshot restore --iteration {n} --to after` first")
+    if snap:  # said before the time is spent, not at the verdict
+        _refuse_if_tampered(m, "capture")
+        got = re.match(r"(\d+)-(before|after)", Path(out_file).name)
+        c = read_json(m.contract_path(int(got.group(1)))) if got and int(got.group(1)) in m.open_contracts() else None
+        errs = C.check(c, m) if c else []
+        if errs:
+            sys.exit(f"perfctl: refused before running: contract {int(got.group(1)):03d} is not valid: " + "; ".join(errs))
     if snap and snapshot.lost(m):
         print(f"perfctl: warning: this run does not measure the accepted version: {snapshot.lost_text(m)}", file=sys.stderr)
     wants, has = ((m.mission() or {}).get("slo") or {}).get("outcome_metric"), recipe.get("outcome_metric", okey)
@@ -440,8 +447,9 @@ def cmd_capture_pair(a, m: Mission):
     import math
     import signal
     import statistics as st
+    _refuse_if_tampered(m, "capture-pair")
     c, recipe = load(a.contract), load(a.recipe)
-    errs = C.validate(c)
+    errs = C.check(c, m)
     n = c.get("iteration")
     if errs:
         sys.exit("perfctl: contract invalid: " + "; ".join(errs))
@@ -912,6 +920,9 @@ def cmd_confirm_slo(a, m: Mission):
     raw = read_json(m.mission_path)
     if raw is None:
         sys.exit("perfctl: no mission yet. Run `perfctl init` and fill mission.json first.")
+    bad = [] if a.revoke else goal_problems(raw)
+    if bad:
+        sys.exit("perfctl: refused: the goal cannot be measured as written: " + "; ".join(bad) + ". Claude can correct .perf/mission.json; then confirm again")
     slo = raw.get("slo") or {}
     if not slo.get("outcome_metric") or (slo.get("target") is None and slo.get("target_ratio_to_baseline") is None):
         sys.exit("perfctl: refused: a confirmed SLO needs slo.outcome_metric and slo.target (or slo.target_ratio_to_baseline)")
@@ -1712,6 +1723,7 @@ def _tool(a, m: Mission, recipe: str) -> str:
 def cmd_measure(a, m: Mission):
     """The baseline (if there is none), the before profile of the next iteration and its breakdown, in one command."""
     recipe = _main_recipe(a, m)
+    _refuse_if_tampered(m, "measure")
     if snapshot.lost(m):
         sys.exit(f"perfctl: refused: {snapshot.lost_text(m)}")
     if m.open_contracts():
@@ -1859,6 +1871,9 @@ def cmd_status(a, m: Mission):
     oc = m.open_contracts()
     if oc:
         lines.append(f"Open contracts awaiting verdict: {', '.join(str(x) for x in oc)}")
+        bad = C.usable(m)[1]
+        if bad:
+            lines.append(f"INVALID: {bad}")
     for f in sc["fired"]:
         lines.append(f"STOP RULE {f['rule']} -> {f['outcome']}: {f['detail']}")
     if loosened(mi["thresholds"]):

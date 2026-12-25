@@ -82,22 +82,14 @@
         },
         "files": {
           "type": "array",
-          "minItems": 1,
           "items": {
             "type": "string"
-          },
-          "description": "Project files, folders or patterns the change edits. A reject and capture-pair touch only these; without it, every file changed since the contract opened."
+          }
         },
         "coupled_reason": {
           "type": "string"
         },
         "reverts": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "files": {
           "type": "array",
           "items": {
             "type": "string"
@@ -148,6 +140,13 @@
         },
         "predicted_after": {
           "type": "number"
+        },
+        "source": {
+          "enum": [
+            "recipe",
+            "profile"
+          ],
+          "description": "profile: not printed by the recipe; `perfctl try` or `perfctl mechanism` fills it in from the before and after profiles."
         }
       }
     },

@@ -1,44 +1,54 @@
 #!/usr/bin/env python3
-"""Stop: do not end a turn while a contract waits for its verdict, and not, once per confirmation, right after the user confirmed
+"""Stop: do not end a turn while a contract waits for its verdict, and not, once per mission, right after the user confirmed
 the goal and before any change was judged (standard and strict profiles; minimal skips both)."""
 import sys
 
 from _common import at_least, block, disabled, mission_for, read_input
 
 from aiperf import snapshot
+from aiperf.state import read_json
 
 
-def first_stop_since_confirmation(m, about: str = "") -> bool:
-    at = str((m.switches().get("slo_confirmed") or {}).get("at")) + about
+def first_time(m, about: str) -> bool:
+    """True once per mission and subject."""
+    at = f"{(read_json(m.mission_path) or {}).get('created')} {about}"
     seen = m.root / ".stop-reminder"
     try:
-        if seen.exists() and seen.read_text() == at:
+        said = seen.read_text().splitlines() if seen.exists() else []
+        if at in said:
             return False
-        seen.write_text(at)
+        seen.write_text("\n".join([*said[-20:], at]) + "\n")
         return True
     except OSError:
         return False  # without a record it could repeat on every turn
+
+
+def waiting(data: dict) -> bool:
+    """Claude ends its turn while an agent or a perfctl run of this session still works: its result starts the next turn."""
+    tasks = data.get("background_tasks")
+    return any(isinstance(t, dict) and (t.get("type") == "subagent" or "perfctl" in str(t.get("command") or ""))
+               for t in (tasks if isinstance(tasks, list) else []))
 
 
 def main():
     if disabled():
         return
     data = read_input()
-    if data.get("stop_hook_active"):
+    if data.get("stop_hook_active") or waiting(data):
         return
     m = mission_for(data)
     status = m.mission().get("status") if m.exists() else None
     if status in ("active", "done", "stopped") and at_least("standard"):
         gone = snapshot.lost_text(m)
         # once per loss: after the reminder it is the user's choice, for example to go back to the old version
-        if gone and first_stop_since_confirmation(m, " " + ",".join(sorted(snapshot.lost(m)))):
+        if gone and first_time(m, "lost " + ",".join(sorted(f"{f}:{n}" for f, n in snapshot.lost(m).items()))):
             block(f"aiperf: {gone}. If the user asked for the old version, say so and stop again; this reminder comes once.")
     if status != "active":
         return
     oc = m.open_contracts()
     if not at_least("standard"):
         return
-    if not oc and not m.ledger() and first_stop_since_confirmation(m):
+    if not oc and not m.ledger() and first_time(m, "confirmed"):
         block("aiperf: the user has confirmed the goal and no change has been judged yet. Run `perfctl next`, alone, and carry on from the step "
               "it names. If you are waiting for something only the user can give, say what it is and stop again; this reminder comes once.")
     if oc:

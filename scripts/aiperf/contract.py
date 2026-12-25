@@ -155,8 +155,12 @@ def anti_loop(c: dict, m: Mission) -> list[str]:
 def recipe_checks(c: dict, m: Mission) -> list[str]:
     """If the contract names its recipe file, prove before/after can actually measure what the contract judges."""
     f = c.get("recipe", {}).get("file")
-    if not f:
-        return []
+    if not f:  # not named: judge by the mission's main recipe when that is the one the hash means
+        main = m.root / "recipes" / "main.json"
+        r = read_json(main)
+        if not isinstance(r, dict) or recipe_hash(r, main) != c["recipe"]["hash"]:
+            return []
+        f = str(main)
     p = Path(f)
     if not p.is_absolute():
         p = (m.root.parent / f) if not (m.root / f).exists() else (m.root / f)
@@ -169,8 +173,10 @@ def recipe_checks(c: dict, m: Mission) -> list[str]:
     parse = r.get("parse")
     if parse is not None:
         mech = c["mechanism_metric"]["name"]
-        if mech not in (parse.get("mechanism") or {}):
-            errs.append(f"mechanism metric '{mech}' is not captured by the recipe (add it to parse.mechanism), so the verdict could not judge it")
+        if mech not in (parse.get("mechanism") or {}) and c["mechanism_metric"].get("source") != "profile":
+            errs.append(f"mechanism metric '{mech}' is not captured by the recipe, so the verdict could not judge it. Use one of its parse.mechanism "
+                        f"names ({', '.join(parse.get('mechanism') or {}) or 'it has none'}), or take it from the profiles: mechanism_metric.source "
+                        "\"profile\", with predicted_after as the bottleneck's share of samples after the change, 0 to 1")
         for g in c["guards"]:
             if g["name"] not in (parse.get("guards") or {}):
                 errs.append(f"guard '{g['name']}' is not captured by the recipe (add it to parse.guards); an unmeasured guard counts as broken")
@@ -227,6 +233,19 @@ def check(c: dict, m: Mission) -> list[str]:
         errs += anti_loop(c, m)
         errs += flagged(c, m)[0]
     return errs
+
+
+def usable(m: Mission) -> tuple[list[int], str | None]:
+    """The open contracts a change may be made under, and what is wrong with the others: one that fails its check opens nothing."""
+    good, bad = [], []
+    for n in m.open_contracts():
+        doc = read_json(m.contract_path(n))
+        errs = check(doc, m) if isinstance(doc, dict) else ["not a JSON object"]
+        if errs:
+            bad.append(f"contract {n:03d} is not valid, so no change may be made or measured under it yet. Fix the file first: " + "; ".join(errs))
+        else:
+            good.append(n)
+    return good, " ".join(bad) or None
 
 
 def warnings(c: dict, m: Mission) -> list[str]:
