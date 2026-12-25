@@ -2,7 +2,7 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
-## D-022 Early Access before the comparison is finished (accepted, 2026-12-25)
+## D-025 Early Access before the comparison is finished (accepted, 2026-12-25)
 
 **Problem.** D-012 held every release until experiments show whether the harness helps. Real users and their workloads are the fastest way to learn that, and what to fix.
 
