@@ -115,8 +115,14 @@ def decide(m: Mission) -> dict:
         return step("none", f"the mission is {mission['status']}{again}")
     if not inventory_path(m).exists():
         return step("inventory", "the hardware has not been studied: run `perfctl inventory`")
+    from . import integrity
+    damaged = integrity.verify(m.root)["problems"]
+    if damaged:
+        return step("verify", "protected mission files were changed outside perfctl, so nothing can be measured or judged on top of them: "
+                              + "; ".join(damaged) + ". Tell the user now; only they can accept the files as they stand, with "
+                              "`perfctl verify --accept --by NAME --reason \"...\"`")
     if not m.inventory():
-        return step("inventory", "the workload fingerprint is missing: context-inventory writes .perf/workload.json")
+        return step("inventory", "the workload fingerprint is missing: write .perf/workload.json (in full mode context-inventory does it)")
     from . import flags, modeltypes
     if flags.on("model_types") and modeltypes.effective(m)["type"] is None:
         return step("inventory", "the model type is unknown, so the metrics, accuracy check and agents cannot be chosen: run "

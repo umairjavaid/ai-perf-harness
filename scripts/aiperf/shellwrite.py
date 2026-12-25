@@ -357,18 +357,22 @@ def decide(cmd: str, m: Mission, cwd: str | os.PathLike, method_gate: bool = Tru
             return (f"aiperf: {p} is part of the harness that judges this mission, so it cannot change while the mission is active, "
                     "even under a contract. Improve the harness separately with /perf-improve.")
     draft = mi["status"] == "draft"
-    if draft or not m.open_contracts():
-        hit = next((p for p in paths if is_project_code(p, m)), None)
-        if hit and draft:
+    hit = next((p for p in paths if is_project_code(p, m)), None)
+    if hit:
+        from . import contract
+        ready, bad = ([], None) if draft else contract.usable(m)
+    if hit and not ready:
+        if draft:
             return unconfirmed(hit, mi)
-        if hit:
-            from . import snapshot
-            if snapshot.lost(m):
-                return f"aiperf method gate: {snapshot.lost_text(m)}."
-            return (f"aiperf method gate: this command changes {hit}, and no experiment contract is open, so no change may be made yet. "
-                    "Run the loop: baseline -> profile -> diagnose -> plan (write .perf/contracts/NNN.json) -> then change one thing. "
-                    "After a reject, perfctl puts the files back itself. A benchmark or measuring script goes in `.perf/bench/`, which needs no contract. "
-                    "To edit outside the loop, ask the user to run `perfctl pause`.")
+        from . import snapshot
+        if snapshot.lost(m):
+            return f"aiperf method gate: {snapshot.lost_text(m)}."
+        if bad:
+            return f"aiperf method gate: this command changes {hit}, but {bad}"
+        return (f"aiperf method gate: this command changes {hit}, and no experiment contract is open, so no change may be made yet. "
+                "Run the loop: baseline -> profile -> diagnose -> plan (write .perf/contracts/NNN.json) -> then change one thing. "
+                "After a reject, perfctl puts the files back itself. A benchmark or measuring script goes in `.perf/bench/`, which needs no contract. "
+                "To edit outside the loop, ask the user to run `perfctl pause`.")
     return None
 
 

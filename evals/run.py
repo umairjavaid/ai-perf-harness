@@ -232,6 +232,8 @@ def solve_gate(tmp: Path, case: dict) -> str:
             (perf.parent / name).write_text(text)
         for old in (perf / "contracts").glob("*.json"):
             old.unlink()
+        if case.get("open_contract") is not None:  # unless the case opens one
+            write_json(perf / "contracts/001.json", override(CONTRACT, case["open_contract"]))
         if shellwrite.decide(case["command"], Mission(perf), perf.parent):
             return "block"
     live = json.loads(must(ctl(perf, "check-live", case["command"])))["allow"]

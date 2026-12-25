@@ -16,7 +16,7 @@ The Optimization Planner writes the contract before anything is touched. Verific
 | `change` | one change (or two coupled), with a stable `key` | `{"key": "nccl.NCCL_IB_HCA=mlx5_0,mlx5_1", "summary": "...", "parts": [...], "coupled_reason": "..."}` |
 | `files` (in `change`) | the project files, folders or patterns the change edits. A reject and `capture-pair` move only these, so nobody else's edits are touched | `["train.py", "configs/"]` |
 | `outcome_metric` | the number the user cares about | `{"name": "step_time_ms", "direction": "lower"}` |
-| `mechanism_metric` | the profiler number that proves why | `{"name": "busbw_gbs", "direction": "increase", "predicted_after": 90}` |
+| `mechanism_metric` | the profiler number that proves why | `{"name": "busbw_gbs", "direction": "increase", "predicted_after": 90}`. When the recipe does not print it, add `"source": "profile"` and predict the bottleneck's share of samples (0 to 1) |
 | `predicted_effect` | size of the outcome move | `{"outcome_gain_pct_low": 15, "outcome_gain_pct_high": 25}` |
 | `guards` | what must not get worse | `[{"name": "peak_mem_gb", "kind": "max", "limit": 75}, {"name": "final_loss", "kind": "max_increase_pct", "limit": 1.0}]` |
 | `recipe` | identical before and after | `{"hash": "<perfctl recipe-hash>", "trials": 5, "warmup": 3, ...}` |

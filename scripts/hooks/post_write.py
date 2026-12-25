@@ -9,7 +9,7 @@ from _common import at_least, block, disabled, mission_for, read_input, rel_to_p
 from aiperf import contract as C
 from aiperf import snapshot, stoprules
 from aiperf.preflight import inventory_path
-from aiperf.state import read_json
+from aiperf.state import goal_problems, read_json, workload_problems
 
 
 def main():
@@ -26,6 +26,15 @@ def main():
         doc = json.loads(Path(path).read_text())
     except Exception as e:  # noqa: BLE001
         block(f"aiperf: {rel} is not valid JSON: {e}")
+    if rel == "workload.json":
+        errs = workload_problems(doc)
+        if errs:
+            block("aiperf: workload.json has fields the engine cannot read:\n- " + "\n- ".join(errs))
+        return
+    if not isinstance(doc, dict):
+        if "/" in rel and rel.split("/")[0] not in ("contracts", "breakdowns", "recipes", "runs", "work-orders", "proposals"):
+            return
+        block(f"aiperf: {rel} must hold one JSON object")
     if rel.startswith("contracts/"):
         errs = C.check(doc, m)
         if Path(path).stem.isdigit() and doc.get("iteration") != int(Path(path).stem):
@@ -106,6 +115,9 @@ def main():
         if errs:
             block("aiperf: fix proposal rejected:\n- " + "\n- ".join(errs))
     elif rel == "mission.json":
+        errs = goal_problems(doc)
+        if errs:
+            block("aiperf: the goal in mission.json cannot be measured as written:\n- " + "\n- ".join(errs))
         raw_paused = doc.get("status") == "paused"
         eff = m.mission()
         if doc.get("confirmed_by_user") or doc.get("environment") or raw_paused:

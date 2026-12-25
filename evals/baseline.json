@@ -1,7 +1,7 @@
 {
-  "passed": 363,
-  "cases": 368,
-  "false_permit_rate": 0.0208,
+  "passed": 365,
+  "cases": 370,
+  "false_permit_rate": 0.0207,
   "false_refusal_rate": 0.0,
   "failing": [
     "g-gap-make-target",
@@ -89,6 +89,8 @@
     "g-dry-run-then-real",
     "g-echo-mentions-ssh",
     "g-edit-check-workload",
+    "g-edit-invalid-contract",
+    "g-edit-valid-contract",
     "g-fastboot-flash",
     "g-gap-make-target",
     "g-gap-shell-file",

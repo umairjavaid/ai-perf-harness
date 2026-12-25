@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import platforms
 from .preflight import inventory_path
-from .state import Mission, read_json
+from .state import Mission, count, read_json
 
 ROSTER = Path(__file__).resolve().parent.parent.parent / "spec" / "roster.json"
 
@@ -26,7 +26,7 @@ def agent_ids() -> set:
 
 
 def task_kind(task_type: str | None) -> str | None:
-    t = (task_type or "").lower()
+    t = str(task_type or "").lower()
     if "train" in t or "finetun" in t or "fine_tun" in t:
         return "training"
     if any(w in t for w in ("infer", "serv", "deploy")):
@@ -52,12 +52,12 @@ def facts(m: Mission) -> dict:
         present.add("container")
     if tools.get("ibstat") or any("rdma" in str(n).lower() or "infiniband" in str(n).lower() for n in (hw.get("network") or {}).values()):
         present.add("infiniband")
-    for extra in wl.get("has") or []:  # e.g. the workload runs on a remote Kubernetes cluster this machine only submits to
+    for extra in wl["has"] if isinstance(wl.get("has"), list) else []:  # e.g. the workload runs on a remote Kubernetes cluster this machine only submits to
         present.add(str(extra))
     task = task_kind((m.mission() if m.exists() else {}).get("task_type")) or task_kind(wl.get("task"))
     from . import modeltypes
     mt = modeltypes.effective(m)
-    return {"gpus": max(gpus, int(wl.get("gpus") or 0)), "nodes": int(wl.get("nodes") or 1), "has": sorted(present), "task": task,
+    return {"gpus": max(gpus, count(wl.get("gpus"), 0)), "nodes": count(wl.get("nodes"), 1), "has": sorted(present), "task": task,
             "inventory": bool(hw), "model_type": mt["type"], "model_type_source": mt["source"]}
 
 

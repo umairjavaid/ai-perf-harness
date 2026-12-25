@@ -5,7 +5,7 @@ from pathlib import Path
 
 from _common import at_least, block, disabled, mission_for, read_input, rel_to_perf, stop_first_edit
 
-from aiperf import shellwrite, snapshot
+from aiperf import contract, shellwrite, snapshot
 
 
 def main():
@@ -41,9 +41,12 @@ def main():
         if shellwrite.is_project_code(Path(path), m):
             block(shellwrite.unconfirmed(path, mi))
         return
-    if not m.open_contracts() and not shellwrite.scratch(Path(path), m) and not shellwrite.new_note(Path(path), m):
+    ready, bad = contract.usable(m)
+    if not ready and not shellwrite.scratch(Path(path), m) and not shellwrite.new_note(Path(path), m):
         if snapshot.lost(m):
             block(f"aiperf method gate: {snapshot.lost_text(m)}.")
+        if bad:
+            block(f"aiperf method gate: {bad}")
         block("aiperf method gate: this mission is active and no experiment contract is open, so no change may be made yet. "
               "Run the loop: baseline -> profile -> diagnose -> plan (write .perf/contracts/NNN.json) -> then change one thing. "
               "A benchmark or measuring script goes in `.perf/bench/`, which needs no contract. To edit outside the loop, ask the user to run `perfctl pause` (a human-only switch).")

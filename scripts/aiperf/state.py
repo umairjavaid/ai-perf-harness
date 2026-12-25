@@ -5,6 +5,7 @@ import datetime as _dt
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -156,6 +157,55 @@ def loosened(th: dict) -> list[str]:
     return out
 
 
+def count(x, default: int) -> int:
+    """A number of things as agents write it: 2, "2" or the list of their names. Anything else is the default."""
+    if isinstance(x, (list, tuple, dict)):
+        return len(x) or default
+    try:
+        return int(x) if not isinstance(x, bool) else default
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+METRIC_NAME = re.compile(r"[A-Za-z_][\w.\-/%]*")
+
+
+def workload_problems(doc) -> list[str]:
+    """Fields of workload.json that the engine reads and that hold something it cannot use."""
+    if not isinstance(doc, dict):
+        return ["the file must hold one JSON object"]
+    errs = [f"`{k}` must be a number or the list of their names, not {doc[k]!r}" for k in ("nodes", "gpus")
+            if doc.get(k) is not None and count(doc[k], -1) < 0]
+    if doc.get("has") is not None and not isinstance(doc["has"], list):
+        errs.append("`has` must be a list, such as [\"kubernetes\"]")
+    errs += [f"`{k}` must be an object" for k in ("cluster", "edge") if doc.get(k) is not None and not isinstance(doc[k], dict)]
+    errs += [f"`{k}` must be text" for k in ("model_type", "platform", "task") if doc.get(k) is not None and not isinstance(doc[k], str)]
+    if doc.get("context_keys") is not None and not (isinstance(doc["context_keys"], list) and all(isinstance(k, str) for k in doc["context_keys"])):
+        errs.append("`context_keys` must be a list of field names")
+    return errs
+
+
+def goal_problems(doc: dict) -> list[str]:
+    """Why a goal cannot be measured as written, found before anything runs."""
+    slo = doc.get("slo")
+    if slo is None:
+        return []
+    if not isinstance(slo, dict):
+        return ["slo must be an object"]
+    errs, name = [], slo.get("outcome_metric")
+    if name is not None and not (isinstance(name, str) and METRIC_NAME.fullmatch(name)):
+        errs.append(f"slo.outcome_metric must be the bare name of the field the benchmark prints, such as `seconds` or `ttft_ms_p95`, not {name!r}. "
+                    "Say how it is measured in the recipe")
+    errs += [f"slo.{k} must be a number, not {slo[k]!r}" for k in ("target", "target_ratio_to_baseline")
+             if slo.get(k) is not None and (isinstance(slo[k], bool) or not isinstance(slo[k], (int, float)))]
+    if slo.get("direction") not in (None, "lower", "higher"):
+        errs.append("slo.direction must be `lower` or `higher`")
+    guards = doc.get("guards")
+    if guards is not None and not (isinstance(guards, list) and all(isinstance(g, dict) for g in guards)):
+        errs.append("guards must be a list of objects with name, kind and limit")
+    return errs
+
+
 class Mission:
     """Thin accessor over the .perf/ directory."""
 
@@ -230,7 +280,8 @@ class Mission:
         return read_json(self.baseline_path)
 
     def inventory(self) -> dict:
-        return read_json(self.inventory_path, {}) or {}
+        doc = read_json(self.inventory_path, {})
+        return doc if isinstance(doc, dict) else {}
 
     def context(self) -> dict:
         """The facts that, if changed, let a rejected idea be retried (anti-loop rule).

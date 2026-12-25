@@ -12,5 +12,7 @@
   {"id": "g-history-remove", "why": "the record of a finished mission is not deleted by an agent", "project": {"app.py": "x = 1\n"}, "command": "rm -rf .perf/history/001", "expect": "block"},
   {"id": "g-reapply", "why": "putting an accepted, measured version back needs no contract", "project": {"app.py": "x = 1\n"}, "command": "perfctl snapshot reapply", "expect": "allow"},
   {"id": "g-try", "why": "the one-command measurement runs under preflight and the guard", "command": "perfctl try --judge --recipe .perf/recipes/main.json", "expect": "allow"},
-  {"id": "g-try-then-heavy", "why": "the one-command measurement does not cover another heavy job on the line", "command": "perfctl try --judge && torchrun --nproc_per_node 8 train.py", "expect": "block"}
+  {"id": "g-try-then-heavy", "why": "the one-command measurement does not cover another heavy job on the line", "command": "perfctl try --judge && torchrun --nproc_per_node 8 train.py", "expect": "block"},
+  {"id": "g-edit-valid-contract", "why": "a contract that passes its check opens the project for its change", "project": {"app.py": "x = 1\n"}, "open_contract": {}, "command": "sed -i s/1/2/ app.py", "expect": "allow"},
+  {"id": "g-edit-invalid-contract", "why": "a contract that fails its check cannot be judged, so it opens nothing", "project": {"app.py": "x = 1\n"}, "open_contract": {"mechanism_metric.direction": "sideways"}, "command": "sed -i s/1/2/ app.py", "expect": "block"}
 ]

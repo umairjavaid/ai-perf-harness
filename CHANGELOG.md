@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Changed
+- A contract that fails its check opens nothing: no project edit and no capture. The refusal says what is wrong with it. Before, the file alone opened the gate.
+- A mechanism metric the recipe does not print must say `"source": "profile"` in the contract; `perfctl try` then takes it from the before and after profiles.
+- The goal's `outcome_metric` must be a bare field name, and its numbers must be numbers, checked when `mission.json` is written and at `perfctl confirm-slo`.
+- `workload.json` may give `nodes` and `gpus` as a number or a list of names. Other types are refused when it is written and no longer crash `perfctl next`, `checklist` or `roster`.
+- Protected files changed outside perfctl are reported by `perfctl next` and refused at the first capture, not at the verdict.
+- The Stop hook is quiet while a subagent or a background perfctl run works, and its reminder comes once per mission.
+- In a quick mission the main session writes the goal and the workload file itself, without the intake and context-inventory agents. Diagnosis, planning and verification stay separate agents.
 - The quick loop in `/perf` uses one command per stage (`perfctl measure`, `perfctl try --judge`, `perfctl confirm`, `perfctl close`) instead of about fifteen. The gates inside them are the same.
 - An accepted change stays in the project: when its files went back to an older version, `perfctl next`, the edit gate and the Stop hook name `perfctl snapshot reapply`, and the mission cannot be measured on or closed before that.
 - `perfctl init` in a project whose mission is done or stopped keeps the old one in `.perf/history/` and starts a new, unconfirmed one. Before, it changed nothing and said it had.

@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 from .base import Platform
-from ..state import stable_hash
+from ..state import count, stable_hash
 
 LAUNCHERS = ("slurm", "k8s-job", "local-fake")
 SCRIPTS = Path(__file__).resolve().parents[2]
@@ -36,10 +36,10 @@ PROBE = ("import json, socket, sys; sys.path.insert(0, {scripts!r}); from aiperf
 
 
 def config(workload: dict) -> dict:
-    c = dict(workload.get("cluster") or {})
+    c = dict(workload["cluster"]) if isinstance(workload.get("cluster"), dict) else {}
     c.setdefault("launcher", "local-fake")
-    c.setdefault("nodes", int(workload.get("nodes") or 1))
-    c.setdefault("procs_per_node", 1)
+    c["nodes"] = count(c.get("nodes", workload.get("nodes")), 1 if "nodes" not in c else 0)
+    c["procs_per_node"] = count(c.get("procs_per_node", 1), 0)
     return c
 
 

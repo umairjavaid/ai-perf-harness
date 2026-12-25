@@ -8,7 +8,7 @@ from helpers import Project, ROOT, hook, perfctl, write
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from aiperf import nextstep, profiler, snapshot, stoprules  # noqa: E402
-from aiperf.state import Mission, append_jsonl, write_json  # noqa: E402
+from aiperf.state import Mission, append_jsonl, goal_problems, write_json  # noqa: E402
 
 
 class AcceptedChangeTest(unittest.TestCase):
@@ -94,6 +94,77 @@ class NotesTest(unittest.TestCase):
                            ("settings.txt", 2)):
             r = hook("pre_edit.py", {"tool_input": {"file_path": str(p.dir / name)}, "cwd": str(p.dir)})
             self.assertEqual(r.returncode, want, name)
+
+
+class EarlyRefusalTest(unittest.TestCase):
+    """What a session must hear before it spends time, and what must not crash or nag."""
+
+    def setUp(self):
+        self.p = Project()
+        self.addCleanup(self.p.tmp.cleanup)
+
+    def wrote(self, rel, doc):
+        path = write(self.p.perf / rel, doc)
+        return hook("post_write.py", {"tool_input": {"file_path": str(path)}, "cwd": str(self.p.dir)})
+
+    def test_workload_fields_of_another_type(self):
+        for doc in ({"nodes": ["a01", "a02"]}, {"nodes": "2", "gpus": ["x"]}, {"nodes": {"a": 1, "b": 2}}):
+            self.assertEqual(self.wrote("workload.json", doc).returncode, 0, doc)
+            self.assertIn("2 node(s)", perfctl(self.p.perf, "roster", "--applicable").stdout)
+        for doc in ({"nodes": "two machines", "has": 3, "task": ["x"], "model_type": ["llm"], "cluster": "slurm"}, {"gpus": 1.5e400, "nodes": True}, [1]):
+            self.assertEqual(self.wrote("workload.json", doc).returncode, 2, doc)
+            for cmd in (["next"], ["checklist"], ["roster", "--applicable"], ["status"]):  # and nothing crashes on it
+                self.assertNotIn("Traceback", perfctl(self.p.perf, *cmd, check=False).stderr)
+
+    def test_the_goals_metric_is_a_field_name(self):
+        m = json.loads((self.p.perf / "mission.json").read_text())
+        m["slo"]["outcome_metric"] = 'wall seconds of `python3 app.py` (field "seconds")'
+        self.assertIn("bare name", self.wrote("mission.json", m).stderr)
+        self.assertIn("bare name", perfctl(self.p.perf, "confirm-slo", "--by", "x", check=False).stderr)
+        for good in ("seconds", "ttft_ms_p95", "latency.p99", "tok/s"):
+            self.assertEqual(goal_problems({"slo": {"outcome_metric": good, "target": 1}}), [])
+        self.assertTrue(goal_problems({"slo": {"outcome_metric": "s", "target": "2"}}))
+
+    def test_a_contract_that_fails_its_check_opens_nothing(self):
+        app = self.p.dir / "app.py"
+        app.write_text("x = 1\n")
+        c = self.p.contract(1)
+        edit = {"tool_input": {"file_path": str(app)}, "cwd": str(self.p.dir)}
+        shell = {"tool_input": {"command": "sed -i s/1/2/ app.py"}, "cwd": str(self.p.dir)}
+        self.assertEqual([hook("pre_edit.py", edit).returncode, hook("pre_bash.py", shell).returncode], [0, 0])
+        doc = json.loads(c.read_text())
+        write(c, dict(doc, guards=[{"name": "x", "kind": "max_change_pct", "limit": 0}]))
+        for r in (hook("pre_edit.py", edit), hook("pre_bash.py", shell)):
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("contract 001 is not valid", r.stderr)
+        self.assertIn("INVALID", perfctl(self.p.perf, "status").stdout)
+
+    def test_a_damaged_record_is_reported_at_the_first_run(self):
+        with open(self.p.perf / "approvals/mission.json", "a") as f:
+            f.write(" ")
+        r = write(self.p.perf / "recipes/main.json", {"device": "cpu", "limits": {"memory_gb": 0.2}, "command": ["touch", "ran"], "cwd": "../..",
+                                                      "outcome_metric": "step_time_ms", "parse": {"outcome": "s"}})
+        got = perfctl(self.p.perf, "capture", "--recipe", str(r), "--out", str(self.p.perf / "runs/base.json"), check=False)
+        self.assertIn("verify --accept", got.stderr)
+        self.assertFalse((self.p.dir / "ran").exists())
+        self.assertEqual(nextstep.decide(Mission(self.p.perf))["action"], "verify")
+
+    def test_the_stop_hook_is_quiet_while_an_agent_works(self):
+        self.p.contract(1)
+
+        def stop(*tasks):
+            return hook("stop_gate.py", {"cwd": str(self.p.dir), "background_tasks": list(tasks)}).returncode
+        self.assertEqual(stop({"type": "subagent", "status": "running"}), 0)
+        self.assertEqual(stop({"type": "shell", "command": "python3 perfctl.py try --judge"}), 0)
+        self.assertEqual(stop({"type": "shell", "command": "python3 server.py"}), 2)
+        self.assertEqual(stop(), 2)
+
+    def test_the_reminder_comes_once_per_mission(self):
+        def stop():
+            return hook("stop_gate.py", {"cwd": str(self.p.dir)}).returncode
+        self.assertEqual([stop(), stop()], [2, 0])
+        perfctl(self.p.perf, "confirm-slo", "--by", "again")
+        self.assertEqual(stop(), 0)
 
 
 class BreakdownTest(unittest.TestCase):
