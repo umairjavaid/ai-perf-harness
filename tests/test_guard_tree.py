@@ -181,7 +181,8 @@ if 'SLEEP' in a:
     time.sleep(30)
 """)
         stub.chmod(0o755)
-        self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", DOCKER_HOST="unix:///real.sock", XDG_RUNTIME_DIR="/run/me")
+        self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", DOCKER_HOST="unix:///real.sock")
+        self.env.setdefault("XDG_RUNTIME_DIR", "/run/me")  # the real one, where there is one: the guard's own scope needs it
 
     def run_job(self, cmd, timeout=20):
         b = dict(guard.budget(None, 2.0), memory_cap_gb=2.0)
@@ -193,7 +194,7 @@ if 'SLEEP' in a:
         ask = f"{sys.executable} -c \"import os; print(os.environ.get('DOCKER_HOST'), os.environ.get('XDG_RUNTIME_DIR'), os.environ.get('DBUS_SESSION_BUS_ADDRESS'))\""
         r, _ = self.run_job(["bash", "-c", f"{ask}; docker run img"])
         self.assertEqual(r["stdout"].split(), [containers.NOBODY, "None", "None"])  # what a program with Docker's API sees
-        self.assertEqual(json.loads((self.dir / "daemon").read_text()), ["unix:///real.sock", "/run/me"])
+        self.assertEqual(json.loads((self.dir / "daemon").read_text()), ["unix:///real.sock", self.env["XDG_RUNTIME_DIR"]])
         self.run_job(["bash", "-c", f"{self.bin}/docker run img"])  # the full path goes past the wrapper, to nobody
         self.assertEqual(json.loads((self.dir / "daemon").read_text()), [containers.NOBODY, None])
         self.run_job(["docker", "run", "img"])  # the recipe's own command is rewritten and keeps its daemon
