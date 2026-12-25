@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -41,6 +42,8 @@ class DestructiveTest(unittest.TestCase):
             name = f"aiperf-test-{os.getpid()}-{len(mark)}"
             job = subprocess.Popen([sys.executable, "-c", "input()", name], env=dict(env, **mark), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
             self.addCleanup(lambda j=job: (j.kill(), j.wait(), j.stdin.close()))
+            while not Path(f"/proc/{job.pid}/environ").read_bytes():  # empty for a moment while the program is being loaded
+                time.sleep(0.01)
             for cmd in (f"kill {job.pid}", f"kill -9 {job.pid}", f"kill -s TERM {job.pid}", f"pkill -9 -f {name}"):
                 self.assertEqual(what(cmd, self.p.dir), want, (cmd, mark))
         self.assertEqual(what("pkill -f no-such-program-xyz", self.p.dir), [])

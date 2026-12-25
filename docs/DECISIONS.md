@@ -2,6 +2,16 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-021 The guard adopts what a job detaches, and wraps `docker` (accepted, 2026-12-25)
+
+**Problem.** A process that detached from its job left the guard's view: it was not counted, and it outlived the run. A container got its cap only when the recipe's own command was literally `docker run`.
+
+**Decision.** On Linux the guard registers as the reaper of orphans below it (`PR_SET_CHILD_SUBREAPER`), so a detached process becomes its child, counts towards the cap and is ended with the run, two seconds after the main process at the latest. A small `docker` first on the job's PATH rewrites each container start like the recipe's own command; Compose services get their limit through the resolved project file. A start that cannot be capped is refused.
+
+**Alternatives.** A helper process between guard and job would add its start-up to every measured time. Requiring cgroups would shut out machines and containers without a systemd user session. Polling `docker ps` sees a container only after it has started.
+
+**Trade-off.** A job may no longer leave a server running for later, and a `docker run` inside a script takes the time of one Python start longer, before and after alike. Success: the audit's two escapes end with the run and at the cap.
+
 ## D-020 A verdict is one step on disk (accepted, 2026-12-25)
 
 **Problem.** A verdict writes its own file, both ledgers and the baseline, and then puts files back. A process killed in between left a verdict that said "accept" without a ledger row, a retry that was refused, and nothing in `perfctl verify`. On the light route a dropped version could stay in the project as if it were the best one. The memory shared by all missions lost entries when two missions wrote at once.
