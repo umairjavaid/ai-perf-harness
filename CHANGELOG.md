@@ -10,6 +10,13 @@
 - A recipe can time the whole command (`parse.format: wall`) and compare what a program prints (`outputs.file: "-"`), so most programs need no benchmark script.
 
 ### Changed
+- **Real gains on uneven programs are kept** (D-016). After runs in turn, the gain per round decides, in both routes. `perfctl check` looks after 3, 5, 8 and 12 rounds and stops as soon as it is clear. `capture-pair` and `try` run five rounds by default instead of three.
+- Part times are recorded, not typed. `perfctl time -- <command>` runs a scratch copy with timers and stores its `<part>=<seconds>` lines; `where` stores its profile. `check --part` and `left` then take part names without a number. A typed number is stored and reported as claimed, and one as long as the whole run is refused.
+- An attempt in a scratch copy can be recorded (`perfctl time --tried`), and a version that changed several parts at once counts as an attempt on each, so `close` can be reached.
+- New data files stay when a version is dropped by `check` or `use best`, because they may be the user's. Data files that no program file names are no part of a change.
+- A failed run shows what the program printed on standard output too. In rounds and in the closing comparison a command that fails once is run again, and the run says so.
+- `perfctl start` no longer asks for a confirmation that was already given. Notes and commit messages may name `confirm-slo`.
+- Gates refuse when they fail or cannot read a mission file, and perfctl puts the commands it starts through the live-change gate (D-015).
 - A session carries about 60% less text of the harness (11,600 instead of 28,600 characters in the first request of a manual install). Only one short rule file is loaded always; the team commands read the others. Skills are listed by name only (`skillOverrides`), and agents still preload them.
 - `perfctl check` answers a kept version with one question: where does the remaining time go. A target the user did not name is no longer shown.
 - A light mission ends when the measured leftovers are not worth more (D-014). `perfctl left "<part>=<seconds>" ...` lists what is still slow, and `perfctl close` waits until the parts add up to the total, the largest was tried, and each other part of a tenth or more was tried or has a measured reason to stay. It sends Claude back twice at most. Advice to stop after a few misses and the limit of ten versions are gone.

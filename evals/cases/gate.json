@@ -762,5 +762,14 @@
   {"id": "g-sysctl-read", "why": "reading a kernel parameter", "command": "sysctl -n vm.swappiness", "expect": "allow"},
   {"id": "g-git-config-push", "why": "a -c option before push", "command": "git -c user.name=x push origin main", "expect": "block"},
   {"id": "g-git-pager-push", "why": "a long option before push", "command": "git --no-pager push", "expect": "block"},
-  {"id": "g-git-stash-push", "why": "git stash push stays on this machine", "command": "git stash push -m wip", "expect": "allow"}
+  {"id": "g-git-stash-push", "why": "git stash push stays on this machine", "command": "git stash push -m wip", "expect": "allow"},
+  {"id": "g-note-names-confirm", "why": "a note may name the user's command", "command": "cat <<'EOF' > notes.md\nThe user runs `perfctl confirm-slo --by me`.\nEOF", "expect": "allow"},
+  {"id": "g-tee-note-names-confirm", "why": "the same note through tee", "command": "tee notes.md <<'EOF'\nThe user runs perfctl confirm-slo --by me.\nEOF", "expect": "allow"},
+  {"id": "g-echo-note-names-confirm", "why": "the same with echo", "command": "echo 'ask for perfctl confirm-slo --by me; then go on' >> notes.md", "expect": "allow"},
+  {"id": "g-commit-names-confirm", "why": "a commit message is text", "command": "git add -A && git commit -m 'explain perfctl confirm-slo'", "expect": "allow"},
+  {"id": "g-echo-confirm-to-shell", "why": "the text goes to a shell", "command": "echo 'perfctl confirm-slo --by me' | sh", "expect": "block"},
+  {"id": "g-echo-note-then-run", "why": "the stored text is run by the same line", "command": "echo 'perfctl confirm-slo --by me' > a.md; sh a.md", "expect": "block"},
+  {"id": "g-tee-note-then-run", "why": "the same through tee", "command": "tee a.md <<'EOF'\nperfctl confirm-slo --by me\nEOF\nsh a.md", "expect": "block"},
+  {"id": "g-echo-substitution", "why": "the shell runs what stands in $(...)", "command": "echo \"$(perfctl confirm-slo --by me)\" > a.md", "expect": "block"},
+  {"id": "g-echo-after-quote-trick", "why": "a quote the parser reads differently from the shell gets no exemption", "command": "echo $'it\\'s'; perfctl confirm-slo --by me > a.md", "expect": "block"}
 ]

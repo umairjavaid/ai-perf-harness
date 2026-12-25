@@ -63,7 +63,7 @@ Speed says nothing about correctness. When the program writes a result (predicti
 
 ### Small gains: alternate the runs
 
-Heat, clocks and other tenants drift. Five before runs followed by five after runs turn that drift into a gain. `perfctl capture-pair --contract .perf/contracts/003.json --recipe .perf/recipes/main.json` swaps the changed files between their before and after copies and runs before, after, after, before, ... (three rounds by default). It writes `003-before.json` and `003-after.json`, and the verdict then also asks that every round shows the gain. Use it whenever the recipe starts the program from the project's files; it cannot alternate a kernel setting, a container or a server that is already running. Add `--build "<command>"` for compiled sources.
+Heat, clocks and other tenants drift. Five before runs followed by five after runs turn that drift into a gain. `perfctl capture-pair --contract .perf/contracts/003.json --recipe .perf/recipes/main.json` swaps the changed files between their before and after copies and runs before, after, after, before, ... (five rounds by default). It writes `003-before.json` and `003-after.json`, and the verdict is then made on the gain per round. Use it whenever the recipe starts the program from the project's files; it cannot alternate a kernel setting, a container or a server that is already running. Add `--build "<command>"` for compiled sources.
 
 Every GPU capture also records `telemetry` (mean GPU utilization, peak temperature, whether the job was seen on the card). A run declared `gpu` that never touched the GPU, or a pair where only one side was thermally throttled, is voided at the verdict: let the machine cool between runs and keep the laptop on mains power.
 

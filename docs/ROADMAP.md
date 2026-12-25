@@ -30,11 +30,10 @@ They are not interchangeable. A change of status names its evidence. P0 blocks t
 
 Next, in this order:
 
-1. COR-0, because it probably costs speed in every noisy mission, and the comparison should measure the repaired version.
-2. VAL-1 to VAL-3, because their result decides how much of the team route is worth more work.
-3. SAFE-6 and COR-1, needed before any unattended run on a rented GPU.
-4. REL-1, REL-3 and REL-4, needed before results from an expensive run can be trusted.
-5. REAL-1, then the first datacenter mission.
+1. VAL-1 to VAL-3, because their result decides how much of the team route is worth more work.
+2. SAFE-6 and COR-1, needed before any unattended run on a rented GPU.
+3. REL-1, REL-3 and REL-4, needed before results from an expensive run can be trusted.
+4. REAL-1, then the first datacenter mission.
 
 No new platforms, agents or skills until REAL-2 to REAL-5 are done.
 
@@ -64,7 +63,7 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Priority:** P0. **Status:** Tested. **Depends on:** COR-0, VAL-1.
 - **Accept:** at least the same speed as plain on the known apps, at most twice its time and tokens, correct answers, and a stored reason for every kept or dropped version. Then the unseen apps.
 - **Tests:** `tests/test_light.py`, `evals/cases/light.json`.
-- **Open:** earlier versions trailed plain. Part times that Claude enters are not yet marked as measured or claimed.
+- **Open:** earlier versions trailed plain. Part times are now marked as measured by perfctl or claimed by Claude; whether sessions use `perfctl time` is not known yet.
 
 ## Phase 3: safety and correctness
 
@@ -117,10 +116,10 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Open:** none.
 
 ### COR-0 The accept rule keeps real gains (F16)
-- **Priority:** P0. **Status:** In progress. **Depends on:** nothing.
+- **Priority:** P0. **Status:** Tested. **Depends on:** nothing.
 - **Accept:** after runs in turn, the decision uses the gains per round, with a cap on rounds fixed beforehand. On the audit's simulation, a true 10% gain at 5% noise is dropped in under 20% of tries, and equal versions are kept in under 2%, also with recorded real noise. Both routes use the same rule.
 - **Tests:** labelled verdict cases, and the simulation as an eval.
-- **Open:** looking at results repeatedly raises false keeps, so the cap and the check belong together.
+- **Open:** built as D-016 and simulated; equal versions are kept in about 2% of tries at 8% noise. The smallest gain on an uneven program (5%) rests on two pairs of equal versions from real sessions; more such pairs should set it.
 
 ### COR-1 No accept without an answer check (F14)
 - **Priority:** P0. **Status:** Not started. **Depends on:** nothing. **Design:** DP-4.

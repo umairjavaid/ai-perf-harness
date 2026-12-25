@@ -219,7 +219,7 @@ class Pairs(unittest.TestCase):
         p.open()
         self.assertIn("make the change first", self.pair(p, check=False).stderr)
         p.knob(80, 95)
-        res = json.loads(self.pair(p).stdout)
+        res = json.loads(self.pair(p, "--rounds", "3").stdout)
         self.assertEqual([r["gain_pct"] for r in res["rounds"]], [20.0, 20.0, 20.0])
         self.assertEqual(res["before"]["n"], 6)
         self.assertIn("MS = 80", (p.dir / "knob.py").read_text())

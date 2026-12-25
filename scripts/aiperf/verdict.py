@@ -5,13 +5,14 @@ contract and the mission thresholds, which were fixed before the change ran.
 """
 from __future__ import annotations
 
-import statistics
-
 from . import hwprobe, stats
 from .state import Mission, append_jsonl, now_iso, write_json
 
 
-def _outcome(contract: dict, before: dict, after: dict, th: dict) -> dict:
+SAME_CODE_PCT = 5.0  # two copies of the same code differed by up to 3.6% on average, in every one of five rounds (one real session)
+
+
+def _outcome(contract: dict, before: dict, after: dict, th: dict, table: dict = stats.T_ONCE) -> dict:
     direction = contract["outcome_metric"]["direction"]
     bv, av = before["outcome"]["values"], after["outcome"]["values"]
     bs, as_ = stats.summarize(bv), stats.summarize(av)
@@ -20,15 +21,18 @@ def _outcome(contract: dict, before: dict, after: dict, th: dict) -> dict:
     # A contract may ask for more evidence than the mission does, never for less.
     asked = contract.get("acceptance_bar") or {}
     mult = max(float(asked.get("noise_multiple", 0)), float(th["noise_multiple"]))
-    bar = max(mult * noise, float(asked.get("min_effect_pct", 0)), float(th["min_effect_pct"]))
+    least = max(float(asked.get("min_effect_pct", 0)), float(th["min_effect_pct"]))
+    bar = max(mult * noise, least)
     res = {"before": bs, "after": as_, "gain_pct": gain, "noise_pct": noise, "bar_pct": bar, "moved": gain > bar}
     rounds = after.get("rounds")
     if rounds and rounds == before.get("rounds"):
-        # Alternating rounds: every round must agree, and the mean gain must stand clear of the spread between rounds.
+        # Alternating rounds are pairs, so the gain per round decides: its interval must lie above zero and its mean above a smallest
+        # effect. The bar from the spread of single runs counts up to SAME_CODE_PCT only: more rounds never lower it, and real gains were dropped.
+        need = max(least, min(mult * noise, SAME_CODE_PCT))
         gains = [stats.gain_pct(r["before"], r["after"], direction) for r in rounds]
-        spread = float(th["noise_multiple"]) * statistics.stdev(gains) / len(gains) ** 0.5 if len(gains) > 1 else float("inf")
-        steady = min(gains) > 0 and statistics.mean(gains) > spread
-        res.update(round_gains_pct=[round(g, 3) for g in gains], round_bar_pct=round(spread, 3), moved=res["moved"] and steady)
+        low, mean, high = stats.round_interval(gains, table, max(1.0, mult / 2.0))  # a multiple of 2 is the usual 95% interval
+        res.update(round_gains_pct=[round(g, 3) for g in gains], round_bar_pct=round(max(mean - low, need), 3), round_gain_low_pct=round(low, 3),
+                   round_gain_high_pct=round(high, 3), min_effect_pct=round(need, 3), moved=low > 0 and mean > need and gain > 0)
     return res
 
 
