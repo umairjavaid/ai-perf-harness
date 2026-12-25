@@ -10,9 +10,10 @@ import re
 import shlex
 from pathlib import Path
 
-from .state import Mission, read_json
+from . import destructive
+from .state import Mission, perf_dir, read_json
 
-# (regex, scope, description). scope 'host' = a machine-wide setting; 'cluster' = shared infrastructure;
+# (regex, scope, description). scope 'host' = a machine-wide setting; 'cluster' = shared infrastructure; 'secret' = credentials (no sandbox mark covers it);
 # 'system' = privileged or machine-level changes (sudo, drivers, kernel modules, packages, reboot). 'system' is gated
 # even outside a mission and even on a sandbox host: only a human approval or the human running it themselves.
 HUMAN_ONLY = "approvals, the SLO confirmation, sandbox marks and pause are decided by a human only"
@@ -119,18 +120,20 @@ def segments(cmd: str) -> list[dict]:
     lex.whitespace = " \t\r"
     lex.whitespace_split = True
     lex.commenters = ""
-    out, cur = [], []
+    out, cur, sep, seps = [], [], "", []
     try:
         for tok in lex:
             if tok and set(tok) <= set(SEPARATORS):
                 out.append(cur)
-                cur = []
+                seps.append(sep)
+                cur, sep = [], tok
             else:
                 cur.append(tok)
     except ValueError:  # unbalanced quotes: judge the whole line, with no exemptions
         return [{"tokens": cmd.split(), "text": cmd, "nested": True}]
     out.append(cur)
-    return _expand([{"tokens": t, "text": " ".join(t), "nested": any(NESTED.search(x) for x in t)} for t in out if t])
+    seps.append(sep)
+    return _expand([{"tokens": t, "text": " ".join(t), "nested": any(NESTED.search(x) for x in t), "sep": sp} for t, sp in zip(out, seps) if t])
 
 
 def platform_patterns() -> list:
@@ -268,14 +271,15 @@ def stores_text(cmd: str) -> bool:
     return all(stores(s["tokens"]) for s in segments(cmd))
 
 
-def _live_segments(cmd: str) -> tuple[list[dict], list[dict]]:
-    """Return (live commands, dry-run commands) in the line."""
+def _live_segments(cmd: str, cwd=None) -> tuple[list[dict], list[dict]]:
+    """Return (live commands, dry-run commands) in the line, started in `cwd`."""
     if stores_text(cmd):
         return [], []
     cmd = without_data(cmd)
-    live, dry = [], []
-    for s in segments(cmd):
-        hits = _hits(s["text"]) + _acting_hits(s) + _human_hits(s)
+    live, dry, segs = [], [], segments(cmd)
+    here = Path(cwd or Path.cwd())
+    for s, worse in zip(segs, destructive.hits(segs, here, perf_dir(here).parent)):
+        hits = _hits(s["text"]) + _acting_hits(s) + _human_hits(s) + worse
         if in_container(s):
             hits = [h for h in hits if h["what"] != PACKAGES]
         if _asks_for_help(s):
@@ -288,8 +292,8 @@ def _live_segments(cmd: str) -> tuple[list[dict], list[dict]]:
     return live, dry
 
 
-def classify(cmd: str) -> dict:
-    live, dry = _live_segments(cmd)
+def classify(cmd: str, cwd=None) -> dict:
+    live, dry = _live_segments(cmd, cwd)
     if live:
         return {"class": "live", "hits": [h for s in live for h in s["hits"]]}
     if dry:
@@ -347,9 +351,9 @@ def only_reads(cmd: str) -> bool:
     return all(reads(s) for s in segments(cmd))
 
 
-def decide_argv(cmd, m: Mission | None = None) -> dict:
+def decide_argv(cmd, m: Mission | None = None, cwd=None) -> dict:
     """The same decision for a command that perfctl is about to start itself, from a recipe or an option."""
-    return decide(cmd if isinstance(cmd, str) else shlex.join(str(t) for t in cmd), m)
+    return decide(cmd if isinstance(cmd, str) else shlex.join(str(t) for t in cmd), m, cwd)
 
 
 def human_only_reason(cmd: str, m: Mission | None) -> str:
@@ -365,30 +369,31 @@ def human_only_reason(cmd: str, m: Mission | None) -> str:
                    f"`! python3 {me} confirm-slo --by <name>`. `perfctl next`, run alone, shows whether the goal is confirmed")
 
 
-def decide_system(cmd: str, m: Mission | None = None) -> dict:
+def decide_system(cmd: str, m: Mission | None = None, cwd=None) -> dict:
     """The always-on part of the gate: privileged and machine-level changes, with or without a mission."""
-    hits = [h for h in classify(cmd).get("hits", []) if h["scope"] in ("system", "approval")]
+    hits = [h for h in classify(cmd, cwd).get("hits", []) if h["scope"] in ("system", "approval")]
     if not hits:
         return {"allow": True, "hits": []}
     if all(h["scope"] == "approval" for h in hits):
         return {"allow": False, "hits": hits, "reason": human_only_reason(cmd, m)}
-    return {"allow": False, "hits": hits, "reason": "machine-level change (sudo, drivers, kernel modules, packages, reboot). "
+    return {"allow": False, "hits": hits, "reason": "machine-level change (sudo, drivers, kernel modules, packages, reboot, disks, firewall, system folders). "
             "The harness never runs these: tell the human the exact command and why, and let them run it"}
 
 
-def decide(cmd: str, m: Mission | None = None) -> dict:
+def decide(cmd: str, m: Mission | None = None, cwd=None) -> dict:
     """Return {'allow': bool, 'reason': str, ...}. Every live command in the line needs its own reason to run."""
-    c = classify(cmd)
+    m = m or Mission()
+    cwd = cwd or (m.root.parent if m.exists() else None)
+    c = classify(cmd, cwd)
     if c["class"] != "live":
         return {"allow": True, "reason": c.get("note", "not a live command"), **c}
     if any(h["scope"] == "system" for h in c["hits"]):
-        return {"allow": False, "reason": decide_system(cmd)["reason"], **c}
+        return {"allow": False, "reason": decide_system(cmd, m, cwd)["reason"], **c}
     if any(h["scope"] == "approval" for h in c["hits"]):
-        return {"allow": False, "reason": human_only_reason(cmd, m or Mission()), **c}
-    m = m or Mission()
+        return {"allow": False, "reason": human_only_reason(cmd, m), **c}
     env = (m.mission().get("environment") or {}) if m.exists() else {}
     reasons = []
-    for s in _live_segments(cmd)[0]:
+    for s in _live_segments(cmd, cwd)[0]:
         why = _exempt(s, cmd, env, m)
         if not why:
             return {"allow": False, "reason": f"live change without a human approval: `{s['text']}`. Ask Guardrails & Governance, then the "

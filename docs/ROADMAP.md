@@ -86,10 +86,10 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Open:** a program Claude wrote can still change or remove `mission.json`. That no longer opens a gate, and `perfctl verify` reports it (D-017). One that removes the whole `.perf/` folder leaves nothing to check; SAFE-6 covers that. Missions started before the status record keep the old rule for programs.
 
 ### SAFE-4 Wider command recognition (F4)
-- **Priority:** P0. **Status:** In progress (word order). **Depends on:** nothing.
+- **Priority:** P0. **Status:** Tested. **Depends on:** nothing.
 - **Accept:** options in any position are recognised. The destructive commands listed in the audit are refused or need approval. False refusals stay at 0% on the labelled cases.
 - **Tests:** one labelled case per command, and a harmless neighbour for each.
-- **Open:** done so far: options before the verb for apt, dnf, sysctl and git push. Still open are the destructive commands from the audit. The 3 known gaps (new script, make target, shell file) stay until SAFE-6. This reduces accidents; it is not the boundary.
+- **Open:** the 3 known gaps (new script, make target, shell file) stay until SAFE-6. A value the shell fills in later (`rm -rf "$DIR"`) passes. The Read tool can still open a credentials file, and so can a program. Without `/proc` (macOS), stopping someone else's process is not noticed, and any Claude session's process counts as Claude's own. This reduces accidents; it is not the boundary.
 
 ### SAFE-5 No secrets in logs or jobs (F5)
 - **Priority:** P0. **Status:** In progress (log). **Depends on:** nothing.

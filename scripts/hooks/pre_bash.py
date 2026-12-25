@@ -34,13 +34,13 @@ def gates(cmd: str, data: dict) -> None:
     h = heavycheck.decide(cmd, m.root if m.exists() else None)
     if not h["allow"]:
         block(f"aiperf resource gate: blocked ({h['what']}). {h['reason']}")
-    sysd = livecheck.decide_system(cmd, m)
+    sysd = livecheck.decide_system(cmd, m, cwd)
     if not sysd["allow"]:
         gate = "human-only gate" if all(h["scope"] == "approval" for h in sysd["hits"]) else "system gate"
         block(f"aiperf {gate}: blocked ({', '.join(h['what'] for h in sysd['hits'])}). {sysd['reason']}.")
     if not m.exists() and os.environ.get("AIPERF_LIVE_GATE", "mission").lower() != "always":
         return
-    d = livecheck.decide(cmd, m)
+    d = livecheck.decide(cmd, m, cwd)
     if not d["allow"]:
         what = ", ".join(h["what"] for h in d.get("hits", []))
         block(f"aiperf live-change gate: blocked ({what}). {d['reason']}.")
