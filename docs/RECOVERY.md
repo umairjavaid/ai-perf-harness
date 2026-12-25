@@ -1,0 +1,23 @@
+# When a mission was interrupted, or not measured alone
+
+Work through this list from the top. In most cases the first step is all you need. `perfctl` stands for `python3 <aiperf folder>/scripts/perfctl.py`, run in your project. Steps marked **you** are refused when Claude runs them.
+
+1. **Run `perfctl next`.** If a verdict was cut off, this command writes the rest of it, puts the files of a rejected change back, and says so. Nothing is recorded twice. It then names the next step.
+2. **If the interruption came during a measurement**, no verdict exists yet and your files are as the change left them. Run the same command again. To drop the change on the team route, use `perfctl snapshot diff --iteration N` to see it and `perfctl snapshot restore --iteration N` to put the files back. On the light route, `perfctl use best` puts the best version in place.
+3. **Run `perfctl verify`.** "ok" means that the records agree. Otherwise it lists each problem.
+4. **If a record is damaged** (a power failure can cut off the last line of a file), look at the file and line that it names. Restore the file from a copy, or remove that one line. The verdict of each iteration is also in `.perf/verdicts/`, so you can see what the line said. **You** decide this; Claude may not edit these files.
+5. **If the records disagree or were changed outside perfctl**, compare `.perf/verdicts/NNN.json` with the lines of `.perf/ledger.jsonl` and `.perf/tried.jsonl`. The verdict file is the detailed record.
+6. **Accept the files as they stand (you):** `perfctl verify --accept --by <your name> --reason "<what you found>"`. This is recorded for good. It does not repair anything, and it is refused while a record cannot be read. Until then no new verdict is given.
+
+"Not measured: ... is measuring" is not damage. Another mission holds the machine, and the message names its folder, process and start time. Wait for it and run the same command again. A killed command leaves no lock behind.
+
+## What the lock does not cover
+
+perfctl does not isolate a measurement. It keeps other perfctl measurements away, and only these:
+
+- **Windows:** there is no lock. Each measurement prints a warning, and the verdict and the report say "Not measured alone". AIPERF is not tested on Windows.
+- **Containers and sandboxes** with their own `/tmp` do not see each other's locks, and nothing can notice that. Share `/tmp/aiperf-locks` between them, or set `AIPERF_LOCK_DIR` to a shared folder. Otherwise run one mission at a time.
+- **Other programs** are not held back. perfctl notes how many CPUs they kept busy, and warns above one CPU or a tenth of the machine, whichever is more. It does not see their load on a GPU, a disk or the network.
+- **`perfctl guard`** takes no lock, and a job whose perfctl was killed with SIGKILL can go on without one.
+
+What was tested: a killed process at every write of a verdict, a record cut in half, and records that disagree. A real power failure was not.

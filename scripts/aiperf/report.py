@@ -25,6 +25,16 @@ def _answer(v: dict) -> str:
     return "**not checked**"
 
 
+def _undone(v: dict) -> str:
+    """What became of the files of a rejected change."""
+    if v.get("not_undone"):
+        return f"**Not rolled back**: {v['not_undone']}"
+    undo = v.get("undo") or {}
+    if undo.get("left_alone"):
+        return "**Not fully rolled back**: " + "; ".join(f"`{x['file']}` was left alone ({x['why']})" for x in undo["left_alone"])
+    return "Rolled back"
+
+
 def _profile(bd: dict) -> str:
     items = sorted(bd.get("items") or [], key=lambda i: -float(i.get("share", 0)))[:4]
     tools = sorted({i.get("source_tool") for i in items if i.get("source_tool")})
@@ -53,6 +63,7 @@ def _versions(m: Mission, unit: str) -> list:
             runs = lambda s: f"{_fmt(s['median'], unit)} ({s['n']} runs, {_fmt(s['min'])} to {_fmt(s['max'])})"  # noqa: E731
             L.append(f"- Before: {runs(o['before'])}. After: {runs(o['after'])}. {o['gain_pct']:+.1f}%")
         L += [f"- Check {g['name']}: {g.get('check')} ({'held' if g.get('held') else 'BROKEN'})" for g in v.get("guards") or []]
+        L += [f"- Not measured alone: {x}" for x in v.get("disturbed") or []]
         if v.get("work_kept"):
             L.append(f"- Work still done, as Claude stated: {'; '.join(v['work_kept'])}")
         L += [f"- Files: {', '.join(v.get('files') or {}) or 'outside the project'}. `perfctl use {v.get('iteration')}` puts this version in place", ""]
@@ -140,6 +151,7 @@ def build(m: Mission) -> str:
         for g in v.get("guards") or []:
             L.append(f"- Guard {g['name']}: {g.get('check')} ({'held' if g.get('held') else 'BROKEN'})")
         L.append(f"- Answer: {_answer(v)}")
+        L += [f"- Not measured alone: {x}" for x in v.get("disturbed") or []]
         rb = c.get("rollback")
         if rb:
             L.append(f"- To undo: {rb}")
@@ -153,7 +165,8 @@ def build(m: Mission) -> str:
         L.append("None.")
     for r in rej:
         v = read_json(m.verdict_path(int(r["iteration"])), {}) or {}
-        L.append(f"- {r['iteration']}. {r['change']} (`{r['change_key']}`): {r['gain_pct']:+.1f}%. {v.get('reason', '')}. Rolled back.")
+        L.append(f"- {r['iteration']}. {r['change']} (`{r['change_key']}`): {r['gain_pct']:+.1f}%. {v.get('reason', '')}. {_undone(v)}."
+                 + "".join(f" Not measured alone: {x}." for x in v.get("disturbed") or []))
     L.append("")
 
     voids = m.voids()

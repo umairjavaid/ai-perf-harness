@@ -272,13 +272,7 @@ def _telemetry_void(runs: dict, m: Mission | None = None) -> tuple[str | None, l
     apart = provenance.differences(*(provenance.read(m, run.get("provenance")) for _, run in runs.values())) if m else []
     if apart:
         warnings.append("the two runs did not have the same environment, so the gain may not come from the change alone: " + "; ".join(apart[:5]))
-    for name, (_, run) in runs.items():
-        if (run.get("machine") or {}).get("exclusive") is False:
-            warnings.append(f"{name} run: another measurement may have run at the same time ({run['machine'].get('why', 'no lock was possible')})")
-        crowded = window.crowded(run.get("machine"))
-        if crowded:
-            warnings.append(f"{name} run: {crowded}")
-    return None, warnings
+    return None, warnings + window.disturbed({name: run for name, (_, run) in runs.items()})
 
 
 def _budget_env(pf: dict) -> dict:
@@ -897,6 +891,10 @@ def cmd_verify(a, m: Mission):
     if a.accept:
         if not a.by or not a.reason:
             sys.exit("perfctl: verify --accept needs --by NAME and --reason")
+        broken = integrity.damage(m.root)
+        if broken:
+            sys.exit("perfctl: not accepted, because no command could read the record afterwards: " + "; ".join(broken)
+                     + ". Restore the file, or take out the damaged line, and accept then")
         out(integrity.accept(m.root, a.by, a.reason), True)
         return
     res = integrity.verify(m.root)
@@ -905,7 +903,9 @@ def cmd_verify(a, m: Mission):
     elif not res["tracked"]:
         print("integrity: " + res.get("note", "not tracked"))
     elif res["problems"]:
-        print("integrity: PROBLEMS\n" + "\n".join(f"  - {p}" for p in res["problems"]))
+        print("integrity: PROBLEMS\n" + "\n".join(f"  - {p}" for p in res["problems"])
+              + "\nWhat to do: docs/RECOVERY.md in the aiperf repository. Once the files are right, a human accepts them as they stand with\n"
+              f"  python3 {Path(__file__).resolve()} verify --accept --by NAME --reason \"...\"")
     else:
         print("integrity: ok (every protected file matches what perfctl last wrote)")
     if res["problems"]:
@@ -952,6 +952,9 @@ def _finish_interrupted(m: Mission) -> None:
     did = _follow_up(m, doc["then"]) if doc["then"] else {}
     journal.done(m.root)
     undone = did.get("undone") or did
+    if doc["then"] and "undo" in doc["then"]:
+        file = m.verdict_path(doc["then"]["undo"])
+        journal.commit(m.root, f"noting the undo of iteration {doc['then']['undo']}", [(file, dict(load(str(file)), undo=undone), False)])
     more = [f"files put back: {', '.join(undone['restored'] + undone['moved_aside'])}"] if undone.get("restored") or undone.get("moved_aside") else []
     more += [f"left alone, look at them: {', '.join(x['file'] for x in undone['left_alone'])}"] if undone.get("left_alone") else []
     more += [f"rebuild the program: {undone['rebuild']}"] if undone.get("rebuild") else []
@@ -1009,9 +1012,12 @@ def cmd_verdict(a, m: Mission):
     if loosened(th):
         warnings.append("mission thresholds are looser than the defaults: " + "; ".join(loosened(th)))
     res["warnings"] = (res.get("warnings") or []) + warnings
+    res["disturbed"] = window.disturbed({"before": before, "after": after})
     res["traced"] = not void and not any("not produced by" in w for w in warnings)
     undo = res["verdict"] == "reject" and not a.keep_changes and bool(snapshot.manifest(m, int(c["iteration"]), "before"))
     then = {"undo": int(c["iteration"])} if undo else None
+    if res["verdict"] == "reject" and not undo:
+        res["not_undone"] = "--keep-changes was given" if a.keep_changes else "perfctl has no copy of the files from before the change"
     res = V.record(m, c, before, after, res, a.before, a.after, then)
     if undo:
         undone = _follow_up(m, then)
@@ -2408,12 +2414,13 @@ def cmd_check(a, m: Mission):
     before, after = load(before_path), load(after_path)
     if "outcome" not in res:
         res["outcome"] = None
+    res["disturbed"] = window.disturbed({"before": before, "after": after})
     then = {"settle": n, "verdict": res["verdict"]} if copied else None
     res = light.record(m, n, a.change, parts, timed, keep, files, res, before, after, before_path, after_path, then)
     did = _follow_up(m, then) if then else {}
     if then:
         journal.done(m.root)
-    more: dict = {}
+    more: dict = {"not_measured_alone": res["disturbed"]} if res["disturbed"] else {}
     if set(parts) - timed:
         more["claimed_not_measured"] = f"{', '.join(sorted(set(parts) - timed))}. Next time: {light.TIME}"
     if res["verdict"] == "reject" and copied:

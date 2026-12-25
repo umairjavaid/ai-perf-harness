@@ -296,7 +296,7 @@ class LoopCommandsTest(unittest.TestCase):
         perfctl(self.p.perf, "report")
         text = (self.p.perf / "reports/report.md").read_text()
         for needle in ("## Changes kept", "`nccl.algo=tree`", "To undo: restore last-known-good env", "## Changes tried and dropped",
-                       "`other.setting=1`", "Rolled back", "100 ms before", "Guard peak_mem_gb"):
+                       "`other.setting=1`", "**Not rolled back**: perfctl has no copy", "100 ms before", "Guard peak_mem_gb"):
             self.assertIn(needle, text)
 
 
