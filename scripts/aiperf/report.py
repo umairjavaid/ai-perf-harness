@@ -1,7 +1,7 @@
 """perfctl report: the mission's result as a Markdown file, built from the ledger, verdicts and baseline only."""
 from __future__ import annotations
 
-from . import light, stoprules
+from . import attended, light, stoprules
 from .state import Mission, read_json, read_jsonl
 
 
@@ -74,6 +74,9 @@ def build(m: Mission) -> str:
             L.append(f"- **Target**: {_fmt(slo['target'], unit)} ({d} is better): {'met' if met else 'not met'}.")
     else:
         L.append("- No baseline was set, so there is no before and after to report.")
+    alone = read_jsonl(m.root / attended.LOG)
+    if alone:
+        L.append(f"- **Run without a person approving commands** ({', '.join(sorted({r['mode'] for r in alone}))} mode, switched on with {attended.SWITCH}).")
     check = mi.get("final_check")
     if check:
         L.append(f"- **Closing comparison**: the original and the final version ran once more in turn: {_fmt(check['original'], unit)} and "

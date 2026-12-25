@@ -10,6 +10,8 @@
 - A recipe can time the whole command (`parse.format: wall`) and compare what a program prints (`outputs.file: "-"`), so most programs need no benchmark script.
 
 ### Changed
+- **Unattended missions are refused** (D-026) until isolation is demonstrated. perfctl commands that start a mission or a job do not run in `auto`, `dontAsk` and `bypassPermissions` mode, nor under `claude -p` or the SDK. New Claude Code versions start in `auto`: press Shift+Tab until the mode asks before it runs commands, or start with `claude --permission-mode default`.
+- Names that begin like a key (`hf_generate_benchmark.py`, `sk-FlashAttention2-Llama-3-8B-int8-results-2026.json`) are no longer taken for one. A text is a key by its exact form, or, for keys that may hold dashes, by how random its characters are. NVIDIA and Groq keys and JSON web tokens are now removed too.
 - **Real gains on uneven programs are kept** (D-016, D-019). After runs in turn, the gain per round decides, in both routes. `check`, `try` and `capture-pair` look after 3, 5, 8 and 12 rounds and stop as soon as it is clear. A slow program goes on when the same command is run again. `--rounds N` still runs exactly N.
 - A verdict is recorded whole or not at all (D-020). When perfctl is killed in the middle, the next command finishes the record and puts the files back. `perfctl verify` also reports verdicts, ledgers and a baseline that disagree. The memory shared by missions no longer loses entries when two missions write at once.
 - Two commands that judge one mission at the same moment no longer count a change twice: the second waits, and is refused after ten seconds. Rounds no longer count twice against the GPU-hour budget.

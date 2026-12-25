@@ -3,10 +3,11 @@
 writes the Edit hook would refuse (no open contract, the harness's own files)."""
 import os
 import sys
+from pathlib import Path
 
 from _common import at_least, block, disabled, mission_for, read_input, stop_first_edit
 
-from aiperf import heavycheck, livecheck, shellwrite, snapshot
+from aiperf import attended, heavycheck, livecheck, shellwrite, snapshot
 from aiperf.state import Damaged
 
 
@@ -26,6 +27,11 @@ def main():
 
 def gates(cmd: str, data: dict) -> None:
     m = mission_for(data)
+    project = Path(os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or ".")
+    why = attended.refusal(cmd, data.get("permission_mode"), project)
+    if why:
+        block(why)
+    attended.record(m, data.get("permission_mode"), data.get("session_id"), project)
     why = shellwrite.decide(cmd, m, data.get("cwd") or os.getcwd(), method_gate=at_least("standard"))
     if why:
         block(why)

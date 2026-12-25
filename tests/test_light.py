@@ -206,6 +206,40 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("load once", " ".join(self.start()["tried_here_before"]))  # the next goal, in the same project
         self.assertEqual(s.run("next")["action"], "intake")
 
+    def test_a_mission_keeps_its_records_where_names_begin_like_a_key(self):
+        s = Session(self, str(Path(self.s.dir) / "hf_inference_server" / "sk-learn-pipeline-with-a-very-long-name-v2"))
+        s.dir.mkdir(parents=True)
+        self.s, name = s, "hf_generate_benchmark.py"
+        prog, helper = s.dir / name, s.dir / "npm_install_all_packages.py"
+        prog.write_text(app(0.5, 0.3))
+        helper.write_text("x = 1\n")
+        self.start(run=f"python3 {name}")
+        self.confirm()
+        s.run("measure")
+        s.write(name, app(0.05, 0.3))
+        self.assertEqual(s.run(f'check "load once in {name}" --part load=0.5 --less none')["verdict"], "kept")
+        good = prog.read_text()
+        for text, why in ((app(0.05, 0.01).replace("sum(xs)", "sum(xs) + 1"), "result is not the same"), (app(0.05, 0.6), "")):  # wrong, then slower
+            s.write(name, text)
+            s.write(helper.name, "x = 2\n")
+            res = s.run('check "score" --part score=0.1 --less none')
+            self.assertEqual((res["verdict"], sorted(res["put_back"])), ("not kept", [name, helper.name]))
+            self.assertIn(why, res["reason"])
+            self.assertEqual((prog.read_text(), helper.read_text()), (good, "x = 1\n"))
+        s.run("use 2")
+        self.assertIn("+ 1", prog.read_text())
+        s.run("use best")
+        self.assertEqual((prog.read_text(), helper.read_text()), (good, "x = 1\n"))
+        self.time_parts(load=0.05, score=0.3)
+        s.run('left load score --why "load=the user\'s own data" --why "score=the same"')
+        self.assertEqual(s.run("close")["status"], "done")
+        self.assertIn("ok", s.run("verify"))
+        self.assertEqual(s.read(".perf/verdicts/001.json")["files"], {name: "modified"})
+        self.assertIn(name, (s.dir / ".perf/reports/report.md").read_text())
+        for f in (s.dir / ".perf").rglob("*"):
+            if f.is_file():
+                self.assertNotIn(b"[removed]", f.read_bytes(), f)
+
     def test_a_small_gain_is_decided_in_turn_and_a_useless_change_is_dropped(self):
         s = self.s
         self.start()
