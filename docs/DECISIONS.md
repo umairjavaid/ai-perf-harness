@@ -2,6 +2,42 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-025 Every experiment says what it ran on and can be run again (accepted, 2026-12-25)
+
+**Problem.** A run held its recipe's hash, but no commit, no versions and no hardware (F12). Nobody could tell later whether a gain came from the change or from another driver, or run it again.
+
+**Decision.** Each run names a file in `.perf/provenance/`. It holds the version, commit and code hash of aiperf, the project's commit and its uncommitted files, Python and the installed packages that matter (asked from the program's own Python, without importing them), OS, CPU, memory, GPUs, driver, CUDA, model and revision, the whole recipe, the benchmark's files and the settings that can change speed. The file's name is the hash of its content, so runs in the same environment share it and an edited one counts for nothing. The verdict names both environments and warns when they differ. `perfctl reproduce N` prints the result, the environment, what is not known, what is different on this machine now, and the commands. With `--to <folder>` it also writes both versions of the project there, with a README.
+
+**No secrets.** Variables that may hold one are stored by name only. Settings with a login in an address are left out. Files such as `.env` and private keys are not copied; the README names them.
+
+**Alternatives.** Everything in each run file would repeat the same text dozens of times. `pip freeze` and a container image say more but take long and fit few programs. Pointing at a commit is not enough, because experiments are rarely committed.
+
+**Limits.** Versions inside a container, a shell script, a compiled program or a remote machine are not read, and the record says so. Data and models are not copied. An experiment from before this change cannot be repeated from its record.
+
+## D-024 One measurement at a time on the same hardware (accepted, 2026-12-25)
+
+**Problem.** Two timings that ran at once made each other slower, and nothing said so (F9). In one case a program took 0.34 s alone, and 0.49 s and 0.75 s when two missions measured together.
+
+**Decision.** `capture`, `time`, `profile` and every command that runs them take a lock before they start a job (`aiperf/window.py`). A CPU measurement takes the whole machine. A GPU or TPU measurement shares the machine with other device measurements and takes its own GPUs, named by numbers in `CUDA_VISIBLE_DEVICES`, or all of them. A cluster or edge target has its own lock. A second measurement waits up to two minutes, says for whom, and is then refused with the name of the holder. Rounds that were already done are kept. The lock is held for one run at a time, so two missions can alternate. Each run records whether it was alone, and how many CPUs other programs kept busy. Above one CPU (or a tenth of a large machine) it warns, and so does the verdict.
+
+**Not serialized.** Measurements on different GPUs, work on a remote target, builds, edits, checks, and `perfctl guard`, which runs servers and downloads.
+
+**Alternatives.** A lock per mission does not see other projects. A lock file with a process number needs cleaning up after a crash; the system drops this lock by itself. Voiding a run because of other load would stop work on every desktop, so it is a warning.
+
+**Limits.** It is an agreement between perfctl commands. Another program is seen only as load, and load on a GPU by another program is not counted. Load cannot tell a container or server that belongs to the measurement from a stranger. There is no lock on Windows; the run says so. The locks are in `/tmp/aiperf-locks`; containers and sandboxes with their own `/tmp` do not see them, unless that folder is shared (`AIPERF_LOCK_DIR` names another one). A job whose perfctl was killed with SIGKILL can go on running without a lock.
+
+## D-023 Nothing is accepted without a check of the answer (accepted, 2026-12-25)
+
+**Problem.** In the team route a recipe without `outputs` got only a warning, so a faster program with a wrong answer could be accepted (F14).
+
+**Decision.** `perfctl verdict` accepts only when the answer was checked in one of two ways: the outputs before and after were compared, or a guard that the user confirmed with `"checks_answer": true` holds. Otherwise the verdict is void, and the same two runs can be judged again once the gap is closed. A person can go without: `perfctl confirm-slo --no-answer-check "<reason>"`. Every verdict and the report then say "not checked", with the name and the reason. Going without never excuses a check that failed. `measure` and `capture-pair` refuse before any time is spent. A change that is not faster can still be rejected.
+
+**Alternatives.** A reject would undo a change that may be right, and would block it from being tried again. Counting every guard as a check would let a memory limit speak for the answer. A waiver in the recipe or contract could be written by an agent.
+
+**Trade-off.** Recipes without `outputs` need one more line or a person's decision. Whether a marked guard really measures the answer is for the user to judge when they confirm the goal. perfctl cannot tell.
+
+**Not changed.** The light route already asks for `--output` or `--guard` at the start. Guards given there without an output are now marked as the check of the answer, so a hand-over to the team keeps working.
+
 ## D-021 The guard adopts what a job detaches, and wraps `docker` (accepted, 2026-12-25)
 
 **Problem.** A process that detached from its job left the guard's view: it was not counted, and it outlived the run. A container got its cap only when the recipe's own command was literally `docker run`.

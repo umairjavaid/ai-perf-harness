@@ -19,10 +19,10 @@ A light mission is open: `perfctl mode quick` hands it over with its goal, basel
 
 ```json
 "slo": {"outcome_metric": "seconds", "direction": "lower", "target_ratio_to_baseline": 0.5, "unit": "s"},
-"guards": [{"name": "errors", "kind": "max", "limit": 0}]
+"guards": [{"name": "errors", "kind": "max", "limit": 0, "checks_answer": true}]
 ```
 
-`outcome_metric` is the bare name of the field the benchmark will print. Use `target` for a number the user gave ("p95 under 2 s" is `"target": 2`), or `target_ratio_to_baseline` ("40% faster" is 0.6). Guards are other fields the benchmark prints that must not get worse: a check that the answer is still the same, always. In `.perf/workload.json` write what the hardware inventory cannot know: `{"workload": "...", "framework": "...", "engine": null, "nodes": 1}`.
+`outcome_metric` is the bare name of the field the benchmark will print. Use `target` for a number the user gave ("p95 under 2 s" is `"target": 2`), or `target_ratio_to_baseline` ("40% faster" is 0.6). Guards are other fields the benchmark prints that must not get worse. **Something must check that the answer is still right, or no change is accepted**: `outputs` in the recipe (the result file, or `-` for what the program prints), or a guard that measures the answer, marked `"checks_answer": true`. Never mark a guard that says nothing about the answer, such as memory. Only the user can go without, with `--no-answer-check "<reason>"` on the command below. In `.perf/workload.json` write what the hardware inventory cannot know: `{"workload": "...", "framework": "...", "engine": null, "nodes": 1}`.
 
 **A goal you cannot turn into a number:** call the agent `aiperf:intake` once for the goal and `aiperf:context-inventory` for `.perf/workload.json`.
 

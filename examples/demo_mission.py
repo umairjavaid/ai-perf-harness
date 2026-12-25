@@ -66,7 +66,7 @@ def main():
     m = json.loads((perf / "mission.json").read_text())
     m.update(status="active", persona="ai_engineer", task_type="speed_up_training")
     m["slo"] = {"outcome_metric": "step_time_ms", "direction": "lower", "target": 72, "unit": "ms"}
-    m["guards"] = [{"name": "peak_mem_gb", "kind": "max", "limit": 76}, {"name": "loss_step_500", "kind": "max", "limit": 2.33}]
+    m["guards"] = [{"name": "peak_mem_gb", "kind": "max", "limit": 76}, {"name": "loss_step_500", "kind": "max", "limit": 2.33, "checks_answer": True}]
     m["budget"] = {"max_iterations": 8, "max_gpu_hours": 20, "deadline": None}
     m["thresholds"]["required_delegations"] = []  # synthetic demo: no agents run, so skip the delegation check
     put(perf / "mission.json", m)
