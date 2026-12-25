@@ -15,7 +15,7 @@ from .livecheck import program, segments
 from .state import Mission
 
 PROTECTED_FILES = {"baseline.json", "baselines.jsonl", "ledger.jsonl", "tried.jsonl", "delegations.jsonl", "confirmations.jsonl",
-                   "captures.jsonl", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "integrity.jsonl", "audit.jsonl"}
+                   "captures.jsonl", "timings.jsonl", "left.json", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "integrity.jsonl", "audit.jsonl"}
 PROTECTED_DIRS = ("approvals", "verdicts", "inventory", "snapshots", "outputs", "history")
 
 HARNESS = Path(__file__).resolve().parents[2]

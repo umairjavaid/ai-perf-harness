@@ -45,7 +45,7 @@ On one machine, `/perf` takes the **light route**. Claude works alone and freely
 /perf "this report takes a minute, make it faster"
 
 perfctl start (machine check, goal, recipe) -> you confirm the goal once -> perfctl measure (the original)
-   +--> find the largest part, change it -> perfctl check: timed again, answer compared with the original's
+   +--> perfctl time records the parts; change the largest -> perfctl check: timed again, answer compared with the original's
    |    faster and the same: kept. Otherwise the best version is put back
    +---- until Claude sees nothing more to fix
 perfctl left: every part of the best version with its time, adding up to the total
@@ -96,7 +96,7 @@ In the team routes the main session starts every agent, so each delegation is lo
 | An unmeasured guard counts as broken | `verdict.py` |
 | A rejected change is undone | perfctl copies the project's files when a contract opens and puts them back on a reject. Only the files the contract names (`change.files`) move; other changes and later edits are reported, and a copy of whatever is replaced stays in `.perf/snapshots/`. Changes outside the project's files still need the contract's rollback step |
 | A faster wrong answer is rejected | the recipe's `outputs` names the result file and tolerance; `verdict` compares before and after. Without it the verdict warns |
-| Slow drift cannot pass for a gain | `perfctl capture-pair` alternates before and after runs, and every round must show the gain. Used when the recipe starts from the project's files |
+| Slow drift cannot pass for a gain | `perfctl capture-pair` alternates before and after runs, and the gain per round decides (D-016). Used when the recipe starts from the project's files |
 | Every guard the user confirmed is in the contract, no looser | `perfctl contract check` and `verdict` |
 | The bar is fixed before the result is known; captured timings are not edited | `perfctl capture` log, checked by `verdict` |
 | A before run that drifted from the baseline proves nothing | `verdict.py` |

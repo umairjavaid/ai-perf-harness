@@ -2,6 +2,18 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-016 Rounds in turn are judged by the gain per round (accepted, 2026-12-25)
+
+**Problem.** After alternating rounds the gain still had to exceed twice the spread between single runs. More runs never lower that spread. A real session lost a 9.6% gain that all five rounds showed, and in the simulation a true 10% gain at 5% noise was dropped 7 times in 10.
+
+**Decision.** Rounds are pairs, so the interval of the gain per round (Student's t) must lie above zero. The mean must also exceed the old bar, which now counts up to 5% only: a real session saw two copies of the same code differ by 3.6% on average, in the same direction in all five rounds. The light route looks after 3, 5, 8 and 12 rounds, with a stricter interval because it looks more than once. It fixes the last look before it starts, from the time one round takes. The team routes look once, after five rounds.
+
+**Alternatives.** An interval above zero alone would have kept that same-code pair. Asking for a gain in every round makes more rounds hurt a real gain.
+
+**Result, simulated (1,000 tries).** A true 10% gain at 5% noise is kept in 99% of tries. Equal versions are kept in 0.2 to 1.3% up to 5% noise and in about 2% at 8%.
+
+**Trade-off.** Uneven programs take up to 12 rounds. A gain under 5% on such a program is usually not kept. The 5% rests on two pairs of equal versions and should be set again from more.
+
 ## D-015 Gates fail closed, and perfctl judges what it starts (accepted, 2026-12-25)
 
 **Problem.** Claude Code stops a call only on exit code 2. A cut-off `mission.json` or ledger line made the gates crash with exit code 1, so `sudo reboot`, live changes, heavy jobs and project edits went through. And a recipe could carry `kubectl delete` past the Bash hook, which sees only `perfctl capture`.

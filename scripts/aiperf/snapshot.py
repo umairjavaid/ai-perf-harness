@@ -27,6 +27,12 @@ SKIP_DIRS = {".git", ".hg", ".perf", "node_modules", "__pycache__", ".venv", "ve
 BUILT_FROM = {".c", ".cc", ".cpp", ".cxx", ".cu", ".cuh", ".h", ".hpp", ".rs", ".go", ".java", ".pyx"}
 
 
+# Results, inputs and notes. A new one may be the user's, so it is never moved away with a version that is not kept.
+DATA = {".arrow", ".bin", ".csv", ".db", ".feather", ".gz", ".html", ".jpg", ".json", ".jsonl", ".log", ".md", ".npy", ".npz", ".out", ".parquet", ".pdf",
+        ".pickle", ".pkl", ".png", ".prof", ".sqlite", ".svg", ".tsv", ".txt", ".zip"}
+SETTINGS = ("requirements*.txt", "constraints*.txt", "CMakeLists.txt", "package*.json", "tsconfig*.json")
+
+
 class Incomplete(Exception):
     pass
 
@@ -161,6 +167,39 @@ def changed(m: Mission, n: int, new: dict | None = None) -> dict:
             continue
         out[f] = "added" if not x else "removed" if not y else "modified"
     return out
+
+
+def data_files(diff: dict, hows=("added",)) -> list[str]:
+    return [f for f, how in diff.items() if how in hows and Path(f).suffix.lower() in DATA and not any(fnmatch.fnmatch(Path(f).name, s) for s in SETTINGS)]
+
+
+def named(m: Mission, files: list[str]) -> set[str]:
+    """Those of `files` whose name stands in a program file, or in the recipe."""
+    todo, found, root = set(files), set(), project(m)
+    if not todo:
+        return found
+    texts = [root / f for f in _listing(root, []) if Path(f).suffix.lower() not in DATA] + [m.root / "recipes" / "main.json"]
+    for p in texts:
+        try:
+            text = p.read_text(errors="replace") if p.is_file() and p.stat().st_size < 2**20 else ""
+        except OSError:
+            continue
+        found |= {f for f in todo - found if Path(f).name in text}
+    return found
+
+
+def strays(m: Mission, diff: dict) -> set[str]:
+    """New or changed data files that nothing in the program names: a result of another run, or the user's own file. Alone they are no change to judge."""
+    new = data_files(diff, ("added", "modified"))
+    return set(new) - named(m, new)
+
+
+def spare(m: Mission, n: int, files) -> list[str]:
+    """Leave these files alone from now on: no comparison, swap or undo touches them."""
+    doc = manifest(m, n, "before")
+    if doc and files:
+        write_json(store(m) / f"{n:03d}-before.json", dict(doc, generated=sorted({*files, *(doc.get("generated") or [])})))
+    return sorted(files)
 
 
 def declared(m: Mission, n: int) -> list[str] | None:

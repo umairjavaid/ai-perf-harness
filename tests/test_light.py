@@ -38,6 +38,11 @@ def app(load, score):
     return APP.replace("LOAD", str(load)).replace("SCORE", str(score))
 
 
+def timers(**parts):
+    """A scratch copy with timers: it prints the time of each part."""
+    return "import time\nt = time.time()\n" + "".join(f"time.sleep({v})\nprint('{k}={v}')\n" for k, v in parts.items())
+
+
 def judge(before, after, output_ok=True, **kw):
     runs = [{"outcome": {"values": v}, "guards": {}} for v in (before, after)]
     if kw.pop("rounds", False):
@@ -70,6 +75,36 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(judge([10, 10.1], [5, 5.1]), "void")
 
 
+class RoundsTest(unittest.TestCase):
+    """Rounds in turn: the gain per round decides, with a fixed number of looks."""
+
+    def tries(self, gain, noise=0.05, n=400):
+        import random
+        rnd, kept = random.Random(7), 0
+        for _ in range(n):
+            rounds = []
+            for _ in range(light.LOOKS[-1]):
+                rounds.append({"before": rnd.gauss(1, noise), "after": rnd.gauss(1 - gain, noise)})
+                runs = [{"outcome": {"values": [r[k] for r in rounds]}, "guards": {}, "rounds": rounds} for k in ("before", "after")]
+                if light.settled(*runs, TH, "lower"):
+                    break
+            kept += light.judge(*runs, TH, "lower", [], None)["verdict"] == "accept"
+        return kept / n
+
+    def test_real_gains_are_kept_and_equal_versions_are_not(self):
+        self.assertGreater(self.tries(0.10), 0.9)  # the old rule dropped about 7 of 10 of these
+        self.assertLess(self.tries(0), 0.05)
+
+    def test_the_last_look_is_fixed_by_the_time_a_round_takes(self):
+        self.assertEqual([light.most_rounds(s) for s in (1, 40, 60, 500)], [12, 8, 5, 5])
+
+
+class ReadTimesTest(unittest.TestCase):
+    def test_lines_that_name_a_part(self):
+        text = "load=0.5\npart score = 250 ms\nscore: 0.05 s\n{\"write\": 0.1, \"name\": \"x\"}\nrows=1000\nhello world\n"
+        self.assertEqual({k: round(v, 3) for k, v in light.read_times(text, 1.0).items()}, {"load": 0.5, "score": 0.3, "write": 0.1})
+
+
 class LightMissionTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -81,13 +116,18 @@ class LightMissionTest(unittest.TestCase):
     def start(self, run="python3 app.py", more="--output out.json"):
         return self.s.run(f'start "faster scoring" --keep "loads the scores" --run "{run}" {more} --device cpu --memory-gb 0.5')
 
+    def time_parts(self, tried="", **parts):
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "copy.py").write_text(timers(**parts))
+            return self.s.run(f"time {tried} -- python3 {t}/copy.py")
+
     def confirm(self):
         self.s.run("confirm-slo --by tester", human=True)
 
     def test_from_the_goal_to_the_report(self):
         s = self.s
         res = self.start()
-        self.assertIn("confirm-slo", res["ask_the_user_to_run"])
+        self.assertIn("confirm-slo", res["for_the_user_only"])
         self.assertIn("2 times better", res["goal"])
         self.assertEqual(s.run("next")["action"], "intake")
         s.write("app.py", app(0, 0), refused=True)  # not before the goal is confirmed
@@ -108,11 +148,14 @@ class LightMissionTest(unittest.TestCase):
         r = s.stop()
         self.assertEqual((r.returncode, s.stop().returncode), (2, 0))
         self.assertIn("perfctl check", r.stderr)
+        (s.dir / "notes.md").write_text("the user's own file")
         res = s.run('check "load once" --part load=0.5 --less none')
         self.assertEqual(res["verdict"], "kept", res)
         self.assertGreater(res["times_better"], 1.5)
         v = s.read(".perf/verdicts/001.json")
         self.assertEqual((v["verdict"], sorted(v["files"])), ("accept", ["app.py", "notes.py"]))
+        self.assertEqual((v["measured"], v["claimed"][0]["part"]), ([], "load"))  # nobody but Claude saw that time
+        self.assertIn("load", res["claimed_not_measured"])
 
         # A faster version with another answer is dropped, kept as a copy, and can be brought back for a repair.
         wrong = app(0.05, 0.01).replace("sum(xs)", "sum(xs) + 1")
@@ -128,16 +171,20 @@ class LightMissionTest(unittest.TestCase):
 
         # A crash judges nothing and leaves the files alone; `use best` drops them.
         s.write("app.py", "raise SystemExit(1)\n")
-        self.assertIn("as you left them", s.run('check "broken" --part load=0.1 --less none', ok=False))
+        self.assertIn("as you left them", s.run('check "broken" --part load=10% --less none', ok=False))
         self.assertEqual(self.app.read_text(), "raise SystemExit(1)\n")
         self.assertIn("not measured", s.run("close --left x", ok=False))
         s.run("use best")
         self.assertEqual(self.app.read_text(), app(0.05, 0.01))
-        self.assertIn("no project file differs", s.run('check "nothing" --part load=0.1 --less none', ok=False))
+        self.assertIn("no program file differs", s.run('check "nothing" --part load=10% --less none', ok=False))
 
         self.assertIn("second pass", s.run("close", ok=False))
-        res = s.run('left "load=95%" "start-up=5%" --why "load=0.05 s, not ours"')
+        res = s.run('left "load=90%" "start-up=9%" --why "load=0.05 s, not ours" --why "start-up=Python"')
         self.assertIn("ordinary-program", res["known_situations"])
+        self.assertIn("only claimed", res["next"])
+        base = s.read(".perf/baseline.json")["median"]
+        self.time_parts(load=round(base * 0.9, 4), start=round(base * 0.05, 4))
+        res = s.run('left load start --why "load=0.05 s, not ours"')
         self.assertIn("perfctl close", res["next"])
         res = s.run("close")
         self.assertEqual(res["status"], "done")
@@ -244,11 +291,12 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("loads the scores", s.run('check "load less" --part load=0.5 --less "half of it"', ok=False))
         self.assertIn("where do the remaining", s.run('check "load faster" --part load=0.5 --less none')["next"])
         v = s.read(".perf/verdicts/001.json")
-        self.assertEqual((v["measured"][0]["part"], v["work_kept"]), ("load", ["loads the scores"]))
+        self.assertEqual((v["claimed"][0]["part"], v["work_kept"]), ("load", ["loads the scores"]))
         self.assertIn("load faster", (s.dir / ".perf/reports/report.md").read_text())  # readable before the mission is closed
         res = s.run('left "score=0.3"')
         self.assertIn("no name yet", res["next"])  # the rest of the time was left out
-        res = s.run('left "score=0.3" "load=0.2" "start-up=0.02" --why "start-up=nothing to cut"')
+        self.time_parts(**{"score": 0.3, "load": 0.2, "start-up": 0.02})
+        res = s.run('left score load start-up --why "start-up=nothing to cut"')
         self.assertEqual({p["part"]: p["state"] for p in res["parts"]}, {"score": "open", "load": "open", "start-up": "nothing to cut"})
         self.assertNotIn("known_situations", res)  # printed once
         self.assertIn("score", s.run("close", ok=False))
@@ -260,6 +308,100 @@ class LightMissionTest(unittest.TestCase):
         self.assertEqual(res["verdict"], "kept", res)
         self.assertNotIn("target", res)  # met, and no reason to stop
         self.assertIn("have changed", res["next"])  # a new best version has new parts
+
+    def test_a_part_counts_as_measured_only_when_perfctl_saw_it(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        s.write("app.py", app(0.1, 0.3))
+        self.assertIn("recorded no time", s.run('check "x" --part load --less none', ok=False))
+        self.assertIn("whole run", s.run('check "x" --part load=5 --less none', ok=False))
+        res = self.time_parts(load=0.1, score=0.3)
+        self.assertIn("not checked yet", res["not_the_best_version"])
+        self.assertIn("recorded no time", s.run('check "x" --part load --less none', ok=False))
+        s.run("use best")
+        self.assertIn("load", self.time_parts(load=0.5, score=0.3)["recorded"])
+        s.write("app.py", app(0.1, 0.3))
+        res = s.run('check "load in one go, since it waits" --part load --less none')
+        v = s.read(".perf/verdicts/001.json")
+        self.assertEqual((res["verdict"], v["claimed"], v["measured"][0]["part"]), ("kept", [], "load"))
+        self.assertAlmostEqual(v["measured"][0]["time"], 0.5, delta=0.05)
+        self.assertIn("Measured before the change: load", (s.dir / ".perf/reports/report.md").read_text())
+        self.assertIn("recorded no time", s.run('left load score', ok=False))  # a new best version has new times
+
+    def test_an_attempt_in_a_scratch_copy_is_recorded(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        s.write("app.py", app(0.1, 0.3))
+        s.run('check "load faster" --part load=0.5 --less none')
+        tried = '--tried "score in blocks" --part score'
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "copy.py").write_text(timers(score=0.3))
+            self.assertIn("nothing to compare", s.run(f"time {tried} -- python3 {t}/copy.py", ok=False))
+        self.time_parts(score=0.3, load=0.1, start=0.02)
+        self.assertIn("bring it into the project", self.time_parts(tried, score=0.1)["next"])
+        self.assertIn("score", s.run('left score load start --why "load=the disk, measured"')["split"])
+        self.assertIn("score", s.run("next")["why"])
+        self.assertIn("not faster", self.time_parts(tried, score=0.35)["next"])
+        self.assertIn("perfctl close", s.run("left")["next"])
+        self.assertIn("score in blocks", s.run("close")["report"] and (s.dir / ".perf/reports/report.md").read_text())
+
+    def test_the_users_own_files_stay(self):
+        s = self.s
+        (s.dir / "part-1.csv").write_text("1\n2\n")
+        self.start()
+        self.confirm()
+        s.run("measure")
+        mine = s.dir / "my-results.json"
+        mine.write_text("{}")
+        mine.write_text("{ }")
+        self.assertIn("nothing was timed", s.run('check "nothing" --part load=0.5 --less none', ok=False))
+        self.assertEqual(s.stop().returncode, 2)  # the reminder after the confirmation, not one about this file
+        self.assertNotIn("check", s.stop().stderr)
+        s.write("app.py", app(0.5, 0.3) + "import helper\n")
+        s.write("helper.py", "x = 1\n")
+        s.write("cache.json", "{}")
+        s.write("app.py", app(0.5, 0.3) + "import helper  # cache.json\n")
+        res = s.run('check "no faster" --part load=0.5 --less none')
+        self.assertEqual((res["verdict"], sorted(res["put_back"])), ("not kept", ["app.py", "helper.py"]))
+        self.assertEqual(res["new_files_left_in_place"], ["cache.json"])
+        self.assertTrue((s.dir / res["copies_of_what_was_replaced"] / "helper.py").is_file())
+        self.assertTrue(mine.exists())
+        self.assertNotIn("changed since the best version", s.run("next")["why"])
+        s.write("app.py", app(0.1, 0.3))
+        s.run('check "load faster" --part load=0.5 --less none')
+        (s.dir / "part-1.csv").write_text("1\n")  # an input nobody names, changed next to the program: on record and put back
+        s.write("app.py", app(0.1, 0.3) + "# nothing\n")
+        self.assertIn("part-1.csv", s.run('check "less input" --part load=0.1 --less none')["put_back"])
+        self.assertEqual((s.dir / "part-1.csv").read_text(), "1\n2\n")
+        s.write("app.py", app(0.1, 0.2) + "# other.json\n")
+        (s.dir / "other.json").write_text("{}")
+        s.run("use best")
+        self.assertTrue(mine.exists() and (s.dir / "other.json").exists())
+        self.assertEqual(self.app.read_text(), app(0.1, 0.3))
+
+    def test_one_passing_failure_does_not_end_the_rounds(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        # fails exactly once, in the first round after the runs that `check` starts with
+        flaky = "import os\nn = len(open('.perf/runs/n').read()) if os.path.exists('.perf/runs/n') else 0\nopen('.perf/runs/n', 'a').write('x')\n"
+        s.write("app.py", flaky + "if os.path.exists('.perf/runs/001-after.json') and not os.path.exists('.perf/runs/failed'):\n"
+                "    open('.perf/runs/failed', 'w').close()\n    print('image build failed')\n    raise SystemExit(2)\n" + app(0.42, 0.3))
+        res = s.run('check "a little less" --part load=0.5 --less none')
+        self.assertEqual(res["verdict"], "kept", res)
+        self.assertTrue((s.dir / ".perf/runs/failed").exists())
+        self.assertTrue(any("image build failed" in (json.loads(f.read_text()).get("failed_once") or "") for f in (s.dir / ".perf/runs").glob("*-round*.json")))
+
+    def test_a_failed_run_shows_what_the_program_printed(self):
+        self.app.write_text("print('no input file given')\nraise SystemExit(2)\n")
+        self.start()
+        self.confirm()
+        self.assertIn("no input file given", self.s.run("measure", ok=False))
 
     def test_a_closing_comparison_that_was_cut_off_keeps_the_best_version(self):
         s = self.s

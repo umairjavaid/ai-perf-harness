@@ -1,7 +1,7 @@
 """perfctl report: the mission's result as a Markdown file, built from the ledger, verdicts and baseline only."""
 from __future__ import annotations
 
-from . import stoprules
+from . import light, stoprules
 from .state import Mission, read_json, read_jsonl
 
 
@@ -30,9 +30,11 @@ def _versions(m: Mission, unit: str) -> list:
         v = read_json(p) or {}
         o = v.get("outcome") or {}
         L += [f"### {v.get('iteration')}. {v.get('change')}", "", f"- Decision: {said.get(v.get('verdict'), v.get('verdict'))}: {v.get('reason')}"]
-        parts = [f"{x['part']} {_fmt(x['time'], unit) if x.get('time') is not None else ''} ({x['share']:.0%})".replace("  ", " ") for x in v.get("measured") or []]
-        if parts:
-            L.append(f"- Measured before the change: {', '.join(parts)}")
+        rows = {k: [f"{x['part']} {_fmt(x['time'], unit) if x.get('time') is not None else ''} ({x['share']:.0%})".replace("  ", " ") for x in v.get(k) or []] for k in ("measured", "claimed")}
+        if rows["measured"]:
+            L.append(f"- Measured before the change: {', '.join(rows['measured'])}")
+        if rows["claimed"]:
+            L.append(f"- Claimed by Claude, not measured: {', '.join(rows['claimed'])}")
         if o:
             runs = lambda s: f"{_fmt(s['median'], unit)} ({s['n']} runs, {_fmt(s['min'])} to {_fmt(s['max'])})"  # noqa: E731
             L.append(f"- Before: {runs(o['before'])}. After: {runs(o['after'])}. {o['gain_pct']:+.1f}%")
@@ -40,7 +42,13 @@ def _versions(m: Mission, unit: str) -> list:
         if v.get("work_kept"):
             L.append(f"- Work still done, as Claude stated: {'; '.join(v['work_kept'])}")
         L += [f"- Files: {', '.join(v.get('files') or {}) or 'outside the project'}. `perfctl use {v.get('iteration')}` puts this version in place", ""]
-    return L if len(L) > 2 else L + ["None yet.", ""]
+    L = L if len(L) > 2 else L + ["None yet.", ""]
+    tried = light.attempts(m)
+    if tried:
+        L += ["## Attempts in a scratch copy", ""]
+        L += [f"- {r['attempt']}: " + ", ".join(f"{p['part']} {p['before']:.0%} to {p['after']:.0%} of the time" + ("" if p["faster"] else ", not faster")
+                                               for p in r["parts"]) for r in tried] + [""]
+    return L
 
 
 def build(m: Mission) -> str:

@@ -45,7 +45,7 @@ RUNNERS = re.compile(r"^(python[\d.]*|bash|sh|zsh|uv|env|nohup|setsid|time|nice|
 # The example workloads are heavy wherever they run, recipe or not. Running one is heavy; reading or editing it is not.
 WORKLOADS = {"serve_bench.py", "train_bench.py", "bench_http.py", "bench_ort.py"}
 CHECK_ONLY_MODULES = {"py_compile", "compileall", "pyflakes", "flake8", "pylint", "mypy", "black", "ruff", "pycodestyle", "tabnanny"}
-GUARDED = re.compile(r"\bperfctl(\.py)?\b\s+(--perf-dir\s+\S+\s+)?(capture|guard|profile|start|measure|check|where|close)\b")
+GUARDED = re.compile(r"\bperfctl(\.py)?\b\s+(--perf-dir\s+\S+\s+)?(capture|guard|profile|start|measure|check|where|time|close)\b")
 
 
 def classify(cmd: str) -> list[str]:

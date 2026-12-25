@@ -209,6 +209,7 @@ DATA_FILE = re.compile(_BEFORE + r"cat\s*>>?\s*['\"]?([\w./-]*(?:\.(?:json|jsonl
 STDIN_BUILD = re.compile(_BEFORE + r"(docker|podman)\s+build\s[^|;&<>]*)" + _HERE)
 FILE_BODY = re.compile(r"(^|\n)([^\n|]*\bcat\s*>[^\n|]*)<<-?\s*(['\"]?)(\w+)\3[^\n|]*\n(.*?)\n\4(?=\n|$)", re.S)
 # What lets a container or a build reach the machine it runs on.
+OTHER_ORDER = re.compile(_BEFORE + r")(?:cat\s*<<\s*(['\"]?\w+['\"]?)\s*(>>?)\s*(\S+)|tee\s+(?:-a\s+)?([^\s-]\S*)\s*<<\s*(['\"]?\w+['\"]?)(?:\s*>\s*/dev/null)?)\s*$")
 REACHES_HOST = re.compile(r"(^|\s)(--(privileged|allow|volumes?|volumes-from|mount|pid|ipc|uts|userns|cap-add|security-opt|device)\b|-[a-zA-Z]*v)")
 
 
@@ -233,7 +234,8 @@ def without_data(cmd: str) -> str:
 
     Kept in, and so judged: text the shell expands with $(...), any other kind of file, and a file that the rest of the line
     could run outside a container."""
-    lines, out, i = cmd.split("\n"), [], 0
+    lines, out, i = [OTHER_ORDER.sub(lambda mm: f"{mm.group(1)}cat {mm.group(3) or '>'} {mm.group(4) or mm.group(5)} <<{mm.group(2) or mm.group(6)}", x)
+                     for x in cmd.split("\n")], [], 0
     while i < len(lines):
         stored, build = DATA_FILE.match(lines[i]), STDIN_BUILD.match(lines[i])
         mm = stored or build
@@ -249,8 +251,27 @@ def without_data(cmd: str) -> str:
     return "\n".join(out)
 
 
+def stores_text(cmd: str) -> bool:
+    """Nothing but `echo`/`printf` into a data file and `git add|commit`: the text is data, whatever command it names."""
+    if any(x in cmd for x in ("$(", "`", "$'", '$"', "\n")):
+        return False
+    try:
+        shlex.split(cmd)
+    except ValueError:
+        return False
+
+    def stores(t: list[str]) -> bool:
+        if t[:1] == ["git"]:
+            return t[1:2] in (["add"], ["commit"])
+        return (t[0] in ("echo", "printf") and len(t) > 3 and t[-2] in (">", ">>") and bool(re.fullmatch(r"[\w./-]+\.(json|jsonl|md|txt|csv|log)", t[-1]))
+                and not any(re.match(r"\d*[<>&]", x) for x in t[:-2]))
+    return all(stores(s["tokens"]) for s in segments(cmd))
+
+
 def _live_segments(cmd: str) -> tuple[list[dict], list[dict]]:
     """Return (live commands, dry-run commands) in the line."""
+    if stores_text(cmd):
+        return [], []
     cmd = without_data(cmd)
     live, dry = [], []
     for s in segments(cmd):

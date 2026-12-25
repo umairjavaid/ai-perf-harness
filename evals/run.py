@@ -324,7 +324,8 @@ def solve_light(tmp: Path, case: dict) -> str:
     docs = {k: {"outcome": {"values": case[k]}, "guards": (case.get("guard_values") or {}).get(k, {})} for k in ("before", "after")}
     if case.get("rounds"):
         for d in docs.values():
-            d["rounds"] = [{"before": b, "after": a} for b, a in zip(case["before"], case["after"])]
+            d["rounds"] = ([{"before": 10, "after": 10 * (1 - g / 100)} for g in case["round_gains"]] if case.get("round_gains") else
+                           [{"before": b, "after": a} for b, a in zip(case["before"], case["after"])])
     output = {"name": "output_match", "held": case.get("same_answer", True), "check": "eval"}
     return light.judge(docs["before"], docs["after"], DEFAULT_THRESHOLDS, case.get("better", "lower"), case.get("guards") or [], output,
                        case.get("fresh", True), case.get("can_swap", True))["verdict"]
@@ -343,7 +344,9 @@ def solve_finish(tmp: Path, case: dict) -> str:
     write_json(m.baseline_path, {"iteration": kept, "median": 1.0})
     if case.get("left"):
         write_json(m.root / "left.json", {"version": case.get("left_of", kept), "unexplained": case.get("unexplained", 0),
-                                          "parts": [{"name": n, "share": s, "why": w} for n, s, w in case["left"]]})
+                                          "parts": [{"name": n, "share": s, "why": w, "measured": n not in case.get("claimed", [])} for n, s, w in case["left"]]})
+    if case.get("scratch"):  # [part, faster there]
+        append_jsonl(m.root / "timings.jsonl", {"version": kept, "best": False, "attempt": "x", "parts": [{"part": p, "faster": f} for p, f in case["scratch"]]})
     return "go on" if light.unfinished(m) else "close"
 
 
