@@ -512,7 +512,7 @@ class LightMissionTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("py-spy"), "py-spy is not installed")
     def test_where_lists_the_largest_parts(self):
         s = self.s
-        self.app.write_text("def hot():\n    return sum(i * i for i in range(6000000))\n\n\nprint(hot())\n")
+        self.app.write_text("def hot():\n    return sum(i * i for i in range(25000000))\n\n\nprint(hot())\n")  # long enough for py-spy to read a large Python first
         self.start(more="--output -")
         self.confirm()
         s.run("measure")
@@ -521,7 +521,7 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("seconds", res["own_time"][0])
         self.assertNotIn("waits", res)
 
-    def test_where_tries_again_when_the_profiler_looked_too_early(self):
+    def test_where_tries_again_when_the_profiler_was_not_ready(self):
         s, tools = self.s, Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tools, True)
         fake = tools / "py-spy"  # finds no Python the first time, as on a slow machine, and one the second time
