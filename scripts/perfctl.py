@@ -1964,8 +1964,8 @@ def cmd_start(a, m: Mission):
         r = slo["target_ratio_to_baseline"]
         goal = f"the best {slo['outcome_metric']} with the same answer, at least {(1 / r if a.better == 'lower' else r):.3g} times better than now"
     same = [f"{'what it prints' if a.output == outputs.PRINTED else a.output} stays the same"] if a.output else []
-    past = light.earlier(m)
-    out({"mission": str(m.root), "goal": goal, **({"tried_here_before": past} if past else {}), "must_hold": same + [f"it still does this work: {k}" for k in a.keep] + [f"{g['name']} {g['kind']} {g['limit']:g}" for g in guards], "recipe": str(path),
+    past, cpus = light.earlier(m), light.cpu_limit(recipe, snapshot.project(m), inv)
+    out({"mission": str(m.root), "goal": goal, **({"tried_here_before": past} if past else {}), **({"cpu_limit": cpus} if cpus else {}), "must_hold": same + [f"it still does this work: {k}" for k in a.keep] + [f"{g['name']} {g['kind']} {g['limit']:g}" for g in guards], "recipe": str(path),
          "limits": dict(recipe["limits"], device=recipe["device"]), **({"fix_before_measuring": pf["failures"]} if pf["failures"] else {}),
          "ask_the_user_to_run": f"! python3 {Path(__file__).resolve()} confirm-slo --by <name>",
          "next": "tell the user the goal and what must hold in one sentence and ask them to run that command; you cannot. Meanwhile read the code. "

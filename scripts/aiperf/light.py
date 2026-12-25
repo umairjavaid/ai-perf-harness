@@ -211,22 +211,55 @@ def parse_parts(items: list, base: dict, known: dict | None = None) -> dict:
 ELSEWHERE = re.compile(r"\b(docker|podman|nerdctl|kubectl)\b")
 
 
-def out_of_reach(recipe: dict, root) -> str | None:
-    """Why a Python profiler started here would not see the program that does the work, or None."""
+def _command_texts(recipe: dict, root) -> tuple[list, bool]:
+    """The command and the text of the scripts it names, without comments; and whether it starts a compiled program directly."""
     from pathlib import Path
     cmd = [str(t) for t in recipe.get("command") or []]
-    texts = [" ".join(cmd)]
+    texts, compiled = [" ".join(cmd)], False
     for i, t in enumerate(cmd):
         p = Path(root) / t
         try:
             if p.is_file() and p.stat().st_size < 200_000:
                 head = p.read_bytes()
-                if head[:4] == b"\x7fELF" and i == 0:
-                    return "it is a compiled program"
+                compiled = compiled or (head[:4] == b"\x7fELF" and i == 0)
                 if p.suffix in (".sh", ".py", "") and b"\0" not in head:
                     texts.append("\n".join(x for x in head.decode(errors="replace").splitlines() if not x.lstrip().startswith("#")))
         except OSError:
             pass
+    return texts, compiled
+
+
+CPUS = re.compile(r"--cpus[\"',=\s]+([\d.]+)|\bcpus:\s*[\"']?([\d.]+)")
+
+
+def cpu_limit(recipe: dict, root, inv: dict) -> str | None:
+    """A limit on CPUs that libraries do not see: they start one thread per core of the machine. None when there is no limit."""
+    import os
+    from pathlib import Path
+    texts, _ = _command_texts(recipe, root)
+    box = any(ELSEWHERE.search(t) for t in texts)
+    if box:
+        for p in [*Path(root).glob("*compose*.y*ml")]:
+            try:
+                texts.append(p.read_text(errors="replace"))
+            except OSError:
+                pass
+    found = [float(a or b) for t in texts for a, b in CPUS.findall(t) if (a or b).strip(".")]
+    own = ((inv.get("host") or {}).get("cgroup_limits") or {}).get("cpu_quota_cores")
+    limit, cores = min(found + ([own] if own else []), default=None), os.cpu_count() or 1
+    todo = "compare the threads that the program and its libraries start (OpenMP, OpenBLAS, MKL, worker pools) with that limit, and time it with threads equal to it"
+    if limit is not None and limit < cores:
+        return f"the program may use {limit:g} of {cores} cores, but libraries see all {cores}: {todo}"
+    if box and limit is None:
+        return f"the program runs in a container. Read its CPU limit inside it (/sys/fs/cgroup/cpu.max): if there is one, {todo}"
+    return None
+
+
+def out_of_reach(recipe: dict, root) -> str | None:
+    """Why a Python profiler started here would not see the program that does the work, or None."""
+    texts, compiled = _command_texts(recipe, root)
+    if compiled:
+        return "it is a compiled program"
     mm = next((ELSEWHERE.search(t) for t in texts if ELSEWHERE.search(t)), None)
     return f"it runs in a container (through {mm.group(1)}), and here is only the client that waits for it" if mm else None
 
@@ -284,7 +317,9 @@ def unfinished(m: Mission) -> str | None:
     todo = open_parts(m, doc)
     if todo:
         return ("not tried yet: " + ", ".join(f"{p['name']} ({p['share']:.0%})" for p in todo) + f". {ASK}. {TRY}. For a part that cannot get "
-                "faster: `perfctl left --why \"<part>=<what you measured that shows it>\"`; the largest part needs an attempt all the same")
+                "faster: `perfctl left --why \"<part>=<what you measured that shows it>\"`. A part is at its limit only when its rate is near what this "
+                "hardware is known to reach, or when changing what could move it (threads against the CPU limit, block or batch size, library, build) "
+                "gained nothing. The largest part needs an attempt all the same")
     return None
 
 

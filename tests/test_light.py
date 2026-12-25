@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import ROOT, perfctl
 from test_walkthrough import Session
@@ -307,7 +308,7 @@ class LightMissionTest(unittest.TestCase):
     def test_where_does_not_profile_the_client_of_a_container(self):
         s = self.s
         (s.dir / "run.sh").write_text("docker() { python3 app.py; }\ndocker run app\n")
-        self.start(run="sh run.sh")
+        self.assertIn("cpu.max", self.start(run="sh run.sh")["cpu_limit"])
         self.confirm()
         s.run("measure")
         res = s.run("where")
@@ -347,6 +348,21 @@ class LightMissionTest(unittest.TestCase):
         self.app.write_text("print(7)\n")
         res = s.run('check "no waiting" --part load=0.1 --less none')
         self.assertEqual(res["verdict"], "kept", res)
+
+
+class CpuLimitTest(unittest.TestCase):
+    def test_a_limit_that_libraries_do_not_see_is_reported(self):
+        with tempfile.TemporaryDirectory() as t, mock.patch("os.cpu_count", return_value=8):
+            say = lambda cmd, inv={}: light.cpu_limit({"command": cmd.split()}, t, inv)  # noqa: E731
+            self.assertIn("1 of 8", say("docker run --cpus=1 app"))
+            self.assertIn("1.5 of 8", say("docker run --cpus 1.5 app"))
+            self.assertIn("2 of 8", say("python3 app.py", {"host": {"cgroup_limits": {"cpu_quota_cores": 2.0}}}))
+            self.assertIsNone(say("docker run --cpus 8 app"))
+            self.assertIsNone(say("python3 app.py"))
+            (Path(t) / "bench.py").write_text('run(["docker", "run", "--cpus", "1", "app"])\n')
+            self.assertIn("1 of 8", say("python3 bench.py"))
+            (Path(t) / "compose.yaml").write_text("services:\n  app:\n    cpus: '0.5'\n")
+            self.assertIn("0.5 of 8", say("docker compose up"))
 
 
 class SpecialistsTest(unittest.TestCase):

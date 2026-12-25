@@ -13,6 +13,7 @@
 - `perfctl check` answers a kept version with one question: where does the remaining time go. A target the user did not name is no longer shown.
 - A light mission ends when the measured leftovers are not worth more (D-014). `perfctl left "<part>=<seconds>" ...` lists what is still slow, and `perfctl close` waits until the parts add up to the total, the largest was tried, and each other part of a tenth or more was tried or has a measured reason to stay. It sends Claude back twice at most. Advice to stop after a few misses and the limit of ten versions are gone.
 - `perfctl check` records the part and its measured time (`--part "<part>=<seconds>"`) and that no work was left out (`--less none`). `perfctl start --keep` names the work that has to stay. The report shows every version, is written after each check, and the next mission in the project starts with what was tried before.
+- `perfctl start` reports a CPU limit that libraries do not see (`--cpus`, a compose file, a cgroup), because they then start too many threads. A part counts as at its limit only against a known rate or after varying what could move it.
 - `perfctl where` says that it cannot look inside a container or a compiled program, and what to do instead.
 - Package installs inside a container or an image build pass the system gate, unless the container is privileged or mounts a host folder.
 - `perfctl stats` also takes a run file.
