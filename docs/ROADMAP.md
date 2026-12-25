@@ -1,6 +1,6 @@
 # Roadmap
 
-Goal: a standalone open-source optimizer that is measurably better than plain Claude Code, safe to leave running, and proven on real GPUs. Based on the [audit](AUDIT.md) of 2026-12-25; larger changes are described in [DESIGN_PROPOSALS.md](DESIGN_PROPOSALS.md). An attended Early Access release comes first (D-025); version 1.0 waits for the comparison (D-012).
+Goal: a standalone open-source optimizer that is measurably better than plain Claude Code, safe to leave running, and proven on real GPUs. Based on the [audit](AUDIT.md) of 2026-12-25; larger changes are described in [DESIGN_PROPOSALS.md](DESIGN_PROPOSALS.md). An attended Early Access release comes first (D-026); version 1.0 waits for the comparison (D-012).
 
 Last reviewed: 2026-12-25.
 
@@ -239,7 +239,7 @@ Each mission publishes its whole ledger, rejected changes and an honest stop inc
 
 ### PROD-2 Repository history before going public
 - **Priority:** P0. **Status:** Implemented. **Depends on:** nothing.
-- **Accept:** decided and recorded in DECISIONS (D-025: public at the Early Access release, history unchanged).
+- **Accept:** decided and recorded in DECISIONS (D-026: public at the Early Access release, history unchanged).
 - **Tests:** none.
 - **Open:** older commits hold early benchmark files with solutions.
 

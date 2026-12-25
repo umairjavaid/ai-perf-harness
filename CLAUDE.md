@@ -39,7 +39,7 @@ python3 examples/demo_mission.py
 - Do not add `agents` or `hooks` fields to `.claude-plugin/plugin.json`: agents are auto-discovered and `hooks/hooks.json` loads by convention (declaring it duplicates the hooks).
 - Every behavior rule that can be checked by code belongs in perfctl or a hook, with a test, not only in prose.
 - Human-only switches (SLO confirmation, sandbox marks, pause, approvals) live in `.perf/approvals/` and are written only by perfctl commands the hook refuses from Claude. Never move one back into a file an agent can edit.
-- Early Access is attended only (D-025): no document may show or suggest a run without permission prompts until SAFE-6 is done.
+- Early Access is attended only (D-026): no document may show or suggest a run without permission prompts until SAFE-6 is done.
 - Safety first: nothing heavy runs before `perfctl inventory` and `perfctl preflight`, and only inside the resource guard. Never weaken these to make a run pass.
 - A change to a verdict, contract check, live gate or stop rule needs a labelled case in `evals/cases/`. Never relabel a case to make it pass.
 - Every kept change needs a measured before and after with the identical recipe and a check that the answer is the same, in every mode. A profiler runs when it is needed (D-013): the light route asks for one only when timings do not show where the time goes, a change gained less than expected, or what is left is unclear. A contract verdict (quick and full mode) still needs a profile.
