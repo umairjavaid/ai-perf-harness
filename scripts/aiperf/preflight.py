@@ -100,6 +100,16 @@ def _script_missing(cmd, base: Path, cwd: str | None) -> list:
             "\"../..\")"]
 
 
+def memory_ways(cap: float) -> str:
+    """What Claude can do about a job that does not fit, without a decision from the user."""
+    if cap < 0.1:
+        return ("Nothing can be measured until memory is free. Do the work that needs no run, then tell the user these numbers and what you "
+                "found so far; do not stop some other program to make room")
+    return (f"You can settle this without the user: use a smaller model, input or cache, or, when limits.memory_gb was a guess, set it to what "
+            f"the job really needs, at most {cap} (from its data size, or the memory limit its container already has). The guard stops a job "
+            "that takes well over its number, so a low guess cannot hurt the machine. The reserve itself cannot be lowered")
+
+
 def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
     fails, warns = [], []
     inv = read_json(inventory_path(m))
@@ -151,7 +161,7 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
     elif need > b["memory_cap_gb"]:
         fails.append(f"job needs ~{need} GB RAM but only {b['memory_cap_gb']} GB can be used safely now "
                      f"({b['available_gb']} GB available minus {b['reserve_gb']} GB kept for the OS"
-                     f"{' and desktop' if b['desktop'] else ''}). Use a smaller model/cache or free memory first")
+                     f"{' and desktop' if b['desktop'] else ''}). " + memory_ways(b["memory_cap_gb"]))
     elif need > 0.8 * b["memory_cap_gb"]:
         warns.append(f"job needs ~{need} GB of a {b['memory_cap_gb']} GB budget: little margin before the guard stops it")
     vram = None

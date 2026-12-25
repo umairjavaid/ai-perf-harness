@@ -267,17 +267,39 @@ def power_info():
     return {"battery_present": battery, "on_mains": mains, "on_battery": bool(battery and mains is False), "profile": profile}
 
 
+# Process names as /proc/PID/comm holds them: the kernel cuts them at 15 characters.
+COMPOSITORS = {n[:15] for n in (
+    "gnome-shell", "Xorg", "Xwayland", "kwin_wayland", "kwin_x11", "plasmashell", "sway", "weston", "mutter", "xfwm4", "cinnamon",
+    "gdm-x-session", "gdm-wayland-session", "sddm", "lightdm", "WindowServer", "Hyprland", "labwc", "wayfire", "niri", "river", "cosmic-comp")}
+
+
+def desktop_env(env) -> dict:
+    """The variables that prove a desktop on this machine. An ssh login sets XDG_SESSION_TYPE=tty, and X forwarding sets a
+    DISPLAY with a host name (localhost:10.0): neither says anything about a screen here."""
+    out = {k: env[k] for k in ("WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP") if env.get(k)}
+    if str(env.get("DISPLAY") or "").startswith((":", "unix:", "/")):  # a local socket
+        out["DISPLAY"] = env["DISPLAY"]
+    if env.get("XDG_SESSION_TYPE") in ("x11", "wayland", "mir"):
+        out["XDG_SESSION_TYPE"] = env["XDG_SESSION_TYPE"]
+    return out
+
+
+def desktop_logins(folder="/run/systemd/sessions") -> list:
+    """Graphical logins systemd knows of: finds a desktop when Claude came in over ssh, whatever its compositor is called."""
+    kinds = set()
+    try:
+        for p in Path(folder).iterdir():
+            kinds |= set(re.findall(r"^TYPE=(x11|wayland|mir)$", _read(p, "") or "", re.M))
+    except OSError:
+        pass
+    return sorted(kinds)
+
+
 def display_info():
     """Is a person using this machine's desktop right now? Then the harness must leave it headroom."""
-    env = {k: os.environ.get(k) for k in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP") if os.environ.get(k)}
-    procs = set()
-    for p in Path("/proc").glob("[0-9]*"):
-        name = _read(p / "comm")
-        if name in ("gnome-shell", "Xorg", "Xwayland", "kwin_wayland", "kwin_x11", "plasmashell", "sway", "weston",
-                    "mutter", "xfwm4", "cinnamon", "gdm-x-session", "gdm-wayland-session", "sddm", "lightdm", "WindowServer"):
-            procs.add(name)
-    graphical = bool(procs) or bool(env)
-    return {"graphical_session": graphical, "compositor_processes": sorted(procs), "env": env}
+    env, logins = desktop_env(os.environ), desktop_logins()
+    procs = {_read(p / "comm") for p in Path("/proc").glob("[0-9]*")} & COMPOSITORS
+    return {"graphical_session": bool(procs or env or logins), "compositor_processes": sorted(procs), "env": env, "logins": logins}
 
 
 def storage_info(paths):
@@ -527,7 +549,7 @@ def summary_lines(inv):
         lines.append(f"  pci    {d['pci']} {d['vendor']} {d['device_id']} driver={d.get('driver')} "
                      f"link={d.get('link_speed') or '?'} x{d.get('link_width') or '?'}/x{d.get('link_width_max') or '?'}"
                      + (" [drives display]" if d.get("boot_vga") else ""))
-    lines.append(f"desktop  {'yes: ' + ','.join(inv['display']['compositor_processes'] or ['session env']) if inv['display']['graphical_session'] else 'no'}")
+    lines.append(f"desktop  {'yes: ' + ','.join(inv['display']['compositor_processes'] or inv['display'].get('logins') or sorted(inv['display'].get('env') or {}) or ['session env']) if inv['display']['graphical_session'] else 'no'}")
     for fs in inv["storage"]["filesystems"]:
         lines.append(f"disk     {fs['path']}: {fs['free_gb']} GB free of {fs['total_gb']}")
     for f in inv["findings"]:
