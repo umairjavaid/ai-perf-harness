@@ -109,7 +109,13 @@ def cmd_init(a, m: Mission):
 
 
 def cmd_stats(a, m):
-    out(stats.summarize([float(x) for x in a.values]), True)
+    values = a.values
+    try:
+        if len(values) == 1 and Path(values[0]).is_file():
+            values = read_json(Path(values[0]))["outcome"]["values"]
+        out(stats.summarize([float(x) for x in values]), True)
+    except (ValueError, KeyError, TypeError):
+        sys.exit("perfctl stats: give the numbers (`perfctl stats 1.2 1.3 1.1`), or one run file from .perf/runs/")
 
 
 def cmd_recipe_hash(a, m):
@@ -2307,7 +2313,7 @@ def main(argv=None):
 
     s = sub.add_parser("init", help="create .perf/ with a draft mission; picks light or full mode from the hardware")
     s.add_argument("--title", default=""); s.add_argument("--mode", choices=["auto", "light", "quick", "full"], default="auto"); s.set_defaults(f=cmd_init)
-    s = sub.add_parser("stats", help="median and robust noise of values"); s.add_argument("values", nargs="+"); s.set_defaults(f=cmd_stats)
+    s = sub.add_parser("stats", help="median and robust noise of numbers, or of one run file"); s.add_argument("values", nargs="+"); s.set_defaults(f=cmd_stats)
     s = sub.add_parser("recipe-hash", help="stable hash of a recipe JSON"); s.add_argument("file"); s.set_defaults(f=cmd_recipe_hash)
     s = sub.add_parser("baseline", help="set or show the baseline")
     s.add_argument("action", choices=["set", "show"]); s.add_argument("--run"); s.add_argument("--allow-noisy", action="store_true")

@@ -96,6 +96,8 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("perfctl measure", s.run("check early", ok=False))
         res = s.run("measure")
         self.assertGreater(res["original"], 0.7)
+        self.assertEqual(s.run("stats .perf/runs/base.json")["median"], res["original"])
+        self.assertIn("one run file", s.run("stats app.py", ok=False))
 
         self.assertEqual(s._hook("pre_bash", tool_input={"command": "time python3 app.py"}).returncode, 0)  # known to be small now
 
