@@ -34,6 +34,7 @@
 - The Stop hook is on in the default `standard` profile: in an active mission a turn cannot end while a contract waits for its verdict. Set `AIPERF_HOOK_PROFILE=minimal` to turn it off. `strict` now equals `standard`. (D-010)
 
 ### Added
+- `perfctl scenario`: 47 situations from the whole stack, each with the first cheap measurement, what each result means, the kind of fix, the proof and the one agent to call when stuck, plus a general method for everything else. Nothing is added to a request until it is asked for. `docs/SCENARIOS.md` says which were used in a real session. The `symptom-tables` skill now points to it.
 - `perfctl measure`, `perfctl try`, `perfctl breakdown`, `perfctl close` and `perfctl snapshot reapply`.
 - `tests/test_walkthrough.py`: a whole quick mission without a model, every command and edit passed through the hooks.
 - Flag `mission_gate` (off by default): after a performance request, the first project edit without a mission is refused once.

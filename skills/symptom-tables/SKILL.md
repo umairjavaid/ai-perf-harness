@@ -1,36 +1,18 @@
 ---
 name: symptom-tables
-description: Symptom-to-cause-to-fix lookup across the stack (training, kernels, communication, I/O, serving, production telemetry), pointing each symptom to its regime and owning agent. Use when a metric looks wrong and you need candidate causes fast.
+description: What to measure first for a symptom, and what the result means. Use when something is slow, costly or failing and the cause is not known.
 ---
 
-# Symptom tables
+# From symptom to first measurement
 
-Use these to generate candidate causes, never as a diagnosis. Diagnosis confirms with an experiment.
+`perfctl scenario` lists the known situations across the stack: training, distributed jobs, serving, kernels, memory, storage, containers, hosts, failures and cost. It needs no mission and changes nothing.
 
-## Training
+1. Read the list and choose the entry closest to what you see. `perfctl scenario <id>` prints its card: the first cheap measurement, how the result separates the causes, the kind of fix, the proof, and the one agent to call if you are stuck.
+2. Take that measurement. A card lists candidates. The measurement decides, never the card.
+3. Nothing fits, or two entries fit equally: `perfctl scenario general`. It is the method for any problem.
 
-| Symptom | Candidate causes | Agent |
-| --- | --- | --- |
-| Low GPU util, gaps at step start | data loader, storage, host preprocessing | data-pipeline |
-| Gaps inside backward | exposed all-reduce, small buckets | collectives-network |
-| One rank slower | throttled GPU, bad link, uneven shard | power-thermal-energy, collectives-network, distributed-training |
-| Scaling efficiency falls past one node | inter-node path (TCP instead of IB), no GDR | collectives-network |
-| Many tiny kernels, CPU 100% | Python overhead, no fusion, syncs | pytorch-hygiene, compiler, kernel-optimizer |
-| OOM at larger batch | activations, fragmentation | memory-manager |
-| Loss NaN after a change | precision, fused kernel bug | correctness-numerics |
-| Step time drifts upward over hours | thermal throttling, memory fragmentation, logging growth | power-thermal-energy, memory-manager |
+When the measurement contradicts the card, follow the measurement. After every accepted change the largest part is a different one, so choose again.
 
-## Serving
+## Signs in production telemetry (what `/perf-regression` and `/perf-incident` look for)
 
-| Symptom | Candidate causes | Agent |
-| --- | --- | --- |
-| TTFT high under load | queueing, prefill blocking decode | engine-tuning, scale-out-inference |
-| TPOT high | memory-bound decode at small batch | engine-tuning, quantization |
-| KV preemptions | KV too small, too many sequences | engine-tuning |
-| Low prefix hit rate | prompt variation, non-cache-aware routing | engine-tuning, scale-out-inference |
-| p99 spikes at traffic peaks | no admission control, cold starts | serving-operations |
-| Cost per token high at low load | over-provisioned, no consolidation | serving-operations, capacity-planning |
-
-## Production telemetry thresholds (what `/perf-regression` and `/perf-incident` look for)
-
-SM utilization < 50% sustained; KV preemptions > 0 per minute sustained; p99 above SLO for 5 minutes; prefix hit rate drop > 20% day over day; any OOM; clocks below base under load; XID or ECC errors.
+GPU activity under 50% for a long time; KV cache preemptions that keep coming; p99 above its target for 5 minutes; prefix hit rate down more than 20% from one day to the next; any out-of-memory error; clocks below base under load; XID or ECC errors. These numbers are starting points: replace them with the service's own normal values.
