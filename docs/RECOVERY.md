@@ -15,7 +15,7 @@ Work through this list from the top. In most cases the first step is all you nee
 
 perfctl does not isolate a measurement. It keeps other perfctl measurements away, and only these:
 
-- **Windows:** there is no lock. Each measurement prints a warning, and the verdict and the report say "Not measured alone". AIPERF is not tested on Windows.
+- **Windows** is not supported: `perfctl` does not start there, and its lock needs Linux or macOS.
 - **Containers and sandboxes** with their own `/tmp` do not see each other's locks, and nothing can notice that. Share `/tmp/aiperf-locks` between them, or set `AIPERF_LOCK_DIR` to a shared folder. Otherwise run one mission at a time.
 - **Other programs** are not held back. perfctl notes how many CPUs they kept busy, and warns above one CPU or a tenth of the machine, whichever is more. It does not see their load on a GPU, a disk or the network.
 - **`perfctl guard`** takes no lock, and a job whose perfctl was killed with SIGKILL can go on without one.
