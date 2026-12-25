@@ -4,11 +4,12 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import ROOT, Project, hook, perfctl, write
 
 sys.path.insert(0, str(ROOT / "scripts"))
-from aiperf import outputs, snapshot  # noqa: E402
+from aiperf import integrity, outputs, snapshot  # noqa: E402
 from aiperf.state import Mission  # noqa: E402
 
 # The outcome is a number the program prints, not wall time, so these tests do not depend on how busy the machine is.
@@ -229,6 +230,74 @@ class Pairs(unittest.TestCase):
         self.assertEqual(v["verdict"], "accept", v["reason"])
         self.assertEqual(len(v["outcome"]["round_gains_pct"]), 3)
         self.assertFalse(any("not produced by" in w for w in v["warnings"]))
+
+    def test_a_long_pair_goes_on_in_the_next_call(self):
+        p = Loop(rows=1, repeat=5)
+        p.open()
+        p.knob(80, 95)
+        with mock.patch.dict("os.environ", AIPERF_CALL_SECONDS="0"):  # one round in each call
+            res = json.loads(self.pair(p).stdout)
+            self.assertEqual((res["open"]["rounds_done"], res["open"]["rounds_at_most"]), (1, 12))
+            self.assertIn("run the same command again", res["next"])
+            self.assertEqual(json.loads(self.pair(p).stdout)["open"]["rounds_done"], 2)
+            p.knob(80, 96)  # another version: its rounds start again
+            self.assertEqual(json.loads(self.pair(p).stdout)["open"]["rounds_done"], 1)
+            f = p.perf / "runs/001-after-round1.json"
+            f.write_text(f.read_text().replace("80", "70"))  # and so do rounds that somebody edited
+            self.assertEqual(json.loads(self.pair(p).stdout)["open"]["rounds_done"], 1)
+            for _ in range(2):
+                res = json.loads(self.pair(p).stdout)
+        self.assertNotIn("open", res)
+        self.assertEqual(len(res["rounds"]), 3)
+        self.assertEqual(p.verdict()["verdict"], "accept")
+
+    def test_a_verdict_on_undecided_rounds_gives_the_change_up(self):
+        p = Loop(rows=3)
+        p.open()
+        p.knob(80, 95)
+        with mock.patch.dict("os.environ", AIPERF_CALL_SECONDS="0"):
+            self.pair(p)
+        v = p.verdict()
+        self.assertEqual((v["verdict"], v["flags"]), ("reject", ["undecided"]), v["reason"])
+
+    def test_verdicts_at_the_same_moment_count_once(self):
+        for _ in range(3):
+            p = Loop()
+            p.open()
+            p.knob(80, 95)
+            self.pair(p, "--rounds", "3")
+            runs = [str(p.perf / f"runs/001-{s}.json") for s in ("before", "after")]
+            cmd = [sys.executable, str(ROOT / "scripts/perfctl.py"), "--perf-dir", str(p.perf), "verdict", "--contract", str(p.perf / "contracts/001.json"),
+                   "--before", runs[0], "--after", runs[1]]
+            procs = [subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(3)]
+            ends = [(x.communicate()[1], x.returncode) for x in procs]
+            self.assertEqual(sum(code == 0 for _, code in ends), 1, ends)
+            self.assertEqual(sum("already has a final verdict" in err for err, _ in ends), 2, ends)
+            for f in ("ledger.jsonl", "tried.jsonl"):
+                self.assertEqual(len((p.perf / f).read_text().splitlines()), 1)
+
+    def test_a_judging_command_is_refused_while_another_runs_and_after_a_kill_it_is_not(self):
+        p = Loop()
+        hold = subprocess.Popen([sys.executable, "-c", "import sys, time; sys.path.insert(0, sys.argv[1])\nfrom aiperf import integrity\n"
+                                 "with integrity.alone(sys.argv[2], 'check'):\n    print('held', flush=True); time.sleep(60)", str(ROOT / "scripts"), str(p.perf)],
+                                stdout=subprocess.PIPE, text=True)
+        self.addCleanup(hold.stdout.close)
+        self.assertEqual(hold.stdout.readline().strip(), "held")
+        with self.assertRaises(integrity.Busy) as e, integrity.alone(p.perf, "verdict", wait_s=0.1):
+            pass
+        self.assertIn("perfctl check", str(e.exception))
+        hold.kill()
+        hold.wait()
+        with integrity.alone(p.perf, "try", wait_s=0.1), integrity.alone(p.perf, "verdict", wait_s=0.1):  # one command inside another
+            pass
+
+    def test_pooled_rounds_do_not_count_gpu_hours_twice(self):
+        p = Loop()
+        p.open()
+        p.knob(80, 95)
+        self.pair(p, "--rounds", "3")
+        rows = [json.loads(x) for x in (p.perf / "captures.jsonl").read_text().splitlines()]
+        self.assertEqual([r["gpu_hours"] for r in rows if "round" not in Path(r["run"]).name and Path(r["run"]).name.startswith("001-")], [0, 0])
 
     def test_edited_rounds_void(self):
         p = Loop()

@@ -10,7 +10,8 @@
 - A recipe can time the whole command (`parse.format: wall`) and compare what a program prints (`outputs.file: "-"`), so most programs need no benchmark script.
 
 ### Changed
-- **Real gains on uneven programs are kept** (D-016). After runs in turn, the gain per round decides, in both routes. `perfctl check` looks after 3, 5, 8 and 12 rounds and stops as soon as it is clear. `capture-pair` and `try` run five rounds by default instead of three.
+- **Real gains on uneven programs are kept** (D-016, D-019). After runs in turn, the gain per round decides, in both routes. `check`, `try` and `capture-pair` look after 3, 5, 8 and 12 rounds and stop as soon as it is clear. A slow program goes on when the same command is run again. `--rounds N` still runs exactly N.
+- Two commands that judge one mission at the same moment no longer count a change twice: the second waits, and is refused after ten seconds. Rounds no longer count twice against the GPU-hour budget.
 - Part times are recorded, not typed. `perfctl time -- <command>` runs a scratch copy with timers and stores its `<part>=<seconds>` lines; `where` stores its profile. `check --part` and `left` then take part names without a number. A typed number is stored and reported as claimed, and one as long as the whole run is refused.
 - An attempt in a scratch copy can be recorded (`perfctl time --tried`), and a version that changed several parts at once counts as an attempt on each, so `close` can be reached.
 - New data files stay when a version is dropped by `check` or `use best`, because they may be the user's. Data files that no program file names are no part of a change.

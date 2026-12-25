@@ -28,7 +28,7 @@ Five things stand between this and a release:
 | Engine and hooks behave as tested | unit tests, Python 3.13 | 406 run, 3 skipped, 0 failed |
 | Gates match their labels | `evals/run.py` | 418 of 423; false permits 2%, false refusals 0% |
 | The loop runs end to end | `examples/demo_mission.py` | exit 0, on synthetic numbers |
-| Two verdicts at once do not both count | run together 6 times | one ledger row each time; there is still no lock |
+| Two verdicts at once do not both count | run together 6 times | one ledger row each time; there is still no lock. Wrong: a later test saw both counted in 10 of 10 tries. Fixed by D-019 |
 | The light route rarely keeps a version that is not faster | simulated, 20,000 tries per noise level | 0.54% at 1% noise, 1.19% at 15% |
 | Human-only approvals cannot be written by Claude | edit and shell attempts | refused, also with a damaged mission file |
 

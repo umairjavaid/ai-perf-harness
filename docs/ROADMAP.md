@@ -119,7 +119,7 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Priority:** P0. **Status:** Tested. **Depends on:** nothing.
 - **Accept:** after runs in turn, the decision uses the gains per round, with a cap on rounds fixed beforehand. On the audit's simulation, a true 10% gain at 5% noise is dropped in under 20% of tries, and equal versions are kept in under 2%, also with recorded real noise. Both routes use the same rule.
 - **Tests:** labelled verdict cases, and the simulation as an eval.
-- **Open:** built as D-016 and simulated; equal versions are kept in about 2% of tries at 8% noise. The smallest gain on an uneven program (5%) rests on two pairs of equal versions from real sessions; more such pairs should set it.
+- **Open:** built as D-016 and D-019 and simulated; equal versions are kept in 0.5 to 2.1% of tries at 3 to 12% noise. A program that runs for minutes needs several calls, and the first three runs of `measure` and `check` must still fit in one. The smallest gain on an uneven program (5%) held on 15 real pairs of equal programs from one laptop; GPU programs are not measured yet.
 
 ### COR-1 No accept without an answer check (F14)
 - **Priority:** P0. **Status:** Not started. **Depends on:** nothing. **Design:** DP-4.
@@ -149,9 +149,9 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 
 ### REL-1 A verdict is saved whole or not at all (F7)
 - **Priority:** P0. **Status:** Not started. **Depends on:** nothing. **Design:** DP-2.
-- **Accept:** a stop at any write step is finished or undone by the next command.
-- **Tests:** kill the process at each step.
-- **Open:** none.
+- **Accept:** a stop at any write step is finished or undone by the next command. Two judging commands at the same moment never count one change twice.
+- **Tests:** kill the process at each step; three verdicts at once (`tests/test_undo_outputs_pairs.py`).
+- **Open:** the second half is built and tested (one lock per mission, D-019). A stop between two writes of one verdict still leaves it half saved.
 
 ### REL-2 Memory keeps every entry (F8)
 - **Priority:** P1. **Status:** Not started. **Depends on:** nothing. **Design:** DP-2.
