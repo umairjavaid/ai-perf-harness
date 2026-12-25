@@ -22,9 +22,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import contract as C  # noqa: E402
-from aiperf import failures, guard, hwprobe, integrity, jobenv, light, livecheck, memory, metrics, nextstep, outputs, preflight, redact, snapshot, stats, stoprules, tools  # noqa: E402
+from aiperf import failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, outputs, preflight, redact, snapshot, stats, stoprules, tools  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
-from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, stable_hash, write_json  # noqa: E402
+from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, keep_out_of_git, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, stable_hash, write_json  # noqa: E402
 
 
 def out(obj, as_json: bool) -> None:
@@ -175,13 +175,14 @@ def cmd_baseline(a, m: Mission):
             "recipe_hash": run["recipe_hash"], "guards": run.get("guards") or {}, "source_run": a.run, "iteration": 0,
             "boot_id": hwprobe.boot_id(),
             "set_at": now_iso(), "reason": a.reason or "initial baseline"}
-    write_json(m.baseline_path, base)
-    append_jsonl(m.baselines_history_path, base)
+    writes = [(m.baseline_path, base, False), (m.baselines_history_path, base, True)]
     ratio = slo.get("target_ratio_to_baseline")
     if slo.get("target") is None and isinstance(ratio, (int, float)) and not a.rebaseline:
         raw = read_json(m.mission_path)
         raw["slo"]["target"] = round(s["median"] * ratio, 6)
-        write_json(m.mission_path, raw)
+        writes.append((m.mission_path, raw, False))
+    journal.commit(m.root, "setting the baseline", writes)
+    if len(writes) > 2:
         base["slo_target_set"] = raw["slo"]["target"]
     out(base, a.json)
 
@@ -878,6 +879,33 @@ def _refuse_without_roles(m: Mission) -> None:
                  "orchestrator may not do diagnosis, planning or verification itself. (thresholds.required_delegations)")
 
 
+def _follow_up(m: Mission, then: dict) -> dict:
+    """What belongs to a verdict beside the records: the files of the version that counts now. Safe to do twice."""
+    if "undo" in then:
+        return snapshot.restore(m, then["undo"])
+    n, res = then["settle"], {}
+    if then["verdict"] == "reject":
+        res = {**_spare_data(m, n, snapshot.changed(m, n)), "undone": snapshot.restore(m, n)}
+        journal.reached("files put back")
+    _carry(m, n, snapshot.manifest(m, n, "after" if then["verdict"] == "accept" else "before")["files"])  # after a reject the best version is the same
+    journal.reached("best version carried over")
+    return res
+
+
+def _finish_interrupted(m: Mission) -> None:
+    """A command that was killed in the middle of its records: write the rest, so that the step is there as a whole."""
+    doc = journal.finish(m.root)
+    if not doc:
+        return
+    did = _follow_up(m, doc["then"]) if doc["then"] else {}
+    journal.done(m.root)
+    undone = did.get("undone") or did
+    more = [f"files put back: {', '.join(undone['restored'] + undone['moved_aside'])}"] if undone.get("restored") or undone.get("moved_aside") else []
+    more += [f"left alone, look at them: {', '.join(x['file'] for x in undone['left_alone'])}"] if undone.get("left_alone") else []
+    more += [f"rebuild the program: {undone['rebuild']}"] if undone.get("rebuild") else []
+    print("perfctl: " + "; ".join([f"{doc['what']} had been interrupted and is complete now", *more]), file=sys.stderr)
+
+
 def cmd_verdict(a, m: Mission):
     _refuse_if_tampered(m, "verdict")
     c = load(a.contract)
@@ -926,15 +954,18 @@ def cmd_verdict(a, m: Mission):
         warnings.append("mission thresholds are looser than the defaults: " + "; ".join(loosened(th)))
     res["warnings"] = (res.get("warnings") or []) + warnings
     res["traced"] = not void and not any("not produced by" in w for w in warnings)
-    res = V.record(m, c, before, after, res, a.before, a.after)
-    if res["verdict"] == "reject" and not a.keep_changes and snapshot.manifest(m, int(c["iteration"]), "before"):
-        undone = snapshot.restore(m, int(c["iteration"]))
+    undo = res["verdict"] == "reject" and not a.keep_changes and bool(snapshot.manifest(m, int(c["iteration"]), "before"))
+    then = {"undo": int(c["iteration"])} if undo else None
+    res = V.record(m, c, before, after, res, a.before, a.after, then)
+    if undo:
+        undone = _follow_up(m, then)
+        journal.done(m.root)
         res["undo"] = dict(undone, also=c["rollback"], note=undone.get("note") or "project files only: anything else the change touched "
                            "(services, kernel settings, containers) needs the contract's rollback step in `also`")
         if undone.get("copies") and not c["change"].get("files"):
             res["undo"]["note"] += (f". The contract has no change.files, so every project file changed since it opened was put back, also "
                                     f"any that someone else edited: the replaced versions are in {undone['copies']}")
-        write_json(m.verdict_path(int(c["iteration"])), res)
+        journal.commit(m.root, f"noting the undo of iteration {c['iteration']}", [(m.verdict_path(int(c["iteration"])), res, False)])
     out(res, True)
 
 
@@ -2156,12 +2187,12 @@ def _light_measure(a, m: Mission):
             "median": s["median"], "noise_pct": s["noise_pct"], "recipe_hash": run["recipe_hash"], "guards": run["guards"], "source_run": path,
             "iteration": 0, "boot_id": hwprobe.boot_id(), "set_at": now_iso(), "reason": "original program",
             "peak": {"rss_gb": run["guard"]["peak_rss_gb"], "cap_gb": run["guard"]["memory_cap_gb"], "gpu_gb": run["guard"]["peak_gpu_used_gb"]}}
-    write_json(m.baseline_path, base)
-    append_jsonl(m.baselines_history_path, base)
+    writes = [(m.baseline_path, base, False), (m.baselines_history_path, base, True)]
     if slo.get("target_ratio_to_baseline") is not None:
         raw = read_json(m.mission_path)
         raw["slo"]["target"] = round(s["median"] * slo["target_ratio_to_baseline"], 6)
-        write_json(m.mission_path, raw)
+        writes.append((m.mission_path, raw, False))
+    journal.commit(m.root, "setting the baseline", writes)
     _shown(m, runs=run["outcome"]["values"], **({"warning": warn} if warn else {}))
 
 
@@ -2276,15 +2307,17 @@ def cmd_check(a, m: Mission):
     before, after = load(before_path), load(after_path)
     if "outcome" not in res:
         res["outcome"] = None
-    res = light.record(m, n, a.change, parts, timed, keep, files, res, before, after, before_path, after_path)
+    then = {"settle": n, "verdict": res["verdict"]} if copied else None
+    res = light.record(m, n, a.change, parts, timed, keep, files, res, before, after, before_path, after_path, then)
+    did = _follow_up(m, then) if then else {}
+    if then:
+        journal.done(m.root)
     more: dict = {}
     if set(parts) - timed:
         more["claimed_not_measured"] = f"{', '.join(sorted(set(parts) - timed))}. Next time: {light.TIME}"
-    if res["verdict"] == "accept" and copied:
-        _carry(m, n, snapshot.manifest(m, n, "after")["files"])
-    elif res["verdict"] == "reject" and copied:
-        more.update(_spare_data(m, n, files))
-        undone = snapshot.restore(m, n)
+    if res["verdict"] == "reject" and copied:
+        undone = did.pop("undone")
+        more.update(did)
         more["put_back"] = undone["restored"] + undone["moved_aside"]
         if undone.get("copies"):
             more["copies_of_what_was_replaced"] = undone["copies"]
@@ -2294,11 +2327,8 @@ def cmd_check(a, m: Mission):
             _build(m, a.build, str(recipe_file))
         elif undone.get("rebuild"):
             more["rebuild"] = undone["rebuild"]
-        _carry(m, n, snapshot.manifest(m, n, "before")["files"])  # the best version did not change
         more["bring_it_back"] = f"perfctl use {n}"
     elif res["verdict"] == "void":
-        if copied:
-            _carry(m, n, snapshot.manifest(m, n, "before")["files"])
         more["note"] = "your files are as you left them: fix what kept the run from being judged and check again"
     elif res["verdict"] == "reject":
         more["undo"] = "perfctl has no copy of the files, so take the change out yourself"
@@ -2322,8 +2352,10 @@ def _give_up(m: Mission) -> None:
     paths = [pair[k]["out"] for k in ("before", "after")]
     before, after = map(load, paths)
     res = light.judge(before, after, mi["thresholds"], base["direction"], mi.get("guards") or [], None)
-    light.record(m, n, about["change"], about["parts"], set(about["timed"]), about["keep"], snapshot.changed(m, n), res, before, after, *paths)
-    _carry(m, n, snapshot.manifest(m, n, "before")["files"])
+    light.record(m, n, about["change"], about["parts"], set(about["timed"]), about["keep"], snapshot.changed(m, n), res, before, after, *paths,
+                 {"settle": n, "verdict": "void"})  # the files are another version's by now: only the best version is carried over
+    _follow_up(m, {"settle": n, "verdict": "void"})
+    journal.done(m.root)
     print(f"perfctl: version {n} was given up before its rounds decided; the record says so", file=sys.stderr)
 
 
@@ -2845,7 +2877,12 @@ def main(argv=None):
     if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     try:
+        if (m.root / integrity.INTENT).exists() and a.cmd != "verify":
+            with contextlib.suppress(integrity.Busy), integrity.alone(m.root, "next"):  # busy: the one who writes it is alive
+                _finish_interrupted(m)
         with integrity.alone(m.root, a.cmd) if a.cmd in ONE_AT_A_TIME else contextlib.nullcontext():
+            if a.cmd in ONE_AT_A_TIME:
+                keep_out_of_git(m.root, ".mission.lock", integrity.INTENT)
             a.f(a, m)
     except integrity.Busy as e:
         sys.exit(f"perfctl: refused: {e} is still working on this mission, and two at once would count one change twice or swap files under each other. "

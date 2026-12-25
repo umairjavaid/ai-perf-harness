@@ -42,8 +42,8 @@ Five things stand between this and a release:
 | F4 | Many destructive commands are not recognised | High | Reproduced | SAFE-4, SAFE-6 |
 | F5 | Secrets can be stored in the audit log and reach every job | High | Log reproduced, environment read | SAFE-5 |
 | F6 | Jobs can escape the memory guard | High | Reproduced without cgroups only | SAFE-6, SAFE-7 |
-| F7 | An interrupted verdict cannot be repaired | High | Reproduced | REL-1 |
-| F8 | Cross-mission memory loses entries under parallel writes | Medium | Reproduced, 2 of 5 rounds | REL-2 |
+| F7 | An interrupted verdict cannot be repaired | High | Reproduced; fixed by D-020 | REL-1 |
+| F8 | Cross-mission memory loses entries under parallel writes | Medium | Reproduced, 2 of 5 rounds; fixed by D-020 | REL-2 |
 | F9 | Two measurements can run at once and spoil each other | High | Reproduced | REL-3 |
 | F10 | The delegation gate blocks valid results and does not prove what it claims | Medium | Mostly reproduced | COR-3 |
 | F11 | "Observe" agents can change files | Medium | Read | SAFE-8 |
