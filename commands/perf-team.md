@@ -7,7 +7,7 @@ argument-hint: "[goal in your own words]"
 
 Goal from the user: $ARGUMENTS
 
-Below, `perfctl` means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`. First read `permissions.md` and `safety.md` in `${CLAUDE_PLUGIN_ROOT}/rules/aiperf/`.
+Below, `perfctl` means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`. First read `method-loop.md`, `permissions.md` and `safety.md` in `${CLAUDE_PLUGIN_ROOT}/rules/aiperf/`.
 
 Use this route when a light mission stalled and much of the time is still unexplained, or when the user asks for the team. It costs several times the tokens of `/perf`: tell the user in one line.
 

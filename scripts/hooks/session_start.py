@@ -36,7 +36,7 @@ def main():
         perfctl.main(["--perf-dir", str(m.root), "status"])
     print("[aiperf] Active performance mission state (from .perf/):\n" + buf.getvalue().strip()
           + f"\nperfctl = python3 {perfctl_path}"
-          + ("\nLight mission: `perfctl next` names the next step." if light.on(m) else "\nFollow rules/aiperf/method-loop.md. Resume with /perf-status or /perf.")
+          + ("\nLight mission: `perfctl next` names the next step." if light.on(m) else f"\nFollow {ROOT}/rules/aiperf/method-loop.md. Resume with /perf-status or /perf.")
           + scope_tip())
 
 

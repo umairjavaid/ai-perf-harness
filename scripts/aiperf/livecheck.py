@@ -16,6 +16,7 @@ from .state import Mission, read_json
 # 'system' = privileged or machine-level changes (sudo, drivers, kernel modules, packages, reboot). 'system' is gated
 # even outside a mission and even on a sandbox host: only a human approval or the human running it themselves.
 HUMAN_ONLY = "approvals, the SLO confirmation, sandbox marks and pause are decided by a human only"
+PACKAGES = "system package change"
 LIVE_PATTERNS = [
     (r"\bkubectl\b.*\b(apply|create|delete|patch|replace|scale|rollout(?!\s+(?:status|history)\b)|edit|set|label|annotate|drain|cordon|taint)\b", "cluster", "kubectl mutation"),
     (r"\bhelm\b.*\b(install|upgrade|uninstall|rollback|delete)\b", "cluster", "helm release change"),
@@ -34,7 +35,7 @@ LIVE_PATTERNS = [
     (r"(^|[;&|(]\s*|\bsudo\s+|\bsystemctl\s+)(reboot|shutdown|poweroff|halt|kexec)\b", "system", "reboot or shutdown"),
     (r"\b(modprobe|rmmod|insmod)\b", "system", "kernel module change"),
     (r"\b(ubuntu-drivers|nvidia-installer|dkms)\b\s+(install|autoinstall|remove|uninstall|add|build)", "system", "GPU driver install"),
-    (r"\b(apt|apt-get|dnf|yum|zypper|pacman|snap)\b\s+(install|remove|purge|upgrade|dist-upgrade|-S|refresh)", "system", "system package change"),
+    (r"\b(apt|apt-get|dnf|yum|zypper|pacman|snap)\b\s+(install|remove|purge|upgrade|dist-upgrade|-S|refresh)", "system", PACKAGES),
     (r"\bupdate-initramfs\b|\bgrub-(install|mkconfig)\b|\bupdate-grub\b", "system", "boot configuration change"),
     (r"\bperfctl(\.py)?\b.*\s(approve(-fallback)?|confirm-slo|sandbox|pause|resume)\b", "approval", HUMAN_ONLY),
     (r"\bperfctl(\.py)?\b.*\sverify\b.*\s--accept\b", "approval", "accepting protected files changed outside perfctl is decided by a human only"),
@@ -202,25 +203,49 @@ def _asks_for_help(s: dict) -> bool:
             and rest[2] in ("-h", "--help"))
 
 
-DATA_FILE = re.compile(r"^\s*cat\s*>>?\s*(['\"]?)([\w./-]+\.(?:json|jsonl|md|txt|csv|log))\1\s*<<\s*(['\"])(\w+)\3\s*$")
+_BEFORE = r"^(\s*(?:(?:mkdir\s+-p|cd)\s+[\w./ -]+&&\s*)*"
+_HERE = r"\s*<<\s*(['\"]?)(\w+)\3\s*$"
+DATA_FILE = re.compile(_BEFORE + r"cat\s*>>?\s*['\"]?([\w./-]*(?:\.(?:json|jsonl|md|txt|csv|log|[Dd]ockerfile)|\bDockerfile[\w.-]*))['\"]?)" + _HERE)
+STDIN_BUILD = re.compile(_BEFORE + r"(docker|podman)\s+build\s[^|;&<>]*)" + _HERE)
+FILE_BODY = re.compile(r"(^|\n)([^\n|]*\bcat\s*>[^\n|]*)<<-?\s*(['\"]?)(\w+)\3[^\n|]*\n(.*?)\n\4(?=\n|$)", re.S)
+# What lets a container or a build reach the machine it runs on.
+REACHES_HOST = re.compile(r"(^|\s)(--(privileged|allow|volumes?|volumes-from|mount|pid|ipc|uts|userns|cap-add|security-opt|device)\b|-[a-zA-Z]*v)")
+
+
+def in_container(s: dict) -> bool:
+    """`docker run|exec|build` without a way out: what it installs stays inside the container or image."""
+    t = s["tokens"]
+    return (len(t) > 2 and t[0] in ("docker", "podman") and t[1] in ("run", "exec", "build") and not REACHES_HOST.search(s["text"])
+            and "$(" not in s["text"] and "`" not in s["text"])
+
+
+def _could_run(name: str, rest: str) -> bool:
+    """Could the rest of the line run the stored file? Containers without a way out cannot; anything unclear can."""
+    bodies = "\n".join(mm.group(5) for mm in FILE_BODY.finditer(rest))
+    if name in bodies:
+        return True
+    return any(name in s["text"] or UNKNOWN.search(s["text"]) or set(re.findall(r"[\w-]+", s["text"])) & RUNNERS
+               for s in segments(FILE_BODY.sub(r"\1\2", rest)) if not in_container(s))
 
 
 def without_data(cmd: str) -> str:
-    """The line without text that `cat > notes.json <<'EOF'` only stores: nothing in it runs.
+    """The line without text that is only stored (`cat > notes.json <<'EOF'`, a Dockerfile) or read by `docker build -`.
 
-    Kept in, and so judged: an unquoted delimiter (the shell runs $(...) in it), any other kind of file, and a line that
-    names the file again, starts a shell or another program that runs text, or leaves a name for the shell to fill in."""
+    Kept in, and so judged: text the shell expands with $(...), any other kind of file, and a file that the rest of the line
+    could run outside a container."""
     lines, out, i = cmd.split("\n"), [], 0
     while i < len(lines):
-        mm = DATA_FILE.match(lines[i])
+        stored, build = DATA_FILE.match(lines[i]), STDIN_BUILD.match(lines[i])
+        mm = stored or build
         end = next((k for k in range(i + 1, len(lines)) if lines[k] == mm.group(4)), None) if mm else None
-        rest = "\n".join(lines[:i] + lines[end + 1:]) if end is not None else ""
-        if end is None or mm.group(2).rsplit("/", 1)[-1] in rest or UNKNOWN.search(rest) or set(re.findall(r"[\w-]+", rest)) & RUNNERS:
-            out.append(lines[i])
-            i += 1
-        else:
-            out.append(f"cat > {mm.group(2)}")
-            i = end + 1
+        body = "\n".join(lines[i + 1:end]) if end is not None else ""
+        drop = end is not None and (mm.group(3) or not ("$(" in body or "`" in body))
+        if drop and stored:
+            drop = not _could_run(mm.group(2).rsplit("/", 1)[-1], "\n".join(lines[:i] + lines[end + 1:]))
+        elif drop:
+            drop = not REACHES_HOST.search(mm.group(1))
+        out.append(mm.group(1) if drop else lines[i])
+        i = end + 1 if drop else i + 1
     return "\n".join(out)
 
 
@@ -230,6 +255,8 @@ def _live_segments(cmd: str) -> tuple[list[dict], list[dict]]:
     live, dry = [], []
     for s in segments(cmd):
         hits = _hits(s["text"]) + _acting_hits(s) + _human_hits(s)
+        if in_container(s):
+            hits = [h for h in hits if h["what"] != PACKAGES]
         if _asks_for_help(s):
             hits = [h for h in hits if h["scope"] != "approval"]
         hits = [h for i, h in enumerate(hits) if h not in hits[:i]]

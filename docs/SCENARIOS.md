@@ -821,6 +821,8 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | --- | --- | --- |
 | waiting | see what it waits for | go to everything-idle-but-slow or slow-storage |
 | computing on one core, work can be divided | one worker | several workers up to the cores you may use |
+| computing in loops over large arrays, build flags and vector instructions already right | data leaves the cache before it is used again | change the order of the work: finish a block that fits in the cache before the next one, and lay data out in the order it is read |
+| preparing or converting data takes a large part | taken for fixed input work | write the result straight in the layout the main loop reads, in batches, with no copy in between |
 | computing, and the phases do not say where | unknown yet | run a profiler and take the largest part |
 
 **Proof.** Wall time falls, the output is identical.

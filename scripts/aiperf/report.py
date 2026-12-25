@@ -17,6 +17,32 @@ def _profile(bd: dict) -> str:
     return ", ".join(f"{i['name']} {float(i.get('share', 0)) * 100:.0f}%" for i in items) + (f" ({', '.join(tools)})" if tools else "")
 
 
+def _footer(m: Mission, more: str) -> list:
+    return ["## Where the numbers come from", "", "Every number above is read from `.perf/ledger.jsonl`, `.perf/verdicts/` and `.perf/baseline.json`, "
+            f"which only `perfctl` writes. {more}", ""]
+
+
+def _versions(m: Mission, unit: str) -> list:
+    """Every version a light mission judged: what was slow, what changed and why, before and after, the answer, the decision."""
+    L = ["## Every version", ""]
+    said = {"accept": "kept", "reject": "dropped, the best version was put back", "void": "not judged"}
+    for p in sorted((m.root / "verdicts").glob("[0-9]*.json")):
+        v = read_json(p) or {}
+        o = v.get("outcome") or {}
+        L += [f"### {v.get('iteration')}. {v.get('change')}", "", f"- Decision: {said.get(v.get('verdict'), v.get('verdict'))}: {v.get('reason')}"]
+        parts = [f"{x['part']} {_fmt(x['time'], unit) if x.get('time') is not None else ''} ({x['share']:.0%})".replace("  ", " ") for x in v.get("measured") or []]
+        if parts:
+            L.append(f"- Measured before the change: {', '.join(parts)}")
+        if o:
+            runs = lambda s: f"{_fmt(s['median'], unit)} ({s['n']} runs, {_fmt(s['min'])} to {_fmt(s['max'])})"  # noqa: E731
+            L.append(f"- Before: {runs(o['before'])}. After: {runs(o['after'])}. {o['gain_pct']:+.1f}%")
+        L += [f"- Check {g['name']}: {g.get('check')} ({'held' if g.get('held') else 'BROKEN'})" for g in v.get("guards") or []]
+        if v.get("work_kept"):
+            L.append(f"- Work still done, as Claude stated: {'; '.join(v['work_kept'])}")
+        L += [f"- Files: {', '.join(v.get('files') or {}) or 'outside the project'}. `perfctl use {v.get('iteration')}` puts this version in place", ""]
+    return L if len(L) > 2 else L + ["None yet.", ""]
+
+
 def build(m: Mission) -> str:
     mi = m.mission()
     slo = mi.get("slo") or {}
@@ -46,14 +72,20 @@ def build(m: Mission) -> str:
                  f"{_fmt(check['best'], unit)}, {check['times_better']} times better.")
     if mi.get("mode") == "light" and mi.get("stopped_because"):
         L.append(f"- **What is left**: {mi['stopped_because']}")
+    if mi.get("unfinished"):
+        L.append(f"- **Closed before everything big was tried**: {mi['unfinished']}")
     fired = stop.get("fired") or []
-    if fired:
+    if mi.get("mode") == "light":
+        L.append(f"- **Status**: {mi.get('status')}.")
+    elif fired:
         L.append("- **Why it stopped**: " + "; ".join(f"{f['rule'].replace('_', ' ')} ({f['detail']})" for f in fired) + ".")
     else:
         L.append(f"- **Status**: {mi.get('status')}; no stop rule has fired.")
     L.append(f"- **Cost of the work**: {stop.get('iterations', 0)} iteration(s), {stop.get('gpu_hours_used', 0):.2f} GPU-hours.")
     L.append("")
 
+    if mi.get("mode") == "light":
+        return "\n".join(L + _versions(m, unit) + _footer(m, "Each version ran with the identical recipe under the resource guard."))
     acc = [r for r in ledger if r.get("verdict") == "accept"]
     L += ["## Changes kept", ""]
     if not acc:
@@ -110,7 +142,4 @@ def build(m: Mission) -> str:
         L.append("")
     if stop.get("notes"):
         L += ["## Open notes", ""] + [f"- {n}" for n in stop["notes"]] + [""]
-    L += ["## Where the numbers come from", "",
-          "Every number above is read from `.perf/ledger.jsonl`, `.perf/verdicts/` and `.perf/baseline.json`, which only "
-          "`perfctl` writes. Each before and after pair used the identical recipe under the resource guard.", ""]
-    return "\n".join(L)
+    return "\n".join(L + _footer(m, "Each before and after pair used the identical recipe under the resource guard."))

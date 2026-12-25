@@ -26,7 +26,7 @@ perfctl session -- claude
 | Skills (method loop + domain playbooks) | 45 skills | `skills/` |
 | Slash commands | 11 commands | `commands/` |
 | Hooks | 7 hook scripts on 5 events | `hooks/hooks.json`, `scripts/hooks/` |
-| Rules (always-follow) | 7 rule files | `rules/aiperf/` |
+| Rules | 8 rule files; only `always.md` is loaded in every session, the team routes read the others | `rules/aiperf/` |
 | Quick-win checklist | 32 items | `spec/checklist.json` |
 | Scenario cards | 56 scenarios and a general method | `spec/scenarios.json` |
 | State engine | `perfctl` | `scripts/perfctl.py`, `scripts/aiperf/` |
@@ -47,7 +47,9 @@ On one machine, `/perf` takes the **light route**. Claude works alone and freely
 perfctl start (machine check, goal, recipe) -> you confirm the goal once -> perfctl measure (the original)
    +--> find the largest part, change it -> perfctl check: timed again, answer compared with the original's
    |    faster and the same: kept. Otherwise the best version is put back
-   +---- while a change could still cut the total by a tenth or more
+   +---- until Claude sees nothing more to fix
+perfctl left: every part of the best version with its time, adding up to the total
+   +--> try each part of a tenth or more, with the scenario card that fits -> perfctl check -> list again
 perfctl close: the original and the best version once more in turn, then the report
 ```
 

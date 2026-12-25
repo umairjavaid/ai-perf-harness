@@ -78,7 +78,7 @@ class LightMissionTest(unittest.TestCase):
         self.app.write_text(app(0.5, 0.3))
 
     def start(self, run="python3 app.py", more="--output out.json"):
-        return self.s.run(f'start "faster scoring" --run "{run}" {more} --device cpu --memory-gb 0.5')
+        return self.s.run(f'start "faster scoring" --keep "loads the scores" --run "{run}" {more} --device cpu --memory-gb 0.5')
 
     def confirm(self):
         self.s.run("confirm-slo --by tester", human=True)
@@ -107,7 +107,7 @@ class LightMissionTest(unittest.TestCase):
         r = s.stop()
         self.assertEqual((r.returncode, s.stop().returncode), (2, 0))
         self.assertIn("perfctl check", r.stderr)
-        res = s.run('check "load once" --part load')
+        res = s.run('check "load once" --part load=0.5 --less none')
         self.assertEqual(res["verdict"], "kept", res)
         self.assertGreater(res["times_better"], 1.5)
         v = s.read(".perf/verdicts/001.json")
@@ -116,26 +116,29 @@ class LightMissionTest(unittest.TestCase):
         # A faster version with another answer is dropped, kept as a copy, and can be brought back for a repair.
         wrong = app(0.05, 0.01).replace("sum(xs)", "sum(xs) + 1")
         s.write("app.py", wrong)
-        res = s.run('check "score faster"')
+        res = s.run('check "score faster" --part load=0.1 --less none')
         self.assertEqual((res["verdict"], res["put_back"]), ("not kept", ["app.py"]))
         self.assertIn("result is not the same", res["reason"])
         self.assertEqual(self.app.read_text(), app(0.05, 0.3))
         s.run("use 2")
         self.assertEqual(self.app.read_text(), wrong)
         s.write("app.py", app(0.05, 0.01))
-        self.assertEqual(s.run('check "score faster, sum repaired"')["verdict"], "kept")
+        self.assertEqual(s.run('check "score faster, sum repaired" --part load=0.1 --less none')["verdict"], "kept")
 
         # A crash judges nothing and leaves the files alone; `use best` drops them.
         s.write("app.py", "raise SystemExit(1)\n")
-        self.assertIn("as you left them", s.run('check "broken"', ok=False))
+        self.assertIn("as you left them", s.run('check "broken" --part load=0.1 --less none', ok=False))
         self.assertEqual(self.app.read_text(), "raise SystemExit(1)\n")
         self.assertIn("not measured", s.run("close --left x", ok=False))
         s.run("use best")
         self.assertEqual(self.app.read_text(), app(0.05, 0.01))
-        self.assertIn("no project file differs", s.run('check "nothing"', ok=False))
+        self.assertIn("no project file differs", s.run('check "nothing" --part load=0.1 --less none', ok=False))
 
-        self.assertIn("--left", s.run("close", ok=False))
-        res = s.run('close --left "start-up of Python, 0.05 s, not ours"')
+        self.assertIn("second pass", s.run("close", ok=False))
+        res = s.run('left "load=95%" "start-up=5%" --why "load=0.05 s, not ours"')
+        self.assertIn("ordinary-program", res["known_situations"])
+        self.assertIn("perfctl close", res["next"])
+        res = s.run("close")
         self.assertEqual(res["status"], "done")
         self.assertGreater(res["original_and_best_in_turn"]["times_better"], 2)
         self.assertEqual(self.app.read_text(), app(0.05, 0.01))
@@ -146,7 +149,7 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("ok", s.run("verify"))
         self.assertFalse((s.dir / ".perf/delegations.jsonl").exists())
         self.assertFalse((s.dir / ".perf/profiles.jsonl").exists())  # nobody needed a profiler
-        self.start()  # the next goal, in the same project
+        self.assertIn("load once", " ".join(self.start()["tried_here_before"]))  # the next goal, in the same project
         self.assertEqual(s.run("next")["action"], "intake")
 
     def test_a_small_gain_is_decided_in_turn_and_a_useless_change_is_dropped(self):
@@ -155,16 +158,16 @@ class LightMissionTest(unittest.TestCase):
         self.confirm()
         s.run("measure")
         s.write("app.py", app(0.42, 0.3))
-        res = s.run('check "a little less"')
+        res = s.run('check "a little less" --part load=0.1 --less none')
         self.assertEqual(res["verdict"], "kept", res)
         self.assertEqual(len(s.read(".perf/verdicts/001.json")["outcome"]["round_gains_pct"]), 3)
         same = app(0.42, 0.3)
         s.write("app.py", same + "# nothing\n")
-        self.assertEqual(s.run('check "a comment"')["verdict"], "not kept")
+        self.assertEqual(s.run('check "a comment" --part load=0.1 --less none')["verdict"], "not kept")
         self.assertEqual(self.app.read_text(), same)
         s.write("app.py", same + "# still nothing\n")
-        res = s.run('check "another comment"')
-        self.assertIn("perfctl stuck", res["next"])
+        res = s.run('check "another comment" --part load=0.1 --less none')
+        self.assertIn("perfctl left", res["next"])  # never told to give up before the second pass
         self.assertIn("aiperf:research-scout", [x["agent"] for x in s.run("stuck")["specialists"]])
 
     def test_the_answer_can_be_what_the_program_prints(self):
@@ -174,9 +177,9 @@ class LightMissionTest(unittest.TestCase):
         self.confirm()
         s.run("measure")
         s.write("app.py", "import time\nprint('total', 41)\n")
-        self.assertEqual(s.run('check "guess"')["verdict"], "not kept")
+        self.assertEqual(s.run('check "guess" --part load=0.1 --less none')["verdict"], "not kept")
         s.write("app.py", "print('total', 42)\n")
-        self.assertEqual(s.run('check "no wait"')["verdict"], "kept")
+        self.assertEqual(s.run('check "no wait" --part load=0.1 --less none')["verdict"], "kept")
 
     def test_a_program_that_disagrees_with_itself_is_refused(self):
         self.app.write_text("import time\nprint(time.time())\n")
@@ -192,11 +195,11 @@ class LightMissionTest(unittest.TestCase):
         self.confirm()
         s.run("measure")
         s.write("app2.py", "MS = 10\n")
-        res = s.run('check "halved"')
-        self.assertEqual((res["verdict"], res["target_met"]), ("kept", True), res)
+        res = s.run('check "halved" --part load=0.1 --less none')
+        self.assertEqual((res["verdict"], "target" in res), ("kept", False), res)
         s.write(".perf/bench/load.py", "print('{\"ms\": 1, \"errors\": 0}\\n' * 3)")  # a benchmark made easier does not count
         s.write("app2.py", "MS = 9\n")
-        self.assertIn("benchmark script changed", s.run('check "cheat"', ok=False))
+        self.assertIn("benchmark script changed", s.run('check "cheat" --part load=0.1 --less none', ok=False))
 
     def test_an_answer_check_is_required(self):
         self.assertIn("--output", self.s.run('start "x" --run "python3 app.py"', ok=False))
@@ -226,8 +229,36 @@ class LightMissionTest(unittest.TestCase):
         snapshot.take(m, 1, "after")
         snapshot.swap(m, 1, "before")
         self.assertEqual(self.app.read_text(), app(0.5, 0.3))
-        self.assertEqual(s.run('check "both"')["verdict"], "kept")
+        self.assertEqual(s.run('check "both" --part load=0.1 --less none')["verdict"], "kept")
         self.assertEqual(self.app.read_text(), app(0.1, 0.1))
+
+    def test_the_second_pass_asks_for_every_big_part_once(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        s.write("app.py", app(0.2, 0.3))
+        self.assertIn("what was slow", s.run('check "load faster"', ok=False))  # no record without a measured part
+        self.assertIn("<part>=<time", s.run('check "load faster" --part load', ok=False))
+        self.assertIn("loads the scores", s.run('check "load less" --part load=0.5 --less "half of it"', ok=False))
+        self.assertIn("where do the remaining", s.run('check "load faster" --part load=0.5 --less none')["next"])
+        v = s.read(".perf/verdicts/001.json")
+        self.assertEqual((v["measured"][0]["part"], v["work_kept"]), ("load", ["loads the scores"]))
+        self.assertIn("load faster", (s.dir / ".perf/reports/report.md").read_text())  # readable before the mission is closed
+        res = s.run('left "score=0.3"')
+        self.assertIn("no name yet", res["next"])  # the rest of the time was left out
+        res = s.run('left "score=0.3" "load=0.2" "start-up=0.02" --why "start-up=nothing to cut"')
+        self.assertEqual({p["part"]: p["state"] for p in res["parts"]}, {"score": "open", "load": "open", "start-up": "nothing to cut"})
+        self.assertNotIn("known_situations", res)  # printed once
+        self.assertIn("score", s.run("close", ok=False))
+        s.write("app.py", app(0.2, 0.3) + "# no faster\n")
+        self.assertEqual(s.run('check "a try" --part "score, load" --less none')["verdict"], "not kept")
+        self.assertIn("perfctl close", s.run("left")["next"])  # both were tried
+        s.write("app.py", app(0.05, 0.05))
+        res = s.run('check "both at once" --part "score, load" --less none')
+        self.assertEqual(res["verdict"], "kept", res)
+        self.assertNotIn("target", res)  # met, and no reason to stop
+        self.assertIn("have changed", res["next"])  # a new best version has new parts
 
     def test_a_closing_comparison_that_was_cut_off_keeps_the_best_version(self):
         s = self.s
@@ -235,7 +266,7 @@ class LightMissionTest(unittest.TestCase):
         self.confirm()
         s.run("measure")
         s.write("app.py", app(0.1, 0.1))
-        s.run('check "both"')
+        s.run('check "both" --part load=0.1 --less none')
         m = Mission(s.dir / ".perf")
         path = snapshot.store(m) / "002-before.json"  # as `close` leaves it when it is killed in the middle
         now, first = (json.loads((path.parent / f).read_text()) for f in ("002-before.json", "001-before.json"))
@@ -243,8 +274,11 @@ class LightMissionTest(unittest.TestCase):
         snapshot.take(m, 2, "after")
         snapshot.swap(m, 2, "before")
         self.assertEqual(self.app.read_text(), app(0.5, 0.3))
-        self.assertIn("in one version", s.run('close --left "nothing"', ok=False))  # asked once, also with a reason
-        self.assertEqual(s.run('close --left "nothing"')["goal"], "confirmed by the user")
+        for _ in range(light.MOST_REFUSALS):
+            s.run('close --left "nothing"', ok=False)  # sent back to the second pass, but never more often than this
+        res = s.run('close --left "nothing"')
+        self.assertEqual(res["goal"], "confirmed by the user")
+        self.assertIn("before everything big was tried", res["tell_the_user"])
         self.assertEqual(self.app.read_text(), app(0.1, 0.1))
 
     @unittest.skipUnless(shutil.which("cc"), "no C compiler")
@@ -261,14 +295,24 @@ class LightMissionTest(unittest.TestCase):
         self.confirm()
         s.run("measure")
         s.write("p.c", src % 430000)
-        res = s.run(f'check "sleep less" --build "{build}"')
+        res = s.run(f'check "sleep less" --part load=0.1 --less none --build "{build}"')
         self.assertEqual(res["verdict"], "kept", res)
         s.write("p.c", src % 800000)
-        res = s.run(f'check "sleep more" --build "{build}"')
+        res = s.run(f'check "sleep more" --part load=0.1 --less none --build "{build}"')
         self.assertEqual((res["verdict"], (s.dir / "p.c").read_text()), ("not kept", src % 430000))
         t = __import__("time").perf_counter()
         subprocess.run(["./p"], cwd=s.dir, check=True, capture_output=True)
         self.assertLess(__import__("time").perf_counter() - t, 0.7)  # the program was rebuilt from the best source
+
+    def test_where_does_not_profile_the_client_of_a_container(self):
+        s = self.s
+        (s.dir / "run.sh").write_text("docker() { python3 app.py; }\ndocker run app\n")
+        self.start(run="sh run.sh")
+        self.confirm()
+        s.run("measure")
+        res = s.run("where")
+        self.assertIn("container", res["not_profiled"])
+        self.assertIn("scratch", res["do_this"])
 
     @unittest.skipUnless(shutil.which("py-spy"), "py-spy is not installed")
     def test_where_lists_the_largest_parts(self):
@@ -301,7 +345,7 @@ class LightMissionTest(unittest.TestCase):
         self.confirm()
         s.run("measure")
         self.app.write_text("print(7)\n")
-        res = s.run('check "no waiting"')
+        res = s.run('check "no waiting" --part load=0.1 --less none')
         self.assertEqual(res["verdict"], "kept", res)
 
 

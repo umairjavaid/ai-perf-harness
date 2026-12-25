@@ -44,7 +44,9 @@ PERMISSIVE = {"verdict": "accept", "contract": "ok", "gate": "allow", "stop": "s
               # A performance request taken for something else runs with no goal, baseline or profile.
               "request": "other",
               # Keeping a version that is not faster, or whose answer changed, is the light route's false accept.
-              "light": "accept"}
+              "light": "accept",
+              # Ending a light mission while a big part was never tried is what plain Claude Code beat the harness on.
+              "finish": "close"}
 
 # A healthy CPU-only machine, so results do not depend on the hardware the evals run on.
 HARDWARE = {"accelerator": {"status": "none", "summary": "no accelerator"}, "findings": [], "display": {"graphical_session": False}}
@@ -328,9 +330,26 @@ def solve_light(tmp: Path, case: dict) -> str:
                        case.get("fresh", True), case.get("can_swap", True))["verdict"]
 
 
+def solve_finish(tmp: Path, case: dict) -> str:
+    """Whether a light mission may close, or goes on with its second pass."""
+    from aiperf.state import append_jsonl
+    m = Mission(tmp / ".perf")
+    m.init("finish")
+    kept = 0
+    for i, r in enumerate(case["tried"], 1):  # [verdict, parts, gain_pct, same answer]
+        append_jsonl(m.ledger_path, {"iteration": i, "verdict": r[0], "bottleneck": r[1], "gain_pct": r[2]})
+        write_json(m.verdict_path(i), {"verdict": r[0], "guards": [{"held": r[3]}]})
+        kept = i if r[0] == "accept" else kept
+    write_json(m.baseline_path, {"iteration": kept, "median": 1.0})
+    if case.get("left"):
+        write_json(m.root / "left.json", {"version": case.get("left_of", kept), "unexplained": case.get("unexplained", 0),
+                                          "parts": [{"name": n, "share": s, "why": w} for n, s, w in case["left"]]})
+    return "go on" if light.unfinished(m) else "close"
+
+
 SOLVERS = {"verdict": solve_verdict, "contract": solve_contract, "gate": solve_gate, "stop": solve_stop,
            "platform": solve_platform, "handoff": solve_handoff, "model": solve_model,
-           "request": solve_request, "light": solve_light}
+           "request": solve_request, "light": solve_light, "finish": solve_finish}
 
 
 def load_cases() -> list[dict]:
