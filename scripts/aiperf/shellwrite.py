@@ -285,6 +285,17 @@ def scratch(path: Path, m: Mission) -> bool:
     return rel_to(path, Path(tempfile.gettempdir())) is not None and rel_to(path, m.root.parent) is None
 
 
+def new_note(path: Path, m: Mission) -> bool:
+    """A Markdown file that does not exist yet, in the project's root, docs/ or notes/: it cannot change what the program does.
+
+    Elsewhere a new .md can be input (a prompt folder), and CLAUDE.md or AGENTS.md would change what Claude does.
+    """
+    root = m.root.resolve().parent
+    p = Path(path)
+    return (p.suffix.lower() == ".md" and not os.path.lexists(p) and p.stem.upper() not in ("CLAUDE", "CLAUDE.LOCAL", "AGENTS")
+            and p.parent.resolve() in (root, root / "docs", root / "notes"))
+
+
 def judges_the_mission(path: Path, m: Mission) -> bool:
     """True for the harness's own files: an agent may not rewrite what judges or limits it mid-mission."""
     r = rel_to(path, HARNESS)

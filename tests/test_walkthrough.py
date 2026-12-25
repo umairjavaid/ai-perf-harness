@@ -31,9 +31,9 @@ def main():
 '''
 FAST = SLOW.replace("seen = []", "seen = set()").replace("seen.append(w)", "seen.add(w)")
 BENCH = '''import json, time, app
-for _ in range(7):
+for _ in range(5):
     t = time.perf_counter()
-    for _ in range(3):
+    for _ in range(10):  # long enough that scheduling noise stays small next to the fixed version
         n = app.main()
     print(json.dumps({"wall_seconds": time.perf_counter() - t, "distinct": n}))
 '''
@@ -108,7 +108,7 @@ class WalkthroughTest(unittest.TestCase):
             "outcome_metric": {"name": "wall_seconds", "direction": "lower", "unit": "s"},
             "mechanism_metric": {"name": "hot_share", "direction": "decrease", "predicted_after": 0.5},
             "predicted_effect": {"outcome_gain_pct_low": 50, "outcome_gain_pct_high": 99}, "guards": [{"name": "distinct", "kind": "max_increase", "limit": 0}],
-            "recipe": {"hash": s.read(".perf/runs/base.json")["recipe_hash"], "trials": 7, "warmup": 0}, "acceptance_bar": {"noise_multiple": 2},
+            "recipe": {"hash": s.read(".perf/runs/base.json")["recipe_hash"], "trials": 5, "warmup": 0}, "acceptance_bar": {"noise_multiple": 2},
             "rollback": "restore app.py"}
         self.assertIn("letter for letter", s.write(f".perf/contracts/{n:03d}.json", doc))  # told at once, not at the verdict
         doc["bottleneck"]["name"] = bottleneck["name"]

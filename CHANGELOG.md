@@ -6,7 +6,7 @@
 - The quick loop in `/perf` uses one command per stage (`perfctl measure`, `perfctl try --judge`, `perfctl confirm`, `perfctl close`) instead of about fifteen. The gates inside them are the same.
 - An accepted change stays in the project: when its files went back to an older version, `perfctl next`, the edit gate and the Stop hook name `perfctl snapshot reapply`, and the mission cannot be measured on or closed before that.
 - `perfctl init` in a project whose mission is done or stopped keeps the old one in `.perf/history/` and starts a new, unconfirmed one. Before, it changed nothing and said it had.
-- Benchmark scripts go in `.perf/bench/`, and every refusal and help text says so. Files in the system's temporary folder are not held to the edit gate.
+- Benchmark scripts go in `.perf/bench/`, and every refusal and help text says so. Files in the system's temporary folder, and new Markdown notes in the project's root, `docs/` or `notes/`, are not held to the edit gate.
 - A breakdown's `source_tool` may say more than the tool's name (`nsys stats (kernel table)`). A bottleneck name that is not in the breakdown is reported when the contract is written, and a recipe that measures another metric than the goal is refused before it runs.
 - `perfctl next` reports an invalid contract, names the missing mechanism metric before the verdict, and no longer lists specialists in quick mode.
 - `perfctl profile` finds profilers installed by `perfctl tools --install`, takes `--recipe`, keeps the program's output in a log, and samples faster when a program ends before the first sample. `--json` also works after the subcommand. `perfctl checklist` is short unless `--full`.

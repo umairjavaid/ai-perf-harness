@@ -41,7 +41,7 @@ def main():
         if shellwrite.is_project_code(Path(path), m):
             block(shellwrite.unconfirmed(path, mi))
         return
-    if not m.open_contracts() and not shellwrite.scratch(Path(path), m):
+    if not m.open_contracts() and not shellwrite.scratch(Path(path), m) and not shellwrite.new_note(Path(path), m):
         if snapshot.lost(m):
             block(f"aiperf method gate: {snapshot.lost_text(m)}.")
         block("aiperf method gate: this mission is active and no experiment contract is open, so no change may be made yet. "

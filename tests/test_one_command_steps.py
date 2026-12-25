@@ -81,6 +81,21 @@ class AcceptedChangeTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
 
 
+class NotesTest(unittest.TestCase):
+    def test_only_a_new_note_passes_without_a_contract(self):
+        p = Project()
+        self.addCleanup(p.tmp.cleanup)
+        (p.dir / "README.md").write_text("old\n")
+        (p.dir / "prompts").mkdir()
+        (p.dir / "docs").symlink_to("prompts")
+        (p.dir / "link.md").symlink_to("app.py")
+        for name, want in (("findings.md", 0), ("notes/findings.md", 0), ("README.md", 2), ("CLAUDE.md", 2), ("prompts/system.md", 2),
+                           ("docs/system.md", 2), ("link.md", 2), ("notes/../prompts/x.md", 2), (".claude/skills/x.md", 2), ("bench.py", 2),
+                           ("settings.txt", 2)):
+            r = hook("pre_edit.py", {"tool_input": {"file_path": str(p.dir / name)}, "cwd": str(p.dir)})
+            self.assertEqual(r.returncode, want, name)
+
+
 class BreakdownTest(unittest.TestCase):
     def test_a_profiler_is_recognised_as_people_write_it(self):
         for text, want in (("nsys", "nsys"), ("nsys stats (cuda_gpu_kern_sum)", "nsys"), ("PyTorch profiler", "torch-profiler"),
