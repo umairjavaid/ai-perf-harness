@@ -3,7 +3,7 @@ import json
 import sys
 import unittest
 
-from helpers import Project, ROOT, hook, perfctl, write
+from helpers import Project, ROOT, end_mission, hook, perfctl, write
 
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -71,8 +71,7 @@ class AcceptedChangeTest(unittest.TestCase):
     def test_a_new_mission_needs_a_finished_one_and_starts_unconfirmed(self):
         self.accept(1, "one\n", "two!\n")
         self.assertIsNone(self.m.archive())  # still active
-        m = json.loads((self.p.perf / "mission.json").read_text())
-        write(self.p.perf / "mission.json", dict(m, status="done"))
+        end_mission(self.p.perf, "done")
         perfctl(self.p.perf, "init", "--title", "next goal")
         self.assertEqual(self.m.mission()["status"], "draft")
         self.assertFalse(self.m.mission()["confirmed_by_user"])

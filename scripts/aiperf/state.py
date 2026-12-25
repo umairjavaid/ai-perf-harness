@@ -249,8 +249,33 @@ class Mission:
     @property
     def regressions_path(self) -> Path: return self.root / "regressions.jsonl"
 
+    @property
+    def status_path(self) -> Path: return self.root / "status.jsonl"
+
     def exists(self) -> bool:
-        return self.mission_path.exists()
+        """Also true when mission.json was removed: perfctl's own status record still says that there is a mission."""
+        return self.mission_path.exists() or self.status_path.exists()
+
+    def raw(self) -> dict:
+        """mission.json as it stands. A missing file is damage, not "no mission", once perfctl recorded a status."""
+        doc = read_json(self.mission_path)
+        if doc is None and self.status_path.exists():
+            raise Damaged(self.mission_path, None, "the file is missing, and only perfctl ends a mission")
+        return doc or {}
+
+    def status(self) -> str | None:
+        """The status perfctl recorded last. Missions from before the record existed only have the field in mission.json."""
+        rows = read_jsonl(self.status_path)
+        return rows[-1].get("status") if rows else self.raw().get("status")
+
+    def set_status(self, raw: dict, status: str) -> None:
+        """The one way a mission changes status: the record decides, mission.json shows it."""
+        new = not self.mission_path.exists()
+        if new:  # integrity tracking starts with the mission file
+            write_json(self.mission_path, dict(raw, status=status))
+        append_jsonl(self.status_path, {"status": status, "at": now_iso()})
+        if not new:  # after the record, so that a crash in between cannot look like Claude ending the mission
+            write_json(self.mission_path, dict(raw, status=status))
 
     @property
     def switches_path(self) -> Path: return self.root / "approvals" / "mission.json"
@@ -262,12 +287,13 @@ class Mission:
     def mission(self) -> dict:
         """mission.json with the human-only switches laid over it.
 
-        Agents draft mission.json, so nothing in it can confirm the SLO, mark a sandbox or pause the
-        method gate. Those come from approvals/mission.json (perfctl confirm-slo, sandbox, pause), and
-        the confirmation holds only while the SLO, guards, budget, constraints and thresholds are the
+        Agents draft mission.json, so nothing in it can confirm the SLO, mark a sandbox, pause the
+        method gate or end the mission (status.jsonl, see set_status). The switches come from approvals/mission.json
+        (perfctl confirm-slo, sandbox, pause), and the confirmation holds only while the SLO, guards, budget, constraints and thresholds are the
         ones the human saw.
         """
-        m = read_json(self.mission_path, {}) or {}
+        m = self.raw()
+        m["status"] = self.status()
         th = dict(DEFAULT_THRESHOLDS)
         th.update(m.get("thresholds") or {})
         m["thresholds"] = th
@@ -381,13 +407,13 @@ class Mission:
         Ledgers and the integrity chain move together, so the old record can still be verified. The confirmation
         moves too: the new mission is a draft until a human confirms its goal.
         """
-        if (read_json(self.mission_path, {}) or {}).get("status") not in ("done", "stopped") or self.switches().get("paused"):
+        if not self.exists() or self.status() not in ("done", "stopped") or self.switches().get("paused"):
             return None
         past = self.root / "history"
         past.mkdir(exist_ok=True)
         dest = past / f"{max([int(p.name) for p in past.iterdir() if p.name.isdigit()], default=0) + 1:03d}"
         dest.mkdir()
-        for p in sorted(self.root.iterdir(), key=lambda p: p.name == "mission.json"):  # mission.json last, so an interrupted move can be finished by a second init
+        for p in sorted(self.root.iterdir(), key=lambda p: (p.name == "mission.json", p.name == "status.jsonl")):  # these two last, so an interrupted move can be finished by a second init
             if p.name not in ("history", "bench", "recipes", "workload.json", ".gitignore"):
                 p.rename(dest / p.name)
         return dest
@@ -396,8 +422,8 @@ class Mission:
         self.root.mkdir(parents=True, exist_ok=True)
         for d in SUBDIRS:
             (self.root / d).mkdir(exist_ok=True)
-        if not self.mission_path.exists():
-            write_json(self.mission_path, {
+        if not self.exists():
+            self.set_status({
                 "title": title or "untitled mission",
                 "created": now_iso(),
                 "status": "draft",
@@ -409,7 +435,7 @@ class Mission:
                 "constraints": {"allowed_changes": [], "forbidden_changes": [], "compliance": []},
                 "budget": {"max_iterations": 10, "max_gpu_hours": None, "deadline": None},
                 "thresholds": dict(DEFAULT_THRESHOLDS),
-            })
+            }, "draft")
         gi = self.root / ".gitignore"
         if not gi.exists():
             gi.write_text("profiles/\nsnapshots/\noutputs/\n.stop-reminder\n*.nsys-rep\n*.ncu-rep\n")

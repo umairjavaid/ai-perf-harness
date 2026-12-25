@@ -71,7 +71,7 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Priority:** P0. **Status:** Tested. **Depends on:** nothing.
 - **Accept:** with any state file damaged or missing, a crash or a timeout, each gated command and edit is refused with a repair hint; only the damaged file can be edited. Hooks use `onFailure: block` and also catch their own errors, for older clients.
 - **Tests:** a damaged version of each state file through both hooks; one end-to-end run with the real client.
-- **Open:** a hook that times out is refused only by Claude Code 2.1.295 or later (`onFailure`, D-015). A mission file that was removed still counts as no mission; that is SAFE-3. The end-to-end run with the real client was made by hand and is not in CI.
+- **Open:** a hook that times out is refused only by Claude Code 2.1.295 or later (`onFailure`, D-015). The end-to-end run with the real client was made by hand and is not in CI.
 
 ### SAFE-2 Recipes pass the same gates (F2)
 - **Priority:** P0. **Status:** Tested. **Depends on:** nothing.
@@ -80,10 +80,10 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Open:** a script named in a recipe still hides its content; SAFE-6 covers that.
 
 ### SAFE-3 Only perfctl changes a mission's state (F3)
-- **Priority:** P0. **Status:** Not started. **Depends on:** SAFE-1.
+- **Priority:** P0. **Status:** Tested. **Depends on:** SAFE-1.
 - **Accept:** Claude cannot set a mission to done, remove it or change its status except through perfctl. The first draft of the goal stays editable until it is confirmed.
 - **Tests:** labelled cases for edit, shell write and removal.
-- **Open:** a program Claude wrote can still do it; `perfctl verify` must report that.
+- **Open:** a program Claude wrote can still change or remove `mission.json`. That no longer opens a gate, and `perfctl verify` reports it (D-017). One that removes the whole `.perf/` folder leaves nothing to check; SAFE-6 covers that. Missions started before the status record keep the old rule for programs.
 
 ### SAFE-4 Wider command recognition (F4)
 - **Priority:** P0. **Status:** In progress (word order). **Depends on:** nothing.

@@ -2,6 +2,16 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-017 The status of a mission is perfctl's record (accepted, 2026-12-25)
+
+**Problem.** `mission.json` holds both the goal, which Claude drafts, and the status, which switches the method gate. Setting the status to "done" or removing the file ended the mission, and the gate with it.
+
+**Decision.** perfctl appends each status to `.perf/status.jsonl`, a protected and integrity-tracked file, and the engine reads it there. The field in `mission.json` only shows it. A mission file that is missing while a record exists counts as damaged, so every gate refuses (D-015). The hooks also refuse the usual ways to end or remove a mission, with the command to use instead. The goal stays editable: after a confirmation, a changed goal has to be confirmed again, as before.
+
+**Alternatives.** Protecting `mission.json` as a whole would stop Claude from drafting the goal. Refusing only in the hooks would leave programs Claude wrote as a way around. Moving the status out of `mission.json` would break readers of that field.
+
+**Trade-off.** One more file. Editing the status by hand no longer has an effect; `perfctl close --stopped` does it. Success: the audit's two ways to end a mission are refused, and the same done by a program leaves the gates closed and shows in `perfctl verify`.
+
 ## D-016 Rounds in turn are judged by the gain per round (accepted, 2026-12-25)
 
 **Problem.** After alternating rounds the gain still had to exceed twice the spread between single runs. More runs never lower that spread. A real session lost a 9.6% gain that all five rounds showed, and in the simulation a true 10% gain at 5% noise was dropped 7 times in 10.

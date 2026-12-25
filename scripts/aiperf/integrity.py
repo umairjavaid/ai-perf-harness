@@ -19,9 +19,11 @@ import json
 from pathlib import Path
 
 LOG = "integrity.jsonl"
+STATUS = "status.jsonl"  # every status perfctl gave the mission
+ENDED = ("done", "stopped")
 # Kept in step with the hooks' protected list (aiperf/shellwrite.py).
 FILES = {"baseline.json", "baselines.jsonl", "ledger.jsonl", "tried.jsonl", "delegations.jsonl", "confirmations.jsonl",
-         "captures.jsonl", "timings.jsonl", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "audit.jsonl"}
+         "captures.jsonl", "timings.jsonl", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "audit.jsonl", "status.jsonl"}
 DIRS = ("approvals", "verdicts", "inventory")
 
 
@@ -41,7 +43,7 @@ def root_of(path: Path) -> Path | None:
     """The mission directory that holds `path`, if `path` is a protected file of one."""
     p = Path(path)
     root = p.parent.parent if p.parent.name in DIRS else p.parent
-    if not (root / "mission.json").exists():
+    if not (root / "mission.json").exists() and not (root / STATUS).exists():
         return None
     return root if rel(root, p) is not None else None
 
@@ -201,7 +203,39 @@ def _verify(root: Path) -> dict:
     for f, sha in last.items():
         if sha is not None and f not in files:
             problems.append(f"{f} was removed outside perfctl")
+    problems += status_problems(root)
     return {"tracked": True, "problems": problems}
+
+
+def status_problems(root: Path) -> list[str]:
+    """mission.json is Claude's to draft, so it has no digest; that it exists and whether it has ended are perfctl's to say."""
+    try:
+        rows = [json.loads(x) for x in (root / STATUS).read_text(encoding="utf-8").splitlines() if x.strip()]
+        said = rows[-1].get("status") if rows else None
+    except FileNotFoundError:
+        return []
+    except (ValueError, AttributeError) as e:
+        return [f"{STATUS} is damaged ({e})"]
+    try:
+        now = json.loads((root / "mission.json").read_text(encoding="utf-8")).get("status")
+    except FileNotFoundError:
+        return ["mission.json was removed outside perfctl"]
+    except (ValueError, AttributeError) as e:
+        return [f"mission.json is damaged ({e})"]
+    if now != said and (now in ENDED or said in ENDED):
+        return [f"mission.json says the mission is {now!r}, but perfctl recorded {said!r}; the record counts"]
+    return []
+
+
+def _show_recorded_status(root: Path) -> None:
+    """Bring the field in mission.json back in line with the record. A missing or damaged file needs repair first."""
+    try:
+        said = json.loads((root / STATUS).read_text(encoding="utf-8").splitlines()[-1])["status"]
+        doc = json.loads((root / "mission.json").read_text(encoding="utf-8"))
+        if doc.get("status") != said:
+            (root / "mission.json").write_text(json.dumps(dict(doc, status=said), indent=2) + "\n", encoding="utf-8")
+    except (OSError, ValueError, KeyError, IndexError, AttributeError):
+        pass
 
 
 def accept(root: Path, by: str, reason: str) -> dict:
@@ -209,6 +243,7 @@ def accept(root: Path, by: str, reason: str) -> dict:
     root = Path(root)
     with lock(root):
         found = _verify(root)["problems"]
+        _show_recorded_status(root)
         try:
             rows = _rows(root)
         except Damaged:

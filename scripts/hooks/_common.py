@@ -103,7 +103,7 @@ def log_refusal(msg: str) -> None:
     """Append the refusal to .perf/audit.jsonl (integrity-tracked). Never let logging stop the refusal itself."""
     m, data = _SEEN.get("mission"), _SEEN.get("data") or {}
     try:
-        if m is None or not m.mission_path.exists():
+        if m is None or not m.exists():
             return
         append_jsonl(m.root / "audit.jsonl", {"at": now_iso(), "hook": Path(sys.argv[0]).stem, "event": data.get("hook_event_name"),
                                               "tool": data.get("tool_name"), "input": _what(data), "reason": redact(msg.strip())[:1000],

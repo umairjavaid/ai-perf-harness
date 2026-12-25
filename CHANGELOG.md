@@ -16,6 +16,7 @@
 - New data files stay when a version is dropped by `check` or `use best`, because they may be the user's. Data files that no program file names are no part of a change.
 - A failed run shows what the program printed on standard output too. In rounds and in the closing comparison a command that fails once is run again, and the run says so.
 - `perfctl start` no longer asks for a confirmation that was already given. Notes and commit messages may name `confirm-slo`.
+- Only perfctl ends a mission (D-017). It records each status in `.perf/status.jsonl`, and that record decides, not the field in `mission.json`. Ending a mission by editing the file, removing the file or `.perf/`, and `git clean -d` or `git stash -u` that would take the folder away are refused. A removed `mission.json` keeps the gates closed.
 - Gates refuse when they fail or cannot read a mission file, and perfctl puts the commands it starts through the live-change gate (D-015).
 - A session carries about 60% less text of the harness (11,600 instead of 28,600 characters in the first request of a manual install). Only one short rule file is loaded always; the team commands read the others. Skills are listed by name only (`skillOverrides`), and agents still preload them.
 - `perfctl check` answers a kept version with one question: where does the remaining time go. A target the user did not name is no longer shown.

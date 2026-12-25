@@ -184,7 +184,9 @@ class QuickModeTest(unittest.TestCase):
             write(perf / "inventory/hardware.json", dict(hwprobe.probe(), **LAPTOP))
             perfctl(perf, "init", "--title", "t")
             self.assertEqual(json.loads((perf / "mission.json").read_text())["mode"], "light")
-            (perf / "mission.json").unlink()
+        with tempfile.TemporaryDirectory() as d:
+            perf = Path(d) / ".perf"
+            write(perf / "inventory/hardware.json", dict(hwprobe.probe(), **LAPTOP))
             perfctl(perf, "init", "--title", "t", "--mode", "quick")
             m = json.loads((perf / "mission.json").read_text())
             self.assertEqual(m["mode"], "quick")

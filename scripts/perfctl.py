@@ -79,7 +79,7 @@ def _profile_missing(m: Mission, c: dict) -> str | None:
 def cmd_init(a, m: Mission):
     from aiperf import doctor
     past = m.archive()
-    fresh = not m.mission_path.exists()
+    fresh = not m.exists()
     m.init(a.title)
     mode = a.mode
     if mode == "auto":
@@ -989,10 +989,8 @@ def cmd_confirm_slo(a, m: Mission):
     row = {"by": a.by, "at": now_iso(), "hash": confirmed_hash(raw), "slo": slo, "guards": raw.get("guards") or [],
            "budget": raw.get("budget") or {}}
     _switch(m, slo_confirmed=row)
-    if raw.get("status") in (None, "draft", "paused"):
-        raw["status"] = "active"
     raw.pop("confirmed_by_user", None)
-    write_json(m.mission_path, raw)
+    m.set_status(raw, m.status() if m.status() in ("done", "stopped") else "active")
     out(row, True)
 
 
@@ -1873,11 +1871,11 @@ def cmd_close(a, m: Mission):
                  + ("" if step["action"] == "reapply" or m.open_contracts() else ". If the user wants to end it here, pass --stopped \"<reason>\""))
     done = step["action"] == "close" and any(f["outcome"] == "done" for f in stoprules.evaluate(m)["fired"])
     raw = read_json(m.mission_path)
-    raw.update(status="done" if done else "stopped", **({"stopped_because": a.stopped} if a.stopped else {}))
-    write_json(m.mission_path, raw)
+    raw.update(**({"stopped_because": a.stopped} if a.stopped else {}))
+    m.set_status(raw, "done" if done else "stopped")
     kept = _step(m, "memory", "promote")
     _step(m, "report")
-    out({"status": raw["status"], "why": step["why"] if step["action"] == "close" else a.stopped, "report": str(m.root / "reports" / "report.md"),
+    out({"status": m.status(), "why": step["why"] if step["action"] == "close" else a.stopped, "report": str(m.root / "reports" / "report.md"),
          "remembered": kept.get("added")}, True)
 
 
@@ -2406,12 +2404,12 @@ def _light_close(a, m: Mission):
     doc = light.leftovers(m)
     why = a.stopped or a.left or ("; ".join(f"{p['name']} {p['share']:.0%}" + ("" if p.get("measured") else " (claimed, not measured)") + (f" ({p['why']})" if p["why"] else "") for p in doc["parts"]) if doc else
                                   "not listed")
-    raw.update(status="done" if stand.get("target_met") else "stopped", stopped_because=why, **({"final_check": final} if final else {}),
+    raw.update(stopped_because=why, **({"final_check": final} if final else {}),
                **({"unfinished": todo.split(". ")[0]} if todo else {}))
-    write_json(m.mission_path, raw)
+    m.set_status(raw, "done" if stand.get("target_met") else "stopped")
     _step(m, "memory", "promote")
     _step(m, "report")
-    res = dict(stand, status=raw["status"], goal="confirmed by the user", why=why, report=str(m.root / "reports" / "report.md"))
+    res = dict(stand, status=m.status(), goal="confirmed by the user", why=why, report=str(m.root / "reports" / "report.md"))
     if todo:
         res["tell_the_user"] = f"closed before everything big was tried: {raw['unfinished']}"
     if final:
