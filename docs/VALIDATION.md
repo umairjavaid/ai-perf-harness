@@ -2,7 +2,7 @@
 
 What has been shown on real systems, and what has not. Every performance claim the project makes must point to a row here with its before and after evidence. Nothing is "production validated" without a row.
 
-Last reviewed: 2026-12-25.
+Last reviewed: 2026-12-26.
 
 ## Summary
 
@@ -36,6 +36,24 @@ Last reviewed: 2026-12-25.
 | Scenario cards and general method (`perfctl scenario`) | **Not validated** | 56 cards checked for structure only (`tests/test_scenarios.py`); no session has used one. [SCENARIOS.md](SCENARIOS.md) says for each scenario whether that kind of problem was ever solved in a real session (7), has only tested code (15) or neither (34) |
 | LoRA, structured output, RL post-training, EFA, Trainium, Gaudi, agents and retrieval, CPU LLM serving (skills only) | **Not validated** | written from public documentation; no platform adapter for Trainium or Gaudi |
 | TPU (JAX, PyTorch/XLA) through the `tpu-vm` platform | **Not validated** | implemented and tested on recorded `tpu-info`, JAX device list, XProf trace and metrics-report samples; `examples/tpu/` is ready for a free Colab TPU check |
+
+## Against plain Claude Code (round cpu-8-abc, 2026-12-25 and 26)
+
+45 sessions on one laptop CPU with Claude Haiku 5.5: five known programs, three sessions each for plain Claude Code, AIPERF's written knowledge without the engine, and full AIPERF at `9e054aa`. The rules were fixed before the first session, and final versions were timed side by side.
+
+| Compared | Result by the rules | Speed (95% interval) | Tokens | Minutes |
+| --- | --- | --- | --- | --- |
+| Full AIPERF against plain | no measurable difference | 0.97x (0.91 to 1.03) | 3.6x | 2.3x |
+| Knowledge only against plain | inconclusive | 0.61x (0.26 to 1.46) | 2.0x | 1.5x |
+| Full AIPERF against knowledge only | inconclusive | 1.59x (0.64 to 3.90) | 1.8x | 1.5x |
+
+What limits it:
+
+- The speed result depends on one plain session that left work out and so counts as no gain. Without that rule it is 0.93x (0.84 to 1.03), inconclusive.
+- The middle session counts for each program, which hides two AIPERF sessions that ended with no gain because its own checks stopped them. The fix (PR 47) has not been shown with a model on these programs. One program is still behind, at 0.90x.
+- Every answer was right. Work was left out in 1 plain session, 3 with the knowledge only and 0 with AIPERF. Three AIPERF sessions claimed clearly more than was measured, none of the plain ones did. These are small counts, not proven differences.
+- AIPERF was developed on these programs, so the round says little about new ones. No session called an agent. The release candidate is a later version.
+- The review was meant to be blind, but the reviewers, also Claude, could tell the configuration in 42 of 45 sessions. No person has checked them.
 
 ## CPU real-problem tier (aiperf-bench `v1/bench/real`, 2026-12-18 re-check)
 

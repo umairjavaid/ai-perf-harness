@@ -51,7 +51,7 @@ A real run of the sample program on a 4-core cloud machine. Its waste was plante
 
 Timed again without AIPERF, 8 runs each in turn: 5.66 s before, 0.51 s after, with identical output. [Full report](examples/first_run/RESULT.md).
 
-**Compared with plain Claude Code: not shown to be better.** In the last finished round, an earlier version ran five small CPU programs once each with Claude Haiku. Every session of both gave a faster program with the right answer. AIPERF's program was faster on one, level on one and slower on three. In total it used 4.1 times the tokens, and the typical session took 3.4 times as long. AIPERF had been tuned on these programs, and one session each is too few to conclude anything. What you get today is the measuring, the answer check and the record. [VALIDATION.md](docs/VALIDATION.md) has all the evidence.
+**Compared with plain Claude Code: not faster, and more expensive.** In 45 sessions with Claude Haiku 5.5 on five CPU programs, three per program and configuration, an earlier version (`9e054aa`) showed no measurable difference in speed: 0.97x, 95% interval 0.91 to 1.03. It used 3.6 times the tokens and 2.3 times the time. Two of its 15 sessions ended with no gain because AIPERF's own checks stopped them; that is fixed, but not yet shown with a model on those programs. AIPERF had been developed on these programs, so this says little about others. What you get today is the measuring, the answer check and the record. [VALIDATION.md](docs/VALIDATION.md) has all the evidence.
 
 ## How it works
 
