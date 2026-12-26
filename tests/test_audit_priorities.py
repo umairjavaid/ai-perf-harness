@@ -71,6 +71,10 @@ class Scenarios(unittest.TestCase):
         # loader is larger but rated five times the effort: its score is below allreduce's
         self.assertEqual(self.problems(contract("allreduce", 0.3), [item("allreduce", 0.3), item("loader", 0.4, effort=5)]), [])
 
+    def test_a_near_tie_in_the_ranking_is_the_planners_call(self):
+        # the demo mission's iteration 3: attention 27% at effort 4 against the loader's 15% at effort 2 scores 9.2 to 8.8
+        self.assertEqual(self.problems(contract("loader", 0.15), [item("loader", 0.15, effort=2), item("attention", 0.27, effort=4)]), [])
+
     def test_a_claimed_share_must_be_the_measured_one(self):
         errs = self.problems(contract("attention", 0.9), [item("attention", 0.6)])
         self.assertTrue(any("bottleneck.share is 0.9" in e for e in errs), errs)
