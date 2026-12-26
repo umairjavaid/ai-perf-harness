@@ -395,24 +395,40 @@ def read_times(text: str, wall: float) -> dict:
     """{part: seconds} from lines such as `load=0.52`, `load: 520 ms` or {"load": 0.52}. A name printed again is added up.
 
     What took longer than the command itself is not a time of it."""
-    out: dict = {}
-    for line in text.splitlines():
+    lines, fields = {}, {}  # a line of its own is meant as a part; a field of a JSON line may be anything, so it counts only without such lines
+    for line in _with_quoted(text):
         mm = LINE.match(line)
         if mm:
-            rows = {mm.group(1).strip(): float(mm.group(2)) / (1000 if mm.group(3) == "ms" else 1)}
-        else:
-            try:
-                rows = json.loads(line) if line.lstrip().startswith("{") else {}
-            except ValueError:
-                continue
-        for k, v in rows.items():
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
-                out[k] = out.get(k, 0.0) + v
-    return {k: v for k, v in out.items() if 0 <= v <= wall}
+            k, v = mm.group(1).strip(), float(mm.group(2)) / (1000 if mm.group(3) == "ms" else 1)
+            lines[k] = lines.get(k, 0.0) + v
+        for k, v in _fields(line).items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and not NO_PART.match(k):
+                fields[k] = fields.get(k, 0.0) + v
+    keep = lambda d: {k: v for k, v in d.items() if 0 <= v <= wall}  # noqa: E731
+    return keep({k: v for k, v in lines.items() if not NO_PART.match(k)}) or keep(fields)
+
+
+NO_PART = re.compile(r"(?:seconds|secs?|elapsed|duration|wall|wall_seconds|return_?code|exit_?(?:code|status)|status|code|rc|pid|seed|count|runs?|trials?|repeats?|threads|cpus)$", re.I)
+
+
+def _fields(line: str) -> dict:
+    try:
+        doc = json.loads(line) if line.lstrip().startswith("{") else {}
+    except ValueError:
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def _with_quoted(text: str) -> list[str]:
+    """The lines, and those inside a text field of a JSON line: a script that measures a program often passes on what it printed that way."""
+    out = []
+    for line in text.splitlines():
+        out += [line, *(x for v in _fields(line).values() if isinstance(v, str) for x in v.splitlines())]
+    return out
 
 
 def is_time(line: str) -> bool:
-    return bool(read_times(line, float("inf")))
+    return bool(LINE.match(line)) or any(isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 for v in _fields(line).values())
 
 
 def note_attempt(m: Mission, change: str, shares: dict, source: str, answered: bool | None = None) -> list[dict]:
@@ -443,10 +459,11 @@ def note_times(m: Mission, shares: dict, source: str, whole: float | None = None
 
     `whole`: the seconds that the shares are of. `answered` is False when the timed copy did not give the program's answer: such times are
     kept as claimed, because nothing shows that they are the program's."""
-    best = not edits(m)
+    copied = bool(edits(m)) and answered is not False and snapshot.copy_folder(m, m.next_iteration()).is_dir()  # `check` gave Claude the best version in a folder to time
+    best = copied or not edits(m)
     append_jsonl(m.root / "timings.jsonl", {"version": m.baseline()["iteration"], "best": best, "shares": {k: round(v, 4) for k, v in shares.items()},
                                             **({"of_seconds": whole} if whole else {}), "source": source, "at": now_iso(),
-                                            **({"answer": False} if answered is False else {})})
+                                            **({"answer": False} if answered is False else {}), **({"of_the_copy": True} if copied else {})})
     return best
 
 
@@ -570,6 +587,13 @@ def whole_seconds(base: dict, wall: float, found: dict) -> float:
 ELSEWHERE = re.compile(r"\b(docker|podman|nerdctl|kubectl)\b")
 
 
+def other_place(recipe: dict, cmd: list, root) -> str | None:
+    """Why the times of this command are not times of the measured one: that runs in a container with its own limits, and this does not."""
+    inside = lambda r: any(ELSEWHERE.search(t) for t in _command_texts(r, root)[0])  # noqa: E731
+    return ("the measured command runs in a container and this one does not, so it had other processors, memory and files. Run the timed copy in a container with the "
+            "same limits") if inside(recipe) and not inside({"command": cmd}) else None
+
+
 def _command_texts(recipe: dict, root) -> tuple[list, bool]:
     """The command and the text of the scripts it names, without comments; and whether it starts a compiled program directly."""
     from pathlib import Path
@@ -641,13 +665,28 @@ def earlier(m: Mission, most: int = 8) -> list[str]:
     return rows[:most]
 
 
+REST = "time without a name"
+
+
+def before_judging(keep: list, does: list, changed: bool, known: bool, untimed: str | None) -> str | None:
+    """What `check` asks before it times a version, so that it is on record in time: `times` of the parts, `work` that has to stay, or None."""
+    if changed and not known and not (untimed or "").strip():
+        return "times"
+    if changed and len([d for d in does if len(d.split()) >= 2]) < len(keep):
+        return "work"
+    return None
+
+
 def note_leftovers(m: Mission, parts: dict, timed: set, whys: dict, worked_out: set | None = None) -> dict:
     """Store the list. A reason given for a part before stays, unless the part is named again with a new one."""
     old = read_json(m.root / "left.json")
     old = {p["name"]: p.get("why") for p in old["parts"]} if usable(old) else {}
     rows = [{"name": k, "share": round(v, 4), "measured": k in timed, "why": whys.get(k) or old.get(k),
              **({"worked_out": True} if k in (worked_out or ()) else {})} for k, v in sorted(parts.items(), key=lambda kv: -kv[1])]
-    doc = {"version": m.baseline()["iteration"], "parts": rows, "unexplained": round(max(0.0, 1 - sum(parts.values())), 4), "at": now_iso()}
+    before = read_json(m.root / "left.json") or {}
+    rest = whys.get(REST) or (before.get("why_unexplained") if before.get("version") == m.baseline()["iteration"] else None)
+    doc = {"version": m.baseline()["iteration"], "parts": rows, "unexplained": round(max(0.0, 1 - sum(parts.values())), 4), "at": now_iso(),
+           **({"why_unexplained": rest} if rest else {})}
     write_json(m.root / "left.json", doc)
     return doc
 
@@ -679,10 +718,13 @@ def was_won(m: Mission, name: str) -> bool:
     return _in(name, won_in_copy(m))
 
 
+NOT_OURS = re.compile(r"\s*not ours\b[\s:,.]+\S+\s+\S+", re.I)  # with a few words on what it is and who says that it stays
+
+
 def open_parts(m: Mission, doc: dict) -> list[dict]:
     tried, attempted = _tried(m), _attempted(m)
     largest = doc["parts"][0]["name"]
-    explained = lambda p: p["why"] and (p["name"] != largest or _in(p["name"], attempted))  # noqa: E731
+    explained = lambda p: p["why"] and (p["name"] != largest or _in(p["name"], attempted) or NOT_OURS.match(p["why"]))  # noqa: E731
     return [p for p in doc["parts"] if p["share"] >= BIG_PART and not explained(p) and not _in(p["name"], tried)]
 
 
@@ -714,8 +756,8 @@ def untouched(m: Mission) -> dict | None:
         return None
     attempted = _attempted(m)
     never = [p for p in open_parts(m, last) if not _in(p["name"], attempted)]
-    if last["unexplained"] > max(BIG_PART, last["parts"][0]["share"]):
-        return {"name": "time without a name", "share": last["unexplained"]}
+    if last["unexplained"] > max(BIG_PART, last["parts"][0]["share"]) and not last.get("why_unexplained"):
+        return {"name": REST, "share": last["unexplained"]}
     return {k: never[0][k] for k in ("name", "share")} if never else None
 
 
@@ -734,8 +776,9 @@ def unfinished(m: Mission) -> str | None:
     if not doc:
         return (f"a new best version is in place, so its parts have changed. {split(m)}" if seen else f"the parts of the best version are not known. {split(m)}")
     missing = []
-    if doc["unexplained"] > BIG_PART:
-        missing.append(f"{doc['unexplained']:.0%} of the time has no name yet. Find it ({WHERE}) and time all parts")
+    if doc["unexplained"] > BIG_PART and not doc.get("why_unexplained"):
+        missing.append(f"{doc['unexplained']:.0%} of the time has no name yet. Find it ({WHERE}) and time all parts. When it is known and nothing here can change it, such as a "
+                       f"container that starts: `perfctl close --why \"{REST}=<what you measured that shows it>\"`")
     guessed = [p for p in doc["parts"] if p["share"] >= BIG_PART and not p.get("measured")]
     if guessed:
         missing.append(("worked out from the version before" if all(p.get("worked_out") for p in guessed) else "only claimed") +
@@ -746,7 +789,8 @@ def unfinished(m: Mission) -> str | None:
         missing.append(f"big parts still open: {parts}. {how}. For a part that cannot get "
                        "faster: `perfctl close --why \"<part>=<what you measured that shows it>\"`. A part is at its limit only when its rate is near what this "
                        "hardware is known to reach, or when changing what could move it (threads against the CPU limit, block or batch size, library, build) "
-                       "gained nothing. The largest part needs an attempt all the same")
+                       "gained nothing. The largest part needs an attempt all the same, unless it may not be changed at all, such as the measuring script or a container that "
+                       "starts: `--why \"<part>=not ours: <what it is and who says it stays>\"`")
     return ". Also ".join(missing) or None
 
 
@@ -794,6 +838,21 @@ def next_open(m: Mission) -> dict | None:
     return next(iter(open_parts(m, doc)), None) if doc else None
 
 
+def does(m: Mission) -> str:
+    """The part of a `check` command that says where the work that has to stay is done."""
+    keep = (m.mission().get("constraints") or {}).get("work_to_keep") or []
+    return "" if in_system(m) else "".join(f" --does \"<where the new code still {k[:60].strip()}>\"" for k in keep)
+
+
+OWN_TIME = re.compile(r"""["']((?:\w+_)?(?:seconds|secs|elapsed|elapsed_s|duration|duration_s|latency|latency_ms|time_s|time_ms|wall_s|ms))["']\s*[:\]]""")
+
+
+def own_time(recipe: dict, root) -> str | None:
+    """The field in which the measured command seems to print its own time, by the text of its scripts."""
+    found = [f for t in _command_texts(recipe, root)[0] if "json" in t for f in OWN_TIME.findall(t)]
+    return found[0] if found else None
+
+
 def next_part(m: Mission, hint: bool = True) -> str | None:
     """The largest part that is still open, and what to do with it."""
     doc = leftovers(m)
@@ -809,9 +868,9 @@ def next_part(m: Mission, hint: bool = True) -> str | None:
     inside = "" if in_system(m) else " It is half of the time or more: time the steps inside it, and change the largest." if p["share"] >= HUGE_PART and p["measured"] else ""
     if was_won(m, p["name"]):
         return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}. It was faster in a scratch copy: bring that change into the project, then "
-                f"`perfctl check \"<what and why>\" --part \"{p['name']}\" --less none`{hidden}")
+                f"`perfctl check \"<what and why>\" --part \"{p['name']}\" --less none{does(m)}`{hidden}")
     return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}.{inside} Make one change to it, then `perfctl check \"<what and why>\" "
-            f"--part \"{p['name']}\" --less none`{'' if guided(m) or not hint else '. Its guide: ' + GUIDE}{hidden}")
+            f"--part \"{p['name']}\" --less none{does(m)}`{'' if guided(m) or not hint else '. Its guide: ' + GUIDE}{hidden}")
 
 
 GUIDE = "`perfctl scenario <id>`, the one that fits what you measured (without an id it lists them)"

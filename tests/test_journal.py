@@ -119,7 +119,7 @@ class KillTest(unittest.TestCase):
             kept = decided and verdict == "reject"
             self.assertEqual((s.dir / "app.py").read_text(), app(0.12 if kept else load, 0.01))
             self.assertEqual(s.run("next")["action"], "change" if decided else "check")  # a dropped version never passes for the best one
-        self.each_step(s.dir, ["--perf-dir", perf, "check", "load less", "--part", "load=0.1", "--less", "none"], check, least)
+        self.each_step(s.dir, ["--perf-dir", perf, "check", "load less", "--part", "load=0.1", "--less", "none", "--does", "the same loop loads them", "--untimed", "a test"], check, least)
 
     def test_a_kept_version(self):
         self.light(0.0, "accept", 14)

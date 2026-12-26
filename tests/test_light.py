@@ -1,6 +1,7 @@
 """The light route: a whole mission without a model (hooks included), and the rules that decide which version is kept."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -384,7 +385,7 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("loads the scores", s.run('check "load less" --part load=0.5 --less "half of it"', ok=False))
         self.assertIn("where do the 0.", s.run('check "load faster" --part load=0.5 --less none')["next"])
         v = s.read(".perf/verdicts/001.json")
-        self.assertEqual((v["claimed"][0]["part"], v["work_kept"]), ("load", ["loads the scores"]))
+        self.assertEqual((v["claimed"][0]["part"], v["work_kept"]), ("load", ["loads the scores (the same loops do it)"]))
         self.assertIn("load faster", (s.dir / ".perf/reports/report.md").read_text())  # readable before the mission is closed
         res = s.run('left "score=0.3"')
         self.assertIn("no name yet", res["next"])  # the rest of the time was left out
@@ -510,6 +511,61 @@ class LightMissionTest(unittest.TestCase):
         self.assertEqual(s.run('check "load in one go" --part load --less none')["verdict"], "kept")
         self.assertTrue(s.read(".perf/verdicts/001.json")["order"]["largest_first"])
         self.assertIn("no number was asked for", (s.dir / ".perf/reports/report.md").read_text())
+
+    def test_check_asks_for_part_times_and_for_the_work_before_it_times_anything(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        s.write("app.py", app(0.1, 0.3))
+        check = 'check "load in one go" --part load --less none'
+        says = s.run(check, ok=False, bare=True)
+        self.assertIn("No part times", says)
+        copy = Path(re.search(r"without your change is in (\S+):", says).group(1))
+        self.addCleanup(shutil.rmtree, copy, True)
+        self.assertEqual((copy / "app.py").read_text(), app(0.5, 0.3))  # the best version, although the change is in the project
+        (copy / "timed.py").write_text(timers(load=0.5, score=0.3) + f"open('{copy}/out.json', 'w').write({(s.dir / 'out.json').read_text()!r})\n")
+        self.assertEqual(s.run(f"time -- python3 {copy}/timed.py")["recorded"], {"load": 0.5, "score": 0.3})
+        says = s.run(check, ok=False, bare=True)
+        self.assertIn("- loads the scores", says)
+        self.assertIn("time.sleep(0.5)", says)  # the lines that this version takes out
+        self.assertFalse((s.dir / ".perf/runs/001-after.json").exists())
+        self.assertEqual(s.run(check + ' --does "load() still reads every score"', bare=True)["verdict"], "kept")
+        v = s.read(".perf/verdicts/001.json")
+        self.assertTrue(v["order"]["largest_first"])
+        self.assertEqual(v["work_kept"], ["loads the scores (load() still reads every score)"])
+
+    def test_time_that_may_not_be_changed_is_a_reason_to_close(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        self.time_parts(load=0.4)
+        self.assertIn("time without a name", s.run('close --why "load=not ours: the loader belongs to the task"', ok=False))
+        self.assertEqual(s.run('close --why "time without a name=start of the interpreter, 0.4 s with an empty script"')["status"], "stopped")
+
+    def test_the_fields_of_a_measuring_script_are_no_parts(self):
+        read = lambda t: light.read_times(t, 5.0)  # noqa: E731
+        self.assertEqual(read('{"seconds": 1.2, "returncode": 0, "output_matches": true}'), {})
+        self.assertEqual(read('{"seconds": 1.2, "returncode": 0, "stderr": "load=0.7\\nscore=0.4\\n"}'), {"load": 0.7, "score": 0.4})
+        self.assertEqual(read('load=0.7\n{"rows_read": 3, "seconds": 1.2}'), {"load": 0.7})
+        self.assertEqual(read('{"load": 0.7, "score": 0.4}'), {"load": 0.7, "score": 0.4})
+
+    def test_times_from_outside_the_container_are_only_claimed(self):
+        run = {"command": ["bash", "bench.sh"]}
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "bench.sh").write_text("docker run --cpus 2 x python3 app.py\n")
+            self.assertIn("in a container", light.other_place(run, ["python3", "/tmp/copy.py"], t))
+            self.assertIsNone(light.other_place(run, ["docker", "run", "--cpus", "2", "x", "python3", "copy.py"], t))
+            self.assertIsNone(light.other_place({"command": ["python3", "app.py"]}, ["python3", "/tmp/copy.py"], t))
+
+    def test_start_names_the_guide_that_was_opened_and_the_time_the_command_prints(self):
+        self.s.run("scenario gpu-waits-for-data")
+        self.app.write_text(app(0, 0) + "import json\nprint(json.dumps({'seconds': 0.1}))\n")
+        res = self.start()
+        self.assertIn("gpu-waits-for-data", res["guide_you_opened"])
+        self.assertNotIn("guide", res)
+        self.assertIn("--metric seconds", res["its_own_time"])
 
     def test_an_unattended_session_is_not_told_to_confirm(self):
         self.s.env["AIPERF_UNATTENDED"] = "1"

@@ -3,6 +3,8 @@
 The static checks run everywhere. The live check starts Claude Code with the plugin against a local stand-in for the model
 API and reads the request the subagent makes; it needs the `claude` program and is skipped without it. No model is called.
 """
+from __future__ import annotations
+
 import json
 import os
 import re

@@ -50,7 +50,10 @@ class Session:
     def _hook(self, name, **data):
         return hook(f"{name}.py", dict(data, cwd=str(self.dir), session_id="walk"), self.env)
 
-    def run(self, args, ok=True, human=False):
+    def run(self, args, ok=True, human=False, bare=False):
+        """`bare`: a check without the answers that most tests are not about: where the work is done, and why no part was timed."""
+        if args.startswith("check ") and "--less none" in args and not bare:
+            args += "".join(f' {k} "{v}"' for k, v in (("--does", "the same loops do it"), ("--untimed", "not what this test is about")) if k not in args)
         cmd = f"{sys.executable} {PERFCTL} {args}"
         if not human:
             self.calls += 1

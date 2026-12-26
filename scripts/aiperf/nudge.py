@@ -8,6 +8,7 @@ import hashlib
 import os
 import re
 import shlex
+import time
 from pathlib import Path
 
 from . import light, livecheck
@@ -66,7 +67,7 @@ def after(m: Mission, session: str | None, cmd: str, result=None) -> str | None:
         parts = [k for k in light.read_times(said(result), float("inf"))]
         if len(parts) >= 2 and not light.timings(m):
             return (f"aiperf: that printed times ({', '.join(parts[:4])}), and the record has none, so it cannot say which part is the largest. Run the same command once more as "
-                    f"`python3 {PERFCTL} time -- <command>` before you change the program: lines `<part>=<seconds>`, and the program's own answer as well")
+                    f"`python3 {PERFCTL} time -- <command>` before you change the program, in a container if the measured command runs in one: lines `<part>=<seconds>`, and the program's own answer as well")
         return None
     named = mi.get("changes_with")
     if named and _same_start(cmd, named) or not named and n in AT:
@@ -118,6 +119,29 @@ def _same_start(cmd: str, named: str) -> bool:
 def opening() -> str:
     return ("aiperf: no mission is open, so nothing of this work is measured, compared or on record. If the user wants something faster, leaner or cheaper, open it with your next "
             "command, also when you already see the cause; it prints the guide that fits. One of:\n" + _ways())
+
+
+def _guides(root: Path) -> Path:
+    base = Path(os.environ.get("AIPERF_MEMORY_DIR") or Path.home() / ".aiperf")
+    return base / "pending" / f"guide-{hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:16]}.json"
+
+
+def guide_opened(m: Mission, key: str) -> None:
+    """A guide read before there is a mission to note it in."""
+    p = _guides(m.root.parent)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        write_json(p, {"guide": key, "at": time.time()})
+    except OSError:
+        pass
+
+
+def guide_before(m: Mission) -> str | None:
+    """The guide that was opened here in the last hour, once."""
+    p = _guides(m.root.parent)
+    doc = read_json(p) or {}
+    p.unlink(missing_ok=True)
+    return doc.get("guide") if time.time() - float(doc.get("at") or 0) < 3600 else None
 
 
 def _ways() -> str:

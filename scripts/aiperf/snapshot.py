@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -536,6 +537,22 @@ def scratch(m: Mission, b: dict, a: dict) -> set[str]:
             continue
         tops = {t for t in tops if not re.search(rf"(?<!\w){re.escape(t)}(?!\w)", text)}
     return {f for f in a if f.split("/")[0] in tops}
+
+
+def best_copy(m: Mission, n: int) -> Path:
+    """The best version's own files in a folder outside the project, for timers while a change is already in the project."""
+    d = copy_folder(m, n)
+    for f, row in ((manifest(m, n, "before") or {}).get("files") or {}).items():
+        try:
+            _put(m, d / f, row)
+        except (OSError, KeyError):
+            continue  # a file too large to be stored, or a link
+    return d
+
+
+def copy_folder(m: Mission, n: int) -> Path:
+    key = hashlib.sha256(f"{m.root.resolve()}:{m.mission().get('created')}".encode()).hexdigest()[:8]
+    return Path(tempfile.gettempdir()) / f"aiperf-best-{key}-{n}"
 
 
 def data_files(diff: dict, hows=("added",)) -> list[str]:

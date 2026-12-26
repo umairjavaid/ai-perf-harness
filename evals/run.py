@@ -49,7 +49,9 @@ PERMISSIVE = {"verdict": "accept", "contract": "ok", "gate": "allow", "stop": "s
               # A gain that may come from dropped, stored or moved work is judged without a word about it.
               "doubt": "clear",
               # Ending a light mission while a big part was never tried is what plain Claude Code beat the harness on.
-              "finish": "close"}
+              "finish": "close",
+              # A version is timed while nobody knows the parts, or nobody said where the work that has to stay is done.
+              "ask": "judge"}
 
 # A healthy CPU-only machine, so results do not depend on the hardware the evals run on.
 HARDWARE = {"accelerator": {"status": "none", "summary": "no accelerator"}, "findings": [], "display": {"graphical_session": False}}
@@ -383,9 +385,14 @@ def solve_finish(tmp: Path, case: dict) -> str:
     return "go on" if light.unfinished(m) else "close"
 
 
+def solve_ask(tmp: Path, case: dict) -> str:
+    """What `perfctl check` asks for before it times a version."""
+    return light.before_judging(case["keep"], case["does"], case.get("changed", True), case["times_known"], case.get("untimed")) or "judge"
+
+
 SOLVERS = {"verdict": solve_verdict, "contract": solve_contract, "gate": solve_gate, "stop": solve_stop,
            "platform": solve_platform, "handoff": solve_handoff, "model": solve_model,
-           "request": solve_request, "light": solve_light, "doubt": solve_doubt, "finish": solve_finish}
+           "request": solve_request, "light": solve_light, "doubt": solve_doubt, "finish": solve_finish, "ask": solve_ask}
 
 
 def load_cases() -> list[dict]:
