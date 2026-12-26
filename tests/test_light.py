@@ -454,6 +454,10 @@ class LightMissionTest(unittest.TestCase):
         self.time_parts(load=round(base * 0.6, 4), score=round(base * 0.35, 4))
         self.time_parts(read=round(base * 0.4, 4), parse=round(base * 0.19, 4))
         self.assertEqual([p["name"] for p in s.read(".perf/left.json")["parts"]], ["read", "score", "parse"])
+        for total in ("total_seconds", "everything"):  # the run's own time beside its parts is no part
+            res = self.time_parts(load=round(base * 0.6, 4), score=round(base * 0.35, 4), **{total: round(base * 0.99, 4)})
+            self.assertEqual([p["name"] for p in s.read(".perf/left.json")["parts"]], ["load", "score"])
+            self.assertIn("largest part still open is load", res["next"])
         self.assertIn("overlap", self.time_parts(load=round(base * 0.6, 4), inner=round(base * 0.6, 4)))
 
     def test_the_method_and_going_back_work_without_the_blocking_rules(self):

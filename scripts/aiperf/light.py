@@ -261,11 +261,17 @@ def leftovers(m: Mission) -> dict | None:
     return doc if doc and doc["version"] == (m.baseline() or {}).get("iteration") else None
 
 
+def _whole(name: str, share: float, of: int) -> bool:
+    """Is this line the total of the run, printed beside its parts?"""
+    words = set(re.split(r"[^a-z<>]+", name.lower()))
+    return name.strip().lower() in WHOLE_NAMES or (of > 1 and (share >= WHOLE or share >= HUGE_PART and bool(words & {"total", "whole", "overall", "elapsed", "wall"})))
+
+
 def list_times(m: Mission, shares: dict) -> dict | None:
     """Make the list of parts from times that perfctl just recorded, so that nobody has to name them again. None when they overlap.
 
     A timing of only some parts, or of the steps inside one, completes the list that is there: those steps replace the part they add up to."""
-    new = {k: v for k, v in shares.items() if k.strip().lower() not in WHOLE_NAMES} or shares
+    new = {k: v for k, v in shares.items() if not _whole(k, v, len(shares))} or shares
     if sum(new.values()) > OVERLAP:
         return None
     have = {k.lower() for k in new}
