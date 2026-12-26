@@ -33,7 +33,7 @@ The option matters: Claude Code now starts in auto mode, which runs commands wit
 1. Claude reads the program and proposes a goal: what gets timed and what must stay the same.
 2. You confirm the goal by running the one command it shows you. Claude cannot confirm it for you.
 3. Claude measures, changes code and measures again. A version that is not faster, or gives another answer, is undone.
-4. You get a report in `.perf/reports/report.md`. Nothing is committed or pushed.
+4. You get a report in `.perf/reports/report.md`. AIPERF commits and pushes nothing itself, and it does not stop Claude from doing so: that is up to Claude Code's permission prompt.
 
 [GETTING_STARTED.md](docs/GETTING_STARTED.md) has a checklist for your own project.
 
@@ -88,7 +88,7 @@ Claude reasons and edits. `perfctl` measures and decides; it uses only the Pytho
 
 - **The hooks are not a security sandbox.** They catch common accidents, such as `sudo`, a `kubectl` change or a model server started without a memory limit. They cannot see inside a program Claude writes and runs. Read a command before you approve it.
 - **Programs run as you.** They can read your files and use the network. Use a machine, container or user account without production credentials.
-- **It costs tokens.** The plugin adds about 3,600 tokens to each session, and a mission uses more than asking Claude directly.
+- **It costs tokens.** The plugin adds about 18,000 characters to each session (measured with Claude Code 2.1.358; roughly 4,500 tokens at four characters each), and a mission uses more than asking Claude directly.
 - **Nothing is sent anywhere by AIPERF.** Records stay in `.perf/` in your project and `~/.aiperf`. Claude Code itself talks to its model as usual.
 
 ## Something wrong?
