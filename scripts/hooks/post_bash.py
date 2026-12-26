@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PostToolUse(Bash|Skill): after /perf was called, say beside a command's result what the record still lacks. In every profile. Never refuses."""
+"""PostToolUse(Bash|Skill): after /perf was called, write down each command that perfctl does not see, and say beside a command's result what the record still lacks. In every profile. Never refuses."""
 import json
 
 from _common import disabled, mission_for, read_input
@@ -18,7 +18,9 @@ def main():
         return
     if data.get("agent_id") or not ti.get("command"):
         return
-    say = nudge.after(mission_for(data), data.get("session_id"), ti["command"])
+    m = mission_for(data)
+    nudge.note(m, data.get("session_id"), ti["command"], data.get("tool_response"))
+    say = nudge.after(m, data.get("session_id"), ti["command"])
     if say:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": say}}))
 
