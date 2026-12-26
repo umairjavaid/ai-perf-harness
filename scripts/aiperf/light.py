@@ -45,6 +45,9 @@ WHOLE_NAMES = {"main", "<module>", "__main__", "total", "whole", "all", "run"}
 
 WHERE = "`perfctl where` profiles when your own timings do not show it"
 SPLIT = "Time every part of the best version with `perfctl time -- <command>`; the parts must add up to the total"
+# The same for a system that is reached only through commands: nothing here can be copied, timed inside or put back.
+SYSTEM_SPLIT = ("Let the system say where its time goes: `perfctl time -- <its command that shows that>` prints and keeps the report; then `perfctl left \"<part>=<number in "
+                "it>\" ... --from <report>` makes the list. A number is a time in the goal's unit, or a share with %")
 TIME = ("`perfctl time -- <command>` runs a scratch copy with timers that prints a line `<part>=<seconds>` for each part and still gives the program's answer, and records them; "
         "then name the part without a number")
 PART = '--part "<part>"'
@@ -59,6 +62,26 @@ ANSWER_SCRIPT = ("write `.perf/bench/answer.sh` with `set -eo pipefail`, the pro
                  "value (such as `python3 app.py | grep -v '^took '`, or a line that prints the result file without one field). In .perf/recipes/main.json set "
                  "command to [\"bash\", \".perf/bench/answer.sh\"] and outputs to {\"file\": \"-\", \"compare\": \"exact\"}. Everything else in the answer stays "
                  "compared, and the user is told what is left out")
+
+
+def in_system(m: Mission) -> bool:
+    """Do the changes happen in a system that is reached only through commands (`start --system`)?"""
+    return bool((read_json(m.mission_path, {}) or {}).get("in_system"))
+
+
+def split(m: Mission) -> str:
+    return SYSTEM_SPLIT if in_system(m) else SPLIT
+
+
+def not_in(report: str, items: list) -> list:
+    """The numbers in "<part>=<number>" that the system's own report does not show."""
+    shown = {float(x) for x in re.findall(r"\d+(?:\.\d+)?", re.sub(r"(?<=\d),(?=\d{3})", "", report))}
+    out = []
+    for p in items:
+        mm = re.search(r"=\s*(\d[\d,]*(?:\.\d+)?)", p)
+        if not mm or float(mm.group(1).replace(",", "")) not in shown:
+            out.append(p)
+    return out
 
 
 def empty(answer) -> bool:
@@ -681,16 +704,17 @@ def unfinished(m: Mission) -> str | None:
     if seen and not untouched(m) and (misses(m) >= STALLED or (led and led[-1]["verdict"] == "accept" and led[-1]["gain_pct"] < SMALL_GAIN_PCT)):
         return None
     if not doc:
-        return (f"a new best version is in place, so its parts have changed. {SPLIT}" if seen else f"the parts of the best version are not known. {SPLIT}")
+        return (f"a new best version is in place, so its parts have changed. {split(m)}" if seen else f"the parts of the best version are not known. {split(m)}")
     missing = []
     if doc["unexplained"] > BIG_PART:
         missing.append(f"{doc['unexplained']:.0%} of the time has no name yet. Find it ({WHERE}) and time all parts")
     guessed = [p for p in doc["parts"] if p["share"] >= BIG_PART and not p.get("measured")]
     if guessed:
         missing.append(("worked out from the version before" if all(p.get("worked_out") for p in guessed) else "only claimed") +
-                       f", not measured: {', '.join(p['name'] for p in guessed)}. {SPLIT}")
+                       f", not measured: {', '.join(p['name'] for p in guessed)}. {split(m)}")
     if todo:
-        missing.append("not tried yet: " + ", ".join(f"{p['name']} ({p['share']:.0%})" for p in todo) + f". {ASK}. {TRY}. For a part that cannot get "
+        how = "Make one change to the largest, then check it" if in_system(m) else f"{ASK}. {TRY}"
+        missing.append("not tried yet: " + ", ".join(f"{p['name']} ({p['share']:.0%})" for p in todo) + f". {how}. For a part that cannot get "
                        "faster: `perfctl close --why \"<part>=<what you measured that shows it>\"`. A part is at its limit only when its rate is near what this "
                        "hardware is known to reach, or when changing what could move it (threads against the CPU limit, block or batch size, library, build) "
                        "gained nothing. The largest part needs an attempt all the same")
@@ -747,12 +771,12 @@ def next_part(m: Mission, hint: bool = True) -> str | None:
     hidden = f". {doc['unexplained']:.0%} of the time has no name yet: find it too" if doc["unexplained"] > BIG_PART else ""
     took = f", {p['share'] * b['median']:.3g} {b.get('unit') or ''}".rstrip() if b["direction"] == "lower" else ""
     how = "" if p["measured"] else (" (worked out from the version before; time the parts again if the change moved work around)" if p.get("worked_out") else " (claimed)")
-    inside = " It is half of the time or more: time the steps inside it, and change the largest." if p["share"] >= HUGE_PART and p["measured"] else ""
+    inside = "" if in_system(m) else " It is half of the time or more: time the steps inside it, and change the largest." if p["share"] >= HUGE_PART and p["measured"] else ""
     return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}.{inside} Make one change to it, then `perfctl check \"<what and why>\" "
             f"--part \"{p['name']}\" --less none`{'' if guided(m) or not hint else '. Its guide: ' + GUIDE}{hidden}")
 
 
-GUIDE = "`perfctl scenario <id>`, the id from `start` that fits what you measured"
+GUIDE = "`perfctl scenario <id>`, the one that fits what you measured (without an id it lists them)"
 
 
 def note_guide(m: Mission, key: str) -> None:
@@ -789,14 +813,17 @@ def advise(m: Mission) -> dict:
     stuck = stuck + ". " if stuck else ""
     if not todo:
         return {"action": "close", "why": stuck + "Every big part was tried or has a reason. Run `perfctl close`"}
-    back = f"not kept, so the best version is back in place; `perfctl use {led[-1]['iteration']}` brings yours back for a repair. " if misses(m) else ""
+    back = ("" if not misses(m) else "not kept: undo that change with the system's own command, unless it did so itself. " if in_system(m) else
+            f"not kept, so the best version is back in place; `perfctl use {led[-1]['iteration']}` brings yours back for a repair. ")
     back += stuck
     if not leftovers(m):
         b = m.baseline()
         if led and led[-1]["verdict"] == "accept" and "," in str(led[-1]["bottleneck"]):
             back += "several parts changed at once, so time them again: each gets its own before and after. "
+        if in_system(m):
+            return {"action": "change", "why": f"{back}where do the {b['median']:.4g} {b.get('unit') or ''} go? {SYSTEM_SPLIT}. Then make one change to the largest part and `perfctl check` it"}
         return {"action": "change", "why": f"{back}where do the {b['median']:.3g} {b.get('unit') or ''} go? Time the parts in a scratch copy with timers that prints `<part>=<seconds>` lines and still gives the program's answer: "
-                                            f"`perfctl time --guide <id> -- <command>`, with the id from `start` that fits. Then change one thing in the largest part. {WHERE}; `perfctl scenario <id>` prints a guide alone, when the system "
+                                            f"`perfctl time --guide <id> -- <command>`, with the id of the guide that fits. Then change one thing in the largest part. {WHERE}; `perfctl scenario <id>` prints a guide alone, when the system "
                                             "has its own metrics instead of timers"}
     return {"action": "change", "why": back + (next_part(m, not stuck) or todo)}
 

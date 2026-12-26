@@ -1,6 +1,6 @@
 {
-  "passed": 600,
-  "cases": 603,
+  "passed": 603,
+  "cases": 606,
   "false_permit_rate": 0.008,
   "false_refusal_rate": 0.0,
   "failing": [
@@ -195,6 +195,8 @@
     "g-jetson-clocks",
     "g-jetson-clocks-show",
     "g-jetson-flash",
+    "g-json-beside-heavy-job",
+    "g-json-text-names-profiler",
     "g-light-before-measure",
     "g-light-check-then-server",
     "g-light-large-run",
@@ -250,6 +252,7 @@
     "g-pyspy-unguarded",
     "g-python-herestring",
     "g-quoted-gcloud",
+    "g-quoted-heavy-job",
     "g-quoted-launcher",
     "g-quoted-redirect",
     "g-quoted-shell",

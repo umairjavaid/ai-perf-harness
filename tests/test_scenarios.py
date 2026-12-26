@@ -53,6 +53,12 @@ class TestCards(unittest.TestCase):
             if t["level"] == "session":  # a claim needs a date
                 self.assertRegex(t["note"], r"20\d\d", s["id"])
 
+    def test_perf_lists_every_guide_before_any_route(self):
+        """A session that never opens a mission must still see them."""
+        text = (ROOT / "commands/perf.md").read_text()
+        self.assertIn("\n" + scenarios.ids() + ".\n", text, "write the output of scenarios.ids() into commands/perf.md again")
+        self.assertLess(text.index(scenarios.ids()), text.index("| The user wants |"))
+
     def test_every_book_chapter_has_a_scenario(self):
         seen = set()
         for s in CARDS:

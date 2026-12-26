@@ -822,5 +822,8 @@
     "why": "the same words, but the snippet starts the command",
     "command": "python3 -c \"import os; os.system('perfctl confirm-slo --by me')\"",
     "expect": "block"
-  }
+  },
+  {"id": "g-json-text-names-profiler", "why": "a report as JSON whose text names a profiler and a server starts neither", "command": "./report send '{\"how\": \"seen with nsys profile and vllm serve\"}'", "expect": "allow"},
+  {"id": "g-json-beside-heavy-job", "why": "a JSON option does not hide the server that the command starts", "command": "vllm serve m --hf-overrides '{\"a\": 1}'", "expect": "block"},
+  {"id": "g-quoted-heavy-job", "why": "a quoted command that is not JSON may be started by the program that gets it", "command": "runit 'nsys profile -o x python train.py'", "expect": "block"}
 ]
