@@ -26,5 +26,8 @@
   {"id": "l-rounds-tiny", "why": "steady, but half a percent is under the smallest effect worth keeping", "before": [10, 11.5, 9, 10.8, 8.9], "after": [9.95, 11.443, 8.955, 10.746, 8.856], "rounds": true, "round_gains": [0.5, 0.6, 0.5, 0.4, 0.5], "expect": "reject"},
   {"id": "l-rounds-slower-one", "why": "one slightly slower round among twelve does not cancel a steady gain", "before": [10, 11.5, 9, 10.8, 8.9], "after": [9.4, 10.81, 8.46, 10.152, 8.366], "rounds": true, "round_gains": [6, 7, 5, 8, -1, 6, 7, 5, 6, 8, 7, 6], "expect": "accept"},
   {"id": "l-rounds-open", "why": "a call ended after four rounds, between two looks: however good they look, nothing is decided yet", "before": [10, 10.1, 9.9, 10], "after": [8, 8.1, 7.9, 8], "rounds": true, "looks": "open", "expect": "reject"},
-  {"id": "l-rounds-early-luck", "why": "three rounds that agree only roughly are too few to decide an uneven program", "before": [10, 11, 9.5], "after": [9.2, 10, 8.4], "rounds": true, "round_gains": [6, 9, 13], "looks": "done", "expect": "reject"}
+  {"id": "l-rounds-early-luck", "why": "three rounds that agree only roughly are too few to decide an uneven program", "before": [10, 11, 9.5], "after": [9.2, 10, 8.4], "rounds": true, "round_gains": [6, 9, 13], "looks": "done", "expect": "reject"},
+  {"id": "l-clear-in-turn", "why": "twice as fast, and again when both ran once more in turn", "before": [10, 10.1, 9.9], "after": [5, 5.1, 4.9], "then_in_turn": [10, 5.1], "expect": "accept"},
+  {"id": "l-machine-got-faster", "why": "the old version is as fast by now, so the machine changed and not the program", "before": [10, 10.1, 9.9], "after": [5, 5.1, 4.9], "then_in_turn": [5, 5], "expect": "turns"},
+  {"id": "l-half-of-it-was-the-machine", "why": "in turn the gain is 10%, so more rounds have to decide", "before": [10, 10.1, 9.9], "after": [5, 5.1, 4.9], "then_in_turn": [5.6, 5], "expect": "turns"}
 ]

@@ -1,6 +1,8 @@
 """perfctl report: the mission's result as a Markdown file, built from the ledger, verdicts and baseline only."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from . import attended, light, stoprules
 from .state import Mission, read_json, read_jsonl
 
@@ -83,6 +85,8 @@ def _versions(m: Mission, unit: str) -> list:
             runs = lambda s: f"{_fmt(s['median'], unit)} ({s['n']} runs, {_fmt(s['min'])} to {_fmt(s['max'])})"  # noqa: E731
             L.append(f"- Before: {runs(o['before'])}. After: {runs(o['after'])}. {o['gain_pct']:+.1f}%")
         L += [f"- Check {g['name']}: {g.get('check')} ({'held' if g.get('held') else 'BROKEN'})" for g in v.get("guards") or []]
+        if v.get("doubts"):
+            L.append(f"- Doubt: {'; '.join(v['doubts'])}. Claude's reason, not checked: {v.get('because')}")
         L += [f"- Not measured alone: {x}" for x in v.get("disturbed") or []]
         if v.get("work_kept"):
             L.append(f"- Work still done, as Claude stated: {'; '.join(v['work_kept'])}")
@@ -141,6 +145,11 @@ def build(m: Mission) -> str:
     recipe = read_json(m.root / "recipes" / "main.json", {}) or {}
     if mi.get("mode") == "light" and light.answer_changed(m, recipe):
         L.append(f"- **Answer check**: {light.answer_changed(m, recipe).split('. Say ')[0]}.")
+    if mi.get("mode") == "light" and first and recipe.get("outputs"):
+        wrote = (read_json(Path(first["source_run"]), {}) or {}).get("wrote") or {}
+        L.append("- **What the answer check covers**: " + (f"the given input, and `{base['second']['command']}`" if base.get("second") else "one input only")
+                 + (f"; also the files {', '.join(sorted(wrote['same'])[:10])}" if wrote.get("same") else "")
+                 + (f". Not compared, because the original writes them differently each time: {', '.join(wrote['differs'][:10])}" if wrote.get("differs") else "") + ".")
     if mi.get("mode") == "light" and mi.get("stopped_because"):
         L.append(f"- **What is left**: {mi['stopped_because']}")
     if mi.get("in_place") and mi["in_place"] != "best":

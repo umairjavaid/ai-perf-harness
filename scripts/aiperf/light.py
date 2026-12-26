@@ -151,6 +151,11 @@ def settled(before: dict, after: dict, th: dict, direction: str, asked: dict | N
     return o["moved"] or o["round_gain_high_pct"] < o["min_effect_pct"]
 
 
+def confirms(rounds: list, direction: str) -> bool:
+    """A clear gain from separate runs needs one round in turn that shows it too: else the machine changed, not the program."""
+    return len(rounds) == 1 and stats.gain_pct(rounds[0]["before"], rounds[0]["after"], direction) >= CLEAR_GAIN_PCT
+
+
 def open_rounds(m: Mission) -> dict | None:
     """The rounds in turn of the next iteration that a call ended before they decided."""
     doc = read_json(m.root / "rounds.json")
