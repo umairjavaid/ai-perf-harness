@@ -604,18 +604,32 @@ def open_parts(m: Mission, doc: dict) -> list[dict]:
     return [p for p in doc["parts"] if p["share"] >= BIG_PART and not explained(p) and not _in(p["name"], tried)]
 
 
+def untouched(m: Mission) -> dict | None:
+    """The largest open part that no version and no attempt was ever about, by the last list there is: {"name", "share"}.
+
+    Time without a name counts too when it is more than every part that has one. A list of an earlier version still says which parts nobody
+    looked at."""
+    last = read_json(m.root / "left.json")
+    if not last or not last["parts"]:
+        return None
+    attempted = _attempted(m)
+    never = [p for p in open_parts(m, last) if not _in(p["name"], attempted)]
+    if last["unexplained"] > max(BIG_PART, last["parts"][0]["share"]):
+        return {"name": "time without a name", "share": last["unexplained"]}
+    return {k: never[0][k] for k in ("name", "share")} if never else None
+
+
 def unfinished(m: Mission) -> str | None:
     """Everything that is still missing, in one answer, or None when the mission may end.
 
     It ends when every big part was tried or has a reason, or when the budget is spent. When versions stop being kept, or a gain was
-    small, one attempt at every big part is enough."""
+    small, one attempt at every big part is enough: neither says anything about a part that nobody touched."""
     led = m.ledger()
     if spent(m):
         return None
     seen, doc = (m.root / "left.json").exists(), leftovers(m)
     todo = open_parts(m, doc) if doc else []
-    never = [p for p in todo if not _in(p["name"], _attempted(m))]
-    if seen and not never and (misses(m) >= STALLED or (led and led[-1]["verdict"] == "accept" and led[-1]["gain_pct"] < SMALL_GAIN_PCT)):
+    if seen and not untouched(m) and (misses(m) >= STALLED or (led and led[-1]["verdict"] == "accept" and led[-1]["gain_pct"] < SMALL_GAIN_PCT)):
         return None
     if not doc:
         return (f"a new best version is in place, so its parts have changed. {SPLIT}" if seen else f"the parts of the best version are not known. {SPLIT}")

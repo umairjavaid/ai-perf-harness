@@ -2773,14 +2773,16 @@ def _light_close(a, m: Mission):
     doc = light.leftovers(m)
     why = a.stopped or a.left or ("; ".join(f"{p['name']} {p['share']:.0%}" + ("" if p.get("measured") else " (worked out, not measured)" if p.get("worked_out") else " (claimed, not measured)") + (f" ({p['why']})" if p["why"] else "") for p in doc["parts"]) if doc else
                                   "not listed")
-    raw.update(stopped_because=why, **({"final_check": final} if final else {}),
-               **({"unfinished": todo.split(". ")[0]} if todo else {}))
+    never = light.untouched(m) if base else None  # also when the user or the budget ended it: the report names the part
+    short = [f"{never['name']} ({never['share']:.0%}) was never tried"] if never else []
+    short += [todo.split(". ")[0]] if todo else []
+    raw.update(stopped_because=why, **({"final_check": final} if final else {}), **({"unfinished": "; ".join(short)} if short else {}))
     m.set_status(raw, "done" if stand.get("target_met") else "stopped")
     _step(m, "memory", "promote")
     _step(m, "report")
     res = dict(stand, status=m.status(), goal=light.confirmed(m), why=why, report=str(m.root / "reports" / "report.md"))
     res.update(snapshot.not_covered(m))
-    if todo:
+    if raw.get("unfinished"):
         res["tell_the_user"] = f"closed before everything big was tried: {raw['unfinished']}"
     if final:
         res["original_and_best_in_turn"] = final
