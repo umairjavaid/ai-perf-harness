@@ -387,7 +387,7 @@ def solve_finish(tmp: Path, case: dict) -> str:
 
 def solve_ask(tmp: Path, case: dict) -> str:
     """What `perfctl check` asks for before it times a version."""
-    return light.before_judging(case["keep"], case["does"], case.get("changed", True), case["times_known"], case.get("untimed")) or "judge"
+    return light.before_judging(case["keep"], case["does"], case.get("changed", True), case["times_known"], case.get("untimed"), case.get("listed", True)) or "judge"
 
 
 SOLVERS = {"verdict": solve_verdict, "contract": solve_contract, "gate": solve_gate, "stop": solve_stop,

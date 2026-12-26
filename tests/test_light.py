@@ -535,6 +535,25 @@ class LightMissionTest(unittest.TestCase):
         self.assertTrue(v["order"]["largest_first"])
         self.assertEqual(v["work_kept"], ["loads the scores (load() still reads every score)"])
 
+    def test_a_failed_idea_is_followed_by_another_kind_and_names_come_from_the_list(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        self.time_parts(load=0.5, score=0.3)
+        s.write("app.py", app(0.1, 0.3))
+        says = s.run('check "x" --part reading --less none --does "load() reads the scores"', ok=False, bare=True)
+        self.assertIn("Not in the list of parts: reading", says)
+        self.assertIn("load, score", says)
+        res = s.run('check "x" --part load --less none')
+        self.assertIn("score", res["next"])
+        self.assertIn(light.KINDS[0], res["next"])
+        m = Mission(s.dir / ".perf")
+        self.assertIn(light.KINDS[1], light.idea(m, "load"))  # one version was about it
+        refused = s.run("close", ok=False)
+        self.assertIn("Now score", refused)
+        self.assertNotIn(light.KINDS[1], refused)  # one idea, not the whole list
+
     def test_time_that_may_not_be_changed_is_a_reason_to_close(self):
         s = self.s
         self.start()
@@ -543,6 +562,7 @@ class LightMissionTest(unittest.TestCase):
         self.time_parts(load=0.4)
         self.assertIn("time without a name", s.run('close --why "load=not ours: the loader belongs to the task"', ok=False))
         self.assertEqual(s.run('close --why "time without a name=start of the interpreter, 0.4 s with an empty script"')["status"], "stopped")
+        self.assertRegex((s.dir / ".perf/reports/report.md").read_text(), r"time without a name \d+% \(start of the interpreter")
 
     def test_the_fields_of_a_measuring_script_are_no_parts(self):
         read = lambda t: light.read_times(t, 5.0)  # noqa: E731
@@ -957,7 +977,7 @@ class LightMissionTest(unittest.TestCase):
     def test_a_compiled_program_is_rebuilt_for_every_swap(self):
         s = self.s
         src = '#include <stdio.h>\n#include <unistd.h>\nint main(void){usleep(%d);puts("42");return 0;}\n'
-        (s.dir / "p.c").write_text(src % 500000)
+        (s.dir / "p.c").write_text(src % 1500000)  # long enough that a compiler on a busy machine does not hide the gain
         build = "cc -o p p.c"
         import subprocess
         subprocess.run(build.split(), cwd=s.dir, check=True)
@@ -966,7 +986,7 @@ class LightMissionTest(unittest.TestCase):
         self.start(run="./p", more="--output -")
         self.confirm()
         s.run("measure")
-        s.write("p.c", src % 430000)
+        s.write("p.c", src % 1290000)
         res = s.run(f'check "sleep less" --part load=0.1 --less none --build "{build}"')
         self.assertEqual(res["verdict"], "kept", res)
         s.write("p.c", src % 800000)
@@ -980,12 +1000,12 @@ class LightMissionTest(unittest.TestCase):
     def test_a_program_that_its_command_compiles_runs_in_turn(self):
         s = self.s
         src = '#include <stdio.h>\n#include <unistd.h>\nint main(void){usleep(%d);puts("42");return 0;}\n'
-        (s.dir / "p.c").write_text(src % 500000)
+        (s.dir / "p.c").write_text(src % 1500000)  # long enough that a compiler on a busy machine does not hide the gain
         (s.dir / "run.sh").write_text("cc -o /tmp/aiperf-p-$$ p.c && /tmp/aiperf-p-$$; rm -f /tmp/aiperf-p-$$\n")
         self.start(run="sh run.sh", more="--output -")
         self.confirm()
         s.run("measure")
-        s.write("p.c", src % 430000)
+        s.write("p.c", src % 1290000)
         res = s.run('check "sleep less" --part load=0.1 --less none')
         self.assertEqual(res["verdict"], "kept", res)
         self.assertTrue(list((s.dir / ".perf/runs").glob("001-*-round*.json")))  # too small a gain for separate runs
@@ -995,13 +1015,13 @@ class LightMissionTest(unittest.TestCase):
     def test_a_missing_build_command_is_asked_for_and_drops_nothing(self):
         s = self.s
         src = '#include <stdio.h>\n#include <unistd.h>\nint main(void){usleep(%d);puts("42");return 0;}\n'
-        (s.dir / "p.c").write_text(src % 500000)
+        (s.dir / "p.c").write_text(src % 1500000)  # long enough that a compiler on a busy machine does not hide the gain
         (s.dir / "tool.py").write_text("import subprocess\nC = 'c' + 'c'\nsubprocess.run([C, '-o', '.perf/runs/p', 'p.c'], check=True)\n"
                                        "print(subprocess.run(['.perf/runs/p'], capture_output=True, text=True).stdout)\n")
         self.start(run="python3 tool.py", more="--output -")
         self.confirm()
         s.run("measure")
-        s.write("p.c", src % 430000)
+        s.write("p.c", src % 1290000)
         self.assertIn("--build none", s.run('check "sleep less" --part load=0.1 --less none', ok=False))
         self.assertEqual((s.dir / "p.c").read_text(), src % 430000)
         self.assertEqual((s.dir / ".perf/ledger.jsonl").read_text() if (s.dir / ".perf/ledger.jsonl").exists() else "", "")

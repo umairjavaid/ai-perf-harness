@@ -53,10 +53,8 @@ TIME = ("`perfctl time -- <command>` runs a scratch copy with timers that prints
 PART = '--part "<part>"'
 TRY = ("An attempt that ends in an error was not measured: repair it. One run cannot show that a gain is lost in noise: `perfctl check` "
        "decides")
-ASK = ("For each: is it needed at all, done more than once, could it run at the same time as another part, produce its result straight in the form "
-       "the next part needs, or work in batches; is it on the right device; what would it cost at the speed of the hardware? Preparation, setup and "
-       "conversion count too: that a step has to stay does not mean its method has to: how data is moved, copied, laid out or ordered may change. Then `perfctl check \"<what and why>\" --part \"<part>, <part>\"`. "
-       "An attempt that was slower in a scratch copy counts too: `perfctl time --tried \"<what and why>\" --part \"<part>\" -- <command>`")
+KINDS = ("work done twice, or not needed for the answer", "another method for the same step: how its data is moved, copied, laid out or ordered",
+         "many at once: in batches, or beside another part", "another place: the device, library or build it runs with")  # ideas for one part, one at a time
 
 ANSWER_SCRIPT = ("write `.perf/bench/answer.sh` with `set -eo pipefail`, the program's own command, and a last line that prints the answer without that "
                  "value (such as `python3 app.py | grep -v '^took '`, or a line that prints the result file without one field). In .perf/recipes/main.json set "
@@ -670,10 +668,14 @@ def earlier(m: Mission, most: int = 8) -> list[str]:
 REST = "time without a name"
 
 
-def before_judging(keep: list, does: list, changed: bool, known: bool, untimed: str | None) -> str | None:
-    """What `check` asks before it times a version, so that it is on record in time: `times` of the parts, `work` that has to stay, or None."""
+def before_judging(keep: list, does: list, changed: bool, known: bool, untimed: str | None, listed: bool = True) -> str | None:
+    """What `check` asks before it times a version, so that it is on record in time: `times` of the parts, a `part` of the list, `work` that has to stay, or None.
+
+    `listed`: every named part stands in the list. Under another name the part that was tried would still count as not tried."""
     if changed and not known and not (untimed or "").strip():
         return "times"
+    if changed and not listed and not (untimed or "").strip():
+        return "part"
     if changed and len([d for d in does if len(d.split()) >= 2]) < len(keep):
         return "work"
     return None
@@ -786,7 +788,9 @@ def unfinished(m: Mission) -> str | None:
         missing.append(("worked out from the version before" if all(p.get("worked_out") for p in guessed) else "only claimed") +
                        f", not measured: {', '.join(p['name'] for p in guessed)}. {split(m)}")
     if todo:
-        how = "Make one change to the largest, then check it" if in_system(m) else f"{ASK}. {TRY}"
+        first = todo[0]["name"]
+        how = "Make one change to the largest, then check it" if in_system(m) else (
+            f"Now {first}. {idea(m, first)}That the step has to stay does not mean that its method has to. Then `perfctl check \"<what and why>\" --part \"{first}\" --less none{does(m)}`. {TRY}")
         parts = ", ".join(f"{p['name']} ({p['share']:.0%}, {_state(m, p['name'])})" for p in todo)
         missing.append(f"big parts still open: {parts}. {how}. For a part that cannot get "
                        "faster: `perfctl close --why \"<part>=<what you measured that shows it>\"`. A part is at its limit only when its rate is near what this "
@@ -855,6 +859,13 @@ def own_time(recipe: dict, root) -> str | None:
     return found[0] if found else None
 
 
+def idea(m: Mission, name: str) -> str:
+    """One kind of idea for this part, another one after each version or attempt that was about it."""
+    parts = _names(name)
+    tries = sum(bool(parts & _names(str(r["bottleneck"]))) for r in m.ledger()) + sum(p["part"].lower() in parts for r in attempts(m) for p in r["parts"])
+    return f"An idea not taken yet: {KINDS[tries]}. " if tries < len(KINDS) else ""
+
+
 def next_part(m: Mission, hint: bool = True) -> str | None:
     """The largest part that is still open, and what to do with it."""
     doc = leftovers(m)
@@ -871,7 +882,7 @@ def next_part(m: Mission, hint: bool = True) -> str | None:
     if was_won(m, p["name"]):
         return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}. It was faster in a scratch copy: bring that change into the project, then "
                 f"`perfctl check \"<what and why>\" --part \"{p['name']}\" --less none{does(m)}`{hidden}")
-    return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}.{inside} Make one change to it, then `perfctl check \"<what and why>\" "
+    return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}.{inside} {'' if in_system(m) or not m.ledger() else idea(m, p['name'])}Make one change to it, then `perfctl check \"<what and why>\" "
             f"--part \"{p['name']}\" --less none{does(m)}`{'' if guided(m) or not hint else '. Its guide: ' + GUIDE}{hidden}")
 
 

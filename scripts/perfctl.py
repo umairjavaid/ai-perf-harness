@@ -2651,7 +2651,10 @@ def cmd_check(a, m: Mission):
     if copied and not set(files) - strays and not a.outside:
         sys.exit("perfctl: no program file differs from the best version, so nothing was timed. For a change outside the project (a package, a setting) add --outside. For an "
                  "attempt in a scratch copy: `perfctl time --tried \"<what and why>\" --part \"<part>\" -- <command>`, or bring it into the project")
-    asks = None if going else light.before_judging(keep, a.does or [], bool(files) and not a.outside, bool(light.timings(m) or doc), a.untimed)
+    asks = None if going else light.before_judging(keep, a.does or [], bool(files) and not a.outside, bool(light.timings(m) or doc), a.untimed, not doc or all(parts.values()))
+    if asks == "part":
+        sys.exit(f"perfctl: not timed yet, and your files are as you left them. Not in the list of parts: {', '.join(k for k, v in parts.items() if not v)}. Run the same check with the --part "
+                 f"it belongs to: {', '.join(p['name'] for p in doc['parts'])}. A part that is really new: --untimed \"<why it is not in the list>\"")
     if asks == "times":
         sys.exit(f"perfctl: not timed yet, and your files are as you left them. No part times of the best version are on record, so nothing would show that this change went to the largest "
                  f"part. The best version without your change is in {snapshot.best_copy(m, n)}: put timers around its parts there, let it print a line `<part>=<seconds>` for each and "
@@ -3104,7 +3107,7 @@ def _light_close(a, m: Mission):
     stand = light.progress(m)
     raw = read_json(m.mission_path)
     doc = light.leftovers(m)
-    why = a.stopped or a.left or ("; ".join(f"{p['name']} {p['share']:.0%}" + ("" if p.get("measured") else " (worked out, not measured)" if p.get("worked_out") else " (claimed, not measured)") + (f" ({p['why']})" if p["why"] else "") for p in doc["parts"]) if doc else
+    why = a.stopped or a.left or ("; ".join(f"{p['name']} {p['share']:.0%}" + ("" if p.get("measured") else " (worked out, not measured)" if p.get("worked_out") else " (claimed, not measured)") + (f" ({p['why']})" if p["why"] else "") for p in doc["parts"]) + (f"; {light.REST} {doc['unexplained']:.0%}" + (f" ({doc['why_unexplained']})" if doc.get("why_unexplained") else "") if doc["unexplained"] >= 0.01 else "") if doc else
                                   "not listed")
     never = light.untouched(m) if base else None  # also when the user or the budget ended it: the report names the part
     how = "was faster in a scratch copy, and that change was never brought in" if never and light.was_won(m, never["name"]) else "was never tried"

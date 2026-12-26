@@ -66,6 +66,19 @@ class NudgeTest(unittest.TestCase):
         self.s.run("report")
         self.assertIn("## Commands outside perfctl", (self.s.dir / ".perf/reports/report.md").read_text())
 
+    def test_nothing_is_said_after_the_mission_was_closed(self):
+        s = self.s
+        (s.dir / "app.py").write_text("print(42)\n")
+        self.hook("prompt_submit.py", prompt="/perf make this faster")
+        s.run('start "make this faster" --run "python3 app.py" --output - --keep "all of it" --device cpu --memory-gb 0.5')
+        self.ran("python3 perfctl.py measure")
+        s.run("confirm-slo --by tester", human=True)
+        s.run("measure")
+        s.run('close --stopped "the user has enough"')
+        self.assertEqual(self.ran("ls data && python3 other.py"), "")
+        self.hook("prompt_submit.py", prompt="/perf and now the other program")
+        self.assertIn("no mission is open", self.ran("python3 other.py"))
+
     def test_times_printed_outside_perfctl_are_asked_for(self):
         s = self.s
         (s.dir / "app.py").write_text("import time\ntime.sleep(0.2)\nprint(42)\n")

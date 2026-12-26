@@ -5,5 +5,7 @@
 {"id": "ask-one-of-two", "why": "two pieces of work have to stay and only one was located", "keep": ["reads every row", "copies each record into its own buffer"], "does": ["load() reads every row"], "times_known": true, "expect": "work"},
 {"id": "ask-one-word", "why": "a yes does not say where the work is done", "keep": ["reads every row"], "does": ["yes"], "times_known": true, "expect": "work"},
 {"id": "ask-all-there", "why": "times are known and each piece of work is located", "keep": ["reads every row", "copies each record"], "does": ["load() reads every row", "fill() copies each record"], "times_known": true, "expect": "judge"},
-{"id": "ask-outside", "why": "the change is not in the project's files, so there is no code to point to", "keep": ["reads every row"], "does": [], "times_known": false, "changed": false, "expect": "judge"}
+{"id": "ask-outside", "why": "the change is not in the project's files, so there is no code to point to", "keep": ["reads every row"], "does": [], "times_known": false, "changed": false, "expect": "judge"},
+{"id": "ask-other-name", "why": "the part is named in other words than the list, so the listed part would still count as not tried", "keep": ["reads every row"], "does": ["load() reads every row"], "times_known": true, "listed": false, "expect": "part"},
+{"id": "ask-new-part", "why": "Claude says why the part is not in the list", "keep": ["reads every row"], "does": ["load() reads every row"], "times_known": true, "listed": false, "untimed": "the split was made before the cache was added", "expect": "judge"}
 ]

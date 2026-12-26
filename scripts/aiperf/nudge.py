@@ -53,10 +53,12 @@ def after(m: Mission, session: str | None, cmd: str, result=None) -> str | None:
     opened = mi.get("status") not in (None, "done", "stopped")
     if "perfctl" in cmd:
         if opened:  # reading a guide opens nothing
-            write_json(f, {"alone": 0})
+            write_json(f, {"alone": 0, "had_one": True})
         return None
+    if not opened and seen.get("had_one"):
+        return None  # this session closed its mission: the next /perf asks for the next one
     n = seen["alone"] + 1
-    write_json(f, {"alone": n})
+    write_json(f, dict(seen, alone=n))
     if not opened:
         return opening() if n in IN_FULL else f"aiperf: still no mission open, so this is not measured or compared. Open it now: `python3 {PERFCTL} start ...`, as said before" if n <= SHORT_UNTIL else None
     if not light.on(m):
