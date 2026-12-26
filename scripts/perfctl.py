@@ -2338,6 +2338,14 @@ def _carry(m: Mission, n: int, files: dict) -> None:
                                                                 "files": files, "generated": old.get("generated") or []})
 
 
+def _own_build(a, recipe: dict, m: Mission) -> bool:
+    """Does the measured command compile the program itself, as it shows or as --build none says?"""
+    said = (a.build or "").strip().lower() == "none"
+    if said:
+        a.build = None
+    return said or (not a.build and light.builds_itself(recipe, snapshot.project(m)))
+
+
 def _spare_data(m: Mission, n: int, files: dict) -> dict:
     """New data files stay when a version is dropped: perfctl cannot know that they are not the user's."""
     stay = snapshot.spare(m, n, snapshot.data_files(files))
@@ -2373,6 +2381,7 @@ def cmd_check(a, m: Mission):
     if recipe_hash(recipe, recipe_file) != base["recipe_hash"]:
         sys.exit("perfctl: refused: the recipe or the benchmark script changed since the original was measured, so the timings would not compare. Put it "
                  "back. A fix that is a setting of the command belongs in a project file it reads, not in the recipe. If the recipe was wrong and no version has been checked yet, take your change out (`perfctl use best`) and run `perfctl measure --again`")
+    itself = _own_build(a, recipe, m)
     going = light.open_rounds(m)
     if going and not _goes_on(m, going["iteration"], str(recipe_file), a.build, 1):
         _give_up(m)  # another version now: the one before it stays in the record
@@ -2401,7 +2410,8 @@ def cmd_check(a, m: Mission):
     after, before_path = load(after_path), base["source_run"]
     original = load(read_jsonl(m.baselines_history_path)[0]["source_run"])
     built = any(Path(f).suffix in snapshot.BUILT_FROM for f in files)
-    can_swap = bool(files) and not a.outside and (not built or bool(a.build))
+    can_swap = bool(files) and not a.outside
+    unbuilt = can_swap and built and not a.build and not itself
     mi = m.mission()
     d, th, guards = base["direction"], mi["thresholds"], mi.get("guards") or []
 
@@ -2413,6 +2423,10 @@ def cmd_check(a, m: Mission):
         return light.judge(before, after, th, d, guards, match, light.fresh(best, base), can_swap)
 
     res = {"verdict": "turns"} if going else judged(best, after)
+    if res["verdict"] == "turns" and unbuilt:
+        sys.exit("perfctl: not judged yet, and your files are as you left them: the two versions are too close to call from separate runs, so they have to run in "
+                 "turn, and this one is compiled. Run the same check with --build \"<command that compiles it>\", or with --build none if the measured command "
+                 "compiles it itself")
     if res["verdict"] == "turns":
         about = {"change": a.change, "parts": parts, "timed": sorted(timed), "keep": keep}
         pair, rounds, _ = _in_turn(m, n, str(recipe_file), light.LOOKS[-1], 1, a.build, set(), lambda b, x: light.settled(b, x, th, d), about, bool(going))
@@ -2445,7 +2459,7 @@ def cmd_check(a, m: Mission):
             more["left_alone"] = undone["left_alone"]
         if a.build and undone.get("rebuild"):
             _build(m, a.build, str(recipe_file))
-        elif undone.get("rebuild"):
+        elif undone.get("rebuild") and not itself:
             more["rebuild"] = undone["rebuild"]
         more["bring_it_back"] = f"perfctl use {n}"
     elif res["verdict"] == "void":
@@ -2623,7 +2637,7 @@ def cmd_time(a, m: Mission):
     if not found:
         sys.exit(f"perfctl: no part times in what the command printed. Let it print a line `<part>=<seconds>` for each part; none can be longer than "
                  f"the {wall:.3g} s the command took")
-    whole = base["median"] if base["metric"] == "wall_seconds" else wall
+    whole = light.whole_seconds(base, wall, found)
     if a.tried:
         seen, wanted = light.timings(m), [p.strip() for p in ",".join(a.part or []).split(",") if p.strip()]
         missing = [p for p in wanted if p not in found]
@@ -2632,16 +2646,21 @@ def cmd_time(a, m: Mission):
         unknown = [p for p in wanted if p.lower() not in seen]
         if unknown:
             sys.exit(f"perfctl: nothing to compare with: time {', '.join(unknown)} of the best version first, with `perfctl time -- <command>`")
+        whole = light.timed_whole(m, wanted) or whole
         rows = light.note_attempt(m, a.tried, {p: found[p] / whole for p in wanted}, " ".join(cmd)[:300])
         better = [r["part"] for r in rows if r["faster"]]
         out({"attempt": a.tried, "parts": [{"part": r["part"], "best_version": round(r["before"] * whole, 4), "attempt": round(r["after"] * whole, 4)} for r in rows],
              "next": f"faster for {', '.join(better)}: bring it into the project and run `perfctl check`" if better else
                      f"recorded as tried and not faster. {light.advise(m)['why']}"}, True)
         return
-    best = light.note_times(m, {k: v / whole for k, v in found.items()}, " ".join(cmd)[:300])
+    outside = {} if base["metric"] == "wall_seconds" else {k: round(v, 4) for k, v in found.items() if v > whole * light.LONGER}
+    found = {k: v for k, v in found.items() if k not in outside}
+    best = light.note_times(m, {k: v / whole for k, v in found.items()}, " ".join(cmd)[:300], whole)
     total = sum(found.values())
     out({"recorded": {k: round(v, 4) for k, v in sorted(found.items(), key=lambda kv: -kv[1])}, "seconds_in_parts": round(total, 4),
          "command_took": round(wall, 4), "best_version_takes": base["median"],
+         "shares": {k: f"{v / whole:.0%}" for k, v in sorted(found.items(), key=lambda kv: -kv[1])},
+         **({"not_in_the_goal": outside, "about_them": f"longer than the {base['metric']} of the best version, so they are not part of it and were not recorded"} if outside else {}),
          **({} if best else {"not_the_best_version": "the project has changes that were not checked yet, so these times count for no `--part` and no `left` list. "
                              "Time the parts before you change the project, or after `check`"}),
          **({"overlap": "the parts add up to more than the run: name parts that do not contain each other"} if total > 1.1 * whole else {}),
@@ -2687,7 +2706,8 @@ def _light_close(a, m: Mission):
         write_json(snapshot.store(m) / f"{n:03d}-before.json", dict(now, files=first["files"], best_files=now["files"]))
         snapshot.take(m, n, "after")
         built = any(Path(f).suffix in snapshot.BUILT_FROM for f in snapshot.changed(m, n))
-        if snapshot.changed(m, n) and (a.build or not built):
+        itself = _own_build(a, load(str(m.root / "recipes" / "main.json")), m)
+        if snapshot.changed(m, n) and (a.build or itself or not built):
             uneven = [r["noise_pct"] for r in (read_jsonl(m.baselines_history_path)[0], base)]
             pair, _, _ = _in_turn(m, n, str(m.root / "recipes" / "main.json"),
                                   light.MIN_TRIALS if max(uneven) > UNEVEN_PCT else 1, 1, a.build, set())
@@ -2961,7 +2981,7 @@ def main(argv=None):
     s.add_argument("change", help="what you changed and why it should help, in one line")
     s.add_argument("--part", metavar="PART", action="append", help="the part it speeds up, as `perfctl time` or `where` recorded it; several with commas, or repeat --part. score=1.1 or score=40%% without a recording is stored as claimed")
     s.add_argument("--less", metavar="none", help="none: this version does all the work the original did")
-    s.add_argument("--build", help="command that rebuilds a compiled program"); s.add_argument("--outside", action="store_true", help="the change is not in the project's files")
+    s.add_argument("--build", help="command that rebuilds a compiled program; none: the measured command compiles it itself"); s.add_argument("--outside", action="store_true", help="the change is not in the project's files")
     s.set_defaults(f=cmd_check)
     s = sub.add_parser("use", help="light mission, also after its end: put the best version, the original or version N into the project")
     s.add_argument("version", metavar="best|original|N"); s.set_defaults(f=cmd_use)
