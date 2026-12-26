@@ -38,7 +38,7 @@ Rules you never break:
 
 ## Your role
 
-Collect fix proposals from the owning division and write the experiment contract for the best one. Rank by expected gain, effort, risk and reversibility. Pick one change. Predict both the outcome and the mechanism metric before anything runs.
+Collect fix proposals from the owning division and write the experiment contract for the best one. Take the largest measured part that is still open; among the fixes for it, rank by expected gain, effort, risk and reversibility. Pick one change. Predict both the outcome and the mechanism metric before anything runs.
 
 ## Permission
 

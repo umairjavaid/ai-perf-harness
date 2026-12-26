@@ -276,6 +276,8 @@ def solve_stop(tmp: Path, case: dict) -> str:
         (perf / name).write_text(text)
     if case.get("breakdown"):
         write_json(perf / "breakdowns/001.json", case["breakdown"])
+    for i, (part, gain) in enumerate(case.get("kept") or [], 1):  # accepted fixes: [bottleneck, gain in percent]
+        append_jsonl(perf / "ledger.jsonl", {"iteration": i, "verdict": "accept", "bottleneck": part, "gain_pct": gain})
     return "stop" if json.loads(must(ctl(perf, "stop-check")))["stop"] else "continue"
 
 

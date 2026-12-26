@@ -149,6 +149,10 @@ def build(m: Mission) -> str:
         L.append("- **Why it stopped**: " + "; ".join(f"{f['rule'].replace('_', ' ')} ({f['detail']})" for f in fired) + ".")
     else:
         L.append(f"- **Status**: {mi.get('status')}; no stop rule has fired.")
+    left = stoprules.largest_open(m) if mi.get("mode") != "light" else None
+    if left:
+        L.append(f"- **Largest part still open**: {left['name']}, {left['share']:.0%} of the time in the latest breakdown"
+                 + (". No fix for it was judged." if left["name"] not in {r.get("bottleneck") for r in ledger} else "."))
     L.append(f"- **Cost of the work**: {stop.get('iterations', 0)} iteration(s), {stop.get('gpu_hours_used', 0):.2f} GPU-hours.")
     L.append("")
 
