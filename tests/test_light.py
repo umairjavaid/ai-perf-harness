@@ -329,7 +329,9 @@ class LightMissionTest(unittest.TestCase):
         self.confirm()
         s.run("measure")
         s.write("app2.py", "MS = 10\n")
-        res = s.run('check "halved" --part load=0.1 --less none')
+        why = s.run('check "halved" --part load=0.1 --less none', ok=False)  # this program only says that it is faster
+        self.assertIn("whole run only by", why)
+        res = s.run('check "halved" --part load=0.1 --less none --because "the test program prints a fixed number"')
         self.assertEqual((res["verdict"], "target" in res), ("kept", False), res)
         s.write(".perf/bench/load.py", "print('{\"ms\": 1, \"errors\": 0}\\n' * 3)")  # a benchmark made easier does not count
         s.write("app2.py", "MS = 9\n")
@@ -653,7 +655,7 @@ class LightMissionTest(unittest.TestCase):
             res = s.run("use 1")
             self.assertEqual(res["in_place"], "1")
             self.is_in_place(states["1"])
-            kept = s.dir / res["your_edits_are_kept_in"]["app.py"] if ended else s.dir / res["copies_of_what_was_replaced"] / "app.py"
+            kept = s.dir / res["your_edits_are_kept_in"]["app.py"]
             self.assertTrue(any(p.read_text() == mine for p in kept.parent.glob("app.py*")))
             s.run("use best")
         self.assertEqual((s.dir / "own.py").read_text(), "mine = 2\n")
@@ -744,16 +746,16 @@ class LightMissionTest(unittest.TestCase):
         s.run("measure")
         s.write("app.py", app(0.42, 0.3))
         check = 'check "a little less" --part load=0.5 --less none'
-        with mock.patch.dict("os.environ", AIPERF_CALL_SECONDS="0"):  # one round in each call
+        with mock.patch.dict("os.environ", AIPERF_CALL_SECONDS="0"):  # the first call only measures, then one round in each
             res = s.run(check)
-            self.assertEqual((res["verdict"], res["rounds_done"], res["rounds_at_most"]), ("not decided yet", 1, 12), res)
+            self.assertEqual((res["verdict"], res["rounds_done"], res["rounds_at_most"]), ("not decided yet", 0, 12), res)
             self.assertIn("run the same `perfctl check` again", res["next"])
             self.assertEqual(self.app.read_text(), app(0.42, 0.3))
             self.assertIn("not decided yet", s.run("next")["why"])
             self.assertIn("not measured", s.run("close", ok=False))
             f = s.dir / ".perf/rounds.json"  # as a killed call leaves it
             f.write_text(json.dumps({k: v for k, v in json.loads(f.read_text()).items() if k != "tree"}))
-            self.assertEqual(s.run(check)["rounds_done"], 2)
+            self.assertEqual([s.run(check)["rounds_done"] for _ in range(2)], [1, 2])
             for _ in range(10):
                 res = s.run(check)
                 if res["verdict"] != "not decided yet":
@@ -769,7 +771,7 @@ class LightMissionTest(unittest.TestCase):
             self.assertEqual(s.run('check "score a bit" --part score=0.3 --less none')["verdict"], "not decided yet")
             s.write("app.py", app(0.42, 0.28))
             res = s.run('check "score a bit more" --part score=0.3 --less none')
-            self.assertEqual((res["verdict"], res["version"], res["rounds_done"]), ("not decided yet", 3, 1))
+            self.assertEqual((res["verdict"], res["version"], res["rounds_done"]), ("not decided yet", 3, 0))
             s.run("use best")
         self.assertEqual(self.app.read_text(), app(0.42, 0.3))
         rows = [json.loads(x) for x in (s.dir / ".perf/ledger.jsonl").read_text().splitlines()]

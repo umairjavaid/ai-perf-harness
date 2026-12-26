@@ -2,7 +2,7 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
-## D-030 Work counts from its evidence, and an audit guards the gates (proposed, 2026-12-26)
+## D-030 Work counts from its evidence, and an audit guards the gates (accepted, 2026-12-26)
 
 **Problem.** The owner's brief of 2026-12-26 asked that agents, skills, hooks, prioritisation and verification be checked by code on every change. Checked on main at 1419c4f: the verdict counted a request for an agent as its work (F10); a breakdown could reuse the profile of a version that no longer exists; a contract's `bottleneck.share` was never compared with the measured share, although the predicted gain and the ledger use it; a smaller share could go first with no reason; the route was chosen once from the number of GPUs; and nothing in CI failed when a gate was weakened while its tests still passed.
 

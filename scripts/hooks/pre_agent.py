@@ -34,11 +34,11 @@ def main():
         why = roster.why_not(agent, roster.facts(m)) if agent else None
         if why:
             block(f"aiperf: '{name}' does not apply to this mission: it {why}. Choose from `perfctl roster --applicable`.")
-        twin = delegation.duplicate(m.delegations(), delegation.since_last_verdict(m), st, psha, known)
+        twin = delegation.duplicate(m.delegations(), delegation.since_last_verdict(m), st, psha, known, delegation.last_measured(m))
         if twin:
             block(f"aiperf: this exact request to '{name}' already ran and finished with an answer at {twin.get('at')} "
                   f"(\"{twin.get('excerpt', '')[:120]}\"). Use that answer, or ask something new: running it again costs the same and "
-                  "measures nothing new.")
+                  "measures nothing new. After a new measurement the same question is fine.")
     append_jsonl(m.root / "delegations.jsonl", {"phase": "requested", "subagent_type": st, "description": ti.get("description"),
                                                 "tool_use_id": data.get("tool_use_id"), "prompt_sha": psha, "prompt_chars": len(prompt),
                                                 "at": now_iso(), "at_ns": delegation.now_ns(), "session_id": data.get("session_id")})

@@ -269,10 +269,17 @@ def spent(m: Mission) -> bool:
     return bool(most) and len(m.ledger()) >= int(most)
 
 
+def usable(doc, keys: tuple = ()) -> bool:
+    """left.json may have been written by hand: a list that cannot be read counts as none."""
+    number = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)  # noqa: E731
+    return isinstance(doc, dict) and number(doc.get("unexplained", 0)) and isinstance(doc.get("parts"), list) and all(
+        isinstance(p, dict) and isinstance(p.get("name"), str) and number(p.get("share")) and set(keys) <= set(p) for p in doc["parts"])
+
+
 def leftovers(m: Mission) -> dict | None:
     """The parts of the best version as Claude timed them, or None when there is no list for this version."""
     doc = read_json(m.root / "left.json")
-    return doc if doc and doc["version"] == (m.baseline() or {}).get("iteration") else None
+    return doc if usable(doc, ("measured", "why")) and "unexplained" in doc and doc.get("version") == (m.baseline() or {}).get("iteration") else None
 
 
 def _whole(name: str, share: float, of: int) -> bool:
@@ -613,7 +620,8 @@ def earlier(m: Mission, most: int = 8) -> list[str]:
 
 def note_leftovers(m: Mission, parts: dict, timed: set, whys: dict, worked_out: set | None = None) -> dict:
     """Store the list. A reason given for a part before stays, unless the part is named again with a new one."""
-    old = {p["name"]: p.get("why") for p in (read_json(m.root / "left.json") or {}).get("parts") or []}
+    old = read_json(m.root / "left.json")
+    old = {p["name"]: p.get("why") for p in old["parts"]} if usable(old) else {}
     rows = [{"name": k, "share": round(v, 4), "measured": k in timed, "why": whys.get(k) or old.get(k),
              **({"worked_out": True} if k in (worked_out or ()) else {})} for k, v in sorted(parts.items(), key=lambda kv: -kv[1])]
     doc = {"version": m.baseline()["iteration"], "parts": rows, "unexplained": round(max(0.0, 1 - sum(parts.values())), 4), "at": now_iso()}
@@ -651,7 +659,7 @@ def untouched(m: Mission) -> dict | None:
     Time without a name counts too when it is more than every part that has one. A list of an earlier version still says which parts nobody
     looked at."""
     last = read_json(m.root / "left.json")
-    if not last or not last["parts"]:
+    if not usable(last, ("measured", "why")) or "unexplained" not in last or not last["parts"]:
         return None
     attempted = _attempted(m)
     never = [p for p in open_parts(m, last) if not _in(p["name"], attempted)]
@@ -692,17 +700,23 @@ def unfinished(m: Mission) -> str | None:
 FAILED_TRIES = 2  # tries at one part that gained nothing, from which another view helps more than a third idea of one's own
 
 
-def stuck_on(m: Mission) -> str | None:
-    """After two tries at one part that gained nothing: the guide, or the one specialist that the guide names. None once it was asked."""
+def failed_tries(m: Mission) -> dict:
+    """{part: measured tries that gained nothing since the last kept change to it}"""
     count: dict = {}
     for r in m.ledger():
-        for k in _names(str(r["bottleneck"])):
+        for k in _names(str(r.get("bottleneck") or "")):
             count[k] = 0 if r["verdict"] == "accept" else count.get(k, 0) + (r["verdict"] == "reject")
     now = (m.baseline() or {}).get("iteration")
     for r in attempts(m):
         for p in r["parts"]:
             if r.get("version") == now and not p["faster"]:
                 count[p["part"].lower()] = count.get(p["part"].lower(), 0) + 1
+    return count
+
+
+def stuck_on(m: Mission) -> str | None:
+    """After two tries at one part that gained nothing: the guide, or the one specialist that the guide names. None once it was asked."""
+    count = failed_tries(m)
     part = max(count, key=count.get, default=None)
     if part is None or count[part] < FAILED_TRIES:
         return None

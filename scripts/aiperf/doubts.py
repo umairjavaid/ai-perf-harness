@@ -46,6 +46,11 @@ def written_since(root: Path, t: float, skip: set) -> dict:
     return out
 
 
+def stamps(root: Path, files) -> dict:
+    """{file: when it was last written}, for those that are there."""
+    return {f: (root / f).lstat().st_mtime_ns for f in files if os.path.lexists(root / f)}
+
+
 def start_of(t: float | None = None) -> float:
     """File times come from a clock that may lag a little."""
     return (time.time() if t is None else t) - 0.05

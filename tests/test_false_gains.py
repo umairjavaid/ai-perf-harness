@@ -38,6 +38,13 @@ class FalseGainsTest(unittest.TestCase):
     def check(self, more="", ok=True):
         return self.s.run(f'check "a change" --part work=80% --less none {more}', ok=ok)
 
+    def test_a_wrong_answer_is_dropped(self):
+        s = self.begin(WORK.format(t=0.5))
+        s.write("app.py", WORK.format(t=0.1).replace("42", "41"))
+        res = self.check()
+        self.assertEqual((res["verdict"], res["put_back"]), ("not kept", ["app.py"]))
+        self.assertEqual((s.dir / "app.py").read_text(), WORK.format(t=0.5))
+
     def test_a_result_file_that_nobody_named_is_compared(self):
         two = WORK + "open('errors.csv', 'w').write('{e}')\nopen('run.log', 'w').write(str(time.time()))\n"
         s = self.begin(two.format(t=0.5, e="row 7"))

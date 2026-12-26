@@ -596,7 +596,7 @@ def _in_turn(m: Mission, n: int, recipe_file: str, count: int, per: int, build: 
         rounds = _per_round(rows)
         return enough(*({"outcome": {"values": [v for x in rows[k] for v in x["outcome"]["values"]]}, "rounds": rounds, "looks": "done"} for k in ("before", "after")))
 
-    if enough and not resume and time.monotonic() - STARTED + 2 * one_run > _call_seconds():
+    if enough and one_run and not resume and time.monotonic() - STARTED + 2 * one_run > _call_seconds():
         write_json(state, dict(key, done=0, round_seconds=round(2 * one_run, 1), about=about, tree=_tree(m, n)))
         signal.signal(signal.SIGTERM, old)
         return {"open": {"rounds_done": 0, "rounds_at_most": count, "minutes_left_at_most": round(count * 2 * one_run / 60, 1)}}, [], {}
@@ -1168,7 +1168,7 @@ def cmd_next(a, m: Mission):
     from aiperf import route
     res = nextstep.decide(m)
     r = route.advise(m) if m.exists() and m.mission().get("status") == "active" else None
-    if r and r["route"] != "stay" and r["mode"] == "light":  # only when the record calls for more help: every line here costs tokens
+    if r and r["route"] == "team" and r["mode"] == "light":  # the guide and its specialist are in `why` already
         res = dict(res, route={"want": r["route"], "next": r["next"], "because": [x["evidence"] for x in r["signals"]]})
     out(res, True)
 
@@ -2297,6 +2297,7 @@ def _light_capture(m: Mission, name: str, label: str) -> str:
     keeps = load(recipe).get("outputs")
     first, once, began, earlier = {}, {}, doubts.start_of(), doubts.earlier_files(m.root)
     top = snapshot.project(m)
+    just_before = doubts.stamps(top, doubts.written_since(top, began, set()))  # a file put in place a moment ago is not the run's
     own = {outputs.path_of(keeps, (Path(recipe).parent / load(recipe).get("cwd", ".")).resolve())} if keeps else set()
 
     def each(values):
@@ -2316,6 +2317,9 @@ def _light_capture(m: Mission, name: str, label: str) -> str:
         snapshot.note_generated(m, n, was)
     run = load(path)
     run["wrote"] = doubts.same_twice(once["files"], doubts.written_since(top, once["then"], own)) if once else {"same": doubts.written_since(top, began, own)}
+    for f, stamp in doubts.stamps(top, just_before).items():
+        if stamp == just_before[f]:
+            run["wrote"]["same"].pop(f, None)
     run["left_by_earlier_runs"] = [f for f in earlier if (top / f).is_file()]
     _log_run(m, path, run, pooled=True)
     kept = run.get("outputs")

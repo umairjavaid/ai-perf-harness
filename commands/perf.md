@@ -36,7 +36,7 @@ If `.perf/mission.json` exists and its mission is not done or stopped, run `perf
    `--less none` says that nothing the program did is skipped, shortened, sampled or taken from an earlier run. Speeding up the same work is the job, preparation included: the work stays, its method may change. Doing less of it needs the user's yes. A build for this machine's own CPU is fine when the program runs where it is built, as long as the answer stays the same; if it is shipped elsewhere, ask.
 6. **`perfctl close`** when `next` says so: every part of a tenth or more was tried, or has a measured reason to stay (`--why "<part>=<what you measured>"`). It compares the original and the best version once more and finishes `.perf/reports/report.md`, which holds every version. Tell the user what changed, before and after, and what is left. The gain you claim is the one `close` printed, not one you timed yourself.
 
-If two fixes for a measured part did nothing, `perfctl stuck` names the one agent for it, and says when the record calls for the team (`perfctl route`).
+If two fixes for a measured part did nothing, `next` names the guide to read, and then `perfctl stuck` the one agent for it.
 
 If the user is away and something is refused, do what the message says you can do yourself. End with a result, not only a question: what you measured, the cause, and the one command they need to run.
 
