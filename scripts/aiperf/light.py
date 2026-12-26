@@ -196,6 +196,7 @@ def record(m: Mission, n: int, change: str, parts: dict, timed: set, keep: list,
     hours = round(sum(float(r.get("gpu_hours") or 0) for r in ((before, after) if after.get("rounds") else (after,))), 4)
     was = m.baseline()["median"]
     rows = {k: {"part": k, "share": round(v, 4), **({"time": round(v * was, 4)} if d == "lower" else {})} for k, v in parts.items()}
+    rows.update({k: {"part": k, "share": None} for k, v in parts.items() if not v and k not in timed})
     order = order or {}
     worked_out = set(order.get("worked_out") or [])
     res = dict(res, light=True, iteration=n, change=change, files=files, work_kept=keep, measured=[r for k, r in rows.items() if k in timed],
@@ -430,11 +431,12 @@ def recorded(name: str, seen: dict) -> float | None:
     return None if None in each else sum(each)
 
 
-def parse_parts(items: list, base: dict, seen: dict, claimed: dict | None = None) -> tuple[dict, set]:
+def parse_parts(items: list, base: dict, seen: dict, claimed: dict | None = None, untimed: bool = False) -> tuple[dict, set]:
     """({part: share of the best version's time}, the parts perfctl saw timed itself) from "score", "score=1.1" or "score=40%".
 
     A recorded time wins over a number that is given. Without one the number is only a claim, and a claim cannot be the whole run.
-    `claimed` is the current list, whose parts need no number again."""
+    `claimed` is the current list, whose parts need no number again. With `untimed` a part that nobody timed gets the share 0, which `record`
+    stores as not known: the change is made by then, and asking for a time of the version before it would cost several steps."""
     out, timed, unit = {}, set(), base.get("unit") or "the unit of the metric"
     claimed = claimed or {}
     for p in items:
@@ -449,6 +451,9 @@ def parse_parts(items: list, base: dict, seen: dict, claimed: dict | None = None
             continue
         if not eq and name in claimed:
             out[name] = claimed[name]
+            continue
+        if not eq and untimed and name:
+            out[name] = 0.0
             continue
         if not eq:
             raise ValueError(f"{name!r}: perfctl has recorded no time for this part of the best version. {'Recorded: ' + ', '.join(claimed or seen) + '. ' if claimed or seen else ''}Several parts go with commas: \"load, score\". {TIME}. Without a recording write "
@@ -596,15 +601,15 @@ def open_parts(m: Mission, doc: dict) -> list[dict]:
 def unfinished(m: Mission) -> str | None:
     """Everything that is still missing, in one answer, or None when the mission may end.
 
-    It ends when every big part was tried or has a reason, when versions stop being kept, when a gain was small and no big part is
-    known that was never tried, or when the budget is spent."""
+    It ends when every big part was tried or has a reason, or when the budget is spent. When versions stop being kept, or a gain was
+    small, one attempt at every big part is enough."""
     led = m.ledger()
     if spent(m):
         return None
     seen, doc = (m.root / "left.json").exists(), leftovers(m)
     todo = open_parts(m, doc) if doc else []
     never = [p for p in todo if not _in(p["name"], _attempted(m))]
-    if seen and (misses(m) >= STALLED or (led and led[-1]["verdict"] == "accept" and led[-1]["gain_pct"] < SMALL_GAIN_PCT and not never)):
+    if seen and not never and (misses(m) >= STALLED or (led and led[-1]["verdict"] == "accept" and led[-1]["gain_pct"] < SMALL_GAIN_PCT)):
         return None
     if not doc:
         return (f"a new best version is in place, so its parts have changed. {SPLIT}" if seen else f"the parts of the best version are not known. {SPLIT}")

@@ -375,7 +375,6 @@ class LightMissionTest(unittest.TestCase):
         s.run("measure")
         s.write("app.py", app(0.2, 0.3))
         self.assertIn("what was slow", s.run('check "load faster"', ok=False))  # no record without a measured part
-        self.assertIn("<part>=<time", s.run('check "load faster" --part load', ok=False))
         self.assertIn("loads the scores", s.run('check "load less" --part load=0.5 --less "half of it"', ok=False))
         self.assertIn("where do the 0.", s.run('check "load faster" --part load=0.5 --less none')["next"])
         v = s.read(".perf/verdicts/001.json")
@@ -445,6 +444,21 @@ class LightMissionTest(unittest.TestCase):
         for text in ("1 of 3 were one change to the largest part", "load (62%) was larger and still open (no reason was given)", "the loop is shared"):
             self.assertIn(text.split(" (62%)")[0], report)
 
+    def test_a_part_that_nobody_timed_is_judged_and_marked(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        s.write("app.py", app(0.1, 0.3))
+        res = s.run('check "load in one go" --part load --less none')
+        self.assertEqual(res["verdict"], "kept")
+        self.assertIn("load", res["claimed_not_measured"])
+        v = s.read(".perf/verdicts/001.json")
+        self.assertEqual((v["claimed"], v["order"]["largest_first"]), ([{"part": "load", "share": None}], None))
+        self.assertIn("load (time not known)", (s.dir / ".perf/reports/report.md").read_text())
+        self.time_parts(load=0.1, score=0.3)
+        self.assertIn("Recorded: score, load", s.run('check "x" --part reading --less none', ok=False))  # a list is there: name one of its parts
+
     def test_steps_inside_a_part_replace_it_in_the_list(self):
         s = self.s
         self.start()
@@ -474,11 +488,9 @@ class LightMissionTest(unittest.TestCase):
         self.confirm()
         s.run("measure")
         s.write("app.py", app(0.1, 0.3))
-        self.assertIn("recorded no time", s.run('check "x" --part load --less none', ok=False))
         self.assertIn("whole run", s.run('check "x" --part load=5 --less none', ok=False))
         res = self.time_parts(load=0.1, score=0.3)
         self.assertIn("not checked yet", res["not_the_best_version"])
-        self.assertIn("recorded no time", s.run('check "x" --part load --less none', ok=False))
         s.run("use best")
         self.assertIn("load", self.time_parts(load=0.5, score=0.3)["recorded"])
         s.write("app.py", app(0.1, 0.3))

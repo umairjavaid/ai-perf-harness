@@ -2377,7 +2377,7 @@ def cmd_check(a, m: Mission):
     doc = light.leftovers(m)
     try:
         parts, timed = light.parse_parts([p for p in ",".join(a.part or []).split(",") if p.strip()], base, light.timings(m),
-                                         {p["name"]: p["share"] for p in doc["parts"]} if doc else {})
+                                         {p["name"]: p["share"] for p in doc["parts"]} if doc else {}, untimed=not doc and not light.timings(m))
     except ValueError as e:
         sys.exit(f"perfctl: --part {e}")
     if not parts:

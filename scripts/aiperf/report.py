@@ -71,7 +71,7 @@ def _versions(m: Mission, unit: str) -> list:
         v = read_json(p) or {}
         o = v.get("outcome") or {}
         L += [f"### {v.get('iteration')}. {v.get('change')}", "", f"- Decision: {said.get(v.get('verdict'), v.get('verdict'))}: {v.get('reason')}"]
-        rows = {k: [f"{x['part']} {_fmt(x['time'], unit) if x.get('time') is not None else ''} ({x['share']:.0%})".replace("  ", " ") for x in v.get(k) or []] for k in ("measured", "worked_out", "claimed")}
+        rows = {k: [f"{x['part']} (time not known)" if x["share"] is None else f"{x['part']} {_fmt(x['time'], unit) if x.get('time') is not None else ''} ({x['share']:.0%})".replace("  ", " ") for x in v.get(k) or []] for k in ("measured", "worked_out", "claimed")}
         if rows["measured"]:
             L.append(f"- Measured before the change: {', '.join(rows['measured'])}")
         if rows["worked_out"]:

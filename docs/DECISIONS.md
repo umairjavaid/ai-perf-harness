@@ -11,7 +11,8 @@ Newest first. Each entry: date, decision, why, status. "Proposed" means waiting 
 - `check` stores for each version how many parts it changed, whether a larger part was open, and the reason (`--why`). A version that bundles changes or passes over the largest part is judged all the same, and the answer asks for single checks or a reason. The report counts the versions that were one change to the largest part.
 - `start` lists the ids of the scenario cards and `time --guide <id>` prints one in the same call. Which cards were read is recorded.
 - `close` names everything that is missing at once and takes reasons with `--why`. `left` still works, and is no longer needed.
-- A small last gain ends a mission only when no big part is known that was never tried.
+- A small last gain, or three versions in a row that were not kept, ends a mission only when no big part is known that was never tried.
+- A change to a part that nobody timed is judged when no part times exist at all, and the record says that the time is not known. When times exist, `check` asks for one of the recorded names.
 
 **Alternatives.** Refusing a version that breaks the order would cost turns and could block a sound change. Guessing the card from words was rejected before; Claude chooses it.
 
