@@ -400,7 +400,7 @@ class LightMissionTest(unittest.TestCase):
 
     def test_one_change_at_a_time_from_the_largest_part_down(self):
         s = self.s
-        self.assertIn("ordinary-program", self.start()["guides"])
+        self.start()
         self.confirm()
         self.assertIn("--guide <id>", s.run("measure")["next"])
         with tempfile.TemporaryDirectory() as t:

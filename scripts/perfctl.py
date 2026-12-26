@@ -2229,7 +2229,7 @@ def _light_goal(a) -> tuple[dict, list]:
 
 def cmd_start(a, m: Mission):
     """Open a light mission in one command: machine check, goal, recipe and its preflight. The user then confirms the goal once."""
-    from aiperf import doctor, recipes, scenarios
+    from aiperf import doctor, recipes
     if not a.output and not a.guard:
         sys.exit("perfctl: name how to tell that the answer is still the same: --output FILE (the result file the program writes), --output - (what it "
                  "prints), or --guard NAME=KIND:LIMIT for a field the benchmark prints")
@@ -2273,7 +2273,7 @@ def cmd_start(a, m: Mission):
     past, cpus = light.earlier(m), light.cpu_limit(recipe, snapshot.project(m), inv)
     sure = m.mission().get("confirmed_by_user")  # they may answer while the machine is checked
     out({"mission": str(m.root), "goal": goal, **({"tried_here_before": past} if past else {}), **({"cpu_limit": cpus} if cpus else {}), "must_hold": same + [f"it still does this work: {k}" for k in a.keep] + [f"{g['name']} {g['kind']} {g['limit']:g}" for g in guards], "recipe": str(path),
-         "limits": dict(recipe["limits"], device=recipe["device"]), "guides": scenarios.ids(), **({"not_given_to_the_program": f"{', '.join(unseen)}: set in this shell and named in the project's code. If the program needs one, "
+         "limits": dict(recipe["limits"], device=recipe["device"]), **({"not_given_to_the_program": f"{', '.join(unseen)}: set in this shell and named in the project's code. If the program needs one, "
              "add its name to pass_env in the recipe before `perfctl measure`; the value is not stored"} if unseen else {}), **({"fix_before_measuring": pf["failures"]} if pf["failures"] else {}),
          **({"confirmed": "the user has confirmed this goal", "next": "`perfctl measure`"} if sure else {
              "for_the_user_only": f"! python3 {Path(__file__).resolve()} confirm-slo --by <name>",
@@ -3088,7 +3088,7 @@ def main(argv=None):
     s.add_argument("--here", action="store_true", help="profile although the work seems to run in a container")
     s.add_argument("--guide", metavar="ID", help="also print this scenario card"); s.set_defaults(f=cmd_where)
     s = sub.add_parser("time", help="light mission: run a command that prints <part>=<seconds> lines and record these times: perfctl time -- <command>")
-    s.add_argument("--guide", metavar="ID", help="also print the scenario card that fits what you see; `start` lists the ids")
+    s.add_argument("--guide", metavar="ID", help="also print the scenario card that fits what you see; `perfctl scenario` lists them")
     s.add_argument("--tried", metavar="WHAT AND WHY", help="the command runs an attempt in a scratch copy: compare --part with the best version and record it")
     s.add_argument("--part", action="append", help="with --tried: the part the attempt is about; several with commas, or repeat --part"); s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_time)
     s = sub.add_parser("left", help="light mission: the parts of the best version with their times, and which are worth an attempt")

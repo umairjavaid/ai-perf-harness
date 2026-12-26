@@ -16,13 +16,15 @@
 
 ### Changed
 - **The light route goes from the largest part to the smallest, one change per check** (D-029). `perfctl time` makes the list of parts itself, `check` names the next largest part and records whether a version was one change to the largest one, with the reason given by `--why`. Nothing is refused because of the order. The report counts it.
-- **The scenario cards reach the work**: `start` lists their ids, and `time --guide <id>` prints the card with the times.
+- **The scenario cards reach the work**: `/perf` lists their ids and asks for the fitting one first, and `time --guide <id>` prints the card with the times.
 - `start` names variables of the shell that the project's code mentions and the program will not get, also for scripts without a file suffix.
 - A light mission no longer ends after three misses or a small gain while a large part was never tried, or while most of the time has no name. One that ends anyway names that part.
 - Part times count as measured only when the timed copy also gave the program's answer. Typed or partial times are kept as claimed, and such an attempt does not count as tried.
 - `perfctl time` shows each part's own before and after and names a part that a change made slower. The report has a table of the parts, version by version.
 - After two tries at one part that gained nothing, `next` names the guide, or the one specialist that the guide names.
 - Tools of MCP servers that write files or run commands, and PowerShell, now meet the same gates as Bash and Edit (`pre_other.py`). While a mission is open, PowerShell may only read.
+- `/perf` has a path for systems that are reached only through commands.
+- A JSON argument whose text names a profiler or model server is no longer taken for a heavy job.
 - More requests in plain words are recognised: memory running out, cloud bills, jobs that hang, drag or miss the night.
 - Fewer refused calls in a light mission: a change to a part that nobody timed or listed is judged and marked, after a kept version the shares of the parts are worked out from the ones before (marked as such), a part is found by a unique part of its name, a refusal lists the recorded names, and `close` names everything that is missing at once and takes reasons with `--why`.
 - **A role counts only when its agent finished with an answer** (D-030). With Claude Code 2.1.358 the Agent tool returns when the agent is launched, an agent whose model call fails reports no finish, and one with nothing to say reports an empty one. New hooks record the launch, start and finish; `perfctl verdict` counts a role only from a finish with an answer of 20 characters or more, from aiperf and after the last verdict. An identical request whose twin already answered is refused.

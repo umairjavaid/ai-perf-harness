@@ -731,7 +731,7 @@ def next_part(m: Mission, hint: bool = True) -> str | None:
             f"--part \"{p['name']}\" --less none`{'' if guided(m) or not hint else '. Its guide: ' + GUIDE}{hidden}")
 
 
-GUIDE = "`perfctl scenario <id>`, the id from `start` that fits what you measured"
+GUIDE = "`perfctl scenario <id>`, the one that fits what you measured (without an id it lists them)"
 
 
 def note_guide(m: Mission, key: str) -> None:
@@ -772,7 +772,7 @@ def advise(m: Mission) -> dict:
         if led and led[-1]["verdict"] == "accept" and "," in str(led[-1]["bottleneck"]):
             back += "several parts changed at once, so time them again: each gets its own before and after. "
         return {"action": "change", "why": f"{back}where do the {b['median']:.3g} {b.get('unit') or ''} go? Time the parts in a scratch copy with timers that prints `<part>=<seconds>` lines and still gives the program's answer: "
-                                            f"`perfctl time --guide <id> -- <command>`, with the id from `start` that fits. Then change one thing in the largest part. {WHERE}; `perfctl scenario <id>` prints a guide alone, when the system "
+                                            f"`perfctl time --guide <id> -- <command>`, with the id of the guide that fits. Then change one thing in the largest part. {WHERE}; `perfctl scenario <id>` prints a guide alone, when the system "
                                             "has its own metrics instead of timers"}
     return {"action": "change", "why": back + (next_part(m, not stuck) or todo)}
 
