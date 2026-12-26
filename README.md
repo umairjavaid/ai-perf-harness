@@ -1,5 +1,7 @@
 # aiperf: an agent harness for AI systems performance engineering
 
+> **Not released yet.** Early Access has not started: please wait for version `0.3.0-beta.1` before you install. aiperf is experimental. Use it only on a Linux development machine, never on a production system, and stay with it while it works.
+
 aiperf turns Claude Code into an AI performance engineering team. It is built in the style of [ECC](https://github.com/affaan-m/ecc) (agents, skills, commands, hooks, rules), but for one job: making AI training and inference faster, cheaper and more efficient, with proof.
 
 The team of 39 agents follows the method and the stack layers of *AI Systems Performance Engineering* (Chris Fregly). This is an independent project, not affiliated with the book's author or publisher. Advice from other sources is marked "outside the book". The method is a strict before/after loop. Agents do the reasoning. A small deterministic tool, `perfctl`, keeps score, and hooks make the rules hard to skip.
@@ -9,6 +11,8 @@ The team of 39 agents follows the method and the stack layers of *AI Systems Per
 ```
 /perf "make my vLLM server answer faster on this laptop"
 ```
+
+This is the command after a manual install. If you installed the plugin, its commands start with `aiperf:`, so type `/aiperf:perf` instead of `/perf`, and the same for every command below.
 
 `/perf` checks the machine (`perfctl doctor`), picks the path (tune, deploy, estimate, incident, regression check), asks at most one question, and runs it. You confirm the target yourself with one command; nothing heavy runs before that and before the machine check passes.
 
@@ -120,7 +124,7 @@ In the team routes the main session starts every agent, so each delegation is lo
 
 ## Install
 
-**As a Claude Code plugin** (agents become `aiperf:<name>`):
+**As a Claude Code plugin** (agents become `aiperf:<name>`, and commands `/aiperf:<name>`, such as `/aiperf:perf`):
 
 ```
 /plugin marketplace add umairjavaid/ai-perf-harness
@@ -240,20 +244,6 @@ Edit `spec/roster.json` (role prompt, skills, tools with O/S/L tags and a real `
 - Scorekeeping is code (`perfctl`), so verdicts and stop rules are deterministic and testable.
 - Hooks enforce the method loop and the live-change gate rather than code-style checks.
 - Agents do not start other agents: division leads work in two calls (route, then merge), the main session runs the specialists, and every cross-cutting agent has a named step that calls it.
-
-## Running a mission unattended
-
-To let a mission run on its own (for example overnight on a workstation), start Claude Code headless inside the session cap, from the mission directory:
-
-```bash
-perfctl session --memory-gb 6 -- claude -p "/perf <goal>" --plugin-dir /path/to/ai-perf-harness \
-    --permission-mode auto --max-turns 400 --output-format stream-json > logs/mission.jsonl
-```
-
-- `--permission-mode auto` is needed: in `acceptEdits` every `perfctl` call waits for an approval nobody gives.
-- If you start it from a clean environment (`env -i ...`), keep `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, or `perfctl session` cannot create its memory-capped scope.
-- Confirm the SLO yourself first (`perfctl confirm-slo --by <you>`): an unattended session cannot do it for you.
-- Every GPU job still runs only under the guard, and the stop rules end the run.
 
 ## Project status
 
