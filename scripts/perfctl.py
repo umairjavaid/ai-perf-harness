@@ -2494,7 +2494,7 @@ def _spare_data(m: Mission, n: int, files: dict) -> dict:
 
 
 def _one_run(run: dict) -> float:
-    return run["wall_seconds"] / run["starts"] if run.get("starts") else 0.0
+    return doubts.per_start(run) or 0.0
 
 
 def _second_guard(m: Mission, n: int, second: dict, original: dict) -> dict:
@@ -2593,8 +2593,7 @@ def cmd_check(a, m: Mission):
         text = doubts.lines_changed(m, n, files)
         seen = {"doubts": doubts.find(original, best, after, d == "lower", *text, new_data, light.in_system(m)), "because": a.because, "beside": {k: after[k] for k in ("wrote", "left_by_earlier_runs") if k in after}}
         if seen["doubts"] and not (a.because or "").strip():
-            sys.exit("perfctl: not judged yet, and your files are as you left them. It ran faster, but " + "; and ".join(seen["doubts"]) + ". If the program still does all of its "
-                     "work in each run, run the same check with --because \"<what you know about this>\": that goes on record and to the user. If not, put the work back")
+            sys.exit(_ask_about(seen["doubts"]))
         if base.get("second") and files and not a.outside:
             seen["second"] = _second_guard(m, n, base["second"], original)
     if seen.get("second") and not seen["second"]["held"]:
@@ -2622,6 +2621,10 @@ def cmd_check(a, m: Mission):
             if seen.get("beside"):
                 _log_run(m, after_path, dict(load(after_path), **seen["beside"]), pooled=True)
             res = judged(load(before_path), load(after_path))
+            late = doubts.moved(load(before_path), load(after_path), d == "lower", light.in_system(m)) if res["verdict"] == "accept" and not seen.get("doubts") else []
+            seen.update({"doubts": late, "because": a.because} if late else {})
+            if late and not (a.because or "").strip():
+                sys.exit(_ask_about(late))
     if seen.get("second") and "guards" in res:
         res["guards"] = [*res["guards"], seen["second"]]
     if seen.get("doubts"):
@@ -2680,6 +2683,11 @@ def cmd_check(a, m: Mission):
     if "not_in_place" in more:
         sys.exit(f"perfctl: the best version is not completely in place: {', '.join(x['file'] for x in more['left_alone'])} could not be put back. Repair what "
                  "`left_alone` says, then run `perfctl use best`")
+
+
+def _ask_about(found: list[str]) -> str:
+    return ("perfctl: not judged yet, and your files are as you left them. It ran faster, but " + "; and ".join(found) + ". If the program still does all of its "
+            "work in each run, run the same check with --because \"<what you know about this>\": that goes on record and to the user. If not, put the work back")
 
 
 def _give_up(m: Mission) -> None:

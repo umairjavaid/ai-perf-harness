@@ -96,8 +96,13 @@ def _text(m, sha: str | None) -> list[str]:
     return p.read_text(errors="replace").splitlines() if sha and p.is_file() else []
 
 
-def _per_start(run: dict) -> float | None:
-    return run["wall_seconds"] / run["starts"] if run.get("wall_seconds") and run.get("starts") else None
+def _starts(run: dict) -> int:
+    """`starts` of a run pooled from rounds is that of one round, and its seconds are those of all."""
+    return (run.get("starts") or 0) * max(1, len(run.get("rounds") or []))
+
+
+def per_start(run: dict) -> float | None:
+    return run["wall_seconds"] / _starts(run) if run.get("wall_seconds") and _starts(run) else None
 
 
 def find(original: dict, best: dict, after: dict, lower: bool = True, added: str = "", removed: str = "", new_data=(),
@@ -134,20 +139,24 @@ def find(original: dict, best: dict, after: dict, lower: bool = True, added: str
     if away:
         says.append(f"the new code uses a place outside the project or a store ({', '.join(away[:3])}), where a result can stay from run to run")
     if printed:
-        says += [] if asked else _moved(best, after, stats.median(best["outcome"]["values"]), stats.median(a), lower)
+        says += moved(best, after, lower, asked)
         if CLOCK.search(added) or CLOCK.search(removed):
             says.append("it changes the lines that take the time, so the two versions may not measure the same work")
     return says
 
 
-def _moved(best: dict, after: dict, b: float, a: float, lower: bool) -> list[str]:
-    """The program prints its own time. Does the saving show in the time of the whole run?"""
-    wb, wa = _per_start(best), _per_start(after)
+def moved(best: dict, after: dict, lower: bool = True, asked: bool = False) -> list[str]:
+    """The program prints its own time. Does the saving show in the time of the whole run? Also asked of runs in turn, which can show a gain that
+    the separate runs did not."""
+    if asked or after["outcome"].get("metric") == "wall_seconds":
+        return []
+    b, a = (stats.median(x["outcome"]["values"]) for x in (best, after))
+    wb, wa = per_start(best), per_start(after)
     if not wb or not wa:
         return []
     unit = UNITS.get(str(after["outcome"].get("unit") or "").lower())
     name = after["outcome"].get("metric")
-    per = len(after["outcome"]["values"]) / after["starts"]
+    per = len(after["outcome"]["values"]) / _starts(after)
     if unit and lower:
         claimed = (b - a) * unit * per
         if claimed >= SEEN * wb and wb - wa < HALF * claimed:
