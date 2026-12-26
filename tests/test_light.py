@@ -693,7 +693,7 @@ class LightMissionTest(unittest.TestCase):
         self.start(run="sh run.sh", more="--output -")
         self.confirm()
         s.run("measure")
-        s.write("p.c", src % 400000)
+        s.write("p.c", src % 430000)
         res = s.run('check "sleep less" --part load=0.1 --less none')
         self.assertEqual(res["verdict"], "kept", res)
         self.assertTrue(list((s.dir / ".perf/runs").glob("001-*-round*.json")))  # too small a gain for separate runs
@@ -709,9 +709,9 @@ class LightMissionTest(unittest.TestCase):
         self.start(run="python3 tool.py", more="--output -")
         self.confirm()
         s.run("measure")
-        s.write("p.c", src % 400000)
+        s.write("p.c", src % 430000)
         self.assertIn("--build none", s.run('check "sleep less" --part load=0.1 --less none', ok=False))
-        self.assertEqual((s.dir / "p.c").read_text(), src % 400000)
+        self.assertEqual((s.dir / "p.c").read_text(), src % 430000)
         self.assertEqual((s.dir / ".perf/ledger.jsonl").read_text() if (s.dir / ".perf/ledger.jsonl").exists() else "", "")
         self.assertEqual(s.run('check "sleep less" --part load=0.1 --less none --build none')["verdict"], "kept")
 

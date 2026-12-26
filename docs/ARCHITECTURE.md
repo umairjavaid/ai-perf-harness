@@ -6,7 +6,7 @@ State described: `main` at PR 31, 2026-12-25, checked by reading the code and ru
 
 1. **Agents (reasoning).** 39 agents plus 4 division leads, each a Markdown subagent generated from `spec/roster.json` by `scripts/build_agents.py`. They profile, diagnose, plan and change code, and write hand-offs into `.perf/`. They are granted Claude Code's built-in tools only; specialised tools are shell commands listed in the roster. Each agent file preloads its skills and carries the resolved path of the engine and the hand-off rules (`tests/test_agent_context.py`). The main session starts every agent, so delegations are logged and gated in one place, and every agent has a named caller (a repo test enforces it).
 2. **perfctl (deterministic engine).** `scripts/perfctl.py` plus `scripts/aiperf/*.py`, standard library Python 3.9+, about 11,400 lines with the hooks and platform adapters. It never picks a fix. It keeps mission state, checks contracts, judges runs, ratchets the baseline, applies stop rules and names the next step. `perfctl scenario` (`spec/scenarios.json`) says what to measure first for a symptom; it holds candidates, not decisions.
-3. **Hooks (enforcement).** `hooks/hooks.json` registers 9 hook scripts on 7 events (`PreToolUse` Bash, Write/Edit and Agent; `PostToolUse` Write/Edit; `UserPromptSubmit`; `SessionStart`; `Stop`). They refuse what the rules forbid, and log each refusal to `.perf/audit.jsonl`. The Stop hook (no turn ends while a contract waits for its verdict) is on in the default `standard` profile.
+3. **Hooks (enforcement).** `hooks/hooks.json` registers 9 hook scripts on 7 events (`PreToolUse` Bash, Write/Edit and Agent; `PostToolUse` Write/Edit and Agent; `SubagentStart`; `SubagentStop`; `UserPromptSubmit`; `SessionStart`; `Stop`). They refuse what the rules forbid, and log each refusal to `.perf/audit.jsonl`. The Stop hook (no turn ends while a contract waits for its verdict) is on in the default `standard` profile.
 
 The orchestrator is the engineer's own Claude Code session playing the Chief Performance Engineer through `/perf` or `/perf-mission`. There is no running service.
 
@@ -59,7 +59,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | Live-change gate on the commands perfctl starts itself (recipe, `--build`, `guard`, `profile`, search commands) | `aiperf/preflight.py: check`, `perfctl.py: _refuse_live` | Tested; reads the command, not what a script or make target it starts does |
 | Cross-mission memory | `aiperf/memory.py` (`~/.aiperf/experience.jsonl` or `AIPERF_MEMORY_DIR`) | Partial: flat file, one user, one writer at a time |
 | Scorecard and recurring failures | `aiperf/metrics.py`, `aiperf/failures.py` | Implemented |
-| File snapshots per contract and automatic undo on a reject | `aiperf/snapshot.py`, `perfctl snapshot` | Implemented for project files (git or not; files over 10 MB are not copied). Moves only `change.files` when the contract names them, lists the rest, and keeps a copy of whatever it replaces. Services, kernel settings and containers still need the contract's rollback step |
+| File snapshots per contract and automatic undo on a reject | `aiperf/snapshot.py`, `perfctl snapshot` | Implemented for project files (git or not; files over 10 MB are not copied; what is not covered is in RECOVERY.md). Moves only `change.files` when the contract names them, lists the rest, and keeps a copy of whatever it replaces. Services, kernel settings and containers still need the contract's rollback step |
 | Output comparison: the recipe's result file, before against after (exact, text, JSON with tolerance) | `aiperf/outputs.py`, `output_match` guard in `perfctl verdict` | Implemented; opt-in per recipe, the verdict warns without it |
 | Alternating before and after runs (ABBA order, judged by the gain per round, D-016) | `perfctl capture-pair`, `aiperf/verdict.py: _outcome` | Tested; for recipes that start from the project's files |
 | Accepted changes kept in place | `snapshot.lost`, `perfctl snapshot reapply` | Implemented for project files: a file that went back to a version before an accept is reported by `perfctl next`, the edit gate and the Stop hook; a file edited into something new is left to its author |
@@ -77,7 +77,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 - **Commands:** 11 in `commands/`, with `/perf` as the front door.
 - **Rules:** 8 files in `rules/aiperf/` (a manual install loads only `always.md` into every session; the team commands read the rest). **Schemas:** 8 (breakdown, contract, hand-off, mission, proposal, recipe, run, work order) in `schemas/`. **Contexts:** 3 in `contexts/`.
 - **MCP servers:** none. `.claude-plugin/plugin.json` declares skills and commands; agents and hooks load by convention.
-- **Tests:** 546 unit tests, 574 labelled engine eval cases (569 pass; the 5 failures are documented gaps: 3 in the heavy-job gate, 2 in recognising a request), a demo mission, CI on Python 3.9 and 3.12.
+- **Tests:** 630 unit tests, 580 labelled engine eval cases (575 pass; the 5 failures are documented gaps: 3 in the heavy-job gate, 2 in recognising a request), a demo mission, CI on Python 3.9 and 3.12.
 - **Benchmark:** lives in the separate repo `umairjavaid/aiperf-bench` and drives this harness from outside.
 
 ## A mission

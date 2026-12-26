@@ -25,6 +25,12 @@ def new_text(path: Path, ti: dict) -> str:
     return text
 
 
+def keep_a_copy(m, path: Path, text: str) -> None:
+    why = snapshot.before_edit(m, path, text)
+    if why:
+        block(f"aiperf: {why}.")
+
+
 def main():
     if disabled():
         return
@@ -69,6 +75,7 @@ def main():
         why = light.closed(m)
         if why and shellwrite.is_project_code(Path(path), m):
             block(f"aiperf: {why}.")
+        keep_a_copy(m, Path(path), new_text(Path(path), ti))
         return
     ready, bad = contract.usable(m)
     if not ready and not shellwrite.scratch(Path(path), m) and not shellwrite.new_note(Path(path), m):
@@ -80,6 +87,7 @@ def main():
               "Run the loop: baseline -> profile -> diagnose -> plan (write .perf/contracts/NNN.json) -> then change one thing. "
               "A benchmark or measuring script goes in `.perf/bench/`, which needs no contract. To edit outside the loop, ask the user to run `perfctl pause` (a human-only switch).")
     snapshot.ensure_before(m, deadline_s=5)  # a contract written from the shell has no copy yet; take it before the first edit
+    keep_a_copy(m, Path(path), new_text(Path(path), ti))
 
 
 if __name__ == "__main__":
