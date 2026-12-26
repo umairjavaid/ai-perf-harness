@@ -548,7 +548,7 @@ def _pool(m: Mission, n: int, rows: dict, looks: str | None) -> tuple[dict, list
     for k, rs in rows.items():
         run = dict(rs[-1], outcome=dict(rs[-1]["outcome"], values=[v for x in rs for v in x["outcome"]["values"]]), rounds=rounds,
                    interleaved=True, label=f"{len(rounds)} alternating rounds", telemetry=_merge_telemetry([x.get("telemetry") for x in rs]),
-                   gpu_hours=round(sum(x["gpu_hours"] for x in rs), 4), wall_seconds=round(sum(x["wall_seconds"] for x in rs), 1),
+                   gpu_hours=round(sum(x["gpu_hours"] for x in rs), 4), wall_seconds=round(sum(x["wall_seconds"] for x in rs), 3),
                    **({"looks": looks} if looks else {}))
         seen = [x.get("machine") or {} for x in rs]
         run["machine"] = dict(seen[-1], exclusive=all(s.get("exclusive") for s in seen))

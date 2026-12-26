@@ -328,8 +328,8 @@ class LightMissionTest(unittest.TestCase):
         self.start(run="python3 .perf/bench/load.py", more="--metric ms --unit ms --guard errors=max:0 --target 1200")
         self.confirm()
         s.run("measure")
-        s.write("app2.py", "MS = 1000\n")
-        why = s.run('check "halved" --part load=0.1 --less none', ok=False)  # it only says so: the claim is far larger than any start-up time
+        s.write("app2.py", "MS = 1000.0\n")  # another size: Python would reuse the bytecode of a file with the same size and second
+        why = s.run('check "halved" --part load=0.1 --less none', ok=False)  # this program only says that it is faster, by far more than its start varies
         self.assertIn("whole run only by", why)
         res = s.run('check "halved" --part load=0.1 --less none --because "the test program prints a fixed number"')
         self.assertEqual((res["verdict"], "target" in res), ("kept", False), res)
