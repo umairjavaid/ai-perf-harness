@@ -48,7 +48,7 @@ AIPERF's hooks read the commands Claude wants to run and refuse known dangerous 
 | Layer | Stops | Does not stop |
 | --- | --- | --- |
 | Claude Code's permission prompts | commands you say no to | what an approved program does |
-| AIPERF's hooks | `sudo`, live changes, unguarded heavy jobs, edits to results | programs with an unknown name, make targets, shell files, anything you run yourself |
+| AIPERF's hooks | `sudo`, live changes, unguarded heavy jobs, edits to results | programs with an unknown name, make targets, shell files, edits made through MCP tools, anything you run yourself |
 | The resource guard | one job taking all memory; with a systemd user session a hard cap, without one a watchdog | reading or changing your files and saved logins, using the network, starting work through `at` or cron |
 
 So:
@@ -71,6 +71,11 @@ Changes to live systems, `sudo`, and confirming a goal always need you. AIPERF g
 - In a session started with `perfctl session`, a program outside the guard that reaches the session's limit can stall instead of being stopped. End it yourself. Jobs that `perfctl` starts have a limit of their own.
 - Programs that use Docker's API (Docker SDKs, testcontainers) cannot be measured. The `docker` command works, also inside scripts.
 - If your program prints a time or a date, AIPERF compares the rest of the answer and tells you which value it leaves out. Check that this is right.
-- **Only the output you name is compared.** If the program writes a second result file and a faster version breaks it, AIPERF keeps that version and does not warn. Name an output that covers everything, or let a small script print all results.
+- **A mission can end with the biggest part still open.** Working from the biggest part to the smallest is what Claude is told to do, not something AIPERF enforces. After a kept gain under 5%, or three dropped versions in a row, a mission may close although a larger part was never tried. Look at "What is left" in the report, and ask Claude to go on with the largest part.
+- **A faster version can be kept that is not really better.** An audit on 2026-12-26 showed four ways, none of which AIPERF warns about:
+  - *Something that was not compared is broken.* Only the output you name is compared, for the one input that is timed. A second result file can be emptied, or an answer written into the code, unnoticed. Name an output that covers everything, and try the final version on another input yourself.
+  - *The answer was stored.* A version that saves its result and only reads it the next time looks much faster. Look for new cache files, and run the program once with other input.
+  - *Work moved out of the timed part.* When the program prints its own time (`--metric`), a version can start its timer later. Compare the time of the whole command too.
+  - *The machine got faster.* A gain of 20% or more is accepted without running both versions in turn, so plugging in a laptop can look like a gain. Keep power and load the same. The comparison at the end of the mission runs both in turn and is the number to trust.
 - **Do not edit the project while a mission runs.** When a version is dropped, your own edits since the last kept version are undone with it, and new code files of yours are moved away. Copies stay in `.perf/snapshots/`, in a folder that ends in `-removed`.
 - The words "same work" are Claude's statement. The output comparison is the only automatic check.

@@ -20,6 +20,7 @@ Point Claude Code at a slow program. AIPERF times the original, times every chan
 ## What it is not
 
 - **Not shown to be better than plain Claude Code.** It uses more tokens and time. What you get is the measuring, the check and the record.
+- **Not proof against every false gain.** It checks the output you name for the input it times, and a mission can end while a bigger part is still open. [Known problems](EARLY_ACCESS.md#known-problems) lists the cases.
 - **Not a security sandbox.** Hooks and limits prevent common accidents.
 - **Not for unattended runs, production systems or untrusted code.** Unattended missions are refused.
 - **Not validated** on A100 or H100, several GPUs, distributed training, TPU, AMD or edge devices. GPU, PyTorch and the specialist agents are experimental.
