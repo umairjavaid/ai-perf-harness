@@ -1,254 +1,106 @@
-# aiperf: an agent harness for AI systems performance engineering
+# AIPERF: measured performance work inside Claude Code
 
-> **Not released yet.** Early Access has not started: please wait for version `0.3.0-beta.1` before you install. aiperf is experimental. Use it only on a Linux development machine, never on a production system, and stay with it while it works.
+**Early Access, version 0.3.0-beta.1. Experimental. Use it on a Linux development machine you trust, with Claude Code's permission prompts on.**
 
-aiperf turns Claude Code into an AI performance engineering team. It is built in the style of [ECC](https://github.com/affaan-m/ecc) (agents, skills, commands, hooks, rules), but for one job: making AI training and inference faster, cheaper and more efficient, with proof.
+**What it is.** An open-source Claude Code plugin for systematic performance work: one measured improvement after another, working from the biggest part of the running time to the smallest, with every version tracked and checked. You say what is too slow. Claude finds where the time goes and tries fixes. A small program called `perfctl` times every version, checks that the answer is still the same, keeps the best version and writes down what was tried.
 
-The team of 39 agents follows the method and the stack layers of *AI Systems Performance Engineering* (Chris Fregly). This is an independent project, not affiliated with the book's author or publisher. Advice from other sources is marked "outside the book". The method is a strict before/after loop. Agents do the reasoning. A small deterministic tool, `perfctl`, keeps score, and hooks make the rules hard to skip.
+**The problem.** A faster program is not enough if nobody can say what changed, whether the gain is real, whether the answer is still right, or what is left to do. An AI assistant can be wrong about each of these. AIPERF takes the measuring and the decision away from the model, and leaves a record you can check.
 
-## Start here
-
-```
-/perf "make my vLLM server answer faster on this laptop"
-```
-
-This is the command after a manual install. If you installed the plugin, its commands start with `aiperf:`, so type `/aiperf:perf` instead of `/perf`, and the same for every command below.
-
-`/perf` checks the machine (`perfctl doctor`), picks the path (tune, deploy, estimate, incident, regression check), asks at most one question, and runs it. You confirm the target yourself with one command; nothing heavy runs before that and before the machine check passes.
-
-For a hard memory limit on everything the session starts, launch Claude Code through the harness:
-
-```bash
-perfctl session -- claude
-```
-
-## What's inside
-
-| Part | Count | Where |
-| --- | --- | --- |
-| Agents (6 levels, 7 stack divisions) | 39 agents + 4 division leads | `agents/`, generated from `spec/roster.json` |
-| Skills (method loop + domain playbooks) | 45 skills | `skills/` |
-| Slash commands | 11 commands | `commands/` |
-| Hooks | 9 hook scripts on 7 events | `hooks/hooks.json`, `scripts/hooks/` |
-| Rules | 8 rule files; only `always.md` is loaded in every session, the team routes read the others | `rules/aiperf/` |
-| Quick-win checklist | 32 items | `spec/checklist.json` |
-| Scenario cards | 56 scenarios and a general method | `spec/scenarios.json` |
-| State engine | `perfctl` | `scripts/perfctl.py`, `scripts/aiperf/` |
-| Hand-off and recipe schemas | 8 | `schemas/` |
-| Tests | unit tests + labelled engine evals | `tests/`, `evals/` |
-
-## Project documents
-
-The product charter and the plan live in `docs/`: [charter](docs/CHARTER.md), [product strategy](docs/PRODUCT_STRATEGY.md), [architecture](docs/ARCHITECTURE.md), [open-source boundaries](docs/OPEN_SOURCE_BOUNDARIES.md), [commercial platform (future)](docs/COMMERCIAL_PLATFORM.md), [roadmap](docs/ROADMAP.md), [decisions](docs/DECISIONS.md), [compatibility](docs/COMPATIBILITY.md) and [validation evidence](docs/VALIDATION.md).
-
-## How a mission runs
-
-On one machine, `/perf` takes the **light route**. Claude works alone and freely; perfctl measures, compares and keeps the best version:
-
-```
-/perf "this report takes a minute, make it faster"
-
-perfctl start (machine check, goal, recipe) -> you confirm the goal once -> perfctl measure (the original)
-   +--> perfctl time records the parts; change the largest -> perfctl check: timed again, answer compared with the original's
-   |    faster and the same: kept. Otherwise the best version is put back
-   +---- until Claude sees nothing more to fix
-perfctl left: every part of the best version with its time, adding up to the total
-   +--> try each part of a tenth or more, with the scenario card that fits -> perfctl check -> list again
-perfctl close: the original and the best version once more in turn, then the report
-```
-
-A profiler (`perfctl where`) runs only when timings do not show where the time goes. No agent is called unless Claude is stuck in a specialist's field (`perfctl stuck`).
-
-Several GPUs or nodes (`/perf-mission`), or a hard problem on one machine (`/perf-team`), get the team of agents:
-
-```
-/perf-mission "my training job is slow, find what is worst and fix it"
-
-perfctl doctor (machine check; `perfctl tools --install` sets up missing profilers) -> intake (one question at most) -> you run perfctl confirm-slo
-   -> perfctl recipe init -> preflight -> baseline (in the resource guard)
-   -> hygiene pass: perfctl checklist, one contract per unmet quick win
-   +--> profile (every share cites a tool and a file) -> pick top Amdahl ceiling
-   |    -> code-intelligence maps it to source -> diagnose (regime + confirmed cause)
-   |    -> lead routes -> applicable specialists propose -> lead merges (max 3)
-   |    -> planner writes the experiment contract (one change, predictions, guards, rollback)
-   |    -> before run -> change -> after run (identical recipe, GPU telemetry recorded)
-   |    -> perfctl verdict (accept / suspicious / reject / void; baseline ratchets on accept)
-   |    -> recorder documents the setting -> perfctl stop-check
-   +---- loop until a stop rule fires -> perfctl report + explainer at the user's level
-```
-
-`/perf-team` is **quick mode**, for one machine: three agent calls per iteration instead of eight (`diagnosis` profiles, confirms and proposes in one call; the planner and verification stay separate). After a rejected fix the full effort tiers apply to that bottleneck.
-
-## The team, and who calls whom
-
-In the team routes the main session starts every agent, so each delegation is logged and gated in one place. Every agent has a named caller, and a repo test fails if one does not:
-
-- The method agents (inventory, baseline, profiling, diagnosis, planner, verification, recorder) are the steps of the loop.
-- Divisions with three or more specialists have a lead (platform, GPU kernel, framework, inference). The others are called directly; `perfctl next` returns the route.
-- `code-intelligence` runs before diagnosis at medium and high effort. `autotuning-loop` owns `perfctl sweep`. `research-scout` is called when fixes keep being rejected or every bottleneck is parked, and marks ideas that are outside the book. `guardrails-governance` and `correctness-numerics` run at the gate and after numeric changes. `regression-sentinel` and `incident-troubleshooter` run from their commands.
-- `perfctl roster --applicable` filters the team by the hardware inventory and the task. A multi-GPU specialist is not called on a one-GPU machine; the hook blocks it.
-
-## What is enforced, not just suggested
-
-| Rule from the design | Enforced by |
-| --- | --- |
-| No change without a confirmed SLO and an open contract | `pre_edit` blocks edits and `pre_bash` blocks shell writes (`sed -i`, redirects, `patch`, inline Python and similar) in an active mission. Only the user confirms (`perfctl confirm-slo`), and editing the SLO, guards, budget, thresholds or mode afterwards withdraws it |
-| The agent cannot switch its own gates off | the SLO confirmation, sandbox marks and pause live in `.perf/approvals/`, written only by human-only commands the hook refuses from Claude |
-| Contract has every field: regime, one change, outcome + mechanism prediction, guards, recipe, rollback | `post_write` hook runs `perfctl contract check` on every contract write |
-| Before and after use the identical recipe | `perfctl verdict` voids runs whose recipe hash differs |
-| Verdict logic (accept, suspicious then rerun, reject on mechanism-only, neither, or any broken guard) | `scripts/aiperf/verdict.py`, unit-tested |
-| An unmeasured guard counts as broken | `verdict.py` |
-| A rejected change is undone | perfctl copies the project's files when a contract opens and puts them back on a reject. Only the files the contract names (`change.files`) move; other changes and later edits are reported, and a copy of whatever is replaced stays in `.perf/snapshots/`. Changes outside the project's files still need the contract's rollback step |
-| A faster wrong answer is rejected | the recipe's `outputs` names the result file and tolerance; `verdict` compares before and after. Without it the verdict warns |
-| Slow drift cannot pass for a gain | `perfctl capture-pair` alternates before and after runs, and the gain per round decides (D-016). Used when the recipe starts from the project's files |
-| Every guard the user confirmed is in the contract, no looser | `perfctl contract check` and `verdict` |
-| The bar is fixed before the result is known; captured timings are not edited | `perfctl capture` log, checked by `verdict` |
-| A before run that drifted from the baseline proves nothing | `verdict.py` |
-| Baseline only improves (ratchet); noisy baselines refused | `perfctl baseline` and `verdict` |
-| Rejected changes never retried in the same context | tried-change ledger, keyed by change key + a context hash of machine-read facts (GPU, driver, CUDA, kernel) and the baseline recipe |
-| A share of time needs a measurement behind it | `post_write` rejects a breakdown item without `source_tool` and an existing `evidence_file`, or citing a tool that is not installed |
-| A mission ends on "hardware limit" only with a measured ceiling | `stop-check` ignores `ceiling_fraction` without an Nsight Compute or ceiling-benchmark report |
-| A GPU run really ran on the GPU, and both runs had the same clocks | the guard records GPU utilization, temperature and the job's presence on the card; `verdict` voids a silent CPU fallback or a pair where one side was thermally throttled |
-| Only agents that fit the machine are used | `perfctl roster --applicable`; `pre_agent` hook and `contract check` refuse the rest |
-| Oscillation block, attempt limit per bottleneck | `perfctl contract check` |
-| Seven stop rules (target met, speed of light, diminishing returns, budget, ideas exhausted, guard conflict, void loop) | `perfctl stop-check`; GPU-hours count every capture, also voided ones |
-| No live change without Guardrails + human yes | `pre_bash` hook classifies live commands (Kubernetes, containers, cloud CLIs, services, `git push`); only a human-written approval unblocks them; Claude cannot write approvals |
-| The harness cannot be edited while it is judging a mission | `pre_edit` and `pre_bash` hooks |
-| Ledgers and verdicts cannot be edited by hand | `pre_edit` and `pre_bash` hooks |
-| Study the hardware before anything runs; GPU vs CPU decided from it | `perfctl inventory` (CPU/ISA, NUMA, memory/swap/THP, PCI accelerators with bound driver and PCIe link, NVIDIA state, desktop session, storage, network, cgroups); `baseline set` and `preflight` refuse without a fresh one |
-| A GPU that is present but unusable (e.g. on `nouveau`) stops the mission | `preflight` refuses until the driver works or a human runs `perfctl approve-fallback` |
-| Every failure point checked before a run | `perfctl preflight`: declared device, peak memory vs safe budget, disk, ports, command |
-| Heavy jobs cannot crash or freeze the machine | `perfctl capture` / `perfctl guard`: memory cap, RAM and cores reserved for the OS and desktop, a GPU memory budget that leaves the display its share, watchdog on memory, swap, pressure, GPU memory and GPU temperature, container limits for `docker run`, OOM priority on the job; `pre_bash` blocks unguarded model servers, training, profilers that launch the workload, and recipe scripts run directly |
-| GPU recipes do not run on battery | `preflight` refuses; `perfctl doctor` reports battery and power-saver mode |
-| sudo, drivers, kernel modules, packages, reboots stay with the human | `pre_bash` blocks them in every mode, mission or not |
+**Who it is for.** Engineers with a slow program that runs from one command and gives a result that can be compared. It does not promise a speedup.
 
 ## Install
 
-**As a Claude Code plugin** (agents become `aiperf:<name>`, and commands `/aiperf:<name>`, such as `/aiperf:perf`):
-
-```
-/plugin marketplace add umairjavaid/ai-perf-harness
-/plugin install aiperf@aiperf
-```
-
-**Manual install** into a project (or `--target user` for `~/.claude`):
+You need Linux, Python 3.9 or later as `python3`, git, and Claude Code 2.1.295 or later (`claude --version`).
 
 ```bash
-git clone https://github.com/umairjavaid/ai-perf-harness
-python3 ai-perf-harness/scripts/install.py --target project --project-dir /path/to/your/project
+claude plugin marketplace add umairjavaid/ai-perf-harness#v0.3.0-beta.1
+claude plugin install aiperf@aiperf
 ```
 
-This copies agents, skills, commands and rules, puts the runtime in `.claude/aiperf/`, registers hooks in `.claude/settings.json`, and adds a `perfctl` shim in `~/.local/bin`. `--uninstall` removes hooks and runtime.
+Then start a new Claude Code session. [INSTALL.md](docs/INSTALL.md) has updating, uninstalling and an install without the plugin system.
 
-Requirements: Python 3.9+ on the machine where Claude Code runs. Profilers (Nsight Systems, Nsight Compute, DCGM, nccl-tests, engine benchmarks) are used if present; perfctl itself needs only the standard library.
+## Your first optimization
 
-## Hook profiles
+[The sample program](examples/first_run/README.md) needs only Python. Or use your own project, committed to git:
 
-Set `AIPERF_HOOK_PROFILE`:
+```
+claude --permission-mode default
+> /aiperf:perf "python3 report.py is slow, make it faster, report.json must stay the same"
+```
 
-- `minimal`: live-change gate and state-file guard only.
-- `standard` (default): plus a note that points Claude to `/perf` when you ask for speed in plain words and no mission is open, the contract gate (no project change while a mission is open and its goal is unconfirmed, or without an open contract), hand-off validation, session status, and a Stop hook that will not end a turn while a contract waits for its verdict, and asks once to check `perfctl next` when Claude stops after you confirmed the goal and before any change was judged.
-- `strict`: the same as `standard` today (the Stop hook used to be strict-only).
+The option matters: Claude Code now starts in auto mode, which runs commands without asking you, and AIPERF refuses to run a mission that way. In an open session, press Shift+Tab until it says manual mode.
 
-Every refusal is logged to `.perf/audit.jsonl`, without what looks like a password or key. A gate that crashes or cannot read a mission file refuses the call and says how to repair the file. Ledgers, verdicts, the baseline, approvals and the inventory are tamper-evident: `perfctl verify` compares them with what perfctl last wrote, and verdicts are refused after an outside change until a human runs `perfctl verify --accept --by NAME --reason "..."`. This is evidence, not a lock: run untrusted agents as another user or in a container for a hard boundary.
+1. Claude reads the program and proposes a goal: what gets timed and what must stay the same.
+2. You confirm the goal by running the one command it shows you. Claude cannot confirm it for you.
+3. Claude measures, changes code and measures again. A version that is not faster, or gives another answer, is undone.
+4. You get a report in `.perf/reports/report.md`. AIPERF commits and pushes nothing. While a mission is open, it refuses a `git push` by Claude until you approve it; a commit is up to Claude Code's permission prompt.
+5. To go back, during the mission or after it, ask Claude for the version you want: `perfctl use N`, `use best` or `use original`.
 
-`AIPERF_HOOKS=off` disables all hooks. The live-change gate is active only in projects with a `.perf/` mission unless `AIPERF_LIVE_GATE=always`.
+[GETTING_STARTED.md](docs/GETTING_STARTED.md) has a checklist for your own project.
 
-## Commands
+## What a result looks like
 
-| Command | Does |
+A real run of the sample program on a 4-core cloud machine. Its waste was planted and the changes were written beforehand, so this shows how AIPERF measures and decides, not what Claude finds. [Repeat it](examples/first_run/README.md) in about two minutes, without a model.
+
+| Change | Before | After | Decision |
+| --- | --- | --- | --- |
+| Look visitors up in a set | 5.57 s | 3.40 s | kept: same report |
+| Take percentiles from every tenth request | 3.40 s | 1.83 s | dropped: faster, but the answer changed |
+| Group the response times once | 3.40 s | 1.99 s | kept: same report |
+| Cut the hour out of the time stamp | 1.99 s | 0.52 s | kept: same report |
+| Read the file in one go | 0.55 s | 0.58 s | dropped: not shown to be faster |
+
+Timed again without AIPERF, 8 runs each in turn: 5.66 s before, 0.51 s after, with identical output. [Full report](examples/first_run/RESULT.md).
+
+## How it works
+
+```
+/aiperf:perf "make this faster"
+  start    check the machine, set the goal      -> you confirm it once
+  measure  time the original
+    time the parts -> change the largest -> check: timed again, answer compared
+    faster and the same: kept. Otherwise the best version comes back
+  close    original and best timed once more in turn, then the report
+```
+
+Claude reasons and edits. `perfctl` measures and decides; it uses only the Python standard library. Hooks keep the two apart, so that Claude cannot edit a result or confirm its own goal. [REFERENCE.md](docs/REFERENCE.md) explains all of it.
+
+**How improvements are measured.** The same command runs several times before and after, under a memory limit. When the gain is small, both versions run in turn, up to 12 rounds, until it is clear whether the gain is real. The original and the best version are timed once more at the end. Two missions on one machine take turns, but other programs can still disturb a result.
+
+**How correctness is checked.** After every run `perfctl` compares the output you named with the original's: exact bytes, text, or JSON with a tolerance. If it differs, the version is dropped, however fast it is. Only the output you named is compared, so name one that covers everything. The comparison cannot notice work that was skipped without changing that output, so read the diff.
+
+## What works where
+
+| | Status |
 | --- | --- |
-| `/perf` | the front door: machine check, pick the path, run it |
-| `/perf-mission` | the full loop with the whole team, for several GPUs or nodes |
-| `/perf-team` | the small team on one machine, for a problem the light route did not solve |
-| `/perf-status`, `/perf-report` | where things stand; the report from the ledger plus a plain summary |
-| `/perf-deploy` | get a model serving for non-AI users, then tune |
-| `/perf-incident`, `/perf-regression` | triage a failure; check for and bisect a slowdown |
-| `/perf-estimate` | memory, compute, GPU count and cost estimates |
-| `/perf-improve` | find a recurring failure in past missions and propose one tested change to the harness |
-| `/perf-approve` | shows the human the pending live change and the approval command (Claude cannot approve) |
+| **Enabled:** one program on one Linux machine, on the CPU, through `/aiperf:perf`: timing, answer check, rollback, report, local history, CPU profiling with py-spy | tested, and used in real sessions |
+| **Experimental:** one NVIDIA GPU, CUDA, PyTorch and other frameworks | used on one laptop GPU (RTX 3050) and a CPU sample |
+| **Experimental:** the specialist agents (`/aiperf:perf-team`, `/aiperf:perf-mission`) | tested without a model; their benefit is unknown |
+| **Not validated:** A100 or H100, several GPUs or nodes, distributed training, TPU, AMD GPUs, Jetson and Android, Kubernetes | code exists, never run on the real hardware |
+| **Disabled:** unattended runs | refused, but by a rule, not a sandbox |
+| **Off limits:** production systems, untrusted code | nothing isolates a program AIPERF runs |
+| **Not supported:** Windows, macOS, WSL | `perfctl` does not start on Windows; the others are not tested |
 
-Single stages (inventory, baseline, profile, diagnose, plan, verify, one kernel) are described in the `perf-method-loop` skill; ask for them in words.
+[EARLY_ACCESS.md](docs/EARLY_ACCESS.md) has the details.
 
-## perfctl at a glance
+## Known limitations
 
-| Command | Does |
-| --- | --- |
-| `perfctl doctor [--python PY]` | one line per check with the fix: GPU and driver, free GPU memory, RAM budget, guard, session cap, hooks, profilers, disk, battery |
-| `perfctl session -- claude` | start Claude Code inside one memory-capped scope |
-| `perfctl init`, `confirm-slo` (human), `status`, `next` | mission state; `next` names the step, the effort tier, the route and extra agents to call |
-| `perfctl inventory`, `preflight`, `recipe init --kind vllm\|sglang\|train\|script` | study the machine; check a recipe; write a recipe sized from the inventory |
-| `perfctl capture`, `guard`, `baseline`, `confirm` | run under the guard; set and confirm the baseline. `parse.file` reads a tool's own result file (json, jsonl, csv, regex) |
-| `perfctl capture-pair --contract C --recipe R` | alternate before and after runs by swapping the changed files |
-| `perfctl snapshot list\|diff\|restore --iteration N` | the file copies behind the automatic undo |
-| `perfctl snapshot reapply` | put back accepted changes that are no longer in the project |
-| `perfctl measure` | the baseline if there is none, the before profile and its breakdown, in one command |
-| `perfctl try [--judge]` | before and after runs in turn, the after profile, the mechanism metric and the verdict, in one command |
-| `perfctl close` | end a finished mission: status, memory and report |
-| `perfctl scenario [id]` | what to measure first for a symptom, how the result separates the causes, and the method for a problem that is not listed ([docs/SCENARIOS.md](docs/SCENARIOS.md)) |
-| `perfctl checklist [--set id=met\|unmet\|na]` | quick wins for this machine and task |
-| `perfctl roster --applicable` | the agents that fit this machine and task |
-| `perfctl contract check`, `sweep`, `verdict [--before baseline --check-run F]`, `stop-check` | the experiment: one change, an optional one-parameter sweep, the verdict, the stop rules |
-| `perfctl regress --recipe F` | baseline recipe against the stored baseline; exit 3 on a regression (CI-friendly) |
-| `perfctl report`, `metrics`, `memory`, `failures` | the report, the harness scorecard, experience across missions |
-| `perfctl approve [--last]`, `approve-fallback`, `sandbox`, `pause`, `resume` | human only |
+- **It is not a faster Claude Code.** Its purpose is the systematic way of working and the record, not a better speedup. In 45 sessions with Claude Haiku 5.5 on five CPU programs, three per program and configuration, an earlier version (`9e054aa`) showed no measurable difference in speed: 0.97x, 95% interval 0.91 to 1.03. It used 3.6 times the tokens and 2.3 times the time. Two of its 15 sessions ended with no gain because AIPERF's own checks stopped them; that is fixed, but not yet shown with a model on those programs. AIPERF had been developed on these programs, so this says little about others. [VALIDATION.md](docs/VALIDATION.md) has all the evidence.
+- **It can stop too early.** Claude is told to work from the biggest part to the smallest, but a mission can still end while a bigger part was never tried. The report lists what is left.
+- **It can keep a false gain.** AIPERF does not notice a second result file that broke, an answer that is right only for the timed input, an answer stored from an earlier run, work moved out of a time the program prints itself, or a machine that became faster between two runs. Read the diff and try the final version on other input. [EARLY_ACCESS.md](docs/EARLY_ACCESS.md#known-problems) says how each one looks.
+- **The hooks are not a security sandbox.** They catch common accidents, such as `sudo`, a `kubectl` change or a model server started without a memory limit. They cannot see inside a program Claude writes and runs. Read a command before you approve it.
+- **Programs run as you.** They can read your files and use the network. Use a machine, container or user account without production credentials.
+- **It costs tokens.** The plugin adds about 18,000 characters to each session (measured with Claude Code 2.1.358; roughly 4,500 tokens at four characters each), and a mission uses more than asking Claude directly.
+- **Nothing is sent anywhere by AIPERF.** Records stay in `.perf/` in your project and `~/.aiperf`. Claude Code itself talks to its model as usual.
 
-## What the hooks cannot stop
+## Something wrong?
 
-Hooks recognise commands; they cannot see inside every program. Known gaps, kept as labelled cases in `evals/cases/gate.json` so they cannot be forgotten:
+Start with [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). `/aiperf:perf-status` shows where a mission stands.
 
-- A script with a new name that loads a model (`python my_tool.py`) when it is not a recipe's command. The classifier knows model servers, training launchers, profilers and recipe scripts, not arbitrary code.
-- A heavy job started by a program the agent wrote and then ran, or hidden behind `make`, `bash -c "$(cat file)"` or a notebook kernel that is already running.
-- A write or a live change made by a program: `python fix.py` or `./deploy.sh` may edit files or call an API, and the hook sees only the file name. The gate reads redirects, common writing tools, git commands that change the working tree, downloads, archives and inline Python, not every possible program.
-- A performance request in unusual words or another language than English: the note that points Claude to `/perf` reads a word list. Type `/perf` to be sure. The note is advice; Claude can still ignore it.
-- Anything you type yourself with `!`: hooks apply to Claude's tool calls, not to your shell.
+## Feedback
 
-What still protects the machine in those cases: start the session with `perfctl session -- claude`, so everything Claude launches shares one memory cap; keep Claude Code's permission prompts on for Bash; and read `perfctl doctor` before a heavy session. Hooks are a seat belt for an honest agent, not a sandbox for a hostile one.
+Early Access exists to learn from real workloads, also from the ones where AIPERF did not help. Open an issue with the [feedback or bug form](https://github.com/umairjavaid/ai-perf-harness/issues/new/choose). Please do not post source code, credentials or private data; the forms say what to leave out. AIPERF collects nothing by itself. [SUPPORT.md](SUPPORT.md) says what help to expect, [SECURITY.md](SECURITY.md) how to report a security problem, [CONTRIBUTING.md](CONTRIBUTING.md) how to send a change.
 
-## Harness scorecard
+## License
 
-`perfctl metrics` (or `perfctl --json metrics`) reports accept rate, diagnosis hit rate, prediction bias per agent, recovery after a reject, GPU-hours per accepted change, and false accepts. A false accept is only visible if someone reports it, so when an accepted change turns out bad, run `perfctl regressed --iteration N --note "..."`.
-
-## Memory across missions
-
-`perfctl memory promote` stores a mission's judged results, and `perfctl memory search` finds them in later missions. Only results with a verdict are stored. The store is `~/.aiperf/experience.jsonl`; **set `AIPERF_MEMORY_DIR` per client** so one client's systems never show up in another's mission.
-
-## Mission state
-
-Everything lives in `.perf/` in the project being optimized: `mission.json`, `status.jsonl`, `workload.json`, `checklist.json`, `baseline.json`, `recipes/`, `runs/`, `breakdowns/`, `work-orders/`, `proposals/`, `contracts/`, `sweeps/`, `verdicts/`, `approval-requests/`, `approvals/` (human-only switches and approvals), `snapshots/` and `outputs/` (file copies and results, git-ignored), `ledger.jsonl`, `tried.jsonl`, `voids.jsonl`, `reports/`. See `rules/aiperf/handoffs.md` and `schemas/`.
-
-## Try it without a GPU
-
-```bash
-python3 examples/demo_mission.py
-```
-
-Runs a three-iteration mission with synthetic numbers: an accepted NCCL fix, a rejected data loader change (and the blocked retry), an accepted GPU-decode fix, and the target-met stop.
-
-## Is a change to the harness an improvement?
-
-```bash
-python3 evals/run.py                    # score the engine, fail on any regression
-python3 evals/run.py --write-baseline   # ratchet after a fix; refused if anything got worse
-```
-
-`evals/cases/` holds labelled cases for the four decisions the engine makes: verdicts, contract checks, the live and heavy-job gates and stop rules. The number to watch is **false permits**: bad changes accepted, unapproved commands allowed, missions ended early. Known gaps are listed in `evals/baseline.json`. When a mission shows the engine judging wrongly, add the case first, then fix it. These evals test the engine, not the agents' reasoning.
-
-## Changing the team
-
-Edit `spec/roster.json` (role prompt, skills, tools with O/S/L tags and a real `cmd` or `file`, `applies_when`, success metric), run `python3 scripts/build_agents.py`, and commit both. CI fails if the generated files drift.
-
-## Design differences from ECC
-
-- One domain, so one roster file generates every agent instead of hand-maintained agent files.
-- Scorekeeping is code (`perfctl`), so verdicts and stop rules are deterministic and testable.
-- Hooks enforce the method loop and the live-change gate rather than code-style checks.
-- Agents do not start other agents: division leads work in two calls (route, then merge), the main session runs the specialists, and every cross-cutting agent has a named step that calls it.
-
-## Project status
-
-Pre-release, and not yet shown to beat Claude Code without it: that comparison comes before the first release. The engine is covered by unit tests and labelled cases, and has been used on CPU workloads and one laptop GPU. Datacenter GPUs, multi-GPU jobs, TPUs, AMD GPUs and edge devices are implemented but not validated on real hardware. [VALIDATION.md](docs/VALIDATION.md) says exactly what has been shown.
-
-## License and contributing
-
-MIT, see [LICENSE](LICENSE). Every agent, skill, profiler, check and safety feature is in this repo and stays free. A paid product for teams with many workloads may come later in a separate repo; nothing here depends on it ([boundaries](docs/OPEN_SOURCE_BOUNDARIES.md)). See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md).
+MIT, see [LICENSE](LICENSE). Every agent, playbook, check and safety feature is in this repository and stays free ([boundaries](docs/OPEN_SOURCE_BOUNDARIES.md)). The method follows *AI Systems Performance Engineering* by Chris Fregly; this is an independent project, not affiliated with the author or publisher. Project documents: [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md), [decisions](docs/DECISIONS.md), [changelog](CHANGELOG.md).

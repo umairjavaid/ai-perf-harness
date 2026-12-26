@@ -33,3 +33,5 @@ jobs:
         run: python3 evals/run.py
       - name: Demo mission runs
         run: python3 examples/demo_mission.py
+      - name: The first example, a whole mission with real timings
+        run: python3 examples/first_run/demo.py

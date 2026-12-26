@@ -498,6 +498,24 @@ def open_parts(m: Mission, doc: dict) -> list[dict]:
     return [p for p in doc["parts"] if p["share"] >= BIG_PART and not explained(p) and not _in(p["name"], tried)]
 
 
+def _state(m: Mission, name: str) -> str:
+    """What the record says about a big part that is still open."""
+    kept = {p for r in m.ledger() if r["verdict"] == "accept" for p in _names(str(r["bottleneck"]))}
+    dropped = {p for r in m.ledger() if r["verdict"] != "accept" for p in _names(str(r["bottleneck"]))}
+    now = m.baseline()["iteration"]
+    scratch = {p["part"].lower(): r["version"] for r in attempts(m) for p in r["parts"] if p["faster"]}
+    parts = {name.lower(), *(q.strip().lower() for q in name.split("+"))}
+    if any(scratch.get(p) == now for p in parts):
+        return "tried in a scratch copy, where its own timer showed less time: bring it into the project and check it"
+    if parts & kept:
+        return "changed in a version that was kept, and still big"
+    if parts & scratch.keys():
+        return "tried in a scratch copy of an earlier version"
+    if parts & dropped:
+        return "tried in a version that did not count, because it failed, was not judged or gave another answer"
+    return "not tried yet"
+
+
 def unfinished(m: Mission) -> str | None:
     """What the second pass still asks for, or None when the mission may end.
 
@@ -520,7 +538,7 @@ def unfinished(m: Mission) -> str | None:
         return f"only claimed, not measured: {', '.join(guessed)}. {TIME}: `perfctl left \"<part>\" ...` with all parts"
     todo = open_parts(m, doc)
     if todo:
-        return ("not tried yet: " + ", ".join(f"{p['name']} ({p['share']:.0%})" for p in todo) + f". {ASK}. {TRY}. For a part that cannot get "
+        return ("big parts still open: " + ", ".join(f"{p['name']} ({p['share']:.0%}, {_state(m, p['name'])})" for p in todo) + f". {ASK}. {TRY}. For a part that cannot get "
                 "faster: `perfctl left --why \"<part>=<what you measured that shows it>\"`. A part is at its limit only when its rate is near what this "
                 "hardware is known to reach, or when changing what could move it (threads against the CPU limit, block or batch size, library, build) "
                 "gained nothing. The largest part needs an attempt all the same")
@@ -551,7 +569,8 @@ def advise(m: Mission) -> dict:
         return {"action": "change", "why": f"measured. Work as you would without the harness: change whatever is worth it, then `perfctl check \"<what you changed>\"`. {WHERE}"}
     k = misses(m)
     if k:
-        return {"action": "change", "why": f"not kept, so the best version is back in place. `perfctl use {led[-1]['iteration']}` brings yours back if it "
+        but = ", except what `not_covered` names" if snapshot.not_covered(m) else ""
+        return {"action": "change", "why": f"not kept, so the best version is back in place{but}. `perfctl use {led[-1]['iteration']}` brings yours back if it "
                 f"only needs a repair. {SECOND}. {WHERE}"}
     b = m.baseline()
     return {"action": "change", "why": f"where do the remaining {b['median']:.3g} {b.get('unit') or ''} go? Time the parts again, with the steps your change added, take "
