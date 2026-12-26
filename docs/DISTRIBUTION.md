@@ -1,6 +1,6 @@
 # How to publish the Early Access
 
-Status: decided by the owner on 2026-12-25: **A, make this repository public** at the release (D-028). Nothing has been published yet.
+Status: decided by the owner on 2026-12-25: **A, make this repository public** at the release (D-028). The owner made it public on 2026-12-26, before the release, while the release candidate was still being tested.
 
 ## What the history holds
 
@@ -34,7 +34,7 @@ From the release on, the ten cases are public with their answers. They stay usef
 ## Steps, after the owner's yes to the release
 
 1. Merge the release pull request and check that every test passed on that commit.
-2. The owner makes the repository public and turns on private vulnerability reporting (GitHub, Settings).
+2. The owner makes the repository public (done on 2026-12-26) and turns on private vulnerability reporting (GitHub, Settings).
 3. Tag `v0.3.0-beta.1` on that commit and publish it as a pre-release.
 4. Install it once from GitHub in an empty home folder, before inviting anyone.
 
