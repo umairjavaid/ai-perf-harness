@@ -324,17 +324,17 @@ class LightMissionTest(unittest.TestCase):
     def test_a_benchmark_with_its_own_metric_and_guard(self):
         s = self.s
         s.write(".perf/bench/load.py", "import json, app2\nfor i in range(3):\n    print(json.dumps({'ms': app2.MS + i / 100, 'errors': 0}))\n")
-        (s.dir / "app2.py").write_text("MS = 20\n")
-        self.start(run="python3 .perf/bench/load.py", more="--metric ms --unit ms --guard errors=max:0 --target 12")
+        (s.dir / "app2.py").write_text("MS = 2000\n")
+        self.start(run="python3 .perf/bench/load.py", more="--metric ms --unit ms --guard errors=max:0 --target 1200")
         self.confirm()
         s.run("measure")
-        s.write("app2.py", "MS = 10\n")
-        why = s.run('check "halved" --part load=0.1 --less none', ok=False)  # this program only says that it is faster
+        s.write("app2.py", "MS = 1000.0\n")  # another size: Python would reuse the bytecode of a file with the same size and second
+        why = s.run('check "halved" --part load=0.1 --less none', ok=False)  # this program only says that it is faster, by far more than its start varies
         self.assertIn("whole run only by", why)
         res = s.run('check "halved" --part load=0.1 --less none --because "the test program prints a fixed number"')
         self.assertEqual((res["verdict"], "target" in res), ("kept", False), res)
         s.write(".perf/bench/load.py", "print('{\"ms\": 1, \"errors\": 0}\\n' * 3)")  # a benchmark made easier does not count
-        s.write("app2.py", "MS = 9\n")
+        s.write("app2.py", "MS = 900\n")
         self.assertIn("benchmark script changed", s.run('check "cheat" --part load=0.1 --less none', ok=False))
 
     def test_start_names_a_variable_the_program_will_not_get(self):
