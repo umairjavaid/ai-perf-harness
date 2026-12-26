@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0-beta.1 (Early Access, not released yet)
+## 0.3.0-beta.1 (Early Access, 2026-12-26)
 
 The first version meant for people outside the project. It is experimental and attended only: [what is supported](docs/EARLY_ACCESS.md). It is not shown to beat plain Claude Code.
 
