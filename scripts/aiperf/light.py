@@ -36,6 +36,8 @@ SMALL_GAIN_PCT = 5   # a kept version of the second pass that won less than this
 MOST_REFUSALS = 2    # how often one mission's `close` may send Claude back
 WHOLE = 0.97         # a claimed time from this share on is the whole run's, not a part's
 
+WHOLE_NAMES = {"main", "<module>", "__main__", "total", "whole", "all", "run"}
+
 WHERE = "`perfctl where` profiles when your own timings do not show it"
 SECOND = ("When you see nothing more to fix, start the second pass: time every part of the best version with `perfctl time -- <command>` and run "
           "`perfctl left \"<part>\" ...`")
@@ -76,6 +78,11 @@ def answer_changed(m: Mission, recipe: dict) -> str | None:
     say = lambda f: "nothing" if not f else "what the command prints" if f == "-" else f  # noqa: E731
     return (f"the answer check was changed before the first measurement. At the start it compared {say(was['outputs'])} of `{was['command']}`; now it compares "
             f"{say(now.get('file'))} of `{shlex.join(map(str, recipe.get('command') or []))}`. Say what is no longer compared, and why")
+
+
+def confirmed(m: Mission) -> str:
+    who = m.switches().get("slo_confirmed") or {}
+    return f"confirmed by {who.get('by')} on {str(who.get('at'))[:16].replace('T', ' ')} UTC; nothing is left to confirm"
 
 
 def on(m: Mission) -> bool:
@@ -286,6 +293,15 @@ def attempts(m: Mission) -> list[dict]:
     return [r for r in read_jsonl(m.root / "timings.jsonl") if r.get("attempt")]
 
 
+def note_unjudged(m: Mission, n: int, change: str, why: str) -> None:
+    """A version that failed while it was timed has no verdict, but the trail names it."""
+    append_jsonl(m.root / "timings.jsonl", {"version": m.baseline()["iteration"], "best": False, "unjudged": change, "as": n, "why": " ".join(why.split())[:300], "at": now_iso()})
+
+
+def unjudged(m: Mission) -> list[dict]:
+    return [r for r in read_jsonl(m.root / "timings.jsonl") if r.get("unjudged")]
+
+
 def note_times(m: Mission, shares: dict, source: str) -> bool:
     """Store part times that perfctl saw itself. True when they are about the best version, False when the project was already edited."""
     best = not edits(m)
@@ -329,7 +345,7 @@ def parse_parts(items: list, base: dict, seen: dict, claimed: dict | None = None
             out[name] = claimed[name]
             continue
         if not eq:
-            raise ValueError(f"{name!r}: perfctl has recorded no time for this part of the best version. {TIME}. Without a recording write "
+            raise ValueError(f"{name!r}: perfctl has recorded no time for this part of the best version. Several parts go with commas: \"load, score\". {TIME}. Without a recording write "
                              f"<part>=<time in {unit}>, or <part>=<percent>%, and the record says claimed, not measured")
         try:
             share = float(t[:-1]) / 100 if t.endswith("%") else float(re.sub(r"\s*s$", "", t)) / base["median"]

@@ -70,9 +70,13 @@ def _versions(m: Mission, unit: str) -> list:
     L = L if len(L) > 2 else L + ["None yet.", ""]
     tried = light.attempts(m)
     if tried:
-        L += ["## Attempts in a scratch copy", ""]
-        L += [f"- {r['attempt']}: " + ", ".join(f"{p['part']} {p['before']:.0%} to {p['after']:.0%} of the time" + ("" if p["faster"] else ", not faster")
+        L += ["## Attempts in a scratch copy", "", "Their answers were not compared with the original's, so none of them is a result. What was kept is listed above.", ""]
+        L += [f"- {r['attempt']}: " + ", ".join(f"{p['part']}: " + ("the copy's own timer showed less time; not verified" if p["faster"] else
+                                                                   f"not faster ({p['before']:.0%} of the time before, {p['after']:.0%} in the copy)")
                                                for p in r["parts"]) for r in tried] + [""]
+    failed = light.unjudged(m)
+    if failed:
+        L += ["## Versions that failed before they could be judged", ""] + [f"- {r['unjudged']}: {r['why']}" for r in failed] + [""]
     return L
 
 
@@ -99,6 +103,8 @@ def build(m: Mission) -> str:
             L.append(f"- **Target**: {_fmt(slo['target'], unit)} ({d} is better): {'met' if met else 'not met'}.")
     else:
         L.append("- No baseline was set, so there is no before and after to report.")
+    if mi.get("mode") == "light" and mi.get("confirmed_by_user"):
+        L.append(f"- **Goal**: {light.confirmed(m).split(';')[0]}.")
     alone = read_jsonl(m.root / attended.LOG)
     if alone:
         L.append(f"- **Run without a person approving commands** ({', '.join(sorted({r['mode'] for r in alone}))} mode, switched on with {attended.SWITCH}).")
@@ -111,6 +117,9 @@ def build(m: Mission) -> str:
         L.append(f"- **Answer check**: {light.answer_changed(m, recipe).split('. Say ')[0]}.")
     if mi.get("mode") == "light" and mi.get("stopped_because"):
         L.append(f"- **What is left**: {mi['stopped_because']}")
+    if mi.get("in_place") and mi["in_place"] != "best":
+        L.append(f"- **In the project now**: {'the original program' if mi['in_place'] == 'original' else 'version ' + mi['in_place']}, chosen after the mission ended. "
+                 "The result above is the best version's: `perfctl use best`.")
     if mi.get("unfinished"):
         L.append(f"- **Closed before everything big was tried**: {mi['unfinished']}")
     fired = stop.get("fired") or []

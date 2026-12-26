@@ -514,7 +514,7 @@ def _pair_key(m: Mission, n: int, recipe_file: str, build: str | None, per: int)
 
 
 def _tree(m: Mission, n: int) -> str:
-    return stable_hash({f: [x["sha"], x["mode"]] for f, x in snapshot.scan(m, n, keep=False).items()})
+    return stable_hash({f: [x["sha"], snapshot.runnable(x["mode"])] for f, x in snapshot.scan(m, n, keep=False).items()})
 
 
 def _earlier_rounds(m: Mission, n: int, done: int) -> dict | None:
@@ -2143,6 +2143,9 @@ def cmd_left(a, m: Mission):
         parts, timed = light.parse_parts(a.parts or list(known), base, seen, known)
     except ValueError as e:
         sys.exit(f"perfctl: {e}")
+    whole = [p for p, share in parts.items() if share >= light.WHOLE and p.split(" (")[0].strip().lower() in light.WHOLE_NAMES]
+    if whole:
+        sys.exit(f"perfctl: {whole[0]!r} is the whole program, not a part of it: time the steps inside it and list those. {light.TIME}")
     if not parts:
         sys.exit("perfctl: name the parts of the best version with their times: perfctl left \"load\" \"score\". " + light.TIME)
     whys = {}
@@ -2308,7 +2311,7 @@ def _light_measure(a, m: Mission):
         writes.append((m.mission_path, raw, False))
     journal.commit(m.root, "setting the baseline", writes)
     other = light.answer_changed(m, recipe)
-    _shown(m, runs=run["outcome"]["values"], **({"warning": warn} if warn else {}), **({"tell_the_user": other} if other else {}))
+    _shown(m, runs=run["outcome"]["values"], goal=light.confirmed(m), **({"warning": warn} if warn else {}), **({"tell_the_user": other} if other else {}))
 
 
 def _light_only(m: Mission) -> None:
@@ -2350,7 +2353,7 @@ def cmd_check(a, m: Mission):
         sys.exit("perfctl: nothing to compare with yet: run `perfctl measure` on the original program first")
     doc = light.leftovers(m)
     try:
-        parts, timed = light.parse_parts([p for p in (a.part or "").split(",") if p.strip()], base, light.timings(m),
+        parts, timed = light.parse_parts([p for p in ",".join(a.part or []).split(",") if p.strip()], base, light.timings(m),
                                          {p["name"]: p["share"] for p in doc["parts"]} if doc else {})
     except ValueError as e:
         sys.exit(f"perfctl: --part {e}")
@@ -2389,7 +2392,8 @@ def cmd_check(a, m: Mission):
         _build(m, a.build, str(recipe_file))
     try:
         after_path = str(m.root / "runs" / f"{n:03d}-after.json") if going else _light_capture(m, f"{n:03d}-after", a.change)
-    except SystemExit:
+    except SystemExit as e:
+        light.note_unjudged(m, n, a.change, str(e))
         print("perfctl: this version was not judged and your files are as you left them: repair it and check again, or drop it with `perfctl use best`",
               file=sys.stderr)
         raise
@@ -2476,22 +2480,53 @@ def _give_up(m: Mission) -> None:
 
 
 def cmd_use(a, m: Mission):
-    """Put the best version, or an earlier attempt, into the project. What is there now is kept as a copy."""
-    _light_only(m)
-    _give_up(m)
+    """Put the best version, the original or version N into the project, also after the mission has ended. Edits that no version holds are kept as a copy."""
+    ended = light.on(m) and m.mission().get("status") in ("done", "stopped")
+    if ended:
+        _refuse_if_tampered(m, "this")
+    else:
+        _light_only(m)
+        _give_up(m)
     n = m.next_iteration()
-    if not snapshot.manifest(m, n, "before"):
+    best = snapshot.manifest(m, n, "before")
+    if not best:
         sys.exit("perfctl: there is no copy of the best version")
-    snapshot.take(m, n, "after")
-    stay = _spare_data(m, n, snapshot.changed(m, n))
-    res = snapshot.restore(m, n)
-    if a.version != "best":
-        k = int(a.version) if a.version.isdigit() else -1
-        if not snapshot.manifest(m, k, "after"):
-            sys.exit(f"perfctl: there is no version {a.version}")
-        res = snapshot.restore(m, k, "after")
-    _shown(m, in_place=a.version, files=res["restored"] + res["moved_aside"], **stay, **({"left_alone": res["left_alone"], "note": "these files changed since that "
-           "version: merge its copy by hand"} if res["left_alone"] else {}), **({"rebuild": res["rebuild"]} if res.get("rebuild") else {}))
+    if a.version == "best":
+        target = best
+    elif a.version == "original":
+        target = snapshot.manifest(m, 1, "before")
+    else:
+        target = snapshot.manifest(m, int(a.version), "after") if a.version.isdigit() and int(a.version) in snapshot.versions(m) else None
+    if not target:
+        sys.exit(f"perfctl: there is no version {a.version}. There are: best, original, {', '.join(map(str, snapshot.versions(m)))}")
+    stay, dropped = {}, {}
+    if not ended:  # what was changed since the best version goes first, also files that no judged version has; after the end those are the user's
+        snapshot.take(m, n, "after")
+        stay = _spare_data(m, n, snapshot.changed(m, n))
+        dropped = snapshot.restore(m, n)
+    res = snapshot.place(m, target, n)
+    left = {x["file"]: x for x in (dropped.get("left_alone") or []) + res["left_alone"]}
+    files = sorted({*res["restored"], *res["moved_aside"], *(dropped.get("restored") or []), *(dropped.get("moved_aside") or [])})
+    rebuild = res.get("rebuild") or dropped.get("rebuild")
+    if res["stay"]:
+        old = stay.get("new_files_left_in_place") or []
+        stay = {"new_files_left_in_place": sorted({*old, *res["stay"]}), "about_them": "data files that this version did not have: remove them yourself if nobody needs them"}
+    copies = {**(dropped.get("edits_kept") or {}), **res["edits_kept"]}
+    if copies:
+        stay["your_edits_are_kept_in"] = copies
+    elif dropped.get("copies"):
+        stay["copies_of_what_was_replaced"] = dropped["copies"]
+    if rebuild:
+        stay["rebuild"] = rebuild
+    if left:
+        out({"not_in_place": a.version, "changed": files, "left_alone": list(left.values()), **stay}, True)
+        sys.exit(f"perfctl: version {a.version} is not completely in place: {', '.join(left)} could not be changed. Repair what `left_alone` says and run this again")
+    if ended:
+        write_json(m.mission_path, dict(read_json(m.mission_path), in_place=a.version))
+        _step(m, "report")
+        out({"in_place": a.version, "files": files, **stay, "mission": "ended; its record is unchanged, and the report names the version in place"}, True)
+    else:
+        _shown(m, in_place=a.version, files=files, **stay)
 
 
 def cmd_where(a, m: Mission):
@@ -2590,7 +2625,7 @@ def cmd_time(a, m: Mission):
                  f"the {wall:.3g} s the command took")
     whole = base["median"] if base["metric"] == "wall_seconds" else wall
     if a.tried:
-        seen, wanted = light.timings(m), [p.strip() for p in (a.part or "").split(",") if p.strip()]
+        seen, wanted = light.timings(m), [p.strip() for p in ",".join(a.part or []).split(",") if p.strip()]
         missing = [p for p in wanted if p not in found]
         if not wanted or missing:
             sys.exit(f"perfctl: --part names the part that the attempt is about, as the command prints it. It printed: {', '.join(found)}")
@@ -2676,7 +2711,7 @@ def _light_close(a, m: Mission):
     m.set_status(raw, "done" if stand.get("target_met") else "stopped")
     _step(m, "memory", "promote")
     _step(m, "report")
-    res = dict(stand, status=m.status(), goal="confirmed by the user", why=why, report=str(m.root / "reports" / "report.md"))
+    res = dict(stand, status=m.status(), goal=light.confirmed(m), why=why, report=str(m.root / "reports" / "report.md"))
     if todo:
         res["tell_the_user"] = f"closed before everything big was tried: {raw['unfinished']}"
     if final:
@@ -2924,18 +2959,18 @@ def main(argv=None):
     s.add_argument("--pass-env", action="append", metavar="NAME", help="a variable of this shell the program needs, such as DATABASE_URL or HF_TOKEN; its value is not stored"); s.set_defaults(f=cmd_start)
     s = sub.add_parser("check", help="light mission: time the program as it is now, compare its answer, keep it or put the best version back")
     s.add_argument("change", help="what you changed and why it should help, in one line")
-    s.add_argument("--part", metavar="PART", help="the part it speeds up, as `perfctl time` or `where` recorded it; several with commas. score=1.1 or score=40%% without a recording is stored as claimed")
+    s.add_argument("--part", metavar="PART", action="append", help="the part it speeds up, as `perfctl time` or `where` recorded it; several with commas, or repeat --part. score=1.1 or score=40%% without a recording is stored as claimed")
     s.add_argument("--less", metavar="none", help="none: this version does all the work the original did")
     s.add_argument("--build", help="command that rebuilds a compiled program"); s.add_argument("--outside", action="store_true", help="the change is not in the project's files")
     s.set_defaults(f=cmd_check)
-    s = sub.add_parser("use", help="light mission: put the best version, or attempt N, into the project")
-    s.add_argument("version", metavar="best|N"); s.set_defaults(f=cmd_use)
+    s = sub.add_parser("use", help="light mission, also after its end: put the best version, the original or version N into the project")
+    s.add_argument("version", metavar="best|original|N"); s.set_defaults(f=cmd_use)
     s = sub.add_parser("where", help="light mission: profile the program as it is now and list its largest parts")
     s.add_argument("--tool", choices=["py-spy", "nsys"], default="py-spy", help="py-spy shows Python code; nsys shows GPU kernels")
     s.add_argument("--here", action="store_true", help="profile although the work seems to run in a container"); s.set_defaults(f=cmd_where)
     s = sub.add_parser("time", help="light mission: run a command that prints <part>=<seconds> lines and record these times: perfctl time -- <command>")
     s.add_argument("--tried", metavar="WHAT AND WHY", help="the command runs an attempt in a scratch copy: compare --part with the best version and record it")
-    s.add_argument("--part", help="with --tried: the part the attempt is about"); s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_time)
+    s.add_argument("--part", action="append", help="with --tried: the part the attempt is about; several with commas, or repeat --part"); s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_time)
     s = sub.add_parser("left", help="light mission, second pass: name the parts of the best version with their times; prints which are worth an attempt")
     s.add_argument("parts", nargs="*", help="part names as `perfctl time` or `where` recorded them, or \"<part>=<time>\" as a claim; without any, the last list is shown")
     s.add_argument("--why", action="append", metavar="PART=REASON", help="what you measured that shows a part cannot get faster"); s.set_defaults(f=cmd_left)

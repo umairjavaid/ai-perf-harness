@@ -412,6 +412,120 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("perfctl close", s.run("left")["next"])
         self.assertIn("score in blocks", s.run("close")["report"] and (s.dir / ".perf/reports/report.md").read_text())
 
+    def three_versions(self):
+        """Three kept versions of app.py; the second also adds a file, the third changes it."""
+        s = self.s
+        (s.dir / "own.py").write_text("mine = 1\n")
+        self.start()
+        self.confirm()
+        self.assertIn("confirmed by tester", s.run("measure")["goal"])
+        states = {"original": {"app.py": self.app.read_text()}}
+        for n, (load, more) in enumerate(((0.3, {}), (0.1, {"extra.py": "x = 1\n"}), (0.0, {"extra.py": "x = 2\n"})), start=1):
+            states[str(n)] = {"app.py": app(load, 0.02), **more}
+            for f, text in states[str(n)].items():
+                s.write(f, text)
+            self.assertEqual(s.run(f'check "version {n}" --part load=0.01 --less none')["verdict"], "kept")
+        states["best"] = states["3"]
+        return states
+
+    def is_in_place(self, state):
+        self.assertEqual({f: (self.s.dir / f).read_text() for f in ("app.py", "extra.py") if (self.s.dir / f).exists()}, state)
+
+    def go_through(self, states):
+        for v in ("1", "best", "2", "original", "3", "1", "best"):
+            res = self.s.run(f"use {v}")
+            self.assertEqual(res["in_place"], v)
+            self.is_in_place(states[v])
+            self.assertNotIn("your_edits_are_kept_in", res)
+
+    def end(self):
+        self.assertIn(self.s.run('close --stopped "enough"')["status"], ("done", "stopped"))
+
+    def test_every_version_can_be_put_back_before_and_after_the_end(self):
+        s = self.s
+        states = self.three_versions()
+        self.go_through(states)
+        s.run("use 1")
+        self.assertIn("app.py", s.run("next")["why"])  # not the best version, so it counts as a change
+        s.run("use best")
+        self.end()
+        record = {f: (s.dir / ".perf" / f).read_bytes() for f in ("ledger.jsonl", "baseline.json", "status.jsonl")}
+        self.go_through(states)
+        s.run("use 1")
+        report = lambda: (s.dir / ".perf/reports/report.md").read_text()  # noqa: E731
+        self.assertIn("**In the project now**: version 1", report())
+        self.assertIn("**Goal**: confirmed by tester", report())
+        self.assertEqual(s.stop().returncode, 0)  # the user chose it: nothing asks to put the best version back
+        self.assertNotIn("reapply", s.run("next")["why"])
+        s.run("use best")
+        self.assertNotIn("In the project now", report())
+        self.assertEqual(record, {f: (s.dir / ".perf" / f).read_bytes() for f in record})
+        self.assertIn("ok", s.run("verify"))
+        self.assertIn("There are: best, original, 1, 2, 3", s.run("use 7", ok=False))
+
+    def test_an_edit_of_the_user_is_kept_when_a_version_is_put_back(self):
+        s = self.s
+        states = self.three_versions()
+        for ended in (False, True):
+            if ended:
+                self.end()
+            mine = states["3"]["app.py"] + f"# mine {ended}\n"
+            self.app.write_text(mine)
+            if ended:  # no version ever changed this one, so it stays
+                (s.dir / "own.py").write_text("mine = 2\n")
+            res = s.run("use 1")
+            self.assertEqual(res["in_place"], "1")
+            self.is_in_place(states["1"])
+            kept = s.dir / res["your_edits_are_kept_in"]["app.py"] if ended else s.dir / res["copies_of_what_was_replaced"] / "app.py"
+            self.assertTrue(any(p.read_text() == mine for p in kept.parent.glob("app.py*")))
+            s.run("use best")
+        self.assertEqual((s.dir / "own.py").read_text(), "mine = 2\n")
+
+    def test_permissions_that_follow_the_umask_are_no_change(self):
+        s = self.s
+        states = self.three_versions()
+        self.app.chmod(0o600)
+        self.assertNotIn("changed since", s.run("next")["why"])
+        self.assertEqual(s.run("use best")["files"], [])
+        self.app.chmod(0o700)
+        self.assertIn("app.py changed since", s.run("next")["why"])  # a file that can be run is another matter
+        self.assertEqual(s.run("use best")["files"], ["app.py"])
+        self.assertFalse(self.app.stat().st_mode & 0o100)
+        self.is_in_place(states["best"])
+
+    def test_a_file_that_cannot_be_put_back_is_no_success(self):
+        s = self.s
+        self.three_versions()
+        self.end()
+        self.app.unlink()
+        self.app.mkdir()
+        r = perfctl(s.dir / ".perf", "use", "1", check=False)
+        self.assertEqual(r.returncode, 1)
+        res = json.loads(r.stdout)
+        self.assertEqual((res["not_in_place"], res["left_alone"][0]["file"]), ("1", "app.py"))
+        self.assertNotIn("in_place", res)
+        self.assertIn("not completely in place", r.stderr)
+
+    def test_the_trail_claims_nothing_for_unchecked_attempts(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        base = s.read(".perf/baseline.json")["median"]
+        self.time_parts(load=round(base * 0.6, 4), score=round(base * 0.3, 4), main=round(base * 0.99, 4))
+        self.assertIn("whole program", s.run("left main", ok=False))
+        self.assertIn("with commas", s.run("left load+other", ok=False))
+        self.time_parts('--tried "skip the work" --part load --part score', load=0.001, score=round(base * 0.3, 4))
+        s.write("app.py", "raise SystemExit(1)\n")
+        s.run('check "broken idea" --part load --part score --less none', ok=False)
+        s.write("app.py", app(0.1, 0.02))
+        s.run('check "load and score" --part load --part score --less none')
+        self.assertEqual({x["part"] for x in s.read(".perf/verdicts/001.json")["measured"]}, {"load", "score"})
+        report = (s.dir / ".perf/reports/report.md").read_text()
+        self.assertIn("skip the work: load: the copy's own timer showed less time; not verified, score: not faster", report)
+        self.assertIn("none of them is a result", report)
+        self.assertIn("- broken idea: ", report)
+
     def test_the_users_own_files_stay(self):
         s = self.s
         (s.dir / "part-1.csv").write_text("1\n2\n")
@@ -522,7 +636,7 @@ class LightMissionTest(unittest.TestCase):
         for _ in range(light.MOST_REFUSALS):
             s.run('close --left "nothing"', ok=False)  # sent back to the second pass, but never more often than this
         res = s.run('close --left "nothing"')
-        self.assertEqual(res["goal"], "confirmed by the user")
+        self.assertIn("confirmed by tester", res["goal"])
         self.assertIn("before everything big was tried", res["tell_the_user"])
         self.assertEqual(self.app.read_text(), app(0.1, 0.1))
 
