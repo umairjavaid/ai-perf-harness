@@ -2,9 +2,9 @@
 
 **Early Access, version 0.3.0-beta.1. Experimental. Use it on a Linux development machine you trust, with Claude Code's permission prompts on.**
 
-**What it is.** An open-source Claude Code plugin. You say what is too slow. Claude looks for the bottleneck and tries fixes. A small program called `perfctl` times every version, checks that the answer is still the same, keeps the best version and writes down what was tried.
+**What it is.** An open-source Claude Code plugin for systematic performance work: one measured improvement after another, working from the biggest part of the running time to the smallest, with every version tracked and checked. You say what is too slow. Claude finds where the time goes and tries fixes. A small program called `perfctl` times every version, checks that the answer is still the same, keeps the best version and writes down what was tried.
 
-**The problem.** An AI assistant can speed up a program and be wrong about it: one lucky timing, a changed result, work quietly left out, no record of what was tried. AIPERF takes the measuring and the decision away from the model.
+**The problem.** A faster program is not enough if nobody can say what changed, whether the gain is real, whether the answer is still right, or what is left to do. An AI assistant can be wrong about each of these. AIPERF takes the measuring and the decision away from the model, and leaves a record you can check.
 
 **Who it is for.** Engineers with a slow program that runs from one command and gives a result that can be compared. It does not promise a speedup.
 
@@ -51,8 +51,6 @@ A real run of the sample program on a 4-core cloud machine. Its waste was plante
 
 Timed again without AIPERF, 8 runs each in turn: 5.66 s before, 0.51 s after, with identical output. [Full report](examples/first_run/RESULT.md).
 
-**Compared with plain Claude Code: not faster, and more expensive.** In 45 sessions with Claude Haiku 5.5 on five CPU programs, three per program and configuration, an earlier version (`9e054aa`) showed no measurable difference in speed: 0.97x, 95% interval 0.91 to 1.03. It used 3.6 times the tokens and 2.3 times the time. Two of its 15 sessions ended with no gain because AIPERF's own checks stopped them; that is fixed, but not yet shown with a model on those programs. AIPERF had been developed on these programs, so this says little about others. What you get today is the measuring, the answer check and the record. [VALIDATION.md](docs/VALIDATION.md) has all the evidence.
-
 ## How it works
 
 ```
@@ -86,6 +84,7 @@ Claude reasons and edits. `perfctl` measures and decides; it uses only the Pytho
 
 ## Known limitations
 
+- **It is not a faster Claude Code.** Its purpose is the systematic way of working and the record, not a better speedup. In 45 sessions with Claude Haiku 5.5 on five CPU programs, three per program and configuration, an earlier version (`9e054aa`) showed no measurable difference in speed: 0.97x, 95% interval 0.91 to 1.03. It used 3.6 times the tokens and 2.3 times the time. Two of its 15 sessions ended with no gain because AIPERF's own checks stopped them; that is fixed, but not yet shown with a model on those programs. AIPERF had been developed on these programs, so this says little about others. [VALIDATION.md](docs/VALIDATION.md) has all the evidence.
 - **The hooks are not a security sandbox.** They catch common accidents, such as `sudo`, a `kubectl` change or a model server started without a memory limit. They cannot see inside a program Claude writes and runs. Read a command before you approve it.
 - **Programs run as you.** They can read your files and use the network. Use a machine, container or user account without production credentials.
 - **It costs tokens.** The plugin adds about 18,000 characters to each session (measured with Claude Code 2.1.358; roughly 4,500 tokens at four characters each), and a mission uses more than asking Claude directly.
