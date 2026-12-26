@@ -41,6 +41,12 @@ def main():
             errs.append(f"iteration field ({doc.get('iteration')}) must match the file number ({Path(path).stem})")
         if errs:
             block("aiperf: experiment contract rejected:\n- " + "\n- ".join(errs))
+        if not errs:  # the share, the order and the profile's age, as the verdict will judge them
+            from aiperf import evidence, stoprules as S
+            bd = read_json(m.root / "breakdowns" / f"{doc['iteration']:03d}.json") or {}
+            errs = evidence.problems(m.root, doc, bd, S.parked_bottlenecks(m.tried(), m.context_hash(), m.mission()["thresholds"]))
+            if errs:
+                block("aiperf: experiment contract rejected:\n- " + "\n- ".join(errs))
         shares = [i.get("name") for i in (read_json(m.root / "breakdowns" / f"{doc['iteration']:03d}.json") or {}).get("items") or []]
         if shares and doc["bottleneck"].get("name") not in shares and doc.get("change_type") != "correctness":
             sys.stderr.write(f"aiperf: bottleneck.name '{doc['bottleneck'].get('name')}' is not a share in breakdown {doc['iteration']:03d}, so the "

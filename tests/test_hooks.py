@@ -241,9 +241,15 @@ class TestHooks(unittest.TestCase):
         a = self.p.run("a1", [80, 81, 79.5, 80.2, 80.1], mech={"link_bw_gbs": 88}, guards={"peak_mem_gb": 70})
         args = ["verdict", "--contract", str(self.p.perf / "contracts/001.json"), "--before", str(b), "--after", str(a)]
         r = perfctl(self.p.perf, *args, check=False)
-        self.assertIn("diagnosis, verification", r.stderr)
+        self.assertIn("diagnosis was not asked for; verification was not asked for", r.stderr)
         for st in ("aiperf:diagnosis", "aiperf:verification"):
-            self.assertEqual(hook("pre_agent.py", {"cwd": str(self.p.dir), "tool_input": {"subagent_type": st}}).returncode, 0)
+            self.assertEqual(hook("pre_agent.py", {"cwd": str(self.p.dir), "tool_input": {"subagent_type": st, "prompt": f"do {st}"}}).returncode, 0)
+        r = perfctl(self.p.perf, *args, check=False)  # asked for is not done (F10)
+        self.assertIn("diagnosis was asked for, and the client never reported it starting or finishing", r.stderr)
+        for st in ("aiperf:diagnosis", "aiperf:verification"):
+            for ev in ("SubagentStart", "SubagentStop"):
+                hook("subagent.py", {"cwd": str(self.p.dir), "hook_event_name": ev, "agent_type": st, "agent_id": st,
+                                     "last_assistant_message": "allreduce is 38% of the step, nsys profiles/001 shows it"})
         r = perfctl(self.p.perf, *args)
         self.assertEqual(json.loads(r.stdout)["verdict"], "accept")
         self.assertEqual(self.bash("echo x >> .perf/delegations.jsonl").returncode, 2)

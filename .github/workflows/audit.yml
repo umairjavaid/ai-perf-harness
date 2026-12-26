@@ -1,0 +1,38 @@
+# The automated audit of the optimisation workflow (audit/README.md, D-030). It has no path filter on purpose: every change to
+# the harness runs it, and a change that only touches documents costs a few minutes. Make both jobs required checks for main
+# (Settings > Branches or Rules) so that a failure blocks the merge; tests/test_audit_ci.py keeps this file from weakening.
+name: audit
+on:
+  pull_request:
+  push:
+  merge_group:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04  # newer images have no Python 3.9
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Generated agents in sync with spec/roster.json
+        run: python3 scripts/build_agents.py --check
+      - name: Critical workflow tests, every one present and run
+        run: python3 audit/run.py contracts
+      - name: Labelled gate cases, no regression
+        run: python3 evals/run.py
+  mutants:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Every weakened gate is caught by a test
+        run: python3 audit/run.py mutants

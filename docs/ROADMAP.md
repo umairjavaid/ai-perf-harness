@@ -134,7 +134,7 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Open:** the probability check exists behind a flag (`distribution_guard`).
 
 ### COR-3 Delegation gate based on evidence (F10)
-- **Priority:** P1. **Status:** Not started. **Depends on:** nothing. **Design:** DP-3.
+- **Priority:** P1. **Status:** In progress (D-030: a role counts only from a finish with an answer, from aiperf, after the last verdict; another plugin's agent does not count). **Depends on:** nothing. **Design:** DP-3.
 - **Accept:** a valid breakdown is reused after a reject; correctness contracts and first quick wins need no profile; no verdict depends on which agent was started.
 - **Tests:** labelled cases for each of these, and for a missing or outdated breakdown.
 - **Open:** direction chosen by the project's coordinator on 2026-12-25, from the owner's messages that day ("profile only when profiling is needed") and the brief; the owner has not confirmed it and can change it. It narrows D-003, so record a decision when it is built. VAL-1 should measure the team route before and after.
@@ -182,6 +182,12 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Accept:** the promotion gate in aiperf-bench runs before each release.
 - **Tests:** in aiperf-bench.
 - **Open:** needs an allowance for model runs.
+
+### AUD-1 Automated audit on every change
+- **Priority:** P0. **Status:** Tested (D-030). **Depends on:** nothing.
+- **Accept:** CI fails when a test behind a workflow invariant is missing, skipped or failing, and when a gate is weakened on purpose and its tests stay green.
+- **Tests:** `audit/run.py contracts` and `audit/run.py mutants` in `.github/workflows/audit.yml`; `tests/test_audit_runner.py` checks the audit itself.
+- **Open:** a merge is blocked only once the owner makes the checks `audit / contracts` and `audit / mutants` required for `main`. Behaviour with a real model and real hardware is not in it.
 
 ### OBS-1 Mission trace with tokens and cost (F15)
 - **Priority:** P2. **Status:** Not started. **Depends on:** SAFE-5. **Design:** DP-5.

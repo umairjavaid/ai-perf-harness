@@ -16,7 +16,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | --- | --- | --- | --- |
 | L0 Intake | 2 | intake, explainer-report | `/perf` |
 | L1 Orchestrator | 1 | chief-performance-engineer | the main session |
-| L2 Method engine | 7 | context-inventory, baseline-benchmark, profiling-triage, diagnosis, optimization-planner, verification, recorder | loop steps; `perfctl verdict` refuses unless profiling, diagnosis, planning and verification agents were started since the last final verdict (quick mode: the last three). It does not check that they finished |
+| L2 Method engine | 7 | context-inventory, baseline-benchmark, profiling-triage, diagnosis, optimization-planner, verification, recorder | loop steps; `perfctl verdict` refuses unless profiling, diagnosis, planning and verification agents finished with an answer since the last final verdict (quick mode: the last three), from the SubagentStop record (D-030) |
 | L3 Specialists | 22 in 7 divisions | capacity, power, OS/host, GPU driver, container/cluster, collectives, data pipeline, 3 kernel, 4 framework, 8 inference and model types | division leads or `perfctl next` |
 | L4 Cross-cutting | 3 | guardrails-governance, correctness-numerics, code-intelligence | named loop steps |
 | L5 On demand | 4 | regression-sentinel, incident-troubleshooter, autotuning-loop, research-scout | commands or loop conditions |
