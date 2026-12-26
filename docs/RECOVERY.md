@@ -24,6 +24,10 @@ perfctl copies the files that git lists, code or settings files that git ignores
 
 Claude may not change a file at all when perfctl could not undo it: a link, a file outside the project that a link in the project leads to, and a file with a password or key that git ignores. You can change these yourself. The hooks do this, so it does not hold with `AIPERF_HOOKS=off` or the profile `minimal`.
 
+## Your own edits during a mission
+
+You may edit files while Claude works. A changed file that none of Claude's calls wrote stays as it is when a version is dropped or put back, and the answer names it under `left_as_they_are` or `changed_by_someone_else`. `perfctl use best --all` takes such files out too. Three limits: an edit you make while one of Claude's shell commands runs counts as Claude's; a file that you both edited is replaced, and your version is kept as a copy (`your_edits_are_kept_in`); and without the hooks every change counts as Claude's.
+
 ## What the lock does not cover
 
 perfctl does not isolate a measurement. It keeps other perfctl measurements away, and only these:

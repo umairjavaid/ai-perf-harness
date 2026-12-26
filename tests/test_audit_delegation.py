@@ -132,6 +132,39 @@ class DelegationEvidenceTest(unittest.TestCase):
         new = dict(again, tool_input={"subagent_type": "aiperf:diagnosis", "prompt": "diagnosis: why is allreduce slow on node 2?"})
         self.assertEqual(hook("pre_agent.py", new).returncode, 0, "a different question is fine")
 
+    def ask(self, prompt, use=None):
+        return hook("pre_agent.py", {"cwd": str(self.p.dir), "tool_use_id": use, "tool_input": {"subagent_type": "aiperf:diagnosis", "prompt": prompt}}).returncode
+
+    def step(self, event, use=None, agent=None):
+        d = {"cwd": str(self.p.dir), "hook_event_name": event, "tool_use_id": use, "agent_id": agent, "agent_type": "aiperf:diagnosis",
+             "tool_input": {"subagent_type": "aiperf:diagnosis"}, "tool_response": {"status": "async_launched", "agentId": agent}}
+        if event == "SubagentStop":
+            d["last_assistant_message"] = "the data loader takes 40% of the step, see profiles/001"
+        self.assertEqual(hook(SCRIPT[event], d).returncode, 0)
+
+    def test_an_answer_to_another_question_is_not_the_answer(self):
+        self.assertEqual((self.ask("X", "u1"), self.ask("Y", "u2")), (0, 0))
+        self.step("SubagentStart", agent="a1")  # the client may report the start before the launch
+        self.step("PostToolUse", "u1", "a1")
+        self.step("SubagentStart", agent="a2")
+        self.step("PostToolUse", "u2", "a2")
+        self.step("SubagentStop", agent="a2")  # Y is answered; the agent for X failed and never stops
+        self.assertEqual(self.ask("X", "u3"), 0)
+        self.assertEqual(self.ask("Y", "u4"), 2)
+
+    def test_the_same_question_after_a_new_measurement_is_fine(self):
+        from aiperf.state import append_jsonl
+        for file in ("captures.jsonl", "voids.jsonl"):
+            with self.subTest(file=file):
+                use = file[:3]
+                self.assertEqual(self.ask(f"judge {file}", use), 0)
+                self.step("PostToolUse", use, use)
+                self.step("SubagentStop", agent=use)
+                self.assertEqual(self.ask(f"judge {file}"), 2)
+                append_jsonl(self.p.perf / file, {"iteration": 1, "at": "2099-01-01T00:00:00+00:00"})
+                self.assertEqual(self.ask(f"judge {file}"), 0)
+                (self.p.perf / file).unlink()
+
     def test_a_failed_request_may_be_repeated(self):
         replay(self.p, "agent_model_error", "diagnosis")
         again = {"cwd": str(self.p.dir), "tool_input": {"subagent_type": "aiperf:diagnosis", "prompt": "diagnosis: Find the slow part."}}

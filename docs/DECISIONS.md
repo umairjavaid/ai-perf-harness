@@ -2,7 +2,23 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
-## D-030 Work counts from its evidence, and an audit guards the gates (proposed, 2026-12-26)
+## D-031 A gain must survive the obvious doubts, and a version holds only Claude's work (accepted, 2026-12-26)
+
+**Problem.** An audit of how AIPERF can fail found gains that were none: work moved out of the timed part, a result stored by the first run and read by the next, an answer written into the code, a side file no longer written, and a machine that became faster between two measurements. Dropping a version also dropped what the user had edited meanwhile. On the team route a cheap fix to a small part could come before the largest one, and three small gains on small parts could end a mission.
+
+**Decision.**
+- `check` looks for signs of these and names them. None proves anything, so none rejects a version: it is judged with `--because "<why>"`, and doubt and reason stay in the record, the report and the answer.
+- A clear gain counts after one round in turn. When the versions cannot be swapped (a change outside the project) the 20% bar stays, and the answer says what that leaves open.
+- `measure --second` compares the answer on a second input. It is offered, not required.
+- Hooks note which files Claude's calls wrote and when its shell commands ran. A changed file outside both is taken for the user's: it runs with the version, is named, and stays when the version is dropped. Without hooks every change counts as Claude's.
+- The team route ranks by measured share, and effort breaks ties only. This revises the order rule of D-030.
+- After the review of D-030: a repeated request to an agent is refused only when that very request was answered, tied by the client's ids, and nothing was measured since. In a light mission on one machine the record never calls for the team.
+
+**Alternatives.** Rejecting on a doubt would drop real gains. Tracing file access of a run needs privileges and a dependency. Asking the user about each foreign edit would stop the work.
+
+**Trade-off.** One more round for each clear gain, and sometimes one more call. A program that stores results in a place its code does not name, or that recognises both inputs, is not caught. An edit the user makes while a command of Claude's runs counts as Claude's; a copy of it is kept. Success: each failure of the audit has a test and a labelled case, and the sessions of the next round answer few doubts without need. Not tried with a model yet.
+
+## D-030 Work counts from its evidence, and an audit guards the gates (accepted, 2026-12-26)
 
 **Problem.** The owner's brief of 2026-12-26 asked that agents, skills, hooks, prioritisation and verification be checked by code on every change. Checked on main at 1419c4f: the verdict counted a request for an agent as its work (F10); a breakdown could reuse the profile of a version that no longer exists; a contract's `bottleneck.share` was never compared with the measured share, although the predicted gain and the ledger use it; a smaller share could go first with no reason; the route was chosen once from the number of GPUs; and nothing in CI failed when a gate was weakened while its tests still passed.
 

@@ -35,4 +35,4 @@ Record a guard conflict or exhausted division with `perfctl escalate --type guar
 
 ## Ending a mission
 
-Set `mission.status` to `done` or `stopped`, then hand the ledger to Explainer & Report. If the target was missed, list the options that need a human decision: more hardware, lower precision, a smaller model, or a relaxed SLO.
+Run `perfctl close` (`--stopped "<reason>"` on the user's word), then hand the ledger to Explainer & Report. If the target was missed, list the options that need a human decision: more hardware, lower precision, a smaller model, or a relaxed SLO.

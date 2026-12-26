@@ -15,6 +15,8 @@ Signals, each from a record perfctl keeps (none from what an agent says about it
 
 Strong signal: repeated_failures. Medium: the others but engine, which is weak. Team: a strong and a medium signal, or three
 medium ones. One specialist: the strong one alone, two medium ones, or a medium one with the weak one. Otherwise stay.
+A light mission on one machine is never sent to the team: three parts and two misses are ordinary there. `perfctl next` says it in its own words
+(light.stuck_on: the guide first, then the specialist it names); the team is for a user who asks for it, or for several machines.
 """
 from __future__ import annotations
 
@@ -31,23 +33,11 @@ STRENGTH = {"repeated_failures": "strong", "many_layers": "medium", "unexplained
 
 
 def _failures(m: Mission) -> tuple[int, str | None]:
-    """Most measured attempts that were not faster on one part (light) or one bottleneck (team), and its name."""
+    """Most measured attempts on one part (light) or one bottleneck (team) since its last kept gain that were not faster, and its name."""
     from . import light
-    count: dict = {}
-    for r in m.ledger():
-        if r.get("verdict") == "reject":
-            k = str(r.get("bottleneck") or "").lower()
-            if k:
-                count[k] = count.get(k, 0) + 1
-    for r in light.attempts(m):
-        for p in r.get("parts") or []:
-            if not p.get("faster"):
-                k = str(p.get("part") or "").lower()
-                count[k] = count.get(k, 0) + 1
-    if not count:
-        return 0, None
-    k = max(count, key=count.get)
-    return count[k], k
+    count = light.failed_tries(m)
+    k = max(count, key=count.get, default=None)
+    return (count[k], k) if k and count[k] else (0, None)
 
 
 def _latest_breakdown(m: Mission) -> dict:
@@ -57,13 +47,14 @@ def _latest_breakdown(m: Mission) -> dict:
 
 
 def signals(m: Mission) -> list[dict]:
+    from . import light
     out = []
     n, part = _failures(m)
     if n >= FAILS_STRONG:
         out.append({"signal": "repeated_failures", "evidence": f"{n} measured attempts at '{part}' were not faster"})
     left = read_json(m.root / "left.json")
-    left = left if isinstance(left, dict) else {}
-    big = [p["name"] for p in left.get("parts") or [] if float(p.get("share") or 0) >= 0.10]
+    left = left if light.usable(left) else {}
+    big = [p["name"] for p in left.get("parts") or [] if p["share"] >= 0.10]
     bd = _latest_breakdown(m)
     regimes = {i.get("regime") for i in bd.get("items") or [] if float(i.get("share") or 0) >= 0.10 and i.get("regime")}
     if len(big) >= LAYERS or len(regimes) >= LAYERS:
@@ -106,11 +97,14 @@ def advise(m: Mission) -> dict:
     from . import roster
     nodes = roster.facts(m)["nodes"]
     team_cmd = "/perf-mission" if nodes > 1 else "/perf-team"
+    if want == "team" and mode == "light" and nodes == 1:  # an ordinary program with three parts and two misses looks like this too
+        want = "specialist"
     if want == "team" and mode == "light":
-        step = (f"hand over to the team: `perfctl mode quick` keeps the goal, baseline and record, then {team_cmd}. "
-                "Tell the user in one line: it costs several times the tokens")
+        step = (f"the program spans several machines: `perfctl mode full` keeps the goal, baseline and record, then {team_cmd}. "
+                "Ask the user first: it costs several times the tokens")
     elif want == "specialist" and mode == "light":
-        step = "ask one specialist: `perfctl stuck` lists those that fit; give it the part, its measured time and what you tried"
+        step = ("read the guide that fits what you measured (`perfctl scenario <id>`), then ask the one specialist it names: `perfctl stuck` lists those that fit. "
+                "Give it the part, its measured time and what you tried")
     elif want == "stay" and mode in ("full", "quick"):
         step = ("nothing measured so far calls for specialists: keep to the method agents (profiling, diagnosis, planning, "
                 "verification) and call a specialist or lead only when a signal appears here")

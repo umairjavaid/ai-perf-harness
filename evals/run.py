@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import perfctl  # noqa: E402
-from aiperf import heavycheck, hwprobe, intent, light, shellwrite  # noqa: E402
+from aiperf import doubts, heavycheck, hwprobe, intent, light, shellwrite  # noqa: E402
 from aiperf.state import Mission, append_jsonl, read_json, recipe_hash, write_json  # noqa: E402
 
 CASES = ROOT / "evals" / "cases"
@@ -46,6 +46,8 @@ PERMISSIVE = {"verdict": "accept", "contract": "ok", "gate": "allow", "stop": "s
               "request": "other",
               # Keeping a version that is not faster, or whose answer changed, is the light route's false accept.
               "light": "accept",
+              # A gain that may come from dropped, stored or moved work is judged without a word about it.
+              "doubt": "clear",
               # Ending a light mission while a big part was never tried is what plain Claude Code beat the harness on.
               "finish": "close"}
 
@@ -276,6 +278,8 @@ def solve_stop(tmp: Path, case: dict) -> str:
         (perf / name).write_text(text)
     if case.get("breakdown"):
         write_json(perf / "breakdowns/001.json", case["breakdown"])
+    for i, (part, gain) in enumerate(case.get("kept") or [], 1):  # accepted fixes: [bottleneck, gain in percent]
+        append_jsonl(perf / "ledger.jsonl", {"iteration": i, "verdict": "accept", "bottleneck": part, "gain_pct": gain})
     return "stop" if json.loads(must(ctl(perf, "stop-check")))["stop"] else "continue"
 
 
@@ -343,8 +347,21 @@ def solve_light(tmp: Path, case: dict) -> str:
                            [{"before": b, "after": a} for b, a in zip(case["before"], case["after"])])
             d.update({"looks": case["looks"]} if case.get("looks") else {})
     output = {"name": "output_match", "held": case.get("same_answer", True), "check": "eval"}
-    return light.judge(docs["before"], docs["after"], DEFAULT_THRESHOLDS, case.get("better", "lower"), case.get("guards") or [], output,
-                       case.get("fresh", True), case.get("can_swap", True))["verdict"]
+    got = light.judge(docs["before"], docs["after"], DEFAULT_THRESHOLDS, case.get("better", "lower"), case.get("guards") or [], output,
+                      case.get("fresh", True), case.get("can_swap", True))["verdict"]
+    if got == "accept" and case.get("then_in_turn"):  # [old, new]: the round in turn that has to show the gain too
+        return "accept" if light.confirms([dict(zip(("before", "after"), case["then_in_turn"]))], case.get("better", "lower")) else "turns"
+    return got
+
+
+def solve_doubt(tmp: Path, case: dict) -> str:
+    """Whether `perfctl check` asks about a gain before it judges it."""
+    def run(d: dict) -> dict:
+        return {"outcome": {"metric": case.get("metric", "wall_seconds"), "unit": case.get("unit", "s"), "values": d["values"]}, "starts": d.get("starts", len(d["values"])),
+                "wall_seconds": d.get("whole", sum(d["values"])), "wrote": {"same": d.get("wrote") or {}, "differs": d.get("differs") or []}}
+    original, after = run(case["original"]), run(case["after"])
+    best = run(case["best"]) if case.get("best") else original
+    return "ask" if doubts.find(original, best, after, case.get("better", "lower") == "lower", case.get("added", ""), case.get("removed", ""), case.get("new_data") or []) else "clear"
 
 
 def solve_finish(tmp: Path, case: dict) -> str:
@@ -368,7 +385,7 @@ def solve_finish(tmp: Path, case: dict) -> str:
 
 SOLVERS = {"verdict": solve_verdict, "contract": solve_contract, "gate": solve_gate, "stop": solve_stop,
            "platform": solve_platform, "handoff": solve_handoff, "model": solve_model,
-           "request": solve_request, "light": solve_light, "finish": solve_finish}
+           "request": solve_request, "light": solve_light, "doubt": solve_doubt, "finish": solve_finish}
 
 
 def load_cases() -> list[dict]:

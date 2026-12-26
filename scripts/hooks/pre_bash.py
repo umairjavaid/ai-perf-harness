@@ -53,6 +53,7 @@ def gates(cmd: str, data: dict) -> None:
     if at_least("standard") and m.exists() and m.mission().get("status") == "active" and shellwrite.changes_project(cmd, m, data.get("cwd") or os.getcwd()):
         snapshot.ensure_before(m, deadline_s=5)
     if at_least("standard") and m.exists() and m.mission().get("status") == "active":
+        snapshot.note_call(m, cmd)
         gone = {p.resolve() for p in shellwrite.removals(cmd, cwd)}
         for p in shellwrite.targets(cmd, cwd):
             why = snapshot.before_edit(m, p, cmd, p.resolve() in gone)

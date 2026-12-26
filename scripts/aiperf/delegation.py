@@ -95,18 +95,25 @@ def missing(required: list[str], rows: list[dict], since: str, known: set) -> tu
     return out, []
 
 
-def duplicate(rows: list[dict], since: str, subagent_type: str, prompt_sha: str, known: set) -> dict | None:
-    """An identical request (same agent, same prompt) whose agent already finished with an answer since `since`."""
+def duplicate(rows: list[dict], since: str, subagent_type: str, prompt_sha: str, known: set, measured: str = "") -> dict | None:
+    """The answer that this very request (same agent, same prompt) already got since `since` and after the last measurement at `measured`.
+
+    A request is tied to its answer by the ids of the client: tool_use_id from the request to the launch, agent_id from the launch to the finish.
+    The rows may come in any order. Without such a tie nobody knows which question an answer belongs to, so nothing is a duplicate."""
     role = role_of(subagent_type, known)
     if not role or not prompt_sha:
         return None
     rows_in = window(rows, since)
-    asked = [r for r in rows_in if r.get("phase") == "requested" and r.get("prompt_sha") == prompt_sha
-             and role_of(r.get("subagent_type", ""), known) == role]
-    if not asked:
-        return None
-    first = min(str(r.get("at", "")) for r in asked)
-    return next((r for r in rows_in if valid(r) and role_of(r.get("agent_type", ""), known) == role and str(r.get("at", "")) >= first), None)
+    asked = {r.get("tool_use_id") for r in rows_in if r.get("phase") == "requested" and r.get("prompt_sha") == prompt_sha
+             and role_of(r.get("subagent_type", ""), known) == role} - {None}
+    agents = {r.get("agent_id") for r in rows_in if r.get("phase") == "launched" and r.get("tool_use_id") in asked} - {None}
+    return next((r for r in rows_in if valid(r) and r.get("agent_id") in agents and role_of(r.get("agent_type", ""), known) == role
+                 and str(r.get("at", "")) > measured), None)
+
+
+def last_measured(m) -> str:
+    """When something was last measured or voided: from then on the same question can have another answer."""
+    return max([str(r.get("at") or "") for r in [*m.captures(), *m.voids()]], default="")
 
 
 def summary(rows: list[dict], since: str, known: set) -> dict:

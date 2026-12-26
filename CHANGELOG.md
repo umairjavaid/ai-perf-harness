@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Added
-- **An automated audit of the workflow** (`audit/`, D-030), run by `.github/workflows/audit.yml` on every pull request and push. `audit/run.py contracts` runs the tests behind nine invariants (delegation, hooks, gates, priorities, verification, rollback, routing, loops, the audit itself) and fails when one is missing, skipped or failing. `audit/run.py mutants` weakens 28 gates on purpose, one at a time in a copy, and fails when the tests stay green.
+- **An automated audit of the workflow** (`audit/`, D-030), run by `.github/workflows/audit.yml` on every pull request and push. `audit/run.py contracts` runs the tests behind ten invariants (delegation, hooks, gates, priorities, verification, rollback, routing, loops, the light route, the audit itself) and fails when one is missing, skipped or failing. `audit/run.py mutants` weakens 36 gates on purpose, one at a time in a copy, and fails when the tests stay green.
 - `perfctl delegations` shows each agent's requests, finishes, answers and repeated requests; `perfctl route` says from the record whether to go on alone, ask one specialist or hand over to the team.
 - `docs/AUDIT.md` (engineering audit of 2026-12-25), `docs/DESIGN_PROPOSALS.md` (five proposed designs, none built) and a roadmap ordered by the audit's findings, with one status per task.
 - **The light route**, now the default of `/perf` on one machine. Claude works alone and freely. `perfctl start` opens the mission in one command, the user confirms the goal once, `perfctl measure` times the original, `perfctl check` times each version, compares its answer with the original's and keeps the best one in place, and `perfctl close` runs the original and the best version once more in turn. There are no contracts, hand-offs or required agents, and changes that only work together are judged together.
@@ -14,7 +14,18 @@
 - `docs/RECOVERY.md`: what to do by hand after an interrupted mission, and what the measurement lock does not cover.
 - Book details that only the agents' files named are now in the skills (GPU process checkpoints, tensor memory, DP4A, decode kernels, compiler stages, SimpleFSDP and others). A test keeps it so. They were written from the book, not tried on hardware.
 
+- **Doubts about a gain** (`aiperf/doubts.py`, D-031). `check` compares more than the program's answer: files that every run of the original wrote, a first run much longer than the later ones, new stored data, code that keeps results outside the project, and a printed time that improves while the whole run does not. Such a version is judged only with `--because "<why>"`, and the record, the report and the user get both.
+- `perfctl measure --second "<command>"` names a second input. The program's answer to it is compared too, untimed, so a version that returns a stored answer is dropped.
+- `check --data FILE` says that a data file is the change itself. `use best --all` also takes out edits that no call of Claude's was seen to write.
+
 ### Changed
+- **A gain on the light route needs at least one round in turn** (D-031), also a clear one: a machine that got faster meanwhile no longer counts as a gain. Versions that cannot be swapped keep the 20% bar, and the answer says that they were not run in turn.
+- **Dropping a version leaves the user's own edits** (D-031). A changed file that no call of Claude's wrote stays as it is and is named.
+- **The team route goes by the measured share** (D-031): `perfctl rank` sorts by it and uses effort only to break ties, and three small gains end a mission only when they were on the largest part still open.
+- An agent may be asked the same again when its own request failed, or after a new measurement. Before, any later answer of the same role refused it.
+- A light mission on one machine is never advised to hand over to the team; after two misses it gets the guide and the one specialist it names. A kept gain on the part starts the count again.
+- The audit covers the light route too.
+- A project that grew too large to copy, or a hand-written `left.json`, is explained instead of ending in a crash. Identical results are stored once.
 - **The light route goes from the largest part to the smallest, one change per check** (D-029). `perfctl time` makes the list of parts itself, `check` names the next largest part and records whether a version was one change to the largest one, with the reason given by `--why`. Nothing is refused because of the order. The report counts it.
 - **The scenario cards reach the work**: `/perf` lists their ids and asks for the fitting one first, and `time --guide <id>` prints the card with the times.
 - `start` names variables of the shell that the project's code mentions and the program will not get, also for scripts without a file suffix.
@@ -28,7 +39,7 @@
 - A JSON argument whose text names a profiler or model server is no longer taken for a heavy job.
 - More requests in plain words are recognised: memory running out, cloud bills, jobs that hang, drag or miss the night.
 - Fewer refused calls in a light mission: a change to a part that nobody timed or listed is judged and marked, after a kept version the shares of the parts are worked out from the ones before (marked as such), a part is found by a unique part of its name, a refusal lists the recorded names, and `close` names everything that is missing at once and takes reasons with `--why`.
-- **A role counts only when its agent finished with an answer** (D-030). With Claude Code 2.1.358 the Agent tool returns when the agent is launched, an agent whose model call fails reports no finish, and one with nothing to say reports an empty one. New hooks record the launch, start and finish; `perfctl verdict` counts a role only from a finish with an answer of 20 characters or more, from aiperf and after the last verdict. An identical request whose twin already answered is refused.
+- **A role counts only when its agent finished with an answer** (D-030). With Claude Code 2.1.358 the Agent tool returns when the agent is launched, an agent whose model call fails reports no finish, and one with nothing to say reports an empty one. New hooks record the launch, start and finish; `perfctl verdict` counts a role only from a finish with an answer of 20 characters or more, from aiperf and after the last verdict. An identical request that was already answered is refused.
 - **Breaking for the team routes: a contract reads its profile truly** (D-030). The profile behind the targeted share must be of the current version (registered after the last accepted change, unaltered), the contract's share must be the measured one within 5 points, and a clearly larger measured share that ranks first needs `bottleneck.why_not_top`.
 - **The guard refuses what it cannot hold** (D-027). A job reaches Docker only through the `docker` command, not through its API or a full path, and cannot start services of its own. The memory limits of a job's containers must fit its budget together, what it leaves running is stopped, and options that lift the limits are refused. A job stops at 4,096 processes. Programs that use Docker's API cannot be measured in this release.
 - `perfctl approve` refuses changes to clusters and other shared systems unless the person states `--not-production` (D-027).

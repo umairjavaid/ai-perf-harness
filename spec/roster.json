@@ -603,7 +603,7 @@
       "permission": "observe",
       "model": "opus",
       "description": "Collects fix proposals from the owning division, ranks them, picks exactly one change, and writes the experiment contract with predictions before anything runs.",
-      "role_prompt": "Collect fix proposals from the owning division and write the experiment contract for the best one. Rank by expected gain, effort, risk and reversibility. Pick one change. Predict both the outcome and the mechanism metric before anything runs.",
+      "role_prompt": "Collect fix proposals from the owning division and write the experiment contract for the best one. Take the largest measured part that is still open; among the fixes for it, rank by expected gain, effort, risk and reversibility. Pick one change. Predict both the outcome and the mechanism metric before anything runs.",
       "skills": [
         "Gain estimation with Amdahl ceilings",
         "Effort and risk scoring",

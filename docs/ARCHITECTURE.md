@@ -64,6 +64,8 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | Alternating before and after runs (ABBA order, judged by the gain per round, D-016) | `perfctl capture-pair`, `aiperf/verdict.py: _outcome` | Tested; for recipes that start from the project's files |
 | Accepted changes kept in place | `snapshot.lost`, `perfctl snapshot reapply` | Implemented for project files: a file that went back to a version before an accept is reported by `perfctl next`, the edit gate and the Stop hook; a file edited into something new is left to its author |
 | Light route, the default on one machine: one change per version to the largest part still open (recorded, with the reason when it is not; never refused, D-029), every version timed and its answer compared with the original, best version kept, closing comparison in turn; profiler and specialists only on request | `aiperf/light.py`, `perfctl start`, `measure`, `time`, `check`, `use`, `where`, `stuck`, `mode`, `close` | Implemented; earlier versions were used in real sessions on two small apps and trailed plain Claude Code (D-014). Changes outside the project's files are measured but cannot be put back |
+| Doubts about a gain on the light route: side files, a stored result, work moved out of the timed part, a second input; judged only with a reason (D-031) | `aiperf/doubts.py`, `perfctl check --because`, `measure --second` | Tested; finds signs, no proof |
+| Whose work a changed file is, from what the hooks saw Claude write (D-031) | `aiperf/snapshot.py: note_call, mark_others` | Tested; needs the hooks |
 | One command per stage of the quick loop | `perfctl measure`, `try`, `confirm`, `close` | Implemented; they call the single-step commands, so every gate applies. The verdict still needs the diagnosis, planner and verification agents |
 | Plain-words performance requests pointed to `/perf` when no mission is open; optional one-time stop of the first edit (flag `mission_gate`) | `aiperf/intent.py`, `prompt_submit` hook | Implemented; English word list, advice only by default; effect on a model not measured yet |
 | No project change while a mission is open and its goal is unconfirmed or changed after confirmation | `pre_edit` and `pre_bash` hooks, `aiperf/shellwrite.py: unconfirmed` | Implemented |
@@ -77,7 +79,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 - **Commands:** 11 in `commands/`, with `/perf` as the front door.
 - **Rules:** 8 files in `rules/aiperf/` (a manual install loads only `always.md` into every session; the team commands read the rest). **Schemas:** 8 (breakdown, contract, hand-off, mission, proposal, recipe, run, work order) in `schemas/`. **Contexts:** 3 in `contexts/`.
 - **MCP servers:** none. `.claude-plugin/plugin.json` declares skills and commands; agents and hooks load by convention.
-- **Tests:** 548 unit tests, 574 labelled engine eval cases (569 pass; the 5 failures are documented gaps: 3 in the heavy-job gate, 2 in recognising a request), a demo mission, CI on Python 3.9 and 3.12.
+- **Tests:** 656 unit tests, 634 labelled engine eval cases (631 pass; the 3 failures are documented gaps in the heavy-job gate), a demo mission, CI on Python 3.9 and 3.12.
 - **Benchmark:** lives in the separate repo `umairjavaid/aiperf-bench` and drives this harness from outside.
 
 ## A mission

@@ -314,6 +314,95 @@
    "tests": [
     "test_audit_ci"
    ]
+  },
+  {
+   "id": "light-no-answer-check",
+   "invariant": "LIGHT",
+   "what": "`check` does not compare the answer with the original's",
+   "file": "scripts/perfctl.py",
+   "find": "        match, no_match = outputs.guard(m.root, original, after)\n        if why or no_match:\n            return {\"verdict\"",
+   "replace": "        match, no_match = None, None\n        if why or no_match:\n            return {\"verdict\"",
+   "tests": [
+    "test_false_gains.FalseGainsTest.test_a_wrong_answer_is_dropped"
+   ]
+  },
+  {
+   "id": "light-not-put-back",
+   "invariant": "LIGHT",
+   "what": "a dropped version stays in the project",
+   "file": "scripts/perfctl.py",
+   "find": "\"undone\": snapshot.restore(m, n, skip=snapshot.others(m, n))}",
+   "replace": "\"undone\": snapshot.restore(m, n, skip=snapshot.changed(m, n))}",
+   "tests": [
+    "test_false_gains.FalseGainsTest.test_a_wrong_answer_is_dropped"
+   ]
+  },
+  {
+   "id": "light-takes-the-users-edits",
+   "invariant": "LIGHT",
+   "what": "dropping a version also drops what the user edited",
+   "file": "scripts/perfctl.py",
+   "find": "snapshot.restore(m, n, skip=snapshot.others(m, n))",
+   "replace": "snapshot.restore(m, n)",
+   "tests": [
+    "test_ownership.OwnershipTest.test_dropping_a_version_leaves_the_users_edits"
+   ]
+  },
+  {
+   "id": "light-largest-part-ignored",
+   "invariant": "LIGHT",
+   "what": "a version that passes over a larger open part is not marked",
+   "file": "scripts/aiperf/light.py",
+   "find": "    larger = bool(first) and not any(",
+   "replace": "    larger = False and not any(",
+   "tests": [
+    "test_light.LightMissionTest.test_one_change_at_a_time_from_the_largest_part_down"
+   ]
+  },
+  {
+   "id": "light-doubts-unasked",
+   "invariant": "LIGHT",
+   "what": "a doubtful gain is judged without a reason",
+   "file": "scripts/perfctl.py",
+   "find": "        if seen[\"doubts\"] and not (a.because or \"\").strip():",
+   "replace": "        if False:",
+   "tests": [
+    "test_false_gains.FalseGainsTest.test_a_stored_answer_is_named",
+    "test_false_gains.FalseGainsTest.test_a_result_file_that_nobody_named_is_compared"
+   ]
+  },
+  {
+   "id": "light-not-in-turn",
+   "invariant": "LIGHT",
+   "what": "a clear gain from separate runs needs no round in turn",
+   "file": "scripts/perfctl.py",
+   "find": "    if clear and res[\"verdict\"] == \"accept\" and can_swap:",
+   "replace": "    if False:",
+   "tests": [
+    "test_false_gains.FalseGainsTest.test_a_machine_that_got_faster_is_not_a_gain"
+   ]
+  },
+  {
+   "id": "light-second-input-ignored",
+   "invariant": "LIGHT",
+   "what": "another answer for the second input does not count",
+   "file": "scripts/perfctl.py",
+   "find": "    if seen.get(\"second\") and not seen[\"second\"][\"held\"]:",
+   "replace": "    if False:",
+   "tests": [
+    "test_false_gains.FalseGainsTest.test_a_second_input_catches_a_constant"
+   ]
+  },
+  {
+   "id": "loop-any-answer-is-a-duplicate",
+   "invariant": "LOOP",
+   "what": "an answer to another question of the same role counts as this one's",
+   "file": "scripts/aiperf/delegation.py",
+   "find": "r.get(\"agent_id\") in agents and",
+   "replace": "True and",
+   "tests": [
+    "test_audit_delegation.DelegationEvidenceTest.test_an_answer_to_another_question_is_not_the_answer"
+   ]
   }
  ]
 }

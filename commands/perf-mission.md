@@ -97,6 +97,6 @@ Profiling, diagnosis, planning and verification run at every tier. *Contract cri
 
 ## 5. Close
 
-Set `mission.status` to `done` or `stopped`. Run `perfctl memory promote` so later missions can learn from this one. Run `perfctl report` (it writes `.perf/reports/report.md` from the ledger: numbers, settings, rollbacks, what stopped the mission), then call `explainer-report` to add a short summary at the user's level. If `perfctl next` named `research-scout` because every bottleneck is parked, run it once before closing. If the target was missed, list the options that need a human decision.
+Run `perfctl close`: it sets the status, stores what later missions can learn and writes `.perf/reports/report.md` from the ledger (numbers, settings, rollbacks, what stopped the mission). `perfctl close --stopped "<reason>"` ends it on the user's word. Then call `explainer-report` to add a short summary at the user's level. If `perfctl next` named `research-scout` because every bottleneck is parked, run it once before closing. If the target was missed, list the options that need a human decision.
 
 Never skip inventory, preflight, baseline or verification. Never apply a live change without the human's approval file. Never run a heavy job outside the guard.

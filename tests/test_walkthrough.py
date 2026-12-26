@@ -62,6 +62,11 @@ class Session:
             return r.stderr
         return json.loads(r.stdout) if r.stdout.startswith("{") else r.stdout
 
+    def script(self, change):
+        """A program that Claude runs and that changes files by itself: the hook sees the command, not the files."""
+        self.t.assertEqual(self._hook("pre_bash", tool_input={"command": "python3 convert.py"}).returncode, 0)
+        change()
+
     def write(self, path, doc, refused=False, told=False):
         p = self.dir / path
         r = self._hook("pre_edit", tool_name="Write", tool_input={"file_path": str(p)})
