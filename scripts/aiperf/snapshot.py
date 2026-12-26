@@ -13,16 +13,20 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import time
 from pathlib import Path
 
+from . import redact
 from .state import Mission, keep_out_of_git, now_iso, read_json, write_json
 
 MAX_FILE = 10 * 2**20     # larger files are listed but not stored
 MAX_FILES = 20000
 MAX_TOTAL = 500 * 2**20
+MAX_SUBMODULE_FILES, MAX_SUBMODULES = 2000, 50 * 2**20
+MAX_FOLDER_FILES, MAX_FOLDER = 100, 20 * 2**20  # how much of a folder that git ignores is copied before a command changes it
 SKIP_DIRS = {".git", ".hg", ".perf", "node_modules", "__pycache__", ".venv", "venv", ".tox", ".mypy_cache", ".pytest_cache"}
 BUILT_FROM = {".c", ".cc", ".cpp", ".cxx", ".cu", ".cuh", ".h", ".hpp", ".rs", ".go", ".java", ".pyx"}
 
@@ -54,7 +58,76 @@ def manifest(m: Mission, n: int, phase: str) -> dict | None:
     return read_json(m.root / "snapshots" / f"{n:03d}-{phase}.json")
 
 
-def _listing(root: Path, extra: list[str]) -> list[str]:
+def _ignored_code(root: Path) -> list[str]:
+    """Code and settings files that git ignores one by one, such as local_settings.py or settings.local.json. Ignored folders are not opened, and files with secrets stay out."""
+    from .shellwrite import CODE_NAMES, CODE_SUFFIXES
+    try:
+        r = subprocess.run(["git", "ls-files", "-oi", "--exclude-standard", "--directory", "-z"], cwd=root, capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    names = [f for f in r.stdout.decode(errors="surrogateescape").split("\0") if f and not f.endswith("/")] if r.returncode == 0 else []
+    return [f for f in names if (Path(f).suffix in CODE_SUFFIXES | {".json", ".yaml", ".yml"} or CODE_NAMES.match(Path(f).name)) and (root / f).is_file()
+            and (root / f).stat().st_size <= MAX_FILE and not redact.secret_file(root / f)]
+
+
+def _submodules(root: Path, depth: int = 3) -> set[str]:
+    """The files that git lists in each submodule, asked there one by one."""
+    def ask(where: Path, *args) -> list[str]:
+        try:
+            r = subprocess.run(["git", "ls-files", *args, "-z"], cwd=where, capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        return [x for x in r.stdout.decode(errors="surrogateescape").split("\0") if x] if r.returncode == 0 else []
+
+    found: set[str] = set()
+    for sub in [x.split("\t", 1)[1] for x in ask(root, "-s") if x.startswith("160000 ")]:
+        if (root / sub / ".git").exists():  # else it was never fetched, and git would answer for the project around it
+            found |= {f"{sub}/{x}" for x in ask(root / sub, "-co", "--exclude-standard") if not (root / sub / x).is_dir()}
+            found |= {f"{sub}/{x}" for x in _submodules(root / sub, depth - 1)} if depth else set()
+    return found
+
+
+def _inside(d: Path, root: Path) -> set[str]:
+    found: set[str] = set()
+    for top, dirs, files in os.walk(d):
+        dirs[:] = [x for x in dirs if x not in SKIP_DIRS]
+        found |= {(Path(top) / f).relative_to(root).as_posix() for f in files if not redact.secret_file(Path(top) / f)}
+        if len(found) > MAX_FILES:
+            break
+    return found
+
+
+def _hidden_program(m: Mission) -> list[str]:
+    """Folders that the measured command names and git does not list: the program itself is in there, so they are copied like the rest."""
+    root, listed = project(m), None
+    recipe = read_json(m.root / "recipes" / "main.json") or {}
+    out = set()
+    for word in re.split(r"[\s;&|()'\"=]+", " ".join(map(str, [recipe.get("cwd") or "", *(recipe.get("command") or [])]))):
+        p = (root / word).resolve() if word else root
+        d = p if p.is_dir() else p.parent
+        if root not in d.parents or not p.exists() or m.root.resolve() in (d, *d.parents) or SKIP_DIRS & set(d.relative_to(root).parts):
+            continue
+        listed = _listing(root, []) if listed is None else listed
+        f = d.relative_to(root).as_posix()
+        if not any(x.startswith(f + "/") for x in listed):
+            out.add(f)
+    return sorted(out)
+
+
+def _begin(m: Mission) -> dict:
+    """Fixed when a mission's first copy is taken: a file that only later copies hold would look new, and be removed with a version."""
+    root, subs = project(m), sorted(_submodules(project(m)))
+    small = len(subs) <= MAX_SUBMODULE_FILES and sum((root / f).lstat().st_size for f in subs if os.path.lexists(root / f)) <= MAX_SUBMODULES
+    return {"files": [], "not_covered": {}, "ignored": True, "links": True, "submodules": small, "folders": _hidden_program(m)}
+
+
+def also(m: Mission) -> dict:
+    """What the copies hold beside the files git lists: `files` that Claude was about to change, `ignored` code files, `links`, `submodules`, `folders`
+    of the program itself. `not_covered` names folders with too much in them to copy. A mission from before this file has none of it."""
+    return read_json(m.root / "snapshots" / "also.json") or {"files": [], "not_covered": {}}
+
+
+def _listing(root: Path, extra: list[str], more: dict | None = None) -> list[str]:
     found: set[str] = set()
     try:
         r = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=root, capture_output=True, timeout=30)
@@ -73,7 +146,13 @@ def _listing(root: Path, extra: list[str]) -> list[str]:
         p = (root / f).resolve()
         if p.is_file() and root in p.parents:
             found.add(p.relative_to(root).as_posix())
-    return sorted(f for f in found if not SKIP_DIRS & set(Path(f).parts[:-1]))
+    found = {f for f in found if not SKIP_DIRS & set(Path(f).parts[:-1])}
+    if more and git:
+        found |= set(_ignored_code(root)) if more.get("ignored") else set()
+        found |= _submodules(root) if more.get("submodules") else set()
+    for d in more.get("folders", []) if more else []:
+        found |= _inside(root / d, root)
+    return sorted(found | set(more["files"] if more else []))
 
 
 def scan(m: Mission, n: int, keep: bool = True, deadline_s: float | None = None) -> dict:
@@ -81,7 +160,7 @@ def scan(m: Mission, n: int, keep: bool = True, deadline_s: float | None = None)
     root, objects = project(m), store(m) / "objects"
     c = read_json(m.contract_path(n)) or {}
     extra = [f for f in (c.get("change") or {}).get("files") or [] if isinstance(f, str)]
-    names = _listing(root, extra)
+    names, links = _listing(root, extra, also(m)), also(m).get("links")
     if len(names) > MAX_FILES:
         raise Incomplete(f"the project holds more than {MAX_FILES} files")
     known = {}
@@ -90,6 +169,8 @@ def scan(m: Mission, n: int, keep: bool = True, deadline_s: float | None = None)
     files, total, t0 = {}, 0, time.time()
     for f in names:
         p = root / f
+        if p.is_symlink() and links:
+            files[f] = {"size": 0, "mode": 0o644, "stamp": [0, 0, 0], "sha": _current(p, root)}
         if p.is_symlink() or not p.is_file():
             continue
         st = p.stat()
@@ -118,6 +199,8 @@ def scan(m: Mission, n: int, keep: bool = True, deadline_s: float | None = None)
 
 
 def take(m: Mission, n: int, phase: str, deadline_s: float | None = None) -> dict:
+    if not any(store(m).glob("[0-9]*-*.json")):  # a mission that began without them keeps going without: they would look like new files
+        write_json(m.root / "snapshots" / "also.json", _begin(m))
     files = scan(m, n, deadline_s=deadline_s)
     doc = {"iteration": n, "phase": phase, "at": now_iso(), "project": str(project(m)), "files": files}
     old = manifest(m, n, phase) or {}
@@ -137,6 +220,109 @@ def ensure_before(m: Mission, n: int | None = None, deadline_s: float | None = N
         except (Incomplete, OSError) as e:
             return f"no snapshot for iteration {i}: {e}. A reject will not be undone automatically, so keep your own copy (a git commit)"
     return None
+
+
+def _links(root: Path) -> list[Path]:
+    try:
+        r = subprocess.run(["git", "ls-files", "-co", "-z"], cwd=root, capture_output=True, timeout=30)
+        if r.returncode == 0:
+            return [root / f for f in r.stdout.decode(errors="surrogateescape").split("\0") if f and (root / f).is_symlink()]
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    out = []
+    for d, dirs, files in os.walk(root):
+        out += [Path(d) / f for f in dirs + files if (Path(d) / f).is_symlink()]
+        dirs[:] = [x for x in dirs if x not in SKIP_DIRS]
+    return out
+
+
+def _cover(m: Mission, rows: dict) -> None:
+    """Add files to the copies. One that is there looks as it did in every version so far, because its first edit comes only now."""
+    write_json(m.root / "snapshots" / "also.json", dict(also(m), files=sorted({*also(m)["files"], *rows})))
+    for p in (m.root / "snapshots").glob("[0-9]*-*.json"):
+        doc = read_json(p)
+        new = {f: row for f, row in rows.items() if row and f not in doc["files"]}
+        if new:
+            write_json(p, dict(doc, files={**doc["files"], **new}))
+
+
+def _copy(m: Mission, p: Path) -> dict:
+    st, sha = p.stat(), _current(p)
+    if not sha.startswith("unstored:") and not (store(m) / "objects" / sha).exists():
+        tmp = store(m) / "objects" / f".{os.getpid()}.tmp"
+        tmp.write_bytes(p.read_bytes())
+        tmp.replace(store(m) / "objects" / sha)
+    return {"size": st.st_size, "mode": st.st_mode & 0o777, "stamp": [st.st_size, st.st_mtime_ns, st.st_ctime_ns], "sha": sha}
+
+
+def before_edit(m: Mission, path: Path, text: str = "", removes: bool = False) -> str | None:
+    """Claude is about to write this file: make sure that perfctl can put it back. Returns why it cannot, and then the write is refused.
+
+    Most files are in the before copy already. This is for the others: files that git ignores, in a submodule or an environment, or behind a link."""
+    from .shellwrite import is_project_code
+    n = m.next_iteration() if read_json(m.mission_path, {}).get("mode") == "light" else max(m.open_contracts(), default=0)
+    doc, root = manifest(m, n, "before"), project(m)
+    if not doc:
+        return None
+    here, real = path.parent.resolve() / path.name, path.resolve()
+    inside = root in real.parents
+    if real == root or m.root.resolve() in (real, *real.parents) or root / ".git" in (real, *real.parents):
+        return None
+    if here.is_symlink() and root in here.parents and (real.is_file() or removes):
+        return (f"{path} is a link to {real}, and perfctl cannot put links back. " +
+                ("Change that file itself" if inside else "That file is outside the project, so it could not be put back either. Give the program a copy inside the project, or ask the user"))
+    if not inside:
+        if real.is_file() and (root in Path(os.path.abspath(path)).parents or any(k.resolve() in (real, *real.parents) for k in _links(root))):
+            return (f"{path} is reached through a link in the project but lies outside it ({real}), so perfctl could not put it back. "
+                    "Give the program a copy inside the project, or ask the user")
+        return None
+    f, more = real.relative_to(root).as_posix(), also(m)
+    if f in doc["files"] or f in more["files"]:
+        return None
+    if real.is_dir():
+        return _before_folder(m, real, f, removes)
+    if not real.exists() and not is_project_code(real, m):
+        return None  # a new result file
+    if f in _listing(root, [], more):
+        return None
+    if redact.secret_text(text, real.suffix not in redact.CONFIG) or redact.secret_file(real):
+        return (f"{path} is not in perfctl's copies, because git ignores it or it lies in another repository, and it may hold a password or key, which perfctl does not store. "
+                "So the change could not be undone. Put the setting in another file, or ask the user to make this change")
+    _cover(m, {f: _copy(m, real) if real.exists() else None})
+    return None
+
+
+def _before_folder(m: Mission, d: Path, f: str, removes: bool) -> None:
+    listed, rows, size, whole = set(_listing(project(m), [], also(m))), {}, 0, True
+    for top, dirs, files in os.walk(d):
+        dirs[:] = [x for x in dirs if x not in SKIP_DIRS]
+        for x in files:
+            p = Path(top) / x
+            name = p.relative_to(project(m)).as_posix()
+            if name in listed or p.suffix in (".pyc", ".o") or p.is_symlink():
+                continue
+            size += p.stat().st_size
+            if len(rows) >= MAX_FOLDER_FILES or size > MAX_FOLDER:
+                rows, whole = {}, False
+                break
+            if redact.secret_file(p):
+                whole = False
+            else:
+                rows[name] = p
+        if not whole and not rows:
+            break
+    if rows:
+        _cover(m, {name: _copy(m, p) for name, p in rows.items()})
+    if removes and not whole:
+        doc = also(m)
+        doc["not_covered"][f] = "a command removed or moved it, and perfctl has no full copy of it: git ignores it, and it holds many files or a secret"
+        write_json(m.root / "snapshots" / "also.json", doc)
+
+
+def not_covered(m: Mission) -> dict:
+    """For an answer that says a version is in place: folders of which that may not be true."""
+    gone = also(m)["not_covered"]
+    return {"not_covered": gone, "about_not_covered": "these may differ from that version: tell the user"} if gone else {}
 
 
 def note_generated(m: Mission, n: int, start: dict) -> None:
@@ -224,7 +410,7 @@ def ours(m: Mission, n: int) -> tuple[list[str], list[str]]:
 def edited(m: Mission, n: int, side: str) -> list[str]:
     """Files of the change that no longer look as the `side` copy has them."""
     files = (manifest(m, n, side) or {}).get("files") or {}
-    return [f for f in ours(m, n)[0] if _current(project(m) / f) != (files.get(f) or {}).get("sha")]
+    return [f for f in ours(m, n)[0] if _current(project(m) / f, project(m)) != (files.get(f) or {}).get("sha")]
 
 
 def _keep(m: Mission, n: int, f: str, p: Path) -> str:
@@ -240,8 +426,13 @@ def _keep(m: Mission, n: int, f: str, p: Path) -> str:
     return os.path.relpath(aside, project(m))
 
 
-def _current(p: Path) -> str | None:
-    if p.is_symlink() or not p.is_file():
+def _current(p: Path, root: Path | None = None) -> str | None:
+    """What is there now: a hash, `link:<where to>` for a link, with the hash of the file it leads to when that is outside the project, or None."""
+    if p.is_symlink():
+        to = p.resolve()
+        own = root in to.parents if root else False
+        return f"link:{os.readlink(p)}" + (f"|{_current(to)}" if to.is_file() and not own else "")
+    if not p.is_file():
         return None
     st = p.stat()
     return f"unstored:{st.st_size}:{st.st_mtime_ns}" if st.st_size > MAX_FILE else hashlib.sha256(p.read_bytes()).hexdigest()
@@ -256,6 +447,21 @@ def _put(m: Mission, p: Path, row: dict) -> None:
     tmp.write_bytes(data)
     tmp.chmod(row["mode"])
     tmp.replace(p)
+
+
+def _put_link(p: Path, was: str | None) -> str | None:
+    """Make p the link it was. Returns why not; a file or folder that took its place stays."""
+    to = was[5:].split("|")[0] if was and was.startswith("link:") else None
+    if p.is_symlink() and to == os.readlink(p):
+        return f"it is a link to {p.resolve()}, outside the project, and that file changed: put it back by hand"
+    if to is None:
+        return "it is now a link or a folder"
+    if os.path.lexists(p) and not p.is_symlink():
+        return f"it was a link to {to} and is a file or a folder now: put the link back by hand"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.unlink(missing_ok=True)
+    p.symlink_to(to)
+    return None
 
 
 def _forget_bytecode(p: Path) -> None:
@@ -285,11 +491,21 @@ def restore(m: Mission, n: int, to: str = "before", force: bool = False, everyth
         if root not in p.parent.resolve().parents and p.parent.resolve() != root:
             res["left_alone"].append({"file": f, "why": "its folder now points outside the project"})
             continue
-        if p.is_symlink() or p.is_dir():
-            res["left_alone"].append({"file": f, "why": "it is now a link or a folder"})
+        now, was = _current(p, root), (want or {}).get("sha")
+        if now == was and (not want or p.is_symlink() or runnable(p.stat().st_mode) == runnable(want["mode"])):
             continue
-        now = _current(p)
-        if now == (want or {}).get("sha") and (not want or runnable(p.stat().st_mode) == runnable(want["mode"])):
+        if p.is_symlink() and not (was or "").startswith(("link:", "unstored:")):  # a link holds no work of its own
+            p.unlink()
+            now = None
+            if not want:
+                res["moved_aside"].append(f)
+                continue
+        if p.is_dir() or p.is_symlink() or (was or "").startswith("link:"):
+            why = _put_link(p, was)
+            if why:
+                res["left_alone"].append({"file": f, "why": why})
+            else:
+                res["restored"].append(f)
             continue
         edit = now not in ((had or {}).get("sha"), (want or {}).get("sha"))
         if edit and not force:
@@ -351,11 +567,21 @@ def place(m: Mission, target: dict, tag: int) -> dict:
         if root not in p.parent.resolve().parents and p.parent.resolve() != root:
             res["left_alone"].append({"file": f, "why": "its folder now points outside the project"})
             continue
-        if p.is_symlink() or p.is_dir():
-            res["left_alone"].append({"file": f, "why": "it is now a link or a folder"})
+        now, was = _current(p, root), (want or {}).get("sha")
+        if now == was and (not want or p.is_symlink() or runnable(p.stat().st_mode) == runnable(want["mode"])):
             continue
-        now = _current(p)
-        if now == (want or {}).get("sha") and (not want or runnable(p.stat().st_mode) == runnable(want["mode"])):
+        if p.is_symlink() and not (was or "").startswith(("link:", "unstored:")):  # a link holds no work of its own
+            p.unlink()
+            now = None
+            if not want:
+                res["moved_aside"].append(f)
+                continue
+        if p.is_dir() or p.is_symlink() or (was or "").startswith("link:"):
+            why = _put_link(p, was)
+            if why:
+                res["left_alone"].append({"file": f, "why": why})
+            else:
+                res["restored"].append(f)
             continue
         if not want and data_files({f: "added"}):
             res["stay"].append(f)
@@ -399,7 +625,7 @@ def lost(m: Mission) -> dict:
             final[f] = (n, (a["files"].get(f) or {}).get("sha"))
     out = {}
     for f, (n, want) in final.items():
-        now = _current(project(m) / f)
+        now = _current(project(m) / f, project(m))
         if now != want and now in older[f]:
             out[f] = n
     return out

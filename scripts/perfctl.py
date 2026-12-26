@@ -2355,6 +2355,9 @@ def _light_only(m: Mission) -> None:
         res = snapshot.swap(m, n, "after")
         if res["left_alone"]:
             sys.exit(f"perfctl: an earlier check was cut off and {res['left_alone'][0]['file']} could not be put back: {res['left_alone'][0]['why']}")
+        if res.get("edits_kept"):  # what is in place now is not what the caller wrote last, so nothing may be measured under its name
+            sys.exit(f"perfctl: nothing was measured or recorded. An earlier check was cut off while other files were in place, and version {n}'s are back now. "
+                     f"What was edited since is kept as a copy: {', '.join(f'{f} in {c}' for f, c in res['edits_kept'].items())}. Bring that edit in again, then check it")
         print(f"perfctl: an earlier check was cut off; the files of version {n} are back in place", file=sys.stderr)
     _closing_done(m)
 
@@ -2484,7 +2487,8 @@ def cmd_check(a, m: Mission):
         if undone.get("copies"):
             more["copies_of_what_was_replaced"] = undone["copies"]
         if undone["left_alone"]:
-            more["left_alone"] = undone["left_alone"]
+            more.update(not_in_place="best", left_alone=undone["left_alone"])
+        more.update(snapshot.not_covered(m))
         if a.build and undone.get("rebuild"):
             _build(m, a.build, str(recipe_file))
         elif undone.get("rebuild") and not itself:
@@ -2500,6 +2504,9 @@ def cmd_check(a, m: Mission):
            **({"before": o["before"]["median"], "after": o["after"]["median"], "gain_pct": round(o["gain_pct"], 1)} if o else {}),
            **({"uneven_runs": {k: [o[k]["min"], o[k]["max"]] for k in ("before", "after")}, "tell_the_user": "a range, not one number: the runs differ a lot"}
               if o and o["noise_pct"] > UNEVEN_PCT else {}), **more)
+    if "not_in_place" in more:
+        sys.exit(f"perfctl: the best version is not completely in place: {', '.join(x['file'] for x in more['left_alone'])} could not be put back. Repair what "
+                 "`left_alone` says, then run `perfctl use best`")
 
 
 def _give_up(m: Mission) -> None:
@@ -2560,6 +2567,7 @@ def cmd_use(a, m: Mission):
         stay["copies_of_what_was_replaced"] = dropped["copies"]
     if rebuild:
         stay["rebuild"] = rebuild
+    stay.update(snapshot.not_covered(m))
     if left:
         out({"not_in_place": a.version, "changed": files, "left_alone": list(left.values()), **stay}, True)
         sys.exit(f"perfctl: version {a.version} is not completely in place: {', '.join(left)} could not be changed. Repair what `left_alone` says and run this again")
@@ -2763,6 +2771,7 @@ def _light_close(a, m: Mission):
     _step(m, "memory", "promote")
     _step(m, "report")
     res = dict(stand, status=m.status(), goal=light.confirmed(m), why=why, report=str(m.root / "reports" / "report.md"))
+    res.update(snapshot.not_covered(m))
     if todo:
         res["tell_the_user"] = f"closed before everything big was tried: {raw['unfinished']}"
     if final:

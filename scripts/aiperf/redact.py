@@ -84,5 +84,26 @@ def deep(x):
     return [deep(v) for v in x] if isinstance(x, (list, tuple)) else x
 
 
+SETTING = re.compile(r"""^\s*(?:export\s+)?["']?([A-Za-z_][\w.-]*)["']?\s*[:=]\s*(["']?)([^\s"'#,;]{6,})""", re.M)
+SECRET_FILES = re.compile(r"^(id_(rsa|dsa|ecdsa|ed25519)|credentials(\..*)?|secrets?(\..*)?|\.netrc|\.npmrc|\.pypirc|\.htpasswd|.*\.(pem|key|p12|pfx|jks))$", re.I)
+
+
+def secret_text(text: str, code: bool = False) -> bool:
+    """Does a file's text hold a password or key? In code only a quoted value counts: `token = next(lexer)` is none."""
+    return held(text) or any(NAME.search(k) and (q or not code) and not v.replace(".", "").isdigit() for k, q, v in SETTING.findall(text))
+
+
+def secret_file(path) -> bool:
+    if SECRET_FILES.match(path.name):
+        return True
+    try:
+        return path.is_file() and path.stat().st_size < 2**20 and secret_text(path.read_text(errors="replace"), path.suffix not in CONFIG)
+    except OSError:
+        return True
+
+
+CONFIG = {"", ".env", ".ini", ".cfg", ".conf", ".toml", ".yaml", ".yml", ".json", ".properties"}
+
+
 def held(x) -> bool:
     return deep(x) != (list(x) if isinstance(x, tuple) else x)

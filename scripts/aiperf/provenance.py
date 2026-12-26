@@ -276,6 +276,8 @@ def write_copy(m: Mission, x: dict, to: Path) -> dict:
                 left["private"].append(f)
             elif row["sha"].startswith("unstored:"):
                 left["too_large"].append(f)
+            elif row["sha"].startswith("link:"):
+                snapshot._put_link(to / side / f, row["sha"])
             else:
                 snapshot._put(m, to / side / f, row)
         for f, row in doc["bench"].items():
