@@ -33,7 +33,7 @@ If `.perf/mission.json` exists and its mission is not done or stopped, run `perf
 5. **When you would stop, look once more.** Time every part of the best version with `perfctl time`, inside its container if it has one, and run `perfctl left "<part>" ...`; the parts must add up to the total. It shows which parts are open and the known situations to look up (`perfctl scenario <id>`). Take the largest, try it, repair it if it errors, list again. An attempt that failed in a scratch copy is recorded with `perfctl time --tried "<what and why>" --part "<part>" -- <command>`. One run does not show that a gain is lost in noise: `check` decides.
 6. **`perfctl close`** when `next` says so: every part of a tenth or more was tried or has a measured reason to stay. It compares the original and the best version once more and finishes `.perf/reports/report.md`, which holds every version. Tell the user what changed, before and after, and what is left. The gain you claim is the one `close` printed, not one you timed yourself.
 
-If two fixes for a measured part did nothing, `perfctl stuck` names the one agent for it.
+If two fixes for a measured part did nothing, `perfctl stuck` names the one agent for it, and says when the record calls for the team (`perfctl route`).
 
 If the user is away and something is refused, do what the message says you can do yourself. End with a result, not only a question: what you measured, the cause, and the one command they need to run.
 

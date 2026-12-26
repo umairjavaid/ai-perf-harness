@@ -1158,7 +1158,18 @@ def cmd_memory(a, m: Mission):
 
 
 def cmd_next(a, m: Mission):
-    out(nextstep.decide(m), True)
+    from aiperf import route
+    res = nextstep.decide(m)
+    r = route.advise(m) if m.exists() and m.mission().get("status") == "active" else None
+    if r and r["route"] != "stay" and r["mode"] == "light":  # only when the record calls for more help: every line here costs tokens
+        res = dict(res, route={"want": r["route"], "next": r["next"], "because": [x["evidence"] for x in r["signals"]]})
+    out(res, True)
+
+
+def cmd_route(a, m: Mission):
+    """Whether the record calls for going on alone, one specialist, or the team (aiperf/route.py)."""
+    from aiperf import route
+    out(route.advise(m), True)
 
 
 def cmd_failures(a, m: Mission):
@@ -2686,8 +2697,11 @@ def cmd_time(a, m: Mission):
 
 def cmd_stuck(a, m: Mission):
     """The specialists that fit this machine and task, each with the one situation in which to ask it."""
+    from aiperf import route
+    r = route.advise(m)
     out({"rule": "Ask at most one, only when its situation is yours and `perfctl where` or your own timing shows it. Give it the file, the measured time "
-                 "and what you tried. It advises; you change and `perfctl check`", "specialists": light.specialists(m)}, True)
+                 "and what you tried. It advises; you change and `perfctl check`", "specialists": light.specialists(m),
+         "route": {"want": r["route"], "next": r["next"], "because": [x["evidence"] for x in r["signals"]]}}, True)
 
 
 def cmd_mode(a, m: Mission):
@@ -2877,6 +2891,8 @@ def main(argv=None):
     s.set_defaults(f=cmd_verdict)
     s = sub.add_parser("delegations", help="each agent's requests, finishes, answers and repeated requests since the last verdict")
     s.add_argument("--all", action="store_true", help="the whole mission"); s.set_defaults(f=cmd_delegations)
+    s = sub.add_parser("route", help="whether the record calls for going on alone, one specialist, or the team, with the evidence")
+    s.set_defaults(f=cmd_route)
     s = sub.add_parser("stop-check", help="evaluate the seven stop rules (exit 3 with --exit-code when the mission should stop)")
     s.add_argument("--exit-code", action="store_true"); s.set_defaults(f=cmd_stop_check)
     s = sub.add_parser("confirm", help="record a confirming run of the baseline recipe (needed for target_met)")

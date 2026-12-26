@@ -9,7 +9,7 @@ Goal from the user: $ARGUMENTS
 
 Below, `perfctl` means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`. First read `method-loop.md`, `permissions.md` and `safety.md` in `${CLAUDE_PLUGIN_ROOT}/rules/aiperf/`.
 
-Use this route when a light mission stalled and much of the time is still unexplained, or when the user asks for the team. It costs several times the tokens of `/perf`: tell the user in one line.
+Use this route when a light mission stalled and much of the time is still unexplained, when `perfctl route` says the record calls for the team, or when the user asks for the team. It costs several times the tokens of `/perf`: tell the user in one line.
 
 A light mission is open: `perfctl mode quick` hands it over with its goal, baseline and record; go to section 2. Otherwise `perfctl init --title "<short goal>" --mode quick`, then section 1. The gates here: confirmed goal, inventory, preflight, the resource guard, a profile, one change per contract, verdict by `perfctl verdict`, stop rules.
 
