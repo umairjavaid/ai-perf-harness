@@ -629,6 +629,9 @@ class LightMissionTest(unittest.TestCase):
         self.time_parts(score=0.3, load=0.1, start=0.02)
         self.assertIn("bring it into the project", self.time_parts(tried, score=0.1)["next"])
         self.assertIn("score", s.run('left score load start --why "load=the disk, measured"')["split"])
+        said = s.run("close", ok=False)  # an attempt that was faster in the copy was tried: it has to come into the project
+        self.assertIn("faster in a scratch copy, but not in the project yet: score", said)
+        self.assertNotIn("not tried yet", said)
         self.assertIn("score", s.run("next")["why"])
         self.assertIn("not faster", self.time_parts(tried, score=0.35)["next"])
         self.assertIn("perfctl close", s.run("left")["next"])

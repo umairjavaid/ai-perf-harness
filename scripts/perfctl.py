@@ -2981,7 +2981,8 @@ def _light_close(a, m: Mission):
     why = a.stopped or a.left or ("; ".join(f"{p['name']} {p['share']:.0%}" + ("" if p.get("measured") else " (worked out, not measured)" if p.get("worked_out") else " (claimed, not measured)") + (f" ({p['why']})" if p["why"] else "") for p in doc["parts"]) if doc else
                                   "not listed")
     never = light.untouched(m) if base else None  # also when the user or the budget ended it: the report names the part
-    short = [f"{never['name']} ({never['share']:.0%}) was never tried"] if never else []
+    how = "was faster in a scratch copy, and that change was never brought in" if never and light.was_won(m, never["name"]) else "was never tried"
+    short = [f"{never['name']} ({never['share']:.0%}) {how}"] if never else []
     short += [todo.split(". ")[0]] if todo else []
     raw.update(stopped_because=why, **({"final_check": final} if final else {}), **({"unfinished": "; ".join(short)} if short else {}))
     m.set_status(raw, "done" if stand.get("target_met") else "stopped")

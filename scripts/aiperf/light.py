@@ -669,6 +669,16 @@ def _attempted(m: Mission) -> set:
     return _tried(m) | {p for r in m.ledger() if r["verdict"] == "accept" for p in _names(str(r["bottleneck"]))}
 
 
+def won_in_copy(m: Mission) -> set:
+    """Parts of the best version that an attempt made faster in a scratch copy, and that no version has brought into the project."""
+    now = (m.baseline() or {}).get("iteration")
+    return {p["part"].lower() for r in attempts(m) if r.get("version") == now for p in r["parts"] if p["faster"]}
+
+
+def was_won(m: Mission, name: str) -> bool:
+    return _in(name, won_in_copy(m))
+
+
 def open_parts(m: Mission, doc: dict) -> list[dict]:
     tried, attempted = _tried(m), _attempted(m)
     largest = doc["parts"][0]["name"]
@@ -714,7 +724,11 @@ def unfinished(m: Mission) -> str | None:
                        f", not measured: {', '.join(p['name'] for p in guessed)}. {split(m)}")
     if todo:
         how = "Make one change to the largest, then check it" if in_system(m) else f"{ASK}. {TRY}"
-        missing.append("not tried yet: " + ", ".join(f"{p['name']} ({p['share']:.0%})" for p in todo) + f". {how}. For a part that cannot get "
+        names = lambda ps: ", ".join(f"{p['name']} ({p['share']:.0%})" for p in ps)  # noqa: E731
+        ready, rest = [p for p in todo if was_won(m, p["name"])], [p for p in todo if not was_won(m, p["name"])]
+        says = ([f"faster in a scratch copy, but not in the project yet: {names(ready)}. Bring that change in and `perfctl check` it"] if ready else []) + (
+            [f"not tried yet: {names(rest)}. {how}"] if rest else [])
+        missing.append(". Also ".join(says) + ". For a part that cannot get "
                        "faster: `perfctl close --why \"<part>=<what you measured that shows it>\"`. A part is at its limit only when its rate is near what this "
                        "hardware is known to reach, or when changing what could move it (threads against the CPU limit, block or batch size, library, build) "
                        "gained nothing. The largest part needs an attempt all the same")
