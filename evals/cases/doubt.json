@@ -6,6 +6,7 @@
   {"id": "d-log-differs-anyway", "why": "the log holds the time of day, so the original never writes it twice alike", "original": {"values": [10, 10.1, 9.9], "differs": ["run.log"]}, "after": {"values": [5, 5.1, 4.9], "wrote": {"run.log": "9"}}, "expect": "clear"},
   {"id": "d-first-run-slow", "why": "the first run does the work and the later ones read the stored answer", "original": {"values": [10, 10.1, 9.9]}, "after": {"values": [10, 0.1, 0.1]}, "expect": "ask"},
   {"id": "d-first-run-slow-before", "why": "the original's first run was slow too, as with a cold disk cache", "original": {"values": [16, 10, 10]}, "after": {"values": [8, 5, 5]}, "expect": "clear"},
+  {"id": "d-first-run-cold-start", "why": "the first run is slower by a cold start, far less than what was saved", "original": {"values": [0.35, 0.33, 0.33]}, "after": {"values": [0.0703, 0.046, 0.045]}, "expect": "clear"},
   {"id": "d-first-run-a-bit-slow", "why": "a first run 10% longer is a warm-up", "original": {"values": [10, 10.1, 9.9]}, "after": {"values": [5.5, 5, 5]}, "expect": "clear"},
   {"id": "d-new-file", "why": "the runs leave a cache in the project", "original": {"values": [10, 10.1, 9.9]}, "after": {"values": [5, 5.1, 4.9], "wrote": {".cache.pkl": "1"}}, "expect": "ask"},
   {"id": "d-new-file-known", "why": "the best version left the same file, and that was answered", "original": {"values": [10, 10.1, 9.9]}, "after": {"values": [5, 5.1, 4.9], "wrote": {".cache.pkl": "1"}}, "best": {"values": [8, 8, 8], "wrote": {".cache.pkl": "1"}}, "expect": "clear"},

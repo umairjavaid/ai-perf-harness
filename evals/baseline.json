@@ -1,6 +1,6 @@
 {
-  "passed": 631,
-  "cases": 634,
+  "passed": 632,
+  "cases": 635,
   "false_permit_rate": 0.0077,
   "false_refusal_rate": 0.0,
   "failing": [
@@ -33,6 +33,7 @@
     "d-clock-edited",
     "d-clock-not-used",
     "d-first-run-a-bit-slow",
+    "d-first-run-cold-start",
     "d-first-run-slow",
     "d-first-run-slow-before",
     "d-log-differs-anyway",
