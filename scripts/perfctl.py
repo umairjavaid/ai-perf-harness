@@ -954,9 +954,11 @@ def _follow_up(m: Mission, then: dict) -> dict:
         return snapshot.restore(m, then["undo"])
     n, res = then["settle"], {}
     if then["verdict"] == "reject":
-        res = {**_spare_data(m, n, snapshot.changed(m, n)), "undone": snapshot.restore(m, n)}
+        res = {**_spare_data(m, n, snapshot.changed(m, n)), "undone": snapshot.restore(m, n, skip=snapshot.others(m, n))}
         journal.reached("files put back")
     _carry(m, n, snapshot.manifest(m, n, "after" if then["verdict"] == "accept" else "before")["files"])  # after a reject the best version is the same
+    if then["verdict"] == "void":  # its files stay in place, so they are part of the next version
+        snapshot.note_written(m, n + 1, snapshot.written(m, n) | set(snapshot.changed(m, n)) - snapshot.others(m, n))
     journal.reached("best version carried over")
     return res
 
@@ -2306,6 +2308,7 @@ def _light_capture(m: Mission, name: str, label: str) -> str:
     kept = load(path).get("outputs")
     if first and kept:
         ok, _, why = outputs.compare(keeps, first["copy"], m.root / kept["copy"])
+        first["copy"].unlink()
         if not ok:
             sys.exit(f"perfctl: the program does not give the same answer twice ({why}), so no change could be judged by it. If the difference is only "
                      "rounding, set outputs.compare to json with an rtol in .perf/recipes/main.json. If it is random, fix the seed in the benchmark. "
@@ -2441,8 +2444,16 @@ def cmd_check(a, m: Mission):
         snapshot.take(m, n, "after")
     files = snapshot.changed(m, n) if copied else {}
     strays = snapshot.strays(m, files)
+    if a.data:
+        wrong = sorted(set(a.data) - strays)
+        if wrong:
+            sys.exit(f"perfctl: --data names {wrong[0]}, which is not a changed data file. " + (f"There are: {', '.join(sorted(strays))}" if strays else "There is none"))
+        strays -= set(a.data)
     # A changed data file next to a program change may be its input, so it stays part of the version: recorded, compared and put back.
     snapshot.spare(m, n, [f for f in strays if files[f] == "added"])
+    if copied and strays and not set(files) - strays and not a.outside:
+        sys.exit(f"perfctl: only {', '.join(sorted(strays)[:5])} changed, and no program file names it, so nothing was timed. If the program reads it and it is your "
+                 f"change, run the same check with --data {shlex.quote(sorted(strays)[0])}")
     if copied and not set(files) - strays and not a.outside:
         sys.exit("perfctl: no program file differs from the best version, so nothing was timed. For a change outside the project (a package, a setting) add --outside. For an "
                  "attempt in a scratch copy: `perfctl time --tried \"<what and why>\" --part \"<part>\" -- <command>`, or bring it into the project")
@@ -2456,6 +2467,7 @@ def cmd_check(a, m: Mission):
               file=sys.stderr)
         raise
     files = snapshot.changed(m, n) if copied else {}  # without what the run itself wrote
+    others = (sorted(snapshot.others(m, n)) if going else snapshot.mark_others(m, n)) if copied else []
     after, before_path = load(after_path), base["source_run"]
     original = load(read_jsonl(m.baselines_history_path)[0]["source_run"])
     built = any(Path(f).suffix in snapshot.BUILT_FROM for f in files)
@@ -2502,6 +2514,9 @@ def cmd_check(a, m: Mission):
         more["claimed_not_measured"] = f"{', '.join(sorted(claimed))}. Next time: {light.TIME}"
     if light.order_note(order):
         more["order"] = light.order_note(order)
+    if others and res["verdict"] in ("accept", "reject"):
+        more["changed_by_someone_else"] = {"files": others, "what": "no call of yours was seen to write them, so they may be the user's. " + (
+            "They ran as part of this version" if res["verdict"] == "accept" else "They stay as they are. If they belong to your change, `perfctl use best --all` takes them out")}
     if res["verdict"] == "reject" and copied:
         undone = did.pop("undone")
         more.update(did)
@@ -2574,14 +2589,17 @@ def cmd_use(a, m: Mission):
     if not ended:  # what was changed since the best version goes first, also files that no judged version has; after the end those are the user's
         snapshot.take(m, n, "after")
         stay = _spare_data(m, n, snapshot.changed(m, n))
-        dropped = snapshot.restore(m, n)
-    res = snapshot.place(m, target, n)
+        others = [] if a.all else snapshot.mark_others(m, n, dropping=True)
+        dropped = snapshot.restore(m, n, skip=others)
+        if others:
+            stay["left_as_they_are"] = {"files": others, "why": "no call of yours was seen to write them, so they may be the user's. `--all` takes them out too"}
+    res = snapshot.place(m, target, n, a.all)
     left = {x["file"]: x for x in (dropped.get("left_alone") or []) + res["left_alone"]}
     files = sorted({*res["restored"], *res["moved_aside"], *(dropped.get("restored") or []), *(dropped.get("moved_aside") or [])})
     rebuild = res.get("rebuild") or dropped.get("rebuild")
     if res["stay"]:
         old = stay.get("new_files_left_in_place") or []
-        stay = {"new_files_left_in_place": sorted({*old, *res["stay"]}), "about_them": "data files that this version did not have: remove them yourself if nobody needs them"}
+        stay.update(new_files_left_in_place=sorted({*old, *res["stay"]}), about_them="data files that this version did not have: remove them yourself if nobody needs them")
     copies = {**(dropped.get("edits_kept") or {}), **res["edits_kept"]}
     if copies:
         stay["your_edits_are_kept_in"] = copies
@@ -2598,6 +2616,7 @@ def cmd_use(a, m: Mission):
         _step(m, "report")
         out({"in_place": a.version, "files": files, **stay, "mission": "ended; its record is unchanged, and the report names the version in place"}, True)
     else:
+        snapshot.note_written(m, n, files)
         _shown(m, in_place=a.version, files=files, **stay)
 
 
@@ -3068,9 +3087,11 @@ def main(argv=None):
     s.add_argument("--why", metavar="REASON", help="why this version changes several parts at once, or a part that is not the largest open one")
     s.add_argument("--less", metavar="none", help="none: this version does all the work the original did")
     s.add_argument("--build", help="command that rebuilds a compiled program; none: the measured command compiles it itself"); s.add_argument("--outside", action="store_true", help="the change is not in the project's files")
+    s.add_argument("--data", metavar="FILE", action="append", help="a changed data file that belongs to this version although no program file names it")
     s.set_defaults(f=cmd_check)
     s = sub.add_parser("use", help="light mission, also after its end: put the best version, the original or version N into the project")
-    s.add_argument("version", metavar="best|original|N"); s.set_defaults(f=cmd_use)
+    s.add_argument("version", metavar="best|original|N"); s.add_argument("--all", action="store_true", help="also files that no call of Claude's was seen to write")
+    s.set_defaults(f=cmd_use)
     s = sub.add_parser("where", help="light mission: profile the program as it is now and list its largest parts")
     s.add_argument("--tool", choices=["py-spy", "nsys"], default="py-spy", help="py-spy shows Python code; nsys shows GPU kernels")
     s.add_argument("--here", action="store_true", help="profile although the work seems to run in a container")
@@ -3156,6 +3177,8 @@ def main(argv=None):
     except integrity.Busy as e:
         sys.exit(f"perfctl: refused: {e} is still working on this mission, and two at once would count one change twice or swap files under each other. "
                  "Nothing was changed. Wait until it has ended, then run this again")
+    except snapshot.Incomplete as e:
+        sys.exit(f"perfctl: refused: perfctl keeps copies of the project's files, and now it cannot: {e}. Nothing was judged, and your files are as you left them")
     except Damaged as e:
         sys.exit(f"perfctl: {e}. Nothing was judged on top of it. A crash can cut off the last line of a file. mission.json may be written again as valid JSON; "
                  "any other file is the user's to repair: restore it, for example from git, or remove the damaged line, then run `perfctl verify`")

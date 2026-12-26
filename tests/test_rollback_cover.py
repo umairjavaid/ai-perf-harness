@@ -85,22 +85,25 @@ class RollbackCoverTest(unittest.TestCase):
 
     def test_an_ignored_code_file_that_a_script_changes_goes_back(self):
         s = self.s
-        (s.dir / "local_cfg.py").write_text("N = 1\n")  # no hook saw this
+        s.script(lambda: (s.dir / "local_cfg.py").write_text("N = 1\n"))
         self.assertIn("local_cfg.py changed", s.run("next")["why"])
         s.run("use original")
         self.looks(200)
 
     def test_a_script_that_changes_a_submodule_or_a_link(self):
         s = self.s
-        (s.dir / "lib/fast.py").write_text("N = 1\n")
-        (s.dir / "linked.py").unlink()
-        (s.dir / "linked.py").write_text("N = 1\n")
+
+        def change():
+            (s.dir / "lib/fast.py").write_text("N = 1\n")
+            (s.dir / "linked.py").unlink()
+            (s.dir / "linked.py").write_text("N = 1\n")
+        s.script(change)
         self.assertIn("linked.py", s.run("use original", ok=False))  # not put back, and said so
         self.assertEqual((s.dir / "lib/fast.py").read_text(), "N = 200\n")
         (s.dir / "linked.py").unlink()
         self.assertEqual(s.run("use original")["in_place"], "original")
         self.looks(200)
-        (self.top / "outside.py").write_text("N = 1\n")
+        s.script(lambda: (self.top / "outside.py").write_text("N = 1\n"))
         s.write("app.py", app(0.6, 0.1))
         self.assertIn("away.py", s.run('check "slower" --part load=0.2 --less none', ok=False))
         self.assertIn("away.py", s.run("use original", ok=False))

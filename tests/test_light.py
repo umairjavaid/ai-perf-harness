@@ -658,7 +658,7 @@ class LightMissionTest(unittest.TestCase):
         self.assertNotIn("changed since the best version", s.run("next")["why"])
         s.write("app.py", app(0.1, 0.3))
         s.run('check "load faster" --part load=0.5 --less none')
-        (s.dir / "part-1.csv").write_text("1\n")  # an input nobody names, changed next to the program: on record and put back
+        s.script(lambda: (s.dir / "part-1.csv").write_text("1\n"))  # an input nobody names, changed next to the program: on record and put back
         s.write("app.py", app(0.1, 0.3) + "# nothing\n")
         self.assertIn("part-1.csv", s.run('check "less input" --part load=0.1 --less none')["put_back"])
         self.assertEqual((s.dir / "part-1.csv").read_text(), "1\n2\n")

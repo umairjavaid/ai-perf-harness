@@ -84,7 +84,11 @@ def keep(root: Path, cfg: dict, cwd: Path, was: tuple | None, name: str, printed
     sha = hashlib.sha256(p.read_bytes()).hexdigest()
     dest = root / "outputs" / f"{name}-{sha[:12]}{p.suffix}"
     dest.parent.mkdir(mode=0o700, exist_ok=True)
-    shutil.copyfile(p, dest)
+    same = next((x for x in sorted(dest.parent.glob(f"*-{sha[:12]}{p.suffix}")) if hashlib.sha256(x.read_bytes()).hexdigest() == sha), None)
+    if same:  # an identical result is stored once
+        dest = same
+    else:
+        shutil.copyfile(p, dest)
     return {"sha256": sha, "copy": f"outputs/{dest.name}", "bytes": p.stat().st_size, "rule": cfg}
 
 

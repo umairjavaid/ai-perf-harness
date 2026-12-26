@@ -98,13 +98,15 @@ def enough(values: list) -> bool:
 
 
 def edits(m: Mission) -> dict:
-    """What differs from the best version: {path: added|removed|modified}, without new data files that the program never names."""
+    """What differs from the best version: {path: added|removed|modified}, without new data files that the program never names, and without
+    what the last dropped version left alone because it may be the user's."""
     n = m.next_iteration()
     if not m.baseline() or not snapshot.manifest(m, n, "before"):
         return {}
-    diff = snapshot.changed(m, n, snapshot.scan(m, n, keep=False))
-    strays = snapshot.strays(m, diff)
-    return {f: how for f, how in diff.items() if f not in strays}
+    now = snapshot.scan(m, n, keep=False)
+    diff = snapshot.changed(m, n, now)
+    skip = snapshot.strays(m, diff) | snapshot.still_others(m, n, now)
+    return {f: how for f, how in diff.items() if f not in skip}
 
 
 CUT_OFF = ("a `perfctl check` or `close` is still running or was cut off, and another version's files are in place. If none is running, run the same command "
@@ -685,7 +687,10 @@ def advise(m: Mission) -> dict:
         return {"action": "baseline", "why": "nothing has been measured yet: run `perfctl measure`"}
     if snapshot.swapped(m):
         return {"action": "check", "why": CUT_OFF}
-    changed = edits(m)
+    try:
+        changed = edits(m)
+    except snapshot.Incomplete as e:
+        return {"action": "check", "why": f"perfctl cannot copy the project's files any more: {e}"}
     going = open_rounds(m)
     if changed and going:
         return {"action": "check", "why": f"version {going['iteration']} is not decided yet after {going['done']} of at most {LOOKS[-1]} rounds: leave the files as they "

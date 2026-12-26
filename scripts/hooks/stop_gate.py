@@ -45,6 +45,7 @@ def main():
             block(f"aiperf: {gone}. If the user asked for the old version, say so and stop again; this reminder comes once.")
     if status != "active":
         return
+    snapshot.note_call(m)
     oc = m.open_contracts()
     if not at_least("standard"):
         return

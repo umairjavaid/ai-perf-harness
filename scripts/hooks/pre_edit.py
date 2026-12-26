@@ -26,6 +26,7 @@ def new_text(path: Path, ti: dict) -> str:
 
 
 def keep_a_copy(m, path: Path, text: str) -> None:
+    snapshot.note_call(m)
     why = snapshot.before_edit(m, path, text)
     if why:
         block(f"aiperf: {why}.")
