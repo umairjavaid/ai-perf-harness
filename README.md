@@ -67,7 +67,7 @@ Claude reasons and edits. `perfctl` measures and decides; it uses only the Pytho
 
 **How improvements are measured.** The same command runs several times before and after, under a memory limit. When the gain is small, both versions run in turn, up to 12 rounds, until it is clear whether the gain is real. The original and the best version are timed once more at the end. Two missions on one machine take turns, but other programs can still disturb a result.
 
-**How correctness is checked.** After every run `perfctl` compares the output you named with the original's: exact bytes, text, or JSON with a tolerance. If it differs, the version is dropped, however fast it is. This cannot notice work that was skipped without changing that output, so read the diff.
+**How correctness is checked.** After every run `perfctl` compares the output you named with the original's: exact bytes, text, or JSON with a tolerance. If it differs, the version is dropped, however fast it is. Only the output you named is compared, so name one that covers everything. The comparison cannot notice work that was skipped without changing that output, so read the diff.
 
 ## What works where
 

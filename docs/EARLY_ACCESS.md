@@ -71,4 +71,6 @@ Changes to live systems, `sudo`, and confirming a goal always need you. AIPERF g
 - In a session started with `perfctl session`, a program outside the guard that reaches the session's limit can stall instead of being stopped. End it yourself. Jobs that `perfctl` starts have a limit of their own.
 - Programs that use Docker's API (Docker SDKs, testcontainers) cannot be measured. The `docker` command works, also inside scripts.
 - If your program prints a time or a date, AIPERF compares the rest of the answer and tells you which value it leaves out. Check that this is right.
+- **Only the output you name is compared.** If the program writes a second result file and a faster version breaks it, AIPERF keeps that version and does not warn. Name an output that covers everything, or let a small script print all results.
+- **Do not edit the project while a mission runs.** When a version is dropped, your own edits since the last kept version are undone with it, and new code files of yours are moved away. Copies stay in `.perf/snapshots/`, in a folder that ends in `-removed`.
 - The words "same work" are Claude's statement. The output comparison is the only automatic check.
