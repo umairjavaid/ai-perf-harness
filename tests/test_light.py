@@ -977,7 +977,7 @@ class LightMissionTest(unittest.TestCase):
     def test_a_compiled_program_is_rebuilt_for_every_swap(self):
         s = self.s
         src = '#include <stdio.h>\n#include <unistd.h>\nint main(void){usleep(%d);puts("42");return 0;}\n'
-        (s.dir / "p.c").write_text(src % 1500000)  # long enough that a compiler on a busy machine does not hide the gain
+        (s.dir / "p.c").write_text(src % 500000)
         build = "cc -o p p.c"
         import subprocess
         subprocess.run(build.split(), cwd=s.dir, check=True)
@@ -986,7 +986,7 @@ class LightMissionTest(unittest.TestCase):
         self.start(run="./p", more="--output -")
         self.confirm()
         s.run("measure")
-        s.write("p.c", src % 1290000)
+        s.write("p.c", src % 430000)
         res = s.run(f'check "sleep less" --part load=0.1 --less none --build "{build}"')
         self.assertEqual(res["verdict"], "kept", res)
         s.write("p.c", src % 800000)
@@ -1015,13 +1015,13 @@ class LightMissionTest(unittest.TestCase):
     def test_a_missing_build_command_is_asked_for_and_drops_nothing(self):
         s = self.s
         src = '#include <stdio.h>\n#include <unistd.h>\nint main(void){usleep(%d);puts("42");return 0;}\n'
-        (s.dir / "p.c").write_text(src % 1500000)  # long enough that a compiler on a busy machine does not hide the gain
+        (s.dir / "p.c").write_text(src % 500000)
         (s.dir / "tool.py").write_text("import subprocess\nC = 'c' + 'c'\nsubprocess.run([C, '-o', '.perf/runs/p', 'p.c'], check=True)\n"
                                        "print(subprocess.run(['.perf/runs/p'], capture_output=True, text=True).stdout)\n")
         self.start(run="python3 tool.py", more="--output -")
         self.confirm()
         s.run("measure")
-        s.write("p.c", src % 1290000)
+        s.write("p.c", src % 430000)
         self.assertIn("--build none", s.run('check "sleep less" --part load=0.1 --less none', ok=False))
         self.assertEqual((s.dir / "p.c").read_text(), src % 430000)
         self.assertEqual((s.dir / ".perf/ledger.jsonl").read_text() if (s.dir / ".perf/ledger.jsonl").exists() else "", "")
