@@ -40,7 +40,11 @@ def main():
     path = ti.get("file_path") or ti.get("notebook_path") or ti.get("path") or ""
     if not path:
         return
-    m = mission_for(data)
+    check(data, mission_for(data), Path(path), ti)
+
+
+def check(data: dict, m, path, ti: dict) -> None:
+    """Refuse this write, or make sure there is a copy of the file before it."""
     rel = rel_to_perf(path, m)
     if rel is not None:
         if shellwrite.protected(Path(path), m):

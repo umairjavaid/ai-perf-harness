@@ -11,7 +11,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import shutil
+import tempfile
 from pathlib import Path
 
 from .contract import GUARD_KINDS
@@ -149,6 +151,62 @@ def compare(rule: dict, before: Path, after: Path) -> tuple[bool, float, str]:
     first = next((k for k, ok in same.items() if not ok), None)
     where = "" if first is None else f"; first difference at {label} {first + 1 if label == 'line' else first}"
     return share >= need, share, f"{share:.2%} of {len(same)} {label}s agree, {need:.2%} needed{where}"
+
+
+SHELLS = {"bash", "sh", "dash", "zsh"}
+SAYS = {"echo", "printf", "sleep", "true", ":", "date", "cat"}
+
+
+def only_says(cmd: list) -> bool:
+    """Does this command only print and wait? Then the times in it are typed, not measured."""
+    cmd = [str(t) for t in cmd]
+    if cmd and Path(cmd[0]).name in SHELLS and len(cmd) > 2 and re.fullmatch(r"-\w*c", cmd[-2]):
+        first = [s.split()[0] for s in re.split(r"[;&|\n]+", cmd[-1]) if s.split()]
+    else:
+        first = cmd[:1]
+    return all(Path(w).name in SAYS for w in first)
+
+
+def places(rule: dict, cmd: list, cwd: Path) -> dict:
+    """{where a timed copy of the program may write its result file: its stamp now}: the project, and the folders that the command names."""
+    if rule.get("file") in (None, PRINTED):
+        return {}
+    want, dirs = Path(rule["file"]), [cwd]
+    for t in re.split(r"[\s'\"`;&|<>()=:,]+", " ".join(map(str, cmd))):
+        p = cwd / t if t else None
+        try:
+            if p and p.exists():
+                dirs.append(p if p.is_dir() else p.parent)
+        except OSError:
+            continue
+    found = {path_of(rule, cwd)}
+    for d in dict.fromkeys(d.resolve() for d in dirs):
+        found |= {d / want.name, *([] if want.is_absolute() else [d / want])}
+        if d != cwd.resolve() and len(d.parts) > 2:
+            found |= {x / want.name for x in list(d.iterdir())[:200] if x.is_dir()}
+    return {p: stamp(p) for p in found}
+
+
+def gave_answer(root: Path, original: dict, cmd: list, printed: str, was: dict, is_timer) -> bool | None:
+    """Did the command that timed the parts also give the original program's answer? None: this mission compares no output.
+
+    Without that nobody knows that the times come from the program's own work. What the command prints may hold more lines than the answer;
+    `is_timer` tells which lines are times."""
+    kept = original.get("outputs")
+    copy = root / str((kept or {}).get("copy"))
+    if not kept or not copy.is_file():
+        return False if only_says(cmd) else None
+    rule = kept["rule"]
+    if rule["file"] == PRINTED:
+        lines = lambda text: [x.rstrip() for x in text.splitlines() if x.strip()]  # noqa: E731
+        have = iter(lines(printed))
+        if all(x in have for x in lines(copy.read_text(errors="replace"))):  # in this order
+            return True
+        with tempfile.TemporaryDirectory() as t:
+            said = Path(t) / "said"
+            said.write_text("".join(x + "\n" for x in printed.splitlines() if not is_timer(x)))
+            return compare(rule, copy, said)[0]
+    return any(p.is_file() and stamp(p) != before and compare(rule, copy, p)[0] for p, before in was.items())
 
 
 def guard(root: Path, before: dict, after: dict) -> tuple[dict | None, str | None]:

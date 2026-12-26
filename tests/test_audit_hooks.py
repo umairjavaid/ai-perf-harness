@@ -16,11 +16,14 @@ from helpers import ROOT, Project, hook
 FIX = Path(__file__).resolve().parent / "fixtures" / "hooks" / "claude-2.1.358"
 # Seen from the client in the recorded session (all hook events it sent), plus the edit tools of its tool list.
 CLIENT_EVENTS = {"PreToolUse", "PostToolUse", "SubagentStart", "SubagentStop", "Stop", "UserPromptSubmit", "SessionStart"}
-CLIENT_TOOLS = {"Agent", "Task", "Bash", "Write", "Edit", "MultiEdit", "NotebookEdit"}  # Task: the Agent tool's older name
-GATES = {"pre_bash.py", "pre_edit.py", "pre_agent.py"}
+CLIENT_TOOLS = {"Agent", "Task", "Bash", "PowerShell", "Write", "Edit", "MultiEdit", "NotebookEdit"}  # Task: the Agent tool's older name
+GATES = {"pre_bash.py", "pre_edit.py", "pre_agent.py", "pre_other.py"}
+# Tool names as public MCP servers give them, and whether the gate for other writers must see them.
+MCP_TOOLS = {"mcp__filesystem__write_file": True, "mcp__filesystem__edit_file": True, "mcp__filesystem__move_file": True, "mcp__serena__replace_symbol_body": True,
+             "mcp__plugin_x_y__executeCommand": True, "mcp__shell__run": True, "mcp__filesystem__read_text_file": False, "mcp__docs__search": False}
 # What must stay wired, by the invariant it serves: removing one of these is a regression even if every other test passes.
 REQUIRED = {("PreToolUse", "Bash", "pre_bash.py"), ("PreToolUse", "Write", "pre_edit.py"), ("PreToolUse", "Edit", "pre_edit.py"),
-            ("PreToolUse", "MultiEdit", "pre_edit.py"), ("PreToolUse", "Agent", "pre_agent.py"), ("PreToolUse", "Task", "pre_agent.py"),
+            ("PreToolUse", "MultiEdit", "pre_edit.py"), ("PreToolUse", "PowerShell", "pre_other.py"), ("PreToolUse", "mcp", "pre_other.py"), ("PreToolUse", "Agent", "pre_agent.py"), ("PreToolUse", "Task", "pre_agent.py"),
             ("PostToolUse", "Write", "post_write.py"), ("PostToolUse", "Agent", "post_agent.py"), ("SubagentStart", "*", "subagent.py"),
             ("SubagentStop", "*", "subagent.py"), ("Stop", "*", "stop_gate.py"), ("SessionStart", "*", "session_start.py"),
             ("UserPromptSubmit", "*", "prompt_submit.py")}
@@ -30,7 +33,8 @@ def triples(hooks: dict) -> set:
     out = set()
     for event, entries in hooks.items():
         for e in entries:
-            tools = (e.get("matcher") or "*").split("|")
+            matcher = e.get("matcher") or "*"
+            tools = ["mcp"] if matcher.startswith("^mcp__") else matcher.split("|")
             for h in e["hooks"]:
                 script = re.search(r"scripts/hooks/(\w+\.py)", h["command"]).group(1)
                 out |= {(event, t, script) for t in tools}
@@ -59,8 +63,13 @@ class RegistrationTest(unittest.TestCase):
     def test_every_event_and_tool_is_one_the_client_sends(self):
         for event, tool, script in triples(plugin()):
             self.assertIn(event, CLIENT_EVENTS, f"{script}: the client sends no event {event}")
-            if tool != "*":
+            if tool not in ("*", "mcp"):
                 self.assertIn(tool, CLIENT_TOOLS, f"{script}: no client tool is named {tool}")
+
+    def test_tools_of_mcp_servers_that_write_reach_the_gate(self):
+        both = [e["matcher"] for h in (plugin(), installed()) for e in h["PreToolUse"] if e["matcher"].startswith("^mcp__")]
+        self.assertEqual((len(both), len(set(both))), (2, 1))
+        self.assertEqual({t: bool(re.search(both[0], t)) for t in MCP_TOOLS}, MCP_TOOLS)
 
     def test_every_registered_script_exists_and_every_script_is_registered(self):
         scripts = {s for _, _, s in triples(plugin())}
@@ -111,7 +120,8 @@ class FailureTest(unittest.TestCase):
         (self.p.perf / "mission.json").write_text('{"status": "act')
         payloads = {"pre_bash.py": {"tool_input": {"command": "kubectl apply -f x.yaml"}},
                     "pre_edit.py": {"tool_input": {"file_path": str(self.p.dir / "train.py")}},
-                    "pre_agent.py": {"tool_input": {"subagent_type": "aiperf:diagnosis"}}}
+                    "pre_agent.py": {"tool_input": {"subagent_type": "aiperf:diagnosis"}},
+                    "pre_other.py": {"tool_name": "mcp__filesystem__write_file", "tool_input": {"path": str(self.p.dir / "train.py"), "content": "x"}}}
         for g, d in payloads.items():
             self.assertEqual(hook(g, dict(d, cwd=str(self.p.dir))).returncode, 2, g)
 

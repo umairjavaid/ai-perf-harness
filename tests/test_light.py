@@ -144,9 +144,12 @@ class LightMissionTest(unittest.TestCase):
     def start(self, run="python3 app.py", more="--output out.json"):
         return self.s.run(f'start "faster scoring" --keep "loads the scores" --run "{run}" {more} --device cpu --memory-gb 0.5')
 
-    def time_parts(self, tried="", **parts):
+    def time_parts(self, tried="", answer=True, **parts):
+        """Time a scratch copy that prints these times and, with `answer`, writes the result file beside itself like the program."""
+        out = self.s.dir / "out.json"
         with tempfile.TemporaryDirectory() as t:
-            (Path(t) / "copy.py").write_text(timers(**parts))
+            gives = f"open(r'{t}/out.json', 'w').write({out.read_text()!r})\n" if answer and out.exists() else ""
+            (Path(t) / "copy.py").write_text(timers(**parts) + gives)
             return self.s.run(f"time {tried} -- python3 {t}/copy.py")
 
     def confirm(self):
@@ -393,7 +396,7 @@ class LightMissionTest(unittest.TestCase):
         res = s.run('check "both at once" --part "score, load" --less none')
         self.assertEqual(res["verdict"], "kept", res)
         self.assertNotIn("target", res)  # met, and no reason to stop
-        self.assertIn("worked out from the version before", res["next"])  # a new best version needs a new timing at the end
+        self.assertIn("time them again", res["next"])  # a new best version needs a new timing at the end
 
     def test_one_change_at_a_time_from_the_largest_part_down(self):
         s = self.s
@@ -434,9 +437,8 @@ class LightMissionTest(unittest.TestCase):
         self.assertEqual(s.read(".perf/verdicts/003.json")["order"]["parts_at_once"], 2)
 
         # `close` names all that is missing at once, and takes the reasons.
-        said = s.run("close", ok=False)
-        self.assertIn("worked out from the version before", said)
-        self.assertIn("not tried yet", said)
+        self.assertIn("parts have changed", s.run("close", ok=False))  # two at once: nothing can be worked out
+        self.assertIn("each gets its own before and after", res["next"])
         base = s.read(".perf/baseline.json")["median"]
         self.time_parts(load=round(base * 0.55, 4), score=round(base * 0.25, 4), start=round(base * 0.18, 4))
         self.assertEqual(s.run('close --why "load=the disk, measured" --why "score=memory speed" --why "start=Python"')["status"], "done")
@@ -457,7 +459,75 @@ class LightMissionTest(unittest.TestCase):
         self.assertEqual((v["claimed"], v["order"]["largest_first"]), ([{"part": "load", "share": None}], None))
         self.assertIn("load (time not known)", (s.dir / ".perf/reports/report.md").read_text())
         self.time_parts(load=0.1, score=0.3)
-        self.assertIn("Recorded: score, load", s.run('check "x" --part reading --less none', ok=False))  # a list is there: name one of its parts
+        # A name that is not in the list, or the time of the whole run given for a part, gets its verdict too. Only the note is missing.
+        s.write("app.py", app(0.1, 0.1))
+        res = s.run('check "x" --part reading --less none')
+        self.assertEqual(res["verdict"], "kept")
+        self.assertIn("recorded parts are score, load", res["claimed_not_measured"])
+        self.assertNotIn("order", res)  # nobody knows whether that part was the largest
+        s.write("app.py", app(0.02, 0.1))
+        self.assertEqual(s.run('check "y" --part load=5 --less none')["verdict"], "kept")
+        self.assertEqual(s.read(".perf/verdicts/003.json")["claimed"], [{"part": "load", "share": None}])
+
+    def test_times_of_a_command_that_did_not_do_the_work_are_only_claimed(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        res = s.run('time -- bash -c "sleep 0.8; echo load=0.7; echo score=0.05"')
+        self.assertIn("did not give the program's answer", res["claimed_not_measured"])
+        self.assertFalse(any(p["measured"] for p in s.read(".perf/left.json")["parts"]))
+        self.assertIn("only claimed", s.run("close", ok=False))
+        self.time_parts(load=0.5, score=0.3)
+        self.assertTrue(all(p["measured"] for p in s.read(".perf/left.json")["parts"]))
+        for echo in (True, False):  # an attempt counts only when the copy did the work
+            tried = '--tried "nothing real" --part load'
+            res = s.run(f'time {tried} -- bash -c "sleep 0.8; echo load=0.6"') if echo else self.time_parts(tried, load=0.6)
+            self.assertEqual(("not_counted_as_tried" in res, "load" in str(light.open_parts(Mission(s.dir / ".perf"), s.read(".perf/left.json")))), (echo, echo))
+
+    def test_the_answer_of_a_timed_copy_can_be_printed_between_the_times(self):
+        s = self.s
+        self.app.write_text("import time\ntime.sleep(0.4)\nprint('rows 7')\nprint('mean 2.5')\n")
+        self.start(more="--output -")
+        self.confirm()
+        s.run("measure")
+        for text, claimed in (("print('rows 7')\nprint('load=0.3')\nprint('mean 2.5')", False), ("print('rows 7')\nprint('load=0.3')\nprint('mean 9')", True)):
+            with tempfile.TemporaryDirectory() as t:
+                (Path(t) / "copy.py").write_text("import time\ntime.sleep(0.4)\n" + text)
+                self.assertEqual("claimed_not_measured" in s.run(f"time -- python3 {t}/copy.py"), claimed)
+
+    def test_each_part_gets_its_own_before_and_after(self):
+        s = self.s
+        self.app.write_text(app(0.5, 0.1))
+        self.start()
+        self.confirm()
+        s.run("measure")
+        self.time_parts(load=0.5, score=0.1)
+        s.write("app.py", app(0.1, 0.25))  # one gain for the whole run hides that one part got slower
+        res = s.run('check "two things" --part "load, score" --less none')
+        self.assertEqual(res["verdict"], "kept")
+        self.assertIn("each gets its own before and after", res["next"])
+        res = self.time_parts(load=0.1, score=0.25)
+        self.assertEqual(res["before_and_now"], {"load": [0.5, 0.1], "score": [0.1, 0.25]})
+        self.assertIn("score: a change since version 0", res["got_slower"])
+        s.run("report")
+        self.assertIn("| score | 0.1 | 0.25 |", (s.dir / ".perf/reports/report.md").read_text())
+
+    def test_after_two_failed_tries_the_guide_and_its_specialist_are_named(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        self.time_parts(load=0.5, score=0.3)
+        for n in (1, 2):
+            s.write("app.py", app(0.7, 0.3) + f"# {n}\n")
+            res = s.run(f'check "try {n}" --part load --less none')
+            self.assertEqual((res["verdict"], "tries at load gained nothing" in res["next"]), ("not kept", n == 2))
+        self.assertIn("perfctl scenario <id>", res["next"])
+        self.assertIn("still open is score", res["next"])  # and the work goes on
+        s.run("scenario ordinary-program")
+        from aiperf import scenarios
+        self.assertIn(f"aiperf:{scenarios.stuck_agent('ordinary-program')}", s.run("next")["why"])
 
     def test_steps_inside_a_part_replace_it_in_the_list(self):
         s = self.s
@@ -488,7 +558,6 @@ class LightMissionTest(unittest.TestCase):
         self.confirm()
         s.run("measure")
         s.write("app.py", app(0.1, 0.3))
-        self.assertIn("whole run", s.run('check "x" --part load=5 --less none', ok=False))
         res = self.time_parts(load=0.1, score=0.3)
         self.assertIn("not checked yet", res["not_the_best_version"])
         s.run("use best")

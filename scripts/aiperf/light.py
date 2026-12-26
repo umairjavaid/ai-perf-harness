@@ -45,7 +45,7 @@ WHOLE_NAMES = {"main", "<module>", "__main__", "total", "whole", "all", "run"}
 
 WHERE = "`perfctl where` profiles when your own timings do not show it"
 SPLIT = "Time every part of the best version with `perfctl time -- <command>`; the parts must add up to the total"
-TIME = ("`perfctl time -- <command>` runs a scratch copy with timers that prints a line `<part>=<seconds>` for each part, and records them; "
+TIME = ("`perfctl time -- <command>` runs a scratch copy with timers that prints a line `<part>=<seconds>` for each part and still gives the program's answer, and records them; "
         "then name the part without a number")
 PART = '--part "<part>"'
 TRY = ("An attempt that ends in an error was not measured: repair it. One run cannot show that a gain is lost in noise: `perfctl check` "
@@ -276,7 +276,7 @@ def _whole(name: str, share: float, of: int) -> bool:
     return name.strip().lower() in WHOLE_NAMES or (of > 1 and (share >= WHOLE or share >= HUGE_PART and bool(words & {"total", "whole", "overall", "elapsed", "wall"})))
 
 
-def list_times(m: Mission, shares: dict) -> dict | None:
+def list_times(m: Mission, shares: dict, measured: bool = True) -> dict | None:
     """Make the list of parts from times that perfctl just recorded, so that nobody has to name them again. None when they overlap.
 
     A timing of only some parts, or of the steps inside one, completes the list that is there: those steps replace the part they add up to."""
@@ -292,16 +292,17 @@ def list_times(m: Mission, shares: dict) -> dict | None:
             old.pop(inside)
         if sum(new.values()) + sum(p["share"] for p in old.values()) > OVERLAP:
             old = {}
-    return note_leftovers(m, {**new, **{k: p["share"] for k, p in old.items()}}, {*new, *(k for k, p in old.items() if p["measured"])}, {},
+    return note_leftovers(m, {**new, **{k: p["share"] for k, p in old.items()}}, {*(new if measured else ()), *(k for k, p in old.items() if p["measured"])}, {},
                           {k for k, p in old.items() if p.get("worked_out")})
 
 
 def carry_times(m: Mission, doc: dict | None, parts: dict, before: float, after: float) -> dict | None:
     """The list of parts for the version just kept, worked out from the one before: the changed part took what was won, the others stay.
 
-    So the next largest part is known at once. It is marked, because a change can move time into another part; `close` asks for a timing."""
+    So the next largest part is known at once. It is marked, because a change can move time into another part; `close` asks for a timing.
+    When several parts changed at once nobody knows what each took, so nothing is worked out: they have to be timed."""
     done = {n for p in parts for n in _names(p)}
-    if not doc or not before or not after or not any(p["name"].lower() in done for p in doc["parts"]):
+    if len(parts) > 1 or not doc or not before or not after or not any(p["name"].lower() in done for p in doc["parts"]):
         return None
     ratio = before / after if m.baseline()["direction"] == "lower" else after / before
     same = {p["name"]: p["share"] * ratio for p in doc["parts"] if p["name"].lower() not in done}
@@ -318,8 +319,8 @@ def order_of(m: Mission, parts: dict, why: str | None = None) -> dict:
     A part that was tried without a gain, or has a measured reason to stay, no longer counts as open."""
     doc = leftovers(m)
     res: dict = {"parts_at_once": len(parts), **({"why": why} if why else {})}
-    if not doc:
-        return dict(res, largest_first=None)
+    if not doc or not all(parts.values()):
+        return dict(res, largest_first=None)  # no times to compare, or a part that nobody timed
     listed = {p["name"].lower(): p for p in doc["parts"]}
     worked_out = [k for k in parts if (listed.get(k.lower()) or {}).get("worked_out")]
     first = max(open_parts(m, doc), key=lambda p: p["share"], default=None)
@@ -375,16 +376,22 @@ def read_times(text: str, wall: float) -> dict:
     return {k: v for k, v in out.items() if 0 <= v <= wall}
 
 
-def note_attempt(m: Mission, change: str, shares: dict, source: str) -> list[dict]:
-    """An attempt in a scratch copy, timed by perfctl. A part that did not get faster there counts as tried."""
+def is_time(line: str) -> bool:
+    return bool(read_times(line, float("inf")))
+
+
+def note_attempt(m: Mission, change: str, shares: dict, source: str, answered: bool | None = None) -> list[dict]:
+    """An attempt in a scratch copy, timed by perfctl. A part that did not get faster there counts as tried, unless the copy did not give the
+    program's answer (`answered` is False): then nobody knows that it did the work."""
     seen = timings(m)
     rows = [{"part": k, "before": seen[k.lower()], "after": round(v, 4), "faster": v < seen[k.lower()] * (1 - SMALL_GAIN_PCT / 100)} for k, v in shares.items()]
-    append_jsonl(m.root / "timings.jsonl", {"version": m.baseline()["iteration"], "best": False, "attempt": change, "parts": rows, "source": source, "at": now_iso()})
+    append_jsonl(m.root / "timings.jsonl", {"version": m.baseline()["iteration"], "best": False, "attempt": change, "parts": rows, "source": source, "at": now_iso(),
+                                            **({"answer": False} if answered is False else {})})
     return rows
 
 
-def attempts(m: Mission) -> list[dict]:
-    return [r for r in read_jsonl(m.root / "timings.jsonl") if r.get("attempt")]
+def attempts(m: Mission, also_unanswered: bool = False) -> list[dict]:
+    return [r for r in read_jsonl(m.root / "timings.jsonl") if r.get("attempt") and (also_unanswered or r.get("answer") is not False)]
 
 
 def note_unjudged(m: Mission, n: int, change: str, why: str) -> None:
@@ -396,13 +403,15 @@ def unjudged(m: Mission) -> list[dict]:
     return [r for r in read_jsonl(m.root / "timings.jsonl") if r.get("unjudged")]
 
 
-def note_times(m: Mission, shares: dict, source: str, whole: float | None = None) -> bool:
+def note_times(m: Mission, shares: dict, source: str, whole: float | None = None, answered: bool | None = None) -> bool:
     """Store part times that perfctl saw itself. True when they are about the best version, False when the project was already edited.
 
-    `whole`: the seconds that the shares are of."""
+    `whole`: the seconds that the shares are of. `answered` is False when the timed copy did not give the program's answer: such times are
+    kept as claimed, because nothing shows that they are the program's."""
     best = not edits(m)
     append_jsonl(m.root / "timings.jsonl", {"version": m.baseline()["iteration"], "best": best, "shares": {k: round(v, 4) for k, v in shares.items()},
-                                            **({"of_seconds": whole} if whole else {}), "source": source, "at": now_iso()})
+                                            **({"of_seconds": whole} if whole else {}), "source": source, "at": now_iso(),
+                                            **({"answer": False} if answered is False else {})})
     return best
 
 
@@ -417,9 +426,32 @@ def timings(m: Mission) -> dict:
     """{part, in lower case: share} of the best version, as perfctl recorded it; a later timing of a part replaces an earlier one."""
     now, out = (m.baseline() or {}).get("iteration"), {}
     for r in read_jsonl(m.root / "timings.jsonl"):
-        if r["best"] and r["version"] == now:
+        if r["best"] and r["version"] == now and r.get("answer") is not False:
             out.update({k.strip().lower(): v for k, v in r["shares"].items()})
     return out
+
+
+def part_history(m: Mission) -> dict:
+    """{part: {version: seconds}} of the best versions, as perfctl timed them: each part's own before and after."""
+    out: dict = {}
+    for r in read_jsonl(m.root / "timings.jsonl"):
+        if r["best"] and r.get("of_seconds") and r.get("answer") is not False:
+            for k, v in r["shares"].items():
+                out.setdefault(k.strip().lower(), {})[r["version"]] = round(v * r["of_seconds"], 4)
+    return out
+
+
+def since_before(m: Mission) -> tuple[dict, list]:
+    """({part: [seconds before, seconds now, version of the time before]}, the parts that got slower) for the best version.
+
+    One gain for the whole run can hide a part that a change made slower."""
+    now, moved = m.baseline()["iteration"], {}
+    for k, seen in part_history(m).items():
+        old = [v for v in seen if v < now]
+        if now in seen and old:
+            moved[k] = [seen[max(old)], seen[now], max(old)]
+    total = sum(x[1] for x in moved.values())
+    return moved, [k for k, (b, a, _) in moved.items() if a > b * (1 + 2 * SMALL_GAIN_PCT / 100) and a - b > total * SAME_SIZE]
 
 
 def same_part(name: str, known) -> str:
@@ -443,8 +475,8 @@ def parse_parts(items: list, base: dict, seen: dict, claimed: dict | None = None
     """({part: share of the best version's time}, the parts perfctl saw timed itself) from "score", "score=1.1" or "score=40%".
 
     A recorded time wins over a number that is given. Without one the number is only a claim, and a claim cannot be the whole run.
-    `claimed` is the current list, whose parts need no number again. With `untimed` a part that nobody timed gets the share 0, which `record`
-    stores as not known: the change is made by then, and asking for a time of the version before it would cost several steps."""
+    `claimed` is the current list, whose parts need no number again. With `untimed` a part that nobody timed, or that is given the time of the
+    whole run, gets the share 0, which `record` stores as not known: the change is made by then, and a refusal would cost several steps."""
     out, timed, unit = {}, set(), base.get("unit") or "the unit of the metric"
     claimed = claimed or {}
     for p in items:
@@ -474,6 +506,8 @@ def parse_parts(items: list, base: dict, seen: dict, claimed: dict | None = None
             raise ValueError(f"{p.strip()!r}: write <part>=<time in {unit} that you measured>, or <part>=<percent>%")
         if not t.endswith("%") and base["direction"] != "lower":
             raise ValueError(f"{p.strip()!r}: this metric is not a time, so give the share of the time: \"decode=40%\"")
+        if share >= WHOLE and untimed:
+            share = 0.0
         if share >= WHOLE:
             raise ValueError(f"{p.strip()!r}: that is the time of the whole run, not of one part. {TIME}")
         out[name] = share
@@ -650,7 +684,39 @@ def unfinished(m: Mission) -> str | None:
     return ". Also ".join(missing) or None
 
 
-def next_part(m: Mission) -> str | None:
+FAILED_TRIES = 2  # tries at one part that gained nothing, from which another view helps more than a third idea of one's own
+
+
+def stuck_on(m: Mission) -> str | None:
+    """After two tries at one part that gained nothing: the guide, or the one specialist that the guide names. None once it was asked."""
+    count: dict = {}
+    for r in m.ledger():
+        for k in _names(str(r["bottleneck"])):
+            count[k] = 0 if r["verdict"] == "accept" else count.get(k, 0) + (r["verdict"] == "reject")
+    now = (m.baseline() or {}).get("iteration")
+    for r in attempts(m):
+        for p in r["parts"]:
+            if r.get("version") == now and not p["faster"]:
+                count[p["part"].lower()] = count.get(p["part"].lower(), 0) + 1
+    part = max(count, key=count.get, default=None)
+    if part is None or count[part] < FAILED_TRIES:
+        return None
+    from . import scenarios
+    read = [g for g in guided(m, ever=True) if g != scenarios.GENERAL]
+    says = f"{count[part]} tries at {part} gained nothing. "
+    if not read:
+        return says + ("Before another try, read the guide that fits what you measured: `perfctl scenario <id>` (without an id it lists them). It says how "
+                       "to tell the causes apart, and names one specialist")
+    agent = scenarios.stuck_agent(read[-1])
+    fits = {s["agent"] for s in specialists(m)}
+    agent = agent if f"aiperf:{agent}" in fits else "research-scout"
+    if any(str(d.get("subagent_type") or "").split(":")[-1] == agent for d in m.delegations()):
+        return None
+    return says + (f"The guide {read[-1]} names one specialist for this: ask the agent aiperf:{agent} once, with the file, the measured time and what you "
+                   "tried. It advises; you change and check")
+
+
+def next_part(m: Mission, hint: bool = True) -> str | None:
     """The largest part that is still open, and what to do with it."""
     doc = leftovers(m)
     todo = open_parts(m, doc) if doc else []
@@ -663,8 +729,8 @@ def next_part(m: Mission) -> str | None:
     took = f", {p['share'] * b['median']:.3g} {b.get('unit') or ''}".rstrip() if b["direction"] == "lower" else ""
     how = "" if p["measured"] else (" (worked out from the version before; time the parts again if the change moved work around)" if p.get("worked_out") else " (claimed)")
     inside = " It is half of the time or more: time the steps inside it, and change the largest." if p["share"] >= HUGE_PART and p["measured"] else ""
-    return (f"the largest part still open is {p['name']} ({p['share']:.0%}{took}){how}.{inside} Make one change to it, then `perfctl check \"<what and why>\" "
-            f"--part \"{p['name']}\" --less none`{'' if guided(m) else '. Its guide: ' + GUIDE}{hidden}")
+    return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}.{inside} Make one change to it, then `perfctl check \"<what and why>\" "
+            f"--part \"{p['name']}\" --less none`{'' if guided(m) or not hint else '. Its guide: ' + GUIDE}{hidden}")
 
 
 GUIDE = "`perfctl scenario <id>`, the id from `start` that fits what you measured"
@@ -675,10 +741,10 @@ def note_guide(m: Mission, key: str) -> None:
     append_jsonl(m.root / "timings.jsonl", {"version": (m.baseline() or {}).get("iteration"), "best": False, "guide": key, "at": now_iso()})
 
 
-def guided(m: Mission) -> list[str]:
-    """The guides read since the best version is in place."""
+def guided(m: Mission, ever: bool = False) -> list[str]:
+    """The guides read since the best version is in place, or in the whole mission."""
     now = (m.baseline() or {}).get("iteration")
-    return [r["guide"] for r in read_jsonl(m.root / "timings.jsonl") if r.get("guide") and r["version"] == now]
+    return [r["guide"] for r in read_jsonl(m.root / "timings.jsonl") if r.get("guide") and (ever or r["version"] == now)]
 
 
 def advise(m: Mission) -> dict:
@@ -700,15 +766,20 @@ def advise(m: Mission) -> dict:
                                           "or `perfctl use best` to drop the change"}
     led = m.ledger()
     todo = unfinished(m)
+    stuck = stuck_on(m)
+    stuck = stuck + ". " if stuck else ""
     if not todo:
-        return {"action": "close", "why": "every big part was tried or has a reason. Run `perfctl close`"}
+        return {"action": "close", "why": stuck + "Every big part was tried or has a reason. Run `perfctl close`"}
     back = f"not kept, so the best version is back in place; `perfctl use {led[-1]['iteration']}` brings yours back for a repair. " if misses(m) else ""
+    back += stuck
     if not leftovers(m):
         b = m.baseline()
-        return {"action": "change", "why": f"{back}where do the {b['median']:.3g} {b.get('unit') or ''} go? Time the parts in a scratch copy with timers that prints `<part>=<seconds>` lines: "
+        if led and led[-1]["verdict"] == "accept" and "," in str(led[-1]["bottleneck"]):
+            back += "several parts changed at once, so time them again: each gets its own before and after. "
+        return {"action": "change", "why": f"{back}where do the {b['median']:.3g} {b.get('unit') or ''} go? Time the parts in a scratch copy with timers that prints `<part>=<seconds>` lines and still gives the program's answer: "
                                             f"`perfctl time --guide <id> -- <command>`, with the id from `start` that fits. Then change one thing in the largest part. {WHERE}; `perfctl scenario <id>` prints a guide alone, when the system "
                                             "has its own metrics instead of timers"}
-    return {"action": "change", "why": back + (next_part(m) or todo)}
+    return {"action": "change", "why": back + (next_part(m, not stuck) or todo)}
 
 
 # No agent is part of the route. When the main agent is stuck, one specialist may help: the one named by the scenario that was measured.
