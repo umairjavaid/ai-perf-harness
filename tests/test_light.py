@@ -332,6 +332,11 @@ class LightMissionTest(unittest.TestCase):
         s.write("app2.py", "MS = 9\n")
         self.assertIn("benchmark script changed", s.run('check "cheat" --part load=0.1 --less none', ok=False))
 
+    def test_start_names_a_variable_the_program_will_not_get(self):
+        (self.s.dir / "client").write_text("#!/bin/sh\ncurl -H $SHOP_TOKEN\n")
+        with mock.patch.dict(os.environ, SHOP_TOKEN="x"):
+            self.assertIn("SHOP_TOKEN", self.start()["not_given_to_the_program"])
+
     def test_an_answer_check_is_required(self):
         self.assertIn("--output", self.s.run('start "x" --run "python3 app.py"', ok=False))
 

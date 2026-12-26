@@ -15,6 +15,7 @@
 ### Changed
 - **The light route goes from the largest part to the smallest, one change per check** (D-029). `perfctl time` makes the list of parts itself, `check` names the next largest part and records whether a version was one change to the largest one, with the reason given by `--why`. Nothing is refused because of the order. The report counts it.
 - **The scenario cards reach the work**: `start` lists their ids, and `time --guide <id>` prints the card with the times.
+- `start` names variables of the shell that the project's code mentions and the program will not get, also for scripts without a file suffix.
 - Fewer refused calls in a light mission: after a kept version the shares of the parts are worked out from the ones before (marked as such), a part is found by a unique part of its name, a refusal lists the recorded names, and `close` names everything that is missing at once and takes reasons with `--why`.
 - **The guard refuses what it cannot hold** (D-027). A job reaches Docker only through the `docker` command, not through its API or a full path, and cannot start services of its own. The memory limits of a job's containers must fit its budget together, what it leaves running is stopped, and options that lift the limits are refused. A job stops at 4,096 processes. Programs that use Docker's API cannot be measured in this release.
 - `perfctl approve` refuses changes to clusters and other shared systems unless the person states `--not-production` (D-027).

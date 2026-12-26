@@ -2234,6 +2234,7 @@ def cmd_start(a, m: Mission):
     path = m.root / "recipes" / "main.json"
     write_json(path, recipe)
     pf = preflight.check(m, recipe, path)
+    unseen = jobenv.used(jobenv.left_out(recipe), snapshot.project(m))
     unit = f" {slo['unit']}" if slo.get("unit") else ""
     if slo.get("target") is not None:
         goal = f"{slo['outcome_metric']} at {'most' if a.better == 'lower' else 'least'} {slo['target']:g}{unit}"
@@ -2244,7 +2245,8 @@ def cmd_start(a, m: Mission):
     past, cpus = light.earlier(m), light.cpu_limit(recipe, snapshot.project(m), inv)
     sure = m.mission().get("confirmed_by_user")  # they may answer while the machine is checked
     out({"mission": str(m.root), "goal": goal, **({"tried_here_before": past} if past else {}), **({"cpu_limit": cpus} if cpus else {}), "must_hold": same + [f"it still does this work: {k}" for k in a.keep] + [f"{g['name']} {g['kind']} {g['limit']:g}" for g in guards], "recipe": str(path),
-         "limits": dict(recipe["limits"], device=recipe["device"]), "guides": scenarios.ids(), **({"fix_before_measuring": pf["failures"]} if pf["failures"] else {}),
+         "limits": dict(recipe["limits"], device=recipe["device"]), "guides": scenarios.ids(), **({"not_given_to_the_program": f"{', '.join(unseen)}: set in this shell and named in the project's code. If the program needs one, "
+             "add its name to pass_env in the recipe before `perfctl measure`; the value is not stored"} if unseen else {}), **({"fix_before_measuring": pf["failures"]} if pf["failures"] else {}),
          **({"confirmed": "the user has confirmed this goal", "next": "`perfctl measure`"} if sure else {
              "for_the_user_only": f"! python3 {Path(__file__).resolve()} confirm-slo --by <name>",
              "next": "tell the user the goal and what must hold in one sentence and give them the command above; only they can run it. Read the code, then run "

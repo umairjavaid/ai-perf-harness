@@ -668,7 +668,8 @@ def advise(m: Mission) -> dict:
     if not leftovers(m):
         b = m.baseline()
         return {"action": "change", "why": f"{back}where do the {b['median']:.3g} {b.get('unit') or ''} go? Time the parts in a scratch copy with timers that prints `<part>=<seconds>` lines: "
-                                            f"`perfctl time --guide <id> -- <command>`, with the id from `start` that fits. Then change one thing in the largest part. {WHERE}"}
+                                            f"`perfctl time --guide <id> -- <command>`, with the id from `start` that fits. Then change one thing in the largest part. {WHERE}; `perfctl scenario <id>` prints a guide alone, when the system "
+                                            "has its own metrics instead of timers"}
     return {"action": "change", "why": back + (next_part(m) or todo)}
 
 
