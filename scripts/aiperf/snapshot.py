@@ -151,6 +151,11 @@ def note_generated(m: Mission, n: int, start: dict) -> None:
         write_json(store(m) / f"{n:03d}-before.json", doc)
 
 
+def runnable(mode: int) -> bool:
+    """May the owner run it? As in git, no other permission makes a file a changed one: those follow the umask of whoever wrote it."""
+    return bool(mode & 0o100)
+
+
 def changed(m: Mission, n: int, new: dict | None = None) -> dict:
     """{path: added|removed|modified} between the before copy and the after copy (or `new`)."""
     b, a = manifest(m, n, "before"), {"files": new} if new is not None else manifest(m, n, "after")
@@ -159,7 +164,7 @@ def changed(m: Mission, n: int, new: dict | None = None) -> dict:
     skip, out = set(b.get("generated") or []), {}
     for f in sorted(set(b["files"]) | set(a["files"])):
         x, y = b["files"].get(f), a["files"].get(f)
-        if f in skip or (x and y and (x["sha"], x["mode"]) == (y["sha"], y["mode"])):
+        if f in skip or (x and y and x["sha"] == y["sha"] and runnable(x["mode"]) == runnable(y["mode"])):
             continue
         out[f] = "added" if not x else "removed" if not y else "modified"
     return out
@@ -284,7 +289,7 @@ def restore(m: Mission, n: int, to: str = "before", force: bool = False, everyth
             res["left_alone"].append({"file": f, "why": "it is now a link or a folder"})
             continue
         now = _current(p)
-        if now == (want or {}).get("sha") and (not want or p.stat().st_mode & 0o777 == want["mode"]):
+        if now == (want or {}).get("sha") and (not want or runnable(p.stat().st_mode) == runnable(want["mode"])):
             continue
         edit = now not in ((had or {}).get("sha"), (want or {}).get("sha"))
         if edit and not force:
@@ -318,14 +323,71 @@ def restore(m: Mission, n: int, to: str = "before", force: bool = False, everyth
     return res
 
 
+def versions(m: Mission) -> list[int]:
+    """The light mission's judged versions that perfctl has a copy of."""
+    return [int(p.stem) for p in sorted((m.root / "verdicts").glob("[0-9]*.json")) if manifest(m, int(p.stem), "before") and manifest(m, int(p.stem), "after")]
+
+
+def place(m: Mission, target: dict, tag: int) -> dict:
+    """Give every file that any version changed the content it has in `target`, a copy of the whole project's files.
+
+    Files that no version changed are the user's own work and stay. Content that no version ever had is kept as a copy first (`edits_kept`)."""
+    res: dict = {"restored": [], "moved_aside": [], "left_alone": [], "edits_kept": {}, "stay": []}
+    root = project(m)
+    if target.get("project") != str(root):
+        return dict(res, left_alone=[{"file": "every file", "why": f"the copy was taken in {target.get('project')}, not here"}])
+    known: dict[str, set] = {}
+    done = versions(m)
+    for k in done:
+        for f in changed(m, k):
+            known.setdefault(f, set())
+    for k in done:
+        for phase in ("before", "after"):
+            files = manifest(m, k, phase)["files"]
+            for f in known:
+                known[f].add((files.get(f) or {}).get("sha"))
+    for f in sorted(known):
+        p, want = root / f, target["files"].get(f)
+        if root not in p.parent.resolve().parents and p.parent.resolve() != root:
+            res["left_alone"].append({"file": f, "why": "its folder now points outside the project"})
+            continue
+        if p.is_symlink() or p.is_dir():
+            res["left_alone"].append({"file": f, "why": "it is now a link or a folder"})
+            continue
+        now = _current(p)
+        if now == (want or {}).get("sha") and (not want or runnable(p.stat().st_mode) == runnable(want["mode"])):
+            continue
+        if not want and data_files({f: "added"}):
+            res["stay"].append(f)
+            continue
+        if want and want["sha"].startswith("unstored:"):
+            res["left_alone"].append({"file": f, "why": f"larger than {MAX_FILE // 2**20} MB, so no copy was kept"})
+            continue
+        try:
+            if now is not None and (now not in known[f] or now.startswith("unstored:")):
+                res["edits_kept"][f] = _keep(m, tag, f, p)
+            if want:
+                _put(m, p, want)
+                res["restored"].append(f)
+            else:
+                p.unlink()
+                res["moved_aside"].append(f)
+            _forget_bytecode(p)
+        except OSError as e:
+            res["left_alone"].append({"file": f, "why": str(e)})
+    if any(Path(f).suffix in BUILT_FROM for f in res["restored"] + res["moved_aside"]):
+        res["rebuild"] = "source of a compiled program was put back: rebuild it before the next run"
+    return res
+
+
 def lost(m: Mission) -> dict:
     """{path: iteration} of accepted changes that are no longer in the project: the file is back to what it was before one.
 
     A file edited into something else since is not listed, and nothing is while a contract is open: then the files may differ.
     """
     mi = read_json(m.mission_path, {}) or {}
-    if m.open_contracts() or mi.get("mode") == "light" and m.status() not in ("done", "stopped"):  # there the files may change freely
-        return {}
+    if m.open_contracts() or mi.get("mode") == "light" and (m.status() not in ("done", "stopped") or mi.get("in_place")):
+        return {}  # the files may change freely there, or the user chose a version after the end
     final, older = {}, {}
     for r in m.ledger():
         n = int(r["iteration"])

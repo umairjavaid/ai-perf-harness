@@ -8,7 +8,7 @@ Problems here are bugs, and we want to hear about them. All of it is for one pro
 
 - **Measuring:** the original first, then before and after with the same command, in turn when the gain is small.
 - **Checking the answer** you name: exact bytes, text, or JSON with a tolerance.
-- **Putting the best version back** when a change is dropped, for files in the project.
+- **Putting the best version back** when a change is dropped, and any version or the original when you ask (`perfctl use N`, `use original`), for files in the project, also after the mission.
 - **Profiling** Python programs with py-spy, when timings do not show where the time goes. Other profilers are tested on recorded output only.
 - **The report**, and the history of what was tried, on your machine.
 - Installing, updating and uninstalling.
@@ -56,7 +56,7 @@ So:
 1. Work on a development machine, or in a container or virtual machine made for this.
 2. Use an account without production credentials. Jobs that `perfctl` starts do not receive keys from your environment, but they can still read your files.
 3. Start with `claude --permission-mode default`, and read a command before you approve it.
-4. Commit first. Undo covers files in the project under 10 MB, not databases, services or system settings.
+4. Commit first. Undo covers files in the project under 10 MB, not databases, services or system settings. New data files are listed, never removed, and a compiled program must be built again after going back.
 5. For a memory limit on the whole session, start it with `perfctl session -- claude`.
 
 Changes to live systems, `sudo`, and confirming a goal always need you. AIPERF gives Claude no command to approve them.

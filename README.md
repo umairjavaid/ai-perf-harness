@@ -33,7 +33,8 @@ The option matters: Claude Code now starts in auto mode, which runs commands wit
 1. Claude reads the program and proposes a goal: what gets timed and what must stay the same.
 2. You confirm the goal by running the one command it shows you. Claude cannot confirm it for you.
 3. Claude measures, changes code and measures again. A version that is not faster, or gives another answer, is undone.
-4. You get a report in `.perf/reports/report.md`. AIPERF commits and pushes nothing itself, and it does not stop Claude from doing so: that is up to Claude Code's permission prompt.
+4. You get a report in `.perf/reports/report.md`. AIPERF commits and pushes nothing. While a mission is open, it refuses a `git push` by Claude until you approve it; a commit is up to Claude Code's permission prompt.
+5. To go back, during the mission or after it, ask Claude for the version you want: `perfctl use N`, `use best` or `use original`.
 
 [GETTING_STARTED.md](docs/GETTING_STARTED.md) has a checklist for your own project.
 

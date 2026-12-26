@@ -36,6 +36,8 @@ SMALL_GAIN_PCT = 5   # a kept version of the second pass that won less than this
 MOST_REFUSALS = 2    # how often one mission's `close` may send Claude back
 WHOLE = 0.97         # a claimed time from this share on is the whole run's, not a part's
 
+WHOLE_NAMES = {"main", "<module>", "__main__", "total", "whole", "all", "run"}
+
 WHERE = "`perfctl where` profiles when your own timings do not show it"
 SECOND = ("When you see nothing more to fix, start the second pass: time every part of the best version with `perfctl time -- <command>` and run "
           "`perfctl left \"<part>\" ...`")
@@ -76,6 +78,11 @@ def answer_changed(m: Mission, recipe: dict) -> str | None:
     say = lambda f: "nothing" if not f else "what the command prints" if f == "-" else f  # noqa: E731
     return (f"the answer check was changed before the first measurement. At the start it compared {say(was['outputs'])} of `{was['command']}`; now it compares "
             f"{say(now.get('file'))} of `{shlex.join(map(str, recipe.get('command') or []))}`. Say what is no longer compared, and why")
+
+
+def confirmed(m: Mission) -> str:
+    who = m.switches().get("slo_confirmed") or {}
+    return f"confirmed by {who.get('by')} on {str(who.get('at'))[:16].replace('T', ' ')} UTC; nothing is left to confirm"
 
 
 def on(m: Mission) -> bool:
@@ -286,12 +293,30 @@ def attempts(m: Mission) -> list[dict]:
     return [r for r in read_jsonl(m.root / "timings.jsonl") if r.get("attempt")]
 
 
-def note_times(m: Mission, shares: dict, source: str) -> bool:
-    """Store part times that perfctl saw itself. True when they are about the best version, False when the project was already edited."""
+def note_unjudged(m: Mission, n: int, change: str, why: str) -> None:
+    """A version that failed while it was timed has no verdict, but the trail names it."""
+    append_jsonl(m.root / "timings.jsonl", {"version": m.baseline()["iteration"], "best": False, "unjudged": change, "as": n, "why": " ".join(why.split())[:300], "at": now_iso()})
+
+
+def unjudged(m: Mission) -> list[dict]:
+    return [r for r in read_jsonl(m.root / "timings.jsonl") if r.get("unjudged")]
+
+
+def note_times(m: Mission, shares: dict, source: str, whole: float | None = None) -> bool:
+    """Store part times that perfctl saw itself. True when they are about the best version, False when the project was already edited.
+
+    `whole`: the seconds that the shares are of."""
     best = not edits(m)
     append_jsonl(m.root / "timings.jsonl", {"version": m.baseline()["iteration"], "best": best, "shares": {k: round(v, 4) for k, v in shares.items()},
-                                            "source": source, "at": now_iso()})
+                                            **({"of_seconds": whole} if whole else {}), "source": source, "at": now_iso()})
     return best
+
+
+def timed_whole(m: Mission, parts: list) -> float | None:
+    """The seconds that the recorded shares of these parts are of, so that an attempt is compared in the same terms."""
+    now, wanted = (m.baseline() or {}).get("iteration"), {p.lower() for p in parts}
+    rows = [r for r in read_jsonl(m.root / "timings.jsonl") if r["best"] and r["version"] == now and wanted & {k.strip().lower() for k in r["shares"]}]
+    return rows[-1].get("of_seconds") if rows else None
 
 
 def timings(m: Mission) -> dict:
@@ -329,7 +354,7 @@ def parse_parts(items: list, base: dict, seen: dict, claimed: dict | None = None
             out[name] = claimed[name]
             continue
         if not eq:
-            raise ValueError(f"{name!r}: perfctl has recorded no time for this part of the best version. {TIME}. Without a recording write "
+            raise ValueError(f"{name!r}: perfctl has recorded no time for this part of the best version. Several parts go with commas: \"load, score\". {TIME}. Without a recording write "
                              f"<part>=<time in {unit}>, or <part>=<percent>%, and the record says claimed, not measured")
         try:
             share = float(t[:-1]) / 100 if t.endswith("%") else float(re.sub(r"\s*s$", "", t)) / base["median"]
@@ -343,6 +368,24 @@ def parse_parts(items: list, base: dict, seen: dict, claimed: dict | None = None
             raise ValueError(f"{p.strip()!r}: that is the time of the whole run, not of one part. {TIME}")
         out[name] = share
     return out, timed
+
+
+SECONDS = {"s": 1.0, "sec": 1.0, "secs": 1.0, "second": 1.0, "seconds": 1.0, "ms": 1e-3, "millisecond": 1e-3, "milliseconds": 1e-3, "us": 1e-6}
+LONGER = 1.1  # a part this many times longer than the goal's time is not inside it
+
+
+def whole_seconds(base: dict, wall: float, found: dict) -> float:
+    """The seconds that a part is a share of: the best version's time in the goal's own metric.
+
+    The timing command also compiles, starts containers or loads what the goal does not count, so its own time would make every part look small.
+    It is used only when the goal is not a time, or no part fits into the goal's time."""
+    if base["metric"] == "wall_seconds":
+        return base["median"]
+    unit = SECONDS.get(str(base.get("unit") or re.split(r"[^A-Za-z]+", base["metric"])[-1]).lower())
+    if unit is None or base["direction"] != "lower" or base["median"] <= 0:
+        return wall
+    whole = base["median"] * unit
+    return whole if any(0 < v <= whole * LONGER for v in found.values()) else wall
 
 
 ELSEWHERE = re.compile(r"\b(docker|podman|nerdctl|kubectl)\b")
@@ -364,6 +407,15 @@ def _command_texts(recipe: dict, root) -> tuple[list, bool]:
         except OSError:
             pass
     return texts, compiled
+
+
+BUILDS = re.compile(r"(?:^|[\s;&|(\"'/])(?:gcc|g\+\+|cc|c\+\+|clang|clang\+\+|nvcc|rustc|javac|cythonize|make|ninja|cargo|cmake\s+--build|go\s+(?:build|run)|"
+                    r"(?:docker|podman|buildx)\s+build|compose\b[^\n]*(?:\bbuild\b|--build))(?=$|[\s;&|)\"'])")
+
+
+def builds_itself(recipe: dict, root) -> bool:
+    """Does the measured command compile the program? Then each version is built when it is timed. A wrong yes times one binary twice, and nothing is kept."""
+    return any(BUILDS.search(t) for t in _command_texts(recipe, root)[0])
 
 
 CPUS = re.compile(r"--cpus[\"',=\s]+([\d.]+)|\bcpus:\s*[\"']?([\d.]+)")
