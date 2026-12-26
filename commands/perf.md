@@ -47,13 +47,13 @@ If the user is away and something is refused, do what the message says you can d
 
 ## Through commands only
 
-There is nothing to time or put back here, so perfctl keeps no record: you do. The method is the same.
+The same method and the same record; what you change is not in this folder. Read the guide first, then:
 
-1. Read the guide, then measure with the system's own commands: first the number the user cares about, then where its time goes, largest part first.
-2. Make one change, to the largest cause the measurement shows. Then repeat the same measurement, and check what must stay the same.
-3. No better, or something else got worse: undo it before the next change. Otherwise go on with the largest cause that is left.
-4. Write down each change as you go, and end with the list: the cause and its measured size, what you changed and why, before and after, kept or undone.
+1. **Start** with the command that measures the number the user cares about: `perfctl start "<goal>" --system --run "<that command>" --metric <field> --guard <other field>=min:<limit> --keep "<work that must stay>"`. The command prints JSON lines such as `{"p95_ms": 41, "completed": 200}`; if it does not, let a script in `.perf/bench/` turn its output into them. Tell the user the goal and their `confirm-slo` line, then **`perfctl measure`**.
+2. **Where the time goes.** Run the system's own report through `perfctl time -- <command>`, then `perfctl left "<part>=<number in it>" ... --from <report>`.
+3. **One change, to the largest part**, with the system's own command, then `perfctl check "<what you changed and why>" --part "<part>" --less none`. Not kept: undo it yourself before the next change. Then the next largest part.
+4. **`perfctl close`**, as in step 6 above.
 
-When one command prints the number and may run several times, let perfctl keep the record: the light route with `--run "<that command>" --metric <name>`, and `check --outside`.
+Check every change this way, the first and the last one too, also when the system prints a before and after itself: what is not checked is not in the record.
 
 **Safety, always.** Model servers, training and other heavy jobs run only through `perfctl` (`measure`, `check`, `where`, or `perfctl guard --memory-gb N --device gpu|cpu -- <command>`), never in the background. sudo, drivers, reboots and changes to a live system are the user's: give them the command. A GPU that is present but unusable is a stop, not a reason to use the CPU. Ask before anything that changes accuracy or cannot be undone.

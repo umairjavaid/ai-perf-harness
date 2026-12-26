@@ -496,6 +496,49 @@ class LightMissionTest(unittest.TestCase):
                 (Path(t) / "copy.py").write_text("import time\ntime.sleep(0.4)\n" + text)
                 self.assertEqual("claimed_not_measured" in s.run(f"time -- python3 {t}/copy.py"), claimed)
 
+    def test_a_system_reached_only_through_commands_is_tracked_too(self):
+        s = self.s
+        with tempfile.TemporaryDirectory() as far:  # the system: its state is not in the project
+            state, tool = Path(far) / "state.json", Path(far) / "jobctl"
+            state.write_text('{"wait": 1612, "work": 388}')
+            tool.write_text("#!/usr/bin/env python3\nimport json, sys\nf = %r\nd = json.load(open(f))\n"
+                            "if sys.argv[1] == 'bench':\n    [print(json.dumps({'step_ms': sum(d.values()) + i, 'completed': 1})) for i in range(3)]\n"
+                            "elif sys.argv[1] == 'report':\n    print('data wait %%s ms\\ncompute %%s ms' %% (format(d['wait'], ','), d['work']))\n"
+                            "else:\n    d[sys.argv[2]] = int(sys.argv[3]); json.dump(d, open(f, 'w'))\n" % str(state))
+            tool.chmod(0o755)
+            start = f'start "shorter steps" --system --run "{tool} bench" --metric step_ms --keep "trains on all data" --device cpu --memory-gb 0.5'
+            self.assertIn("--guard", s.run(start + " --output -", ok=False))
+            s.run(start + " --guard completed=min:1")
+            self.confirm()
+            self.assertIn("perfctl left", s.run("measure")["next"])
+            said = s.run(f"time -- {tool} report")
+            self.assertIn("data wait 1,612 ms", said)
+            self.assertIn("report-1", said)
+            self.assertIn("does not show", s.run('left "data wait=1500" --from report-1', ok=False))  # not a number of the system
+            res = s.run('left "data wait=1612" "compute=388" --from report-1')
+            self.assertIn("largest part still open is data wait (81%", res["next"])
+            self.assertTrue(all(p["measured"] for p in s.read(".perf/left.json")["parts"]))
+
+            __import__("subprocess").run([str(tool), "set", "wait", "1700"], check=True)
+            res = s.run('check "fewer workers" --part "data wait" --less none')
+            self.assertEqual((res["verdict"], "put_back" in res), ("not kept", False))
+            self.assertIn("Undo the change where you made it", res["undo"])
+            self.assertNotIn("back in place", res["next"])
+            __import__("subprocess").run([str(tool), "set", "wait", "100"], check=True)
+            res = s.run('check "more workers" --part "data wait" --less none')
+            self.assertEqual((res["verdict"], res["times_better"] > 4), ("kept", True))
+            self.assertIn("largest part still open is compute", res["next"])
+            self.assertIn("earlier version", s.run('left "compute=388" --from report-1', ok=False))
+            s.run(f"time -- {tool} report")
+            s.run('left "data wait=100" "compute=388" --from report-2')
+            self.assertIn("not tried yet: compute", s.run('close --why "compute=x" --why "data wait=one pass over the disk"', ok=False))
+            s.run('check "another data type" --part compute --less none')
+            res = s.run("close")
+            self.assertIn(res["status"], ("done", "stopped"))
+            report = (s.dir / ".perf/reports/report.md").read_text()
+            self.assertIn("fewer workers", report)
+            self.assertIn("3 of 3 were one change to the largest part", report)
+
     def test_each_part_gets_its_own_before_and_after(self):
         s = self.s
         self.app.write_text(app(0.5, 0.1))

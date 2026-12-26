@@ -23,7 +23,7 @@
 - `perfctl time` shows each part's own before and after and names a part that a change made slower. The report has a table of the parts, version by version.
 - After two tries at one part that gained nothing, `next` names the guide, or the one specialist that the guide names.
 - Tools of MCP servers that write files or run commands, and PowerShell, now meet the same gates as Bash and Edit (`pre_other.py`). While a mission is open, PowerShell may only read.
-- `/perf` has a path for systems that are reached only through commands.
+- `perfctl start --system` tracks changes to a system that is reached only through commands (a cluster, a service, a remote machine): measured, one at a time, with the parts read from the system's own report (`left --from`). `/perf` leads there.
 - A JSON argument whose text names a profiler or model server is no longer taken for a heavy job.
 - More requests in plain words are recognised: memory running out, cloud bills, jobs that hang, drag or miss the night.
 - Fewer refused calls in a light mission: a change to a part that nobody timed or listed is judged and marked, after a kept version the shares of the parts are worked out from the ones before (marked as such), a part is found by a unique part of its name, a refusal lists the recorded names, and `close` names everything that is missing at once and takes reasons with `--why`.
