@@ -2,6 +2,21 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-029 From the largest part to the smallest, one change per check (accepted, 2026-12-26; revises D-014)
+
+**Problem.** The owner's words: "The purpose of the stack is to not beat claude code but have systematic incremental improvments from biggest to smallest while tracking and checking every change". D-014 left the order to Claude and allowed several changes in one version, so the record often could not say what each change gained. Test sessions also spent many turns on refused calls, and one of 15 opened a scenario card.
+
+**Decision.**
+- The method asks for one change to the largest part still open, then a check. `perfctl time` makes the list of parts itself. After a kept version perfctl works the new shares out from the ones before, marks them as worked out, and names the next largest part.
+- `check` stores for each version how many parts it changed, whether a larger part was open, and the reason (`--why`). A version that bundles changes or passes over the largest part is judged all the same, and the answer asks for single checks or a reason. The report counts the versions that were one change to the largest part.
+- `start` lists the ids of the scenario cards and `time --guide <id>` prints one in the same call. Which cards were read is recorded.
+- `close` names everything that is missing at once and takes reasons with `--why`. `left` still works, and is no longer needed.
+- A small last gain ends a mission only when no big part is known that was never tried.
+
+**Alternatives.** Refusing a version that breaks the order would cost turns and could block a sound change. Guessing the card from words was rejected before; Claude chooses it.
+
+**Trade-off.** perfctl sees only the parts Claude names, so two changes inside one part look like one. A change can move time into another part, which the worked-out shares miss; `close` asks for a real timing. One change at a time needs more checks. Kept from D-014: Claude is free in its ideas, doing less work needs the user's yes, and nothing makes it stop earlier. Not proven yet: 13 sessions follow. Success: 90% of the versions in five known apps are one change to the largest part (or say why not), timed, with the answer checked, at no more than twice plain Claude Code's tokens; and the right card is opened in 7 of 8 cases.
+
 ## D-027 What the guard cannot hold is refused, and production is out of scope (accepted, 2026-12-25)
 
 **Problem.** The owner asked to restrict what lacks a guarantee, not only to document it. A job could still leave the guard through Docker's API, `docker` by its full path or a service of its own; several containers each got the whole budget; a detached container stayed after the run; and a person could approve a change to a production cluster.

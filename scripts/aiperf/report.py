@@ -46,19 +46,39 @@ def _footer(m: Mission, more: str) -> list:
             f"which only `perfctl` writes. {more} `perfctl reproduce N` shows what experiment N ran on and how to run it again.", ""]
 
 
+def _order(v: dict) -> list:
+    """Whether the version was one change to the largest part still open, and the reason when it was not."""
+    o = v.get("order") or {}
+    if not o:
+        return []
+    why = o.get("why") or "no reason was given"
+    says = [f"{o['parts_at_once']} parts changed at once ({why})"] if o["parts_at_once"] > 1 else []
+    if o.get("larger"):
+        says.append(f"{o['larger']['part']} ({o['larger']['share']:.0%}) was larger and still open ({why})")
+    if o.get("largest_first") is None:
+        says.append("the parts were not listed, so nobody knows whether this was the largest")
+    return [f"- Order: {'; '.join(says) or 'one change, to the largest part still open'}"]
+
+
 def _versions(m: Mission, unit: str) -> list:
     """Every version a light mission judged: what was slow, what changed and why, before and after, the answer, the decision."""
     L = ["## Every version", ""]
+    rows = [light.in_order(read_json(p) or {}) for p in sorted((m.root / "verdicts").glob("[0-9]*.json"))]
+    if rows:
+        L += [f"{sum(x is True for x in rows)} of {len(rows)} were one change to the largest part that was still open.", ""]
     said = {"accept": "kept", "reject": "dropped, the best version was put back", "void": "not judged"}
     for p in sorted((m.root / "verdicts").glob("[0-9]*.json")):
         v = read_json(p) or {}
         o = v.get("outcome") or {}
         L += [f"### {v.get('iteration')}. {v.get('change')}", "", f"- Decision: {said.get(v.get('verdict'), v.get('verdict'))}: {v.get('reason')}"]
-        rows = {k: [f"{x['part']} {_fmt(x['time'], unit) if x.get('time') is not None else ''} ({x['share']:.0%})".replace("  ", " ") for x in v.get(k) or []] for k in ("measured", "claimed")}
+        rows = {k: [f"{x['part']} {_fmt(x['time'], unit) if x.get('time') is not None else ''} ({x['share']:.0%})".replace("  ", " ") for x in v.get(k) or []] for k in ("measured", "worked_out", "claimed")}
         if rows["measured"]:
             L.append(f"- Measured before the change: {', '.join(rows['measured'])}")
+        if rows["worked_out"]:
+            L.append(f"- Worked out from the timing of the version before: {', '.join(rows['worked_out'])}")
         if rows["claimed"]:
             L.append(f"- Claimed by Claude, not measured: {', '.join(rows['claimed'])}")
+        L += _order(v)
         if o:
             runs = lambda s: f"{_fmt(s['median'], unit)} ({s['n']} runs, {_fmt(s['min'])} to {_fmt(s['max'])})"  # noqa: E731
             L.append(f"- Before: {runs(o['before'])}. After: {runs(o['after'])}. {o['gain_pct']:+.1f}%")

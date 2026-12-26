@@ -63,7 +63,7 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Priority:** P0. **Status:** Tested. **Depends on:** COR-0, VAL-1.
 - **Accept:** at least the same speed as plain on the known apps, at most twice its time and tokens, correct answers, and a stored reason for every kept or dropped version. Then the unseen apps.
 - **Tests:** `tests/test_light.py`, `evals/cases/light.json`.
-- **Open:** earlier versions trailed plain. Part times are now marked as measured by perfctl or claimed by Claude; whether sessions use `perfctl time` is not known yet.
+- **Open:** earlier versions trailed plain. Part times are now marked as measured by perfctl, worked out or claimed by Claude. The owner's purpose since 2026-12-26 is systematic improvement, not beating plain (D-029): one change per check, largest part first. No model has used that version yet.
 
 ## Phase 3: safety and correctness
 
@@ -280,7 +280,7 @@ Each mission publishes its whole ledger, rejected changes and an honest stop inc
 | P0-6a Alternating runs | Tested | COR-0, COR-4 |
 | P0-6b Agents receive their skills; shell writes follow the edit rules | Tested | |
 | P0-11 MIT license (D-011) | Implemented | |
-| P0-11c Light route (D-013, D-014) | Tested | VAL-4 |
+| P0-11c Light route (D-013, D-014, D-029) | Tested | VAL-4 |
 | P1-8 Adapters for TPU, cluster, edge and AMD, checked hand-offs | Tested | merged; REAL-6 |
 | P1-9, P1-10 Flags: do-not-try list, counter labels, shape coverage, candidate search, distribution check | Tested | off by default until a comparison and a real GPU check pass |
 | P1-11 Model types beyond LLMs | Tested | off by default for detected types |
