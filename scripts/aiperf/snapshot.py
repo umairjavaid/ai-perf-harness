@@ -332,11 +332,11 @@ def _during_a_call(m: Mission, n: int):
     spans = [(r["at"] - 10**7, calls[i + 1]["at"] if i + 1 < len(calls) else None) for i, r in enumerate(calls) if r["ran"] and r["n"] == n]
 
     def test(f: str) -> bool:
-        try:
-            t = (project(m) / f).lstat().st_ctime_ns
-        except OSError:
+        p = project(m) / f
+        if not os.path.lexists(p):
             return bool(spans)  # it is gone: nothing says when
-        return any(a <= t and (b is None or t <= b) for a, b in spans)
+        times = {p.lstat().st_ctime_ns, *([p.stat().st_ctime_ns] if p.exists() else [])}  # a link, and the file it leads to
+        return any(a <= t and (b is None or t <= b) for a, b in spans for t in times)
     return test
 
 
