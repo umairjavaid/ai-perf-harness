@@ -45,7 +45,9 @@ def valid(row: dict) -> bool:
 
 
 def window(rows: list[dict], since: str) -> list[dict]:
-    return [r for r in rows if str(r.get("at", "")) >= since]
+    """Rows after `since`. Strictly after: times have whole seconds, and work recorded in the second of the last verdict may
+    belong to it (found by tests/test_audit_delegation.py); an agent that finishes in that same second is asked for again."""
+    return [r for r in rows if not since or str(r.get("at", "")) > since]
 
 
 def legacy_only(rows: list[dict]) -> bool:

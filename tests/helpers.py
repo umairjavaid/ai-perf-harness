@@ -80,9 +80,11 @@ class Project:
             "mechanism": mech or {}, "guards": guards or {}, "gpu_hours": gpu_hours})
 
     def contract(self, n, key="nccl.algo=tree", bottleneck="allreduce", reverts=None, recipe="r1"):
+        bd = self.perf / "breakdowns" / f"{n:03d}.json"
+        measured = next((i["share"] for i in (json.loads(bd.read_text()).get("items") or []) if i.get("name") == bottleneck), 0.38) if bd.exists() else 0.38
         c = {
             "iteration": n, "owner_agent": "collectives-network",
-            "bottleneck": {"name": bottleneck, "regime": "communication_bound", "share": 0.38},
+            "bottleneck": {"name": bottleneck, "regime": "communication_bound", "share": measured},  # the share the profile measured
             "hypothesis": "traffic crosses nodes on the slow path",
             "change": {"key": key, "summary": f"set {key}", "reverts": reverts or []},
             "outcome_metric": {"name": "step_time_ms", "direction": "lower", "unit": "ms"},
@@ -107,7 +109,7 @@ class Project:
         return write(bd, {"iteration": n, "attributed_share": 0.9, "items": [
             {"name": bottleneck, "regime": "communication_bound", "share": share, "source_tool": "nsys",
              "evidence_file": f"profiles/{n:03d}.nsys-rep.txt"},
-            {"name": "compute", "regime": "compute_bound", "share": round(0.9 - share, 2), "source_tool": "nsys",
+            {"name": "compute", "regime": "compute_bound", "share": round(min(0.9 - share, share * 0.8), 2), "source_tool": "nsys",
              "evidence_file": f"profiles/{n:03d}.nsys-rep.txt"}]})
 
     def cleanup(self):

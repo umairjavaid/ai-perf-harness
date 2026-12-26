@@ -75,7 +75,13 @@ def _profile_missing(m: Mission, c: dict) -> str | None:
     if target and target not in {i.get("name") for i in bd["items"]}:
         return (f"the contract targets '{target}', which is not a measured share in breakdown {n:03d}. Its shares are named: "
                 + ", ".join(f"'{i.get('name')}'" for i in bd["items"][:8]))
-    return None
+    from aiperf import evidence
+    errs = evidence.problems(m.root, c, bd, _parked(m))
+    return "; ".join(errs) if errs else None
+
+
+def _parked(m: Mission) -> list:
+    return stoprules.parked_bottlenecks(m.tried(), m.context_hash(), m.mission()["thresholds"])
 
 
 def cmd_init(a, m: Mission):
