@@ -45,7 +45,7 @@ class Session:
     def __init__(self, case: unittest.TestCase, folder: str):
         self.t, self.dir = case, Path(folder).resolve()
         self.env = {"AIPERF_MEMORY_DIR": str(self.dir / ".memory"), "CLAUDE_PROJECT_DIR": str(self.dir)}
-        self.calls = 0
+        self.calls, self._asked = 0, 0
 
     def _hook(self, name, **data):
         return hook(f"{name}.py", dict(data, cwd=str(self.dir), session_id="walk"), self.env)
@@ -75,7 +75,13 @@ class Session:
         return r.stderr
 
     def agent(self, name):
-        self.t.assertEqual(self._hook("pre_agent", tool_input={"subagent_type": f"aiperf:{name}", "description": "x"}).returncode, 0)
+        """What the client reports for an agent that runs and answers: the request, its start and its finish."""
+        self.t.assertEqual(self._hook("pre_agent", tool_input={"subagent_type": f"aiperf:{name}", "description": "x",
+                                                               "prompt": f"{name} for iteration {self._asked}"}).returncode, 0)
+        self._asked += 1
+        for ev in ("SubagentStart", "SubagentStop"):
+            self.t.assertEqual(self._hook("subagent", hook_event_name=ev, agent_type=f"aiperf:{name}", agent_id=f"{name}-{self._asked}",
+                                          last_assistant_message=f"{name}: finished, findings are in the files under .perf/").returncode, 0)
 
     def stop(self):
         return self._hook("stop_gate")

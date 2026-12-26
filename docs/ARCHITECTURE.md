@@ -6,7 +6,7 @@ State described: `main` at PR 31, 2026-12-25, checked by reading the code and ru
 
 1. **Agents (reasoning).** 39 agents plus 4 division leads, each a Markdown subagent generated from `spec/roster.json` by `scripts/build_agents.py`. They profile, diagnose, plan and change code, and write hand-offs into `.perf/`. They are granted Claude Code's built-in tools only; specialised tools are shell commands listed in the roster. Each agent file preloads its skills and carries the resolved path of the engine and the hand-off rules (`tests/test_agent_context.py`). The main session starts every agent, so delegations are logged and gated in one place, and every agent has a named caller (a repo test enforces it).
 2. **perfctl (deterministic engine).** `scripts/perfctl.py` plus `scripts/aiperf/*.py`, standard library Python 3.9+, about 11,400 lines with the hooks and platform adapters. It never picks a fix. It keeps mission state, checks contracts, judges runs, ratchets the baseline, applies stop rules and names the next step. `perfctl scenario` (`spec/scenarios.json`) says what to measure first for a symptom; it holds candidates, not decisions.
-3. **Hooks (enforcement).** `hooks/hooks.json` registers 7 hook scripts on 5 events (`PreToolUse` Bash, Write/Edit and Agent; `PostToolUse` Write/Edit; `UserPromptSubmit`; `SessionStart`; `Stop`). They refuse what the rules forbid, and log each refusal to `.perf/audit.jsonl`. The Stop hook (no turn ends while a contract waits for its verdict) is on in the default `standard` profile.
+3. **Hooks (enforcement).** `hooks/hooks.json` registers 9 hook scripts on 7 events (`PreToolUse` Bash, Write/Edit and Agent; `PostToolUse` Write/Edit; `UserPromptSubmit`; `SessionStart`; `Stop`). They refuse what the rules forbid, and log each refusal to `.perf/audit.jsonl`. The Stop hook (no turn ends while a contract waits for its verdict) is on in the default `standard` profile.
 
 The orchestrator is the engineer's own Claude Code session playing the Chief Performance Engineer through `/perf` or `/perf-mission`. There is no running service.
 
@@ -16,7 +16,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | --- | --- | --- | --- |
 | L0 Intake | 2 | intake, explainer-report | `/perf` |
 | L1 Orchestrator | 1 | chief-performance-engineer | the main session |
-| L2 Method engine | 7 | context-inventory, baseline-benchmark, profiling-triage, diagnosis, optimization-planner, verification, recorder | loop steps; `perfctl verdict` refuses unless profiling, diagnosis, planning and verification agents were started since the last final verdict (quick mode: the last three). It does not check that they finished |
+| L2 Method engine | 7 | context-inventory, baseline-benchmark, profiling-triage, diagnosis, optimization-planner, verification, recorder | loop steps; `perfctl verdict` refuses unless profiling, diagnosis, planning and verification agents finished with an answer since the last final verdict (quick mode: the last three), from the SubagentStop record (D-030) |
 | L3 Specialists | 22 in 7 divisions | capacity, power, OS/host, GPU driver, container/cluster, collectives, data pipeline, 3 kernel, 4 framework, 8 inference and model types | division leads or `perfctl next` |
 | L4 Cross-cutting | 3 | guardrails-governance, correctness-numerics, code-intelligence | named loop steps |
 | L5 On demand | 4 | regression-sentinel, incident-troubleshooter, autotuning-loop, research-scout | commands or loop conditions |

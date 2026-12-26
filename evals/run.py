@@ -146,7 +146,9 @@ def setup(tmp: Path, case: dict) -> Path:
         item = {"name": "allreduce", "regime": "communication_bound", "share": 0.38, "source_tool": "nsys",
                 "evidence_file": "profiles/001.nsys-rep.txt"}
         item.update(case.get("profile") or {})
-        write_json(perf / "breakdowns/001.json", {"iteration": 1, "attributed_share": 0.9, "items": [item]})
+        more = [dict({"regime": "compute_bound", "source_tool": "nsys", "evidence_file": "profiles/001.nsys-rep.txt"}, **i)
+                for i in case.get("profile_more") or []]  # other measured shares beside the targeted one
+        write_json(perf / "breakdowns/001.json", {"iteration": 1, "attributed_share": 0.9, "items": [item, *more]})
     m = Mission(perf)
     for i, h in enumerate(case.get("history") or [], start=1):
         append_jsonl(m.tried_path, dict({"iteration": i, "bottleneck": "allreduce", "context_hash": m.context_hash()}, **h))

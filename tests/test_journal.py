@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -145,6 +146,10 @@ class RecordTest(unittest.TestCase):
             self.p.contract(n, key=f"setting.{n}=1", recipe=f"r{n}")  # its own recipe, so that no baseline of another one counts as drift
             for f in (self.b, self.a):
                 (f.parent / f"{n:03d}-{f.name}").write_text(f.read_text().replace('"r1"', f'"r{n}"'))
+            # all 100 profiles are made before any verdict, so each would be older than the accepts before it; this test is about
+            # verdicts that meet, not about the age of a profile (tests/test_audit_priorities.py), so they count as taken just now
+            later = time.time() + 86400
+            os.utime(self.p.perf / "profiles" / f"{n:03d}.nsys-rep.txt", (later, later))
 
         def pair(n):
             cmd = [sys.executable, str(ROOT / "scripts/perfctl.py"), "--perf-dir", str(self.p.perf), "verdict", "--contract",
