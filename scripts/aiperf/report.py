@@ -1,7 +1,7 @@
 """perfctl report: the mission's result as a Markdown file, built from the ledger, verdicts and baseline only."""
 from __future__ import annotations
 
-from . import attended, light, stoprules
+from . import attended, light, snapshot, stoprules
 from .state import Mission, read_json, read_jsonl
 
 
@@ -117,9 +117,13 @@ def build(m: Mission) -> str:
         L.append(f"- **Answer check**: {light.answer_changed(m, recipe).split('. Say ')[0]}.")
     if mi.get("mode") == "light" and mi.get("stopped_because"):
         L.append(f"- **What is left**: {mi['stopped_because']}")
+    loose = snapshot.not_covered(m).get("not_covered") if mi.get("mode") == "light" else None
     if mi.get("in_place") and mi["in_place"] != "best":
-        L.append(f"- **In the project now**: {'the original program' if mi['in_place'] == 'original' else 'version ' + mi['in_place']}, chosen after the mission ended. "
+        L.append(f"- **In the project now**: {'the original program' if mi['in_place'] == 'original' else 'version ' + mi['in_place']}{', except what the next line names' if loose else ''}, chosen after the mission ended. "
                  "The result above is the best version's: `perfctl use best`.")
+    if loose:
+        L.append(f"- **Not put back, no copy**: {', '.join(loose)}. A script or the program itself changed these, or they could not be "
+                 "watched, so the version in the project may differ there from what was measured.")
     if mi.get("unfinished"):
         L.append(f"- **Closed before everything big was tried**: {mi['unfinished']}")
     fired = stop.get("fired") or []

@@ -26,6 +26,7 @@ MAX_FILE = 10 * 2**20     # larger files are listed but not stored
 MAX_FILES = 20000
 MAX_TOTAL = 500 * 2**20
 MAX_SUBMODULE_FILES, MAX_SUBMODULES = 2000, 50 * 2**20
+MAX_WATCHED = 50000       # files without a copy whose size and time are noted, so that a change can at least be named
 MAX_FOLDER_FILES, MAX_FOLDER = 100, 20 * 2**20  # how much of a folder that git ignores is copied before a command changes it
 SKIP_DIRS = {".git", ".hg", ".perf", "node_modules", "__pycache__", ".venv", "venv", ".tox", ".mypy_cache", ".pytest_cache"}
 BUILT_FROM = {".c", ".cc", ".cpp", ".cxx", ".cu", ".cuh", ".h", ".hpp", ".rs", ".go", ".java", ".pyx"}
@@ -238,6 +239,10 @@ def _links(root: Path) -> list[Path]:
 
 def _cover(m: Mission, rows: dict) -> None:
     """Add files to the copies. One that is there looks as it did in every version so far, because its first edit comes only now."""
+    late = [f for f in unseen(m) if f in rows]
+    if late:  # a script was there first: the copy taken now is not what earlier versions had
+        seen = read_json(m.root / WATCHED)
+        write_json(m.root / WATCHED, dict(seen, late=sorted({*seen["late"], *late})))
     write_json(m.root / "snapshots" / "also.json", dict(also(m), files=sorted({*also(m)["files"], *rows})))
     for p in (m.root / "snapshots").glob("[0-9]*-*.json"):
         doc = read_json(p)
@@ -320,9 +325,78 @@ def _before_folder(m: Mission, d: Path, f: str, removes: bool) -> None:
 
 
 def not_covered(m: Mission) -> dict:
-    """For an answer that says a version is in place: folders of which that may not be true."""
-    gone = also(m)["not_covered"]
+    """For an answer that says a version is in place: files and folders of which that may not be true."""
+    changed = unseen(m)
+    gone = {**also(m)["not_covered"], **{f: UNSEEN for f in changed[:10]}}
+    if len(changed) > 10:
+        gone[f"{len(changed) - 10} more files"] = UNSEEN
+    gone.update({d: "perfctl neither copies nor watches what is in there" for d in (read_json(m.root / WATCHED) or {}).get("unwatched", [])})
     return {"not_covered": gone, "about_not_covered": "these may differ from that version: tell the user"} if gone else {}
+
+
+WATCHED = "snapshots/watched.json"
+UNSEEN = "changed since the original was measured, without an edit that perfctl saw (a script or the program itself). There is no copy, so it was not put back"
+
+
+def _uncopied(m: Mission) -> tuple[dict, list[str]]:
+    """Size and time of the files that perfctl has no copy of: mostly those in folders that git ignores. And what is too much to look at."""
+    root, more = project(m), also(m)
+
+    def ask(*args) -> list[str]:
+        try:
+            r = subprocess.run(["git", "ls-files", *args, "--exclude-standard", "-z"], cwd=root, capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        return [x for x in r.stdout.decode(errors="surrogateescape").split("\0") if x] if r.returncode == 0 else []
+
+    skip, listed = {"__pycache__", ".mypy_cache", ".pytest_cache", ".git", m.root.name}, set(_listing(root, [], more))
+    names = [f for f in ask("-oi") + ([] if more.get("submodules") else sorted(_submodules(root)))
+             if f not in listed and not skip & set(Path(f).parts) and not f.endswith(".pyc")]
+    unwatched = {f for f in names + ask("-o") if f.endswith("/")}  # another repository inside this one
+    by_top: dict[str, list[str]] = {}
+    for f in names:
+        if not f.endswith("/"):
+            by_top.setdefault(Path(f).parts[0], []).append(f)
+    while sum(map(len, by_top.values())) > MAX_WATCHED:
+        top = max(by_top, key=lambda d: len(by_top[d]))
+        del by_top[top]
+        unwatched.add(f"{top}/")
+    files = {}
+    for f in (f for group in by_top.values() for f in group):
+        try:
+            st = (root / f).stat()
+        except OSError:
+            continue
+        files[f] = [st.st_size, st.st_mtime_ns]
+    return files, sorted(unwatched)
+
+
+def watch(m: Mission) -> None:
+    """Before the original runs: note how the files without a copy look."""
+    files, unwatched = _uncopied(m)
+    write_json(m.root / WATCHED, {"files": files, "unwatched": unwatched, "written": [], "late": []})
+
+
+def watch_ran(m: Mission) -> None:
+    """After the original ran: what changed meanwhile is the program's own result."""
+    seen = read_json(m.root / WATCHED)
+    if seen:
+        now = _uncopied(m)[0]
+        write_json(m.root / WATCHED, dict(seen, written=sorted(f for f in {*now, *seen["files"]} if now.get(f) != seen["files"].get(f))))
+
+
+def unseen(m: Mission) -> list[str]:
+    """Files without a copy that changed since then. Of new files only code and settings: a version may write other results."""
+    from .shellwrite import CODE_SUFFIXES
+    seen = read_json(m.root / WATCHED)
+    if not seen:
+        return []
+    now, known = _uncopied(m)[0], {*also(m)["files"], *seen["written"]}
+    was = seen["files"]
+    settings = CODE_SUFFIXES | {".json", ".yaml", ".yml"}
+    root = project(m)
+    return sorted({*seen["late"], *(f for f, x in was.items() if f not in known and now.get(f) != x and (f in now or not (root / f).exists())),
+                   *(f for f in now if f not in was and f not in known and Path(f).suffix in settings)})
 
 
 def note_generated(m: Mission, n: int, start: dict) -> None:

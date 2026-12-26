@@ -551,7 +551,8 @@ def advise(m: Mission) -> dict:
         return {"action": "change", "why": f"measured. Work as you would without the harness: change whatever is worth it, then `perfctl check \"<what you changed>\"`. {WHERE}"}
     k = misses(m)
     if k:
-        return {"action": "change", "why": f"not kept, so the best version is back in place. `perfctl use {led[-1]['iteration']}` brings yours back if it "
+        but = ", except what `not_covered` names" if snapshot.not_covered(m) else ""
+        return {"action": "change", "why": f"not kept, so the best version is back in place{but}. `perfctl use {led[-1]['iteration']}` brings yours back if it "
                 f"only needs a repair. {SECOND}. {WHERE}"}
     b = m.baseline()
     return {"action": "change", "why": f"where do the remaining {b['median']:.3g} {b.get('unit') or ''} go? Time the parts again, with the steps your change added, take "

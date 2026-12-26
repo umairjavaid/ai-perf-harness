@@ -160,6 +160,32 @@ class RollbackCoverTest(unittest.TestCase):
         subprocess.run("rm -rf big", shell=True, cwd=s.dir, check=True)
         self.assertIn("big", s.run("use best")["not_covered"])
 
+    def test_a_script_that_changes_a_file_in_an_ignored_folder_is_named(self):
+        """There is no copy of it, so `use` and `check` may not say that a version is in place without naming it."""
+        s = self.s
+        (s.dir / "settings/run.json").write_text("N = 1\n")  # no hook saw this
+        s.write("app.py", app(0.6, 0.1))
+        res = s.run('check "slower" --part load=0.2 --less none')
+        self.assertIn("settings/run.json", res["not_covered"])
+        self.assertIn("except what `not_covered` names", res["next"])
+        for version in ("original", "best", "1"):
+            res = s.run(f"use {version}")
+            self.assertEqual((res.get("in_place"), res["in_place_except_not_covered"], list(res["not_covered"])), (None, version, ["settings/run.json"]))
+        s.write("settings/run.json", "N = 2\n")  # copied only now, so the first content is still lost
+        self.assertIn("settings/run.json", s.run("use original")["not_covered"])
+        s.run("use best")
+        self.assertIn("settings/run.json", s.run('close --stopped "enough"')["not_covered"])
+        self.assertIn("settings/run.json", s.run("use original")["not_covered"])
+        self.assertIn("Not put back, no copy**: settings/run.json", (s.dir / ".perf/reports/report.md").read_text())
+
+    def test_what_the_program_writes_into_an_ignored_folder_is_not_named(self):
+        s = self.s
+        s.run("use best")
+        (s.dir / "shared/result.txt").write_text("a new result\n")
+        self.assertEqual(s.run("use original")["in_place"], "original")
+        (s.dir / "shared/late.py").write_text("N = 1\n")
+        self.assertEqual(list(s.run("use original")["not_covered"]), ["shared/late.py"])
+
     def test_a_file_without_a_copy_is_no_success(self):
         s = self.s
         with open(s.dir / "settings/run.json", "wb") as f:
