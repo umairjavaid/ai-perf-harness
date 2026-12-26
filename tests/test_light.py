@@ -586,13 +586,13 @@ class LightMissionTest(unittest.TestCase):
         self.start()
         self.confirm()
         s.run("measure")
-        s.write("app.py", app(0.42, 0.3))
+        s.write("app.py", app(0.38, 0.3))  # under the 20% that needs no rounds, and far enough from noise on a busy machine
         check = 'check "a little less" --part load=0.5 --less none'
         with mock.patch.dict("os.environ", AIPERF_CALL_SECONDS="0"):  # one round in each call
             res = s.run(check)
             self.assertEqual((res["verdict"], res["rounds_done"], res["rounds_at_most"]), ("not decided yet", 1, 12), res)
             self.assertIn("run the same `perfctl check` again", res["next"])
-            self.assertEqual(self.app.read_text(), app(0.42, 0.3))
+            self.assertEqual(self.app.read_text(), app(0.38, 0.3))
             self.assertIn("not decided yet", s.run("next")["why"])
             self.assertIn("not measured", s.run("close", ok=False))
             f = s.dir / ".perf/rounds.json"  # as a killed call leaves it
@@ -609,13 +609,13 @@ class LightMissionTest(unittest.TestCase):
 
         # Another version, or `use best`, gives the undecided one up; the record keeps it.
         with mock.patch.dict("os.environ", AIPERF_CALL_SECONDS="0"):
-            s.write("app.py", app(0.42, 0.29))
+            s.write("app.py", app(0.38, 0.29))
             self.assertEqual(s.run('check "score a bit" --part score=0.3 --less none')["verdict"], "not decided yet")
-            s.write("app.py", app(0.42, 0.28))
+            s.write("app.py", app(0.38, 0.28))
             res = s.run('check "score a bit more" --part score=0.3 --less none')
             self.assertEqual((res["verdict"], res["version"], res["rounds_done"]), ("not decided yet", 3, 1))
             s.run("use best")
-        self.assertEqual(self.app.read_text(), app(0.42, 0.3))
+        self.assertEqual(self.app.read_text(), app(0.38, 0.3))
         rows = [json.loads(x) for x in (s.dir / ".perf/ledger.jsonl").read_text().splitlines()]
         self.assertEqual([(r["change"], r["verdict"], r["flags"]) for r in rows[1:]],
                          [("score a bit", "reject", ["undecided"]), ("score a bit more", "reject", ["undecided"])])
