@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import ROOT, Project, hook, perfctl, write
+from helpers import ROOT, Project, end_mission, hook, perfctl, write
 
 
 class TestHooks(unittest.TestCase):
@@ -61,6 +61,39 @@ class TestHooks(unittest.TestCase):
 
     def test_ledger_tamper_blocked(self):
         self.assertEqual(self.bash("echo '{}' >> .perf/ledger.jsonl").returncode, 2)
+
+    def other(self, tool, **ti):
+        return hook("pre_other.py", {"cwd": str(self.p.dir), "tool_name": tool, "tool_input": ti})
+
+    def test_a_tool_of_an_mcp_server_meets_the_same_rules(self):
+        code, state = str(self.p.dir / "train.py"), str(self.p.perf / "ledger.jsonl")
+        for tool, ti, why in (("mcp__filesystem__write_file", {"path": state, "content": "{}"}, "only by perfctl"),
+                              ("mcp__filesystem__write_file", {"path": ".perf/approvals/x.json", "content": "{}"}, "only by perfctl"),
+                              ("mcp__filesystem__move_file", {"source": "/tmp/a.txt", "destination": state}, "only by perfctl"),
+                              ("mcp__filesystem__write_file", {"path": code, "content": "x"}, "method gate"),
+                              ("mcp__serena__replace_symbol_body", {"relative_path": "train.py", "body": "x"}, "method gate"),
+                              ("mcp__x__write_files", {"files": [{"path": "notes.log"}, {"path": "train.py"}]}, "method gate"),
+                              ("mcp__filesystem__edit_file", {"path": str(self.p.perf / "mission.json"), "edits": [{"oldText": "active", "newText": "done"}]}, "Write or Edit"),
+                              ("mcp__shell__run_command", {"command": "kubectl apply -f deploy.yaml"}, "live-change gate"),
+                              ("mcp__shell__execute", {"command": "kubectl", "args": ["apply", "-f", "deploy.yaml"]}, "live-change gate")):
+            r = self.other(tool, **ti)
+            self.assertEqual((r.returncode, why in r.stderr), (2, True), f"{tool} {ti}: {r.stderr}")
+        for tool, ti in (("mcp__github__create_or_update_file", {"owner": "o", "repo": "r", "path": "train.py", "content": "x"}),  # a file of a remote service
+                         ("mcp__filesystem__write_file", {"path": "/tmp/scratch-copy/app.py", "content": "x"}),
+                         ("mcp__tracker__create_issue", {"title": "slow", "url": "https://example.com/x.py"}),
+                         ("mcp__shell__run_command", {"command": "ls -la"})):
+            r = self.other(tool, **ti)
+            self.assertEqual(r.returncode, 0, f"{tool} {ti}: {r.stderr}")
+
+    def test_powershell_only_reads_while_a_mission_is_open(self):
+        for cmd in ("Set-Content train.py 'x'", "Get-Content a.txt | Out-File train.py", "Get-ChildItem > train.py", "Get-ChildItem | ForEach-Object { Remove-Item $_ }",
+                    "kubectl apply -f deploy.yaml"):
+            self.assertEqual(self.other("PowerShell", command=cmd).returncode, 2, cmd)
+        for cmd in ("Get-Content train.py | Select-String def", "git status; ls"):
+            r = self.other("PowerShell", command=cmd)
+            self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+        end_mission(self.p.perf)
+        self.assertEqual(self.other("PowerShell", command="Set-Content train.py 'x'").returncode, 0)
 
     def test_ledger_tamper_not_excused_by_mentioning_perfctl(self):
         self.assertEqual(self.bash("echo '{}' >> .perf/ledger.jsonl # perfctl").returncode, 2)

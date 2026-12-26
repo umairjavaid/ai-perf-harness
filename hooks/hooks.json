@@ -33,6 +33,28 @@
             "onFailure": "block"
           }
         ]
+      },
+      {
+        "matcher": "PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/pre_other.py\"",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "^mcp__.*([Ww]rite|[Ee]dit|[Cc]reat|[Mm]ov|[Rr]enam|[Dd]elet|[Rr]emov|[Rr]eplac|[Ii]nsert|[Pp]atch|[Aa]ppend|[Cc]opy|[Ss]ave|[Pp]ut|[Ee]xec|[Rr]un|[Ss]hell|[Cc]ommand|[Tt]erminal|[Bb]ash|[Uu]pdat|[Mm]odif)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/pre_other.py\"",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
       }
     ],
     "PostToolUse": [

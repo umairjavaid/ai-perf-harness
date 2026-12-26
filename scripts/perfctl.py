@@ -2408,7 +2408,7 @@ def cmd_check(a, m: Mission):
     doc = light.leftovers(m)
     try:
         parts, timed = light.parse_parts([p for p in ",".join(a.part or []).split(",") if p.strip()], base, light.timings(m),
-                                         {p["name"]: p["share"] for p in doc["parts"]} if doc else {}, untimed=not doc and not light.timings(m))
+                                         {p["name"]: p["share"] for p in doc["parts"]} if doc else {}, untimed=True)
     except ValueError as e:
         sys.exit(f"perfctl: --part {e}")
     if not parts:
@@ -2499,7 +2499,8 @@ def cmd_check(a, m: Mission):
         journal.done(m.root)
     more: dict = {"not_measured_alone": res["disturbed"]} if res["disturbed"] else {}
     if claimed:
-        more["claimed_not_measured"] = f"{', '.join(sorted(claimed))}. Next time: {light.TIME}"
+        known = f" The recorded parts are {', '.join(p['name'] for p in doc['parts'])}: name one of them when it is the same." if doc and any(not parts[k] for k in claimed) else ""
+        more["claimed_not_measured"] = f"{', '.join(sorted(claimed))}.{known} Next time: {light.TIME}"
     if light.order_note(order):
         more["order"] = light.order_note(order)
     if res["verdict"] == "reject" and copied:
@@ -2687,6 +2688,8 @@ def cmd_time(a, m: Mission):
     env = jobenv.build(main_recipe, _budget_env(pf))
     n = m.next_iteration()
     was = snapshot.scan(m, n, keep=False) if snapshot.manifest(m, n, "before") else None
+    original = load(read_jsonl(m.baselines_history_path)[0]["source_run"])
+    places = outputs.places((original.get("outputs") or {}).get("rule") or {}, cmd, Path.cwd())
     try:
         with _window(m, main_recipe.get("device"), env):
             g = platforms.get(pf["budget"].get("platform")).run(cmd, pf["budget"], cwd=Path.cwd(), env=env, timeout=main_recipe.get("timeout_s"))
@@ -2704,6 +2707,10 @@ def cmd_time(a, m: Mission):
         sys.exit(f"perfctl: no part times in what the command printed. Let it print a line `<part>=<seconds>` for each part; none can be longer than "
                  f"the {wall:.3g} s the command took")
     whole = light.whole_seconds(base, wall, found)
+    answered = outputs.gave_answer(m.root, original, cmd, g["stdout"], places, light.is_time)
+    unseen = ("the command did not give the program's answer, so nothing shows that these are times of its work. Let the timed copy do the whole job and "
+              + ("print the answer" if ((original.get("outputs") or {}).get("rule") or {}).get("file") == outputs.PRINTED else "write the result file into its own folder")
+              + " like the original")
     if a.guide:
         print(_guide(m, a.guide) + "\n")
     if a.tried:
@@ -2715,22 +2722,27 @@ def cmd_time(a, m: Mission):
         if unknown:
             sys.exit(f"perfctl: nothing to compare with: time {', '.join(unknown)} of the best version first, with `perfctl time -- <command>`")
         whole = light.timed_whole(m, wanted) or whole
-        rows = light.note_attempt(m, a.tried, {p: found[p] / whole for p in wanted}, " ".join(cmd)[:300])
+        rows = light.note_attempt(m, a.tried, {p: found[p] / whole for p in wanted}, " ".join(cmd)[:300], answered)
         better = [r["part"] for r in rows if r["faster"]]
         out({"attempt": a.tried, "parts": [{"part": r["part"], "best_version": round(r["before"] * whole, 4), "attempt": round(r["after"] * whole, 4)} for r in rows],
+             **({"not_counted_as_tried": unseen} if answered is False else {}),
              "next": f"faster for {', '.join(better)}: bring it into the project and run `perfctl check`" if better else
-                     f"recorded as tried and not faster. {light.advise(m)['why']}"}, True)
+                     f"{'not faster, but not counted' if answered is False else 'recorded as tried and not faster'}. {light.advise(m)['why']}"}, True)
         return
     outside = {} if base["metric"] == "wall_seconds" else {k: round(v, 4) for k, v in found.items() if v > whole * light.LONGER}
     found = {k: v for k, v in found.items() if k not in outside}
-    best = light.note_times(m, {k: v / whole for k, v in found.items()}, " ".join(cmd)[:300], whole)
+    best = light.note_times(m, {k: v / whole for k, v in found.items()}, " ".join(cmd)[:300], whole, answered)
     total = sum(found.values())
-    doc = light.list_times(m, {k: v / whole for k, v in found.items()}) if best and found else None
+    doc = light.list_times(m, {k: v / whole for k, v in found.items()}, answered is not False) if best and found else None
+    moved, slower = light.since_before(m) if best and answered is not False else ({}, [])
     out({"recorded": {k: round(v, 4) for k, v in sorted(found.items(), key=lambda kv: -kv[1])}, "best_version_takes": base["median"],
          "shares": {k: f"{v / whole:.0%}" for k, v in sorted(found.items(), key=lambda kv: -kv[1])},
          **({"not_in_the_goal": outside, "about_them": f"longer than the {base['metric']} of the best version, so they are not part of it and were not recorded"} if outside else {}),
          **({} if best else {"not_the_best_version": "the project has changes that were not checked yet, so these times count for no `--part`. "
                              "Time the parts before you change the project, or after `check`"}),
+         **({"claimed_not_measured": unseen} if answered is False else {}),
+         **({"before_and_now": {k: v[:2] for k, v in moved.items()}} if moved else {}),
+         **({"got_slower": f"{', '.join(slower)}: a change since version {min(moved[k][2] for k in slower)} costs that. Take that one out, or repair it, and check"} if slower else {}),
          **({"no_name_yet": doc["unexplained"]} if doc else {"overlap": "the parts add up to more than the run: name parts that do not contain each other"} if
             total > light.OVERLAP * whole else {}),
          "next": light.advise(m)["why"]}, True)

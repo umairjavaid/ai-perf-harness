@@ -49,6 +49,11 @@ def copy_tree(src: Path, dst: Path, force: bool, report: list, runtime: Path | N
         out.write_bytes(rendered(f, runtime))
 
 
+# Tools of MCP servers whose name says that they write or run something. The same text as in hooks/hooks.json (a test compares them).
+OTHER_WRITERS = ("^mcp__.*([Ww]rite|[Ee]dit|[Cc]reat|[Mm]ov|[Rr]enam|[Dd]elet|[Rr]emov|[Rr]eplac|[Ii]nsert|[Pp]atch|[Aa]ppend|[Cc]opy|[Ss]"
+                 "ave|[Pp]ut|[Ee]xec|[Rr]un|[Ss]hell|[Cc]ommand|[Tt]erminal|[Bb]ash|[Uu]pdat|[Mm]odif)")
+
+
 def hook_entries(runtime: Path, profile: str) -> dict:
     env = f"AIPERF_HOOK_PROFILE={profile} " if profile != "standard" else ""
     def cmd(script):
@@ -57,7 +62,9 @@ def hook_entries(runtime: Path, profile: str) -> dict:
     return {
         "PreToolUse": [{"matcher": "Bash", "hooks": [cmd("pre_bash.py")]},
                        {"matcher": "Write|Edit|MultiEdit|NotebookEdit", "hooks": [cmd("pre_edit.py")]},
-                       {"matcher": "Agent|Task", "hooks": [cmd("pre_agent.py")]}],
+                       {"matcher": "Agent|Task", "hooks": [cmd("pre_agent.py")]},
+                       {"matcher": "PowerShell", "hooks": [cmd("pre_other.py")]},
+                       {"matcher": OTHER_WRITERS, "hooks": [cmd("pre_other.py")]}],
         "PostToolUse": [{"matcher": "Write|Edit|MultiEdit", "hooks": [cmd("post_write.py")]},
                         {"matcher": "Agent|Task", "hooks": [cmd("post_agent.py")]}],
         "SubagentStart": [{"hooks": [cmd("subagent.py")]}],

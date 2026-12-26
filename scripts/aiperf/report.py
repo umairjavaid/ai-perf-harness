@@ -88,10 +88,16 @@ def _versions(m: Mission, unit: str) -> list:
             L.append(f"- Work still done, as Claude stated: {'; '.join(v['work_kept'])}")
         L += [f"- Files: {', '.join(v.get('files') or {}) or 'outside the project'}. `perfctl use {v.get('iteration')}` puts this version in place", ""]
     L = L if len(L) > 2 else L + ["None yet.", ""]
-    tried = light.attempts(m)
+    seen = light.part_history(m)
+    cols = sorted({v for x in seen.values() for v in x})
+    if len(cols) > 1:
+        L += ["## Each part, version by version", "", "Seconds of the best version at that time, as perfctl timed them. Empty: not timed then.", "",
+              "| Part | " + " | ".join("original" if v == 0 else f"version {v}" for v in cols) + " |", "| --- |" + " --- |" * len(cols)]
+        L += [f"| {k} | " + " | ".join(_fmt(x[v]) if v in x else "" for v in cols) + " |" for k, x in seen.items()] + [""]
+    tried = light.attempts(m, also_unanswered=True)
     if tried:
         L += ["## Attempts in a scratch copy", "", "Their answers were not compared with the original's, so none of them is a result. What was kept is listed above.", ""]
-        L += [f"- {r['attempt']}: " + ", ".join(f"{p['part']}: " + ("the copy's own timer showed less time; not verified" if p["faster"] else
+        L += [f"- {r['attempt']}{' (it did not give the answer, so it does not count as tried)' if r.get('answer') is False else ''}: " + ", ".join(f"{p['part']}: " + ("the copy's own timer showed less time; not verified" if p["faster"] else
                                                                    f"not faster ({p['before']:.0%} of the time before, {p['after']:.0%} in the copy)")
                                                for p in r["parts"]) for r in tried] + [""]
     failed = light.unjudged(m)
