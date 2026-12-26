@@ -921,14 +921,25 @@ def _refuse_without_roles(m: Mission) -> None:
         req = QUICK_DELEGATIONS
     if not req:
         return
-    prev = [read_json(p) or {} for p in sorted((m.root / "verdicts").glob("*.json"))]
-    since = max([v.get("judged_at", "") for v in prev if v.get("verdict") in ("accept", "reject")] or [""])
-    done = {d.get("subagent_type", "").split(":")[-1] for d in m.delegations() if d.get("at", "") >= since}
-    missing = [r for r in req if r not in done]
-    if missing:
-        sys.exit("perfctl: refused: these method-engine roles have not run as separate agents since the last verdict: "
-                 + ", ".join(missing) + ". Delegate them with the Agent tool (subagent_type aiperf:<role>); the "
-                 "orchestrator may not do diagnosis, planning or verification itself. (thresholds.required_delegations)")
+    from aiperf import delegation, roster
+    gone, warn = delegation.missing(req, m.delegations(), delegation.since_last_verdict(m), roster.agent_ids())
+    for w in warn:
+        print(f"perfctl: warning: {w}", file=sys.stderr)
+    if gone:
+        sys.exit("perfctl: refused: these method-engine roles have not finished with an answer since the last verdict: "
+                 + "; ".join(f"{r} {why}" for r, why in gone) + ". Delegate them with the Agent tool (subagent_type aiperf:<role>) "
+                 "and let each finish; a request alone, an agent that failed or one that answered nothing does not count. The "
+                 "orchestrator may not do diagnosis, planning or verification itself. (thresholds.required_delegations; "
+                 "`perfctl delegations` shows the record)")
+
+
+def cmd_delegations(a, m: Mission):
+    """What each agent was asked and answered since the last verdict (or in the whole mission with --all)."""
+    from aiperf import delegation, roster
+    since = "" if a.all else delegation.since_last_verdict(m)
+    out({"since": since or "the start of the mission", "roles": delegation.summary(m.delegations(), since, roster.agent_ids()),
+         "note": "characters stand in for tokens: Claude Code gives hooks no token counts. A role counts for a verdict only when it "
+                 f"finished with an answer of {delegation.MIN_ANSWER_CHARS} characters or more"}, True)
 
 
 def _follow_up(m: Mission, then: dict) -> dict:
@@ -2858,6 +2869,8 @@ def main(argv=None):
     s.add_argument("--check-run", help="with --before baseline: a short fresh capture of the same recipe that rules out drift")
     s.add_argument("--keep-changes", action="store_true", help="on a reject, do not put the project's files back to the before snapshot")
     s.set_defaults(f=cmd_verdict)
+    s = sub.add_parser("delegations", help="each agent's requests, finishes, answers and repeated requests since the last verdict")
+    s.add_argument("--all", action="store_true", help="the whole mission"); s.set_defaults(f=cmd_delegations)
     s = sub.add_parser("stop-check", help="evaluate the seven stop rules (exit 3 with --exit-code when the mission should stop)")
     s.add_argument("--exit-code", action="store_true"); s.set_defaults(f=cmd_stop_check)
     s = sub.add_parser("confirm", help="record a confirming run of the baseline recipe (needed for target_met)")
