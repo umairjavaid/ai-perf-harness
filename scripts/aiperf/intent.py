@@ -37,6 +37,13 @@ ASKS = [re.compile(p, re.I) for p in (
     r"\b(can'?t|cannot|can not|doesn'?t|does not|won'?t|struggl\w+ to|fail\w* to) (keep up|scale|handle (the |more |this |our )?(load|traffic))\b",
     r"\b(gpu|cpu|tpu|accelerator)s?\b[^.!?\n]{0,40}\b(idle|idling|starv\w+|under-?utili[sz]ed|(only|just|at|around) \d+ ?(%|percent))",
     r"\b(make|making|get|run|serve|train)\b[^.!?\n]{0,50}\b(cheaper|more efficient(ly)?|less memory)\b",
+    r"\b(OOM(s|ed|ing|[- ]?kill(ed|s|er)?)?|out[- ]of[- ](v?ram|memory)|memory leaks?|(eat|chew|burn|hog)(s|ing)?( up| through)? [^.!?\n]{0,15}\b(v?ram|memory|cpu|gpu)s?)\b",
+    r"\b(training|inference|jobs?|runs?|workers?|servers?|pipelines?|models?|steps?|scripts?|process(es)?|programs?)\b[^.!?\n]{0,20}\b(hangs?|hanging|freez(es|ing)|deadlock(s|ed)?)\b(?! off)",
+    rf"\b{ACT}\b[^.!?\n]{{0,30}}\b(aws|gcp|azure|cloud|compute|gpu|infra\w*|hosting|servers?|runpod|lambda)\b[^.!?\n]{{0,15}}\b(bills?|costs?|spend(ing)?)\b",
+    r"\b(no longer|doesn'?t|does not|don'?t|never|won'?t|can'?t|cannot|not)\b[^.!?\n]{0,15}\bfinish(es|ed|ing)?\b[^.!?\n]{0,15}\b(overnight|in time|on time|by (the )?morning|before)\b",
+    r"\b(jobs?|exports?|imports?|quer(y|ies)|builds?|scripts?|reports?|programs?|pages?|apps?|syncs?|pipelines?|training)\b (is |are |just |really |always )?(drags?|dragging|crawls?|crawling)\b(?! (and|the|through|over|files?|an?|to|into)\b)",
+    r"\b(for|improv\w+|better|more) efficiency\b|\b(loads?|pages?|apps?|start-?up)\b (\w+ )?feels? (\w+ )?heavy\b",
+    r"\b(serve|deploy|host|run)\b[^.!?\n]{0,30}\b(llama|qwen|mistral|mixtral|gemma|deepseek|llms?|\d+ ?b)\b[^.!?\n]{0,30}\b(on|with) [^.!?\n]{0,20}\b(box|gpus?|machine|server|laptop|node|hardware)\b",
     r"\boptimi[sz]e\b(?![^.!?\n]{0,40}\b(readab|clarity|seo|search engines?|maintainab|wording|copy)\w*)",
 )]
 # Words that look like a request for speed and are not one.

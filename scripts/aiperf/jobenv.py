@@ -52,7 +52,7 @@ def used(names: list[str], root: Path, most: int = 400) -> list[str]:
     for at, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "__pycache__", "venv", "site-packages", "build", "dist")]
         for f in files:
-            if not f.endswith((".py", ".sh", ".js", ".ts", ".go", ".rs", ".c", ".cc", ".cpp", ".cu", ".java", ".yaml", ".yml", ".toml")) and f != "Makefile":
+            if not f.endswith((".py", ".sh", ".js", ".ts", ".go", ".rs", ".c", ".cc", ".cpp", ".cu", ".java", ".yaml", ".yml", ".toml")) and "." in f:  # no suffix: a Makefile, or a script such as `run`
                 continue
             seen += 1
             if seen > most:

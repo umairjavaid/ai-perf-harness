@@ -1332,7 +1332,16 @@ def cmd_scenario(a, m: Mission):
     if a.json:
         out(scenarios.load(), True)
     else:
-        print(scenarios.markdown() if a.markdown else scenarios.answer(a.id))
+        print(scenarios.markdown() if a.markdown else _guide(m, a.id) if a.id else scenarios.answer(a.id))
+
+
+def _guide(m: Mission, key: str) -> str:
+    """The card, or the list when the id is unknown. An open light mission notes which one was read."""
+    from aiperf import scenarios
+    key = key.strip().lower()
+    if scenarios.exists(key) and m.exists() and light.on(m) and m.baseline() and m.mission().get("status") == "active":
+        light.note_guide(m, key)
+    return scenarios.answer(key)
 
 
 def cmd_report(a, m: Mission):
@@ -2157,16 +2166,30 @@ def _shown(m: Mission, **more) -> None:
 
 
 def cmd_left(a, m: Mission):
-    """The second pass: the parts of the best version with their time. Prints what is still worth an attempt."""
-    from aiperf import scenarios
+    """The parts of the best version with their time, and which are still worth an attempt. `perfctl time` makes the list by itself."""
     _light_only(m)
     base = m.baseline()
     if not base:
         sys.exit("perfctl: run `perfctl measure` first")
     if light.edits(m):
         sys.exit("perfctl: there are changes that were not measured, so this list would not be about the best version. Run `perfctl check` first")
-    first, doc = not (m.root / "left.json").exists(), light.leftovers(m)
-    known, seen = {p["name"]: p["share"] for p in doc["parts"]} if doc else {}, light.timings(m)
+    doc = light.leftovers(m)
+    known = {p["name"]: p["share"] for p in doc["parts"]} if doc else {}
+    if a.report:
+        kept = m.root / "outputs" / f"{Path(a.report).name}.txt"
+        if not re.fullmatch(r"report-\d+", a.report) or not kept.is_file():
+            sys.exit("perfctl: --from takes the name of a report that `perfctl time -- <command>` kept, such as report-1")
+        if read_json(kept.with_suffix(".json"), {}).get("version") != base["iteration"]:
+            sys.exit(f"perfctl: {a.report} is about an earlier version. Run `perfctl time -- <the system's command>` again")
+        gone = light.not_in(kept.read_text(), a.parts)
+        if gone or not a.parts:
+            sys.exit(f"perfctl: {a.report} does not show the number in: {', '.join(gone) or '(no part given)'}. Write \"<part>=<number as it stands in the report>\", with % for a share")
+        try:
+            light.note_times(m, light.parse_parts(a.parts, base, {})[0], a.report)
+        except ValueError as e:
+            sys.exit(f"perfctl: {e}")
+        a.parts = [p.rpartition("=")[0].strip() for p in a.parts]
+    seen = light.timings(m)
     try:
         parts, timed = light.parse_parts(a.parts or list(known), base, seen, known)
     except ValueError as e:
@@ -2176,23 +2199,28 @@ def cmd_left(a, m: Mission):
         sys.exit(f"perfctl: {whole[0]!r} is the whole program, not a part of it: time the steps inside it and list those. {light.TIME}")
     if not parts:
         sys.exit("perfctl: name the parts of the best version with their times: perfctl left \"load\" \"score\". " + light.TIME)
-    whys = {}
-    for w in a.why or []:
-        name, _, why = w.partition("=")
-        if name.strip() not in parts or not why.strip():
-            sys.exit(f"perfctl: --why {w!r}: write \"<part>=<what you measured>\" for one of: {', '.join(parts)}")
-        whys[name.strip()] = why.strip()
-    doc = light.note_leftovers(m, parts, timed, whys)
+    was = {p["name"]: p for p in doc["parts"]} if doc else {}
+    doc = light.note_leftovers(m, parts, timed, _reasons(a.why, parts), {k for k in parts if k not in timed and was.get(k, {}).get("worked_out")})
     todo = {p["name"] for p in light.open_parts(m, doc)}
     huge = [p["name"] for p in doc["parts"] if p["share"] >= light.HUGE_PART and p["name"] in todo]
-    out({"of": base["median"], "parts": [{"part": p["name"], "share": p["share"], **({} if p["measured"] else {"claimed": "not measured"}), "state": "open" if p["name"] in todo else "small" if
+    out({"of": base["median"], "parts": [{"part": p["name"], "share": p["share"], **({} if p["measured"] else {"worked_out": "from the version before"} if p.get("worked_out") else {"claimed": "not measured"}), "state": "open" if p["name"] in todo else "small" if
                                           p["share"] < light.BIG_PART and not p["why"] else p["why"] or "tried"} for p in doc["parts"]],
          "no_name_yet": doc["unexplained"],
          **({"split": f"{', '.join(huge)} is half of the time or more: time the steps inside it (reading, copying, converting, computing, writing) and list those"}
             if huge else {}),
-         **({"known_situations": ", ".join(s["id"] for s in scenarios.load()["scenarios"]),
-             "how": "`perfctl scenario <id>` prints the causes and fixes for the one that fits a part. `perfctl scenario general` is the method for any other"}
-            if first else {}), "next": light.advise(m)["why"]}, True)
+         "next": light.advise(m)["why"]}, True)
+
+
+def _reasons(items: list | None, parts) -> dict:
+    """{part: what was measured} from --why "<part>=<what you measured>"."""
+    whys = {}
+    for w in items or []:
+        name, _, why = w.partition("=")
+        name = light.same_part(name.strip(), parts)
+        if name not in parts or not why.strip():
+            sys.exit(f"perfctl: --why {w!r}: write \"<part>=<what you measured>\" for one of: {', '.join(parts)}")
+        whys[name] = why.strip()
+    return whys
 
 
 def _light_goal(a) -> tuple[dict, list]:
@@ -2217,6 +2245,9 @@ def _light_goal(a) -> tuple[dict, list]:
 def cmd_start(a, m: Mission):
     """Open a light mission in one command: machine check, goal, recipe and its preflight. The user then confirms the goal once."""
     from aiperf import doctor, recipes
+    if a.system and a.output:
+        sys.exit("perfctl: with --system the program's files are not here, so --output cannot be compared. Give --guard NAME=KIND:LIMIT for a number that shows that the "
+                 "work is still done and right, such as errors=max:0")
     if not a.output and not a.guard:
         sys.exit("perfctl: name how to tell that the answer is still the same: --output FILE (the result file the program writes), --output - (what it "
                  "prints), or --guard NAME=KIND:LIMIT for a field the benchmark prints")
@@ -2236,7 +2267,7 @@ def cmd_start(a, m: Mission):
     m.init(a.title)
     write_json(preflight.inventory_path(m), inv)
     raw = read_json(m.mission_path)
-    raw.update(title=a.title, mode="light", started_with={"command": a.run, "outputs": a.output}, slo=slo, guards=guards, constraints=dict(raw.get("constraints") or {}, work_to_keep=a.keep), budget=dict(raw.get("budget") or {}, max_iterations=30))
+    raw.update(title=a.title, mode="light", **({"in_system": True} if a.system else {}), started_with={"command": a.run, "outputs": a.output}, slo=slo, guards=guards, constraints=dict(raw.get("constraints") or {}, work_to_keep=a.keep), budget=dict(raw.get("budget") or {}, max_iterations=30))
     bad = goal_problems(raw)
     if bad:
         sys.exit("perfctl: " + "; ".join(bad))
@@ -2249,6 +2280,7 @@ def cmd_start(a, m: Mission):
     path = m.root / "recipes" / "main.json"
     write_json(path, recipe)
     pf = preflight.check(m, recipe, path)
+    unseen = jobenv.used(jobenv.left_out(recipe), snapshot.project(m))
     unit = f" {slo['unit']}" if slo.get("unit") else ""
     if slo.get("target") is not None:
         goal = f"{slo['outcome_metric']} at {'most' if a.better == 'lower' else 'least'} {slo['target']:g}{unit}"
@@ -2259,7 +2291,8 @@ def cmd_start(a, m: Mission):
     past, cpus = light.earlier(m), light.cpu_limit(recipe, snapshot.project(m), inv)
     sure = m.mission().get("confirmed_by_user")  # they may answer while the machine is checked
     out({"mission": str(m.root), "goal": goal, **({"tried_here_before": past} if past else {}), **({"cpu_limit": cpus} if cpus else {}), "must_hold": same + [f"it still does this work: {k}" for k in a.keep] + [f"{g['name']} {g['kind']} {g['limit']:g}" for g in guards], "recipe": str(path),
-         "limits": dict(recipe["limits"], device=recipe["device"]), **({"fix_before_measuring": pf["failures"]} if pf["failures"] else {}),
+         "limits": dict(recipe["limits"], device=recipe["device"]), **({"not_given_to_the_program": f"{', '.join(unseen)}: set in this shell and named in the project's code. If the program needs one, "
+             "add its name to pass_env in the recipe before `perfctl measure`; the value is not stored"} if unseen else {}), **({"fix_before_measuring": pf["failures"]} if pf["failures"] else {}),
          **({"confirmed": "the user has confirmed this goal", "next": "`perfctl measure`"} if sure else {
              "for_the_user_only": f"! python3 {Path(__file__).resolve()} confirm-slo --by <name>",
              "next": "tell the user the goal and what must hold in one sentence and give them the command above; only they can run it. Read the code, then run "
@@ -2393,12 +2426,16 @@ def cmd_check(a, m: Mission):
     doc = light.leftovers(m)
     try:
         parts, timed = light.parse_parts([p for p in ",".join(a.part or []).split(",") if p.strip()], base, light.timings(m),
-                                         {p["name"]: p["share"] for p in doc["parts"]} if doc else {})
+                                         {p["name"]: p["share"] for p in doc["parts"]} if doc else {}, untimed=True)
     except ValueError as e:
         sys.exit(f"perfctl: --part {e}")
     if not parts:
+        known = ", ".join(p["name"] for p in doc["parts"]) if doc else ""
         sys.exit(f"perfctl: add {light.PART}: the part of the best version that this change speeds up. The record needs it: what was slow, "
-                 f"what you changed and why it should help. {light.TIME}")
+                 f"what you changed and why it should help. {f'Its parts: {known}' if known else light.TIME}")
+    a.outside = a.outside or light.in_system(m)
+    order = light.order_of(m, parts, a.why)
+    claimed = set(parts) - timed - set(order.get("worked_out") or [])
     keep = (m.mission().get("constraints") or {}).get("work_to_keep") or []
     if keep and (a.less or "").strip().lower() != "none":
         sys.exit(f"perfctl: does this version skip, shorten, sample or take from an earlier run any of the work that has to stay ({'; '.join(keep)}), or other "
@@ -2459,7 +2496,7 @@ def cmd_check(a, m: Mission):
                  "turn, and this one is compiled. Run the same check with --build \"<command that compiles it>\", or with --build none if the measured command "
                  "compiles it itself")
     if res["verdict"] == "turns":
-        about = {"change": a.change, "parts": parts, "timed": sorted(timed), "keep": keep}
+        about = {"change": a.change, "parts": parts, "timed": sorted(timed), "keep": keep, "order": order}
         pair, rounds, _ = _in_turn(m, n, str(recipe_file), light.LOOKS[-1], 1, a.build, set(), lambda b, x: light.settled(b, x, th, d), about, bool(going))
         if "open" in pair:
             so_far = light.judge(load(pair["before"]["out"]), load(pair["after"]["out"]), th, d, [], None)["outcome"]
@@ -2473,14 +2510,22 @@ def cmd_check(a, m: Mission):
         res["outcome"] = None
     res["disturbed"] = window.disturbed({"before": before, "after": after})
     then = {"settle": n, "verdict": res["verdict"]} if copied else None
-    res = light.record(m, n, a.change, parts, timed, keep, files, res, before, after, before_path, after_path, then)
+    res = light.record(m, n, a.change, parts, timed, keep, files, res, before, after, before_path, after_path, then, order)
+    if res["verdict"] == "accept":
+        light.carry_times(m, doc, parts, res["outcome"]["before"]["median"], res["outcome"]["after"]["median"])
     did = _follow_up(m, then) if then else {}
     if then:
         journal.done(m.root)
     more: dict = {"not_measured_alone": res["disturbed"]} if res["disturbed"] else {}
-    if set(parts) - timed:
-        more["claimed_not_measured"] = f"{', '.join(sorted(set(parts) - timed))}. Next time: {light.TIME}"
-    if res["verdict"] == "reject" and copied:
+    if claimed:
+        known = f" The recorded parts are {', '.join(p['name'] for p in doc['parts'])}: name one of them when it is the same." if doc and any(not parts[k] for k in claimed) else ""
+        more["claimed_not_measured"] = f"{', '.join(sorted(claimed))}.{known} Next time: {light.SYSTEM_SPLIT if light.in_system(m) else light.TIME}"
+    if light.order_note(order):
+        more["order"] = light.order_note(order)
+    if res["verdict"] == "reject" and a.outside and not files:
+        did.pop("undone", None)
+        more["undo"] = "nothing in this project changed, so perfctl put nothing back. Undo the change where you made it, unless the system did so itself"
+    elif res["verdict"] == "reject" and copied:
         undone = did.pop("undone")
         more.update(did)
         more["put_back"] = undone["restored"] + undone["moved_aside"]
@@ -2522,7 +2567,7 @@ def _give_up(m: Mission) -> None:
     before, after = map(load, paths)
     res = light.judge(before, after, mi["thresholds"], base["direction"], mi.get("guards") or [], None)
     light.record(m, n, about["change"], about["parts"], set(about["timed"]), about["keep"], snapshot.changed(m, n), res, before, after, *paths,
-                 {"settle": n, "verdict": "void"})  # the files are another version's by now: only the best version is carried over
+                 {"settle": n, "verdict": "void"}, about.get("order"))  # the files are another version's by now: only the best version is carried over
     _follow_up(m, {"settle": n, "verdict": "void"})
     journal.done(m.root)
     print(f"perfctl: version {n} was given up before its rounds decided; the record says so", file=sys.stderr)
@@ -2628,6 +2673,14 @@ def cmd_where(a, m: Mission):
     if per_run and phase == "before":  # a part named after a function is measured from now on: with what it calls, where the profile has that
         part = per_run / base["median"]
         light.note_times(m, {k: r["share"] * part for r in rows + whole for k in (r["name"], r["name"].split(" (")[0])}, entry["file"])
+        if not light.leftovers(m):
+            own: dict = {}
+            for r in rows:
+                name = r["name"].split(" (")[0]
+                own[name] = own.get(name, 0.0) + r["share"] * part
+            light.list_times(m, own)
+    if a.guide:
+        print(_guide(m, a.guide) + "\n")
     out({"of": "the version in place now" if changed else "the best version", "tool": tool, "own_time": [timed(r) for r in rows[:8]],
          **({"waits": f"about {waited} s of the {base['median']:.3g} s are not in this list: the program waited then, for a child process, a container, a "
                       "server, a lock, the disk or the network. Find what it waits for and time or profile that. In a container, "
@@ -2657,6 +2710,8 @@ def cmd_time(a, m: Mission):
     env = jobenv.build(main_recipe, _budget_env(pf))
     n = m.next_iteration()
     was = snapshot.scan(m, n, keep=False) if snapshot.manifest(m, n, "before") else None
+    original = load(read_jsonl(m.baselines_history_path)[0]["source_run"])
+    places = outputs.places((original.get("outputs") or {}).get("rule") or {}, cmd, Path.cwd())
     try:
         with _window(m, main_recipe.get("device"), env):
             g = platforms.get(pf["budget"].get("platform")).run(cmd, pf["budget"], cwd=Path.cwd(), env=env, timeout=main_recipe.get("timeout_s"))
@@ -2670,10 +2725,28 @@ def cmd_time(a, m: Mission):
         sys.exit(f"perfctl: the command failed ({g['returncode']}): {_said(g)}")
     wall = g["guard"].get("seconds", g["guard"]["wall_seconds"])
     found = light.read_times(g["stdout"] + "\n" + g["stderr"], wall)
+    if not found and light.in_system(m) and not a.tried:
+        said = redact.clean((g["stdout"] or g["stderr"]).strip())
+        n_report = 1 + len(list((m.root / "outputs").glob("report-*.txt")))
+        kept = m.root / "outputs" / f"report-{n_report}.txt"
+        kept.parent.mkdir(mode=0o700, exist_ok=True)
+        kept.write_text(said + "\n")
+        write_json(kept.with_suffix(".json"), {"version": base["iteration"], "command": redact.clean(" ".join(cmd))[:500], "at": now_iso()})
+        print(said[:20000])
+        if a.guide:
+            print("\n" + _guide(m, a.guide))
+        print(f"\nperfctl: kept as report-{n_report}. If it shows where the time goes: perfctl left \"<part>=<number in it>\" ... --from report-{n_report}")
+        return
     if not found:
         sys.exit(f"perfctl: no part times in what the command printed. Let it print a line `<part>=<seconds>` for each part; none can be longer than "
                  f"the {wall:.3g} s the command took")
     whole = light.whole_seconds(base, wall, found)
+    answered = outputs.gave_answer(m.root, original, cmd, g["stdout"], places, light.is_time)
+    unseen = ("the command did not give the program's answer, so nothing shows that these are times of its work. Let the timed copy do the whole job and "
+              + ("print the answer" if ((original.get("outputs") or {}).get("rule") or {}).get("file") == outputs.PRINTED else "write the result file into its own folder")
+              + " like the original")
+    if a.guide:
+        print(_guide(m, a.guide) + "\n")
     if a.tried:
         seen, wanted = light.timings(m), [p.strip() for p in ",".join(a.part or []).split(",") if p.strip()]
         missing = [p for p in wanted if p not in found]
@@ -2683,24 +2756,30 @@ def cmd_time(a, m: Mission):
         if unknown:
             sys.exit(f"perfctl: nothing to compare with: time {', '.join(unknown)} of the best version first, with `perfctl time -- <command>`")
         whole = light.timed_whole(m, wanted) or whole
-        rows = light.note_attempt(m, a.tried, {p: found[p] / whole for p in wanted}, " ".join(cmd)[:300])
+        rows = light.note_attempt(m, a.tried, {p: found[p] / whole for p in wanted}, " ".join(cmd)[:300], answered)
         better = [r["part"] for r in rows if r["faster"]]
         out({"attempt": a.tried, "parts": [{"part": r["part"], "best_version": round(r["before"] * whole, 4), "attempt": round(r["after"] * whole, 4)} for r in rows],
+             **({"not_counted_as_tried": unseen} if answered is False else {}),
              "next": f"faster for {', '.join(better)}: bring it into the project and run `perfctl check`" if better else
-                     f"recorded as tried and not faster. {light.advise(m)['why']}"}, True)
+                     f"{'not faster, but not counted' if answered is False else 'recorded as tried and not faster'}. {light.advise(m)['why']}"}, True)
         return
     outside = {} if base["metric"] == "wall_seconds" else {k: round(v, 4) for k, v in found.items() if v > whole * light.LONGER}
     found = {k: v for k, v in found.items() if k not in outside}
-    best = light.note_times(m, {k: v / whole for k, v in found.items()}, " ".join(cmd)[:300], whole)
+    best = light.note_times(m, {k: v / whole for k, v in found.items()}, " ".join(cmd)[:300], whole, answered)
     total = sum(found.values())
-    out({"recorded": {k: round(v, 4) for k, v in sorted(found.items(), key=lambda kv: -kv[1])}, "seconds_in_parts": round(total, 4),
-         "command_took": round(wall, 4), "best_version_takes": base["median"],
+    doc = light.list_times(m, {k: v / whole for k, v in found.items()}, answered is not False) if best and found else None
+    moved, slower = light.since_before(m) if best and answered is not False else ({}, [])
+    out({"recorded": {k: round(v, 4) for k, v in sorted(found.items(), key=lambda kv: -kv[1])}, "best_version_takes": base["median"],
          "shares": {k: f"{v / whole:.0%}" for k, v in sorted(found.items(), key=lambda kv: -kv[1])},
          **({"not_in_the_goal": outside, "about_them": f"longer than the {base['metric']} of the best version, so they are not part of it and were not recorded"} if outside else {}),
-         **({} if best else {"not_the_best_version": "the project has changes that were not checked yet, so these times count for no `--part` and no `left` list. "
+         **({} if best else {"not_the_best_version": "the project has changes that were not checked yet, so these times count for no `--part`. "
                              "Time the parts before you change the project, or after `check`"}),
-         **({"overlap": "the parts add up to more than the run: name parts that do not contain each other"} if total > 1.1 * whole else {}),
-         "next": "take the largest part. In `check --part` and `left`, name parts without a number"}, True)
+         **({"claimed_not_measured": unseen} if answered is False else {}),
+         **({"before_and_now": {k: v[:2] for k, v in moved.items()}} if moved else {}),
+         **({"got_slower": f"{', '.join(slower)}: a change since version {min(moved[k][2] for k in slower)} costs that. Take that one out, or repair it, and check"} if slower else {}),
+         **({"no_name_yet": doc["unexplained"]} if doc else {"overlap": "the parts add up to more than the run: name parts that do not contain each other"} if
+            total > light.OVERLAP * whole else {}),
+         "next": light.advise(m)["why"]}, True)
 
 
 def cmd_stuck(a, m: Mission):
@@ -2732,6 +2811,12 @@ def _light_close(a, m: Mission):
         sys.exit("perfctl: refused: there are changes that were not measured. Run `perfctl check \"<what you changed>\"`, or `perfctl use best`")
     _give_up(m)
     raw = read_json(m.mission_path)
+    doc = light.leftovers(m)
+    if a.why:
+        if not doc:
+            sys.exit(f"perfctl: --why needs the parts of the best version: {light.split(m)}")
+        light.note_leftovers(m, {p["name"]: p["share"] for p in doc["parts"]}, {p["name"] for p in doc["parts"] if p["measured"]},
+                             _reasons(a.why, [p["name"] for p in doc["parts"]]), {p["name"] for p in doc["parts"] if p.get("worked_out")})
     todo = light.unfinished(m) if base and not a.stopped else None
     if todo and raw.get("sent_back", 0) < light.MOST_REFUSALS:
         write_json(m.mission_path, dict(raw, sent_back=raw.get("sent_back", 0) + 1))
@@ -2763,16 +2848,19 @@ def _light_close(a, m: Mission):
     stand = light.progress(m)
     raw = read_json(m.mission_path)
     doc = light.leftovers(m)
-    why = a.stopped or a.left or ("; ".join(f"{p['name']} {p['share']:.0%}" + ("" if p.get("measured") else " (claimed, not measured)") + (f" ({p['why']})" if p["why"] else "") for p in doc["parts"]) if doc else
+    why = a.stopped or a.left or ("; ".join(f"{p['name']} {p['share']:.0%}" + ("" if p.get("measured") else " (worked out, not measured)" if p.get("worked_out") else " (claimed, not measured)") + (f" ({p['why']})" if p["why"] else "") for p in doc["parts"]) if doc else
                                   "not listed")
-    raw.update(stopped_because=why, **({"final_check": final} if final else {}),
-               **({"unfinished": todo.split(". ")[0]} if todo else {}))
+    never = light.untouched(m) if base else None  # also when the user or the budget ended it: the report names the part
+    how = "was faster in a scratch copy, and that change was never brought in" if never and light.was_won(m, never["name"]) else "was never tried"
+    short = [f"{never['name']} ({never['share']:.0%}) {how}"] if never else []
+    short += [todo.split(". ")[0]] if todo else []
+    raw.update(stopped_because=why, **({"final_check": final} if final else {}), **({"unfinished": "; ".join(short)} if short else {}))
     m.set_status(raw, "done" if stand.get("target_met") else "stopped")
     _step(m, "memory", "promote")
     _step(m, "report")
     res = dict(stand, status=m.status(), goal=light.confirmed(m), why=why, report=str(m.root / "reports" / "report.md"))
     res.update(snapshot.not_covered(m))
-    if todo:
+    if raw.get("unfinished"):
         res["tell_the_user"] = f"closed before everything big was tried: {raw['unfinished']}"
     if final:
         res["original_and_best_in_turn"] = final
@@ -3014,6 +3102,7 @@ def main(argv=None):
     s.add_argument("title", help="the goal in a few words"); s.add_argument("--run", required=True, help="the command to make faster, from the project's root")
     s.add_argument("--output", help="result file that must stay the same, or - for what the command prints")
     s.add_argument("--compare", choices=outputs.KINDS, help="default exact"); s.add_argument("--rtol", type=float, help="with --compare json: allowed relative difference")
+    s.add_argument("--system", action="store_true", help="what you change is a system that is reached only through commands (a cluster, a service, a remote machine), not files here")
     s.add_argument("--metric", help="field the command prints as JSON lines, one per trial (default: perfctl times the command)")
     s.add_argument("--better", choices=["lower", "higher"], default="lower"); s.add_argument("--unit")
     s.add_argument("--target", type=float); s.add_argument("--ratio", type=float, help="target as a share of today's value (default 0.5)")
@@ -3024,6 +3113,7 @@ def main(argv=None):
     s = sub.add_parser("check", help="light mission: time the program as it is now, compare its answer, keep it or put the best version back")
     s.add_argument("change", help="what you changed and why it should help, in one line")
     s.add_argument("--part", metavar="PART", action="append", help="the part it speeds up, as `perfctl time` or `where` recorded it; several with commas, or repeat --part. score=1.1 or score=40%% without a recording is stored as claimed")
+    s.add_argument("--why", metavar="REASON", help="why this version changes several parts at once, or a part that is not the largest open one")
     s.add_argument("--less", metavar="none", help="none: this version does all the work the original did")
     s.add_argument("--build", help="command that rebuilds a compiled program; none: the measured command compiles it itself"); s.add_argument("--outside", action="store_true", help="the change is not in the project's files")
     s.set_defaults(f=cmd_check)
@@ -3031,12 +3121,15 @@ def main(argv=None):
     s.add_argument("version", metavar="best|original|N"); s.set_defaults(f=cmd_use)
     s = sub.add_parser("where", help="light mission: profile the program as it is now and list its largest parts")
     s.add_argument("--tool", choices=["py-spy", "nsys"], default="py-spy", help="py-spy shows Python code; nsys shows GPU kernels")
-    s.add_argument("--here", action="store_true", help="profile although the work seems to run in a container"); s.set_defaults(f=cmd_where)
+    s.add_argument("--here", action="store_true", help="profile although the work seems to run in a container")
+    s.add_argument("--guide", metavar="ID", help="also print this scenario card"); s.set_defaults(f=cmd_where)
     s = sub.add_parser("time", help="light mission: run a command that prints <part>=<seconds> lines and record these times: perfctl time -- <command>")
+    s.add_argument("--guide", metavar="ID", help="also print the scenario card that fits what you see; `perfctl scenario` lists them")
     s.add_argument("--tried", metavar="WHAT AND WHY", help="the command runs an attempt in a scratch copy: compare --part with the best version and record it")
     s.add_argument("--part", action="append", help="with --tried: the part the attempt is about; several with commas, or repeat --part"); s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_time)
-    s = sub.add_parser("left", help="light mission, second pass: name the parts of the best version with their times; prints which are worth an attempt")
+    s = sub.add_parser("left", help="light mission: the parts of the best version with their times, and which are worth an attempt")
     s.add_argument("parts", nargs="*", help="part names as `perfctl time` or `where` recorded them, or \"<part>=<time>\" as a claim; without any, the last list is shown")
+    s.add_argument("--from", dest="report", metavar="REPORT", help="the numbers stand in this report of the system, which `perfctl time` kept")
     s.add_argument("--why", action="append", metavar="PART=REASON", help="what you measured that shows a part cannot get faster"); s.set_defaults(f=cmd_left)
     s = sub.add_parser("stuck", help="light mission: the specialists that fit here, and when to ask one"); s.set_defaults(f=cmd_stuck)
     s = sub.add_parser("mode", help="light mission: hand it over to the team"); s.add_argument("to", choices=["quick", "full"]); s.set_defaults(f=cmd_mode)
@@ -3048,6 +3141,7 @@ def main(argv=None):
     s = sub.add_parser("close", help="end a finished mission: status, memory and the report")
     s.add_argument("--stopped", metavar="REASON", help="the user ends it before a stop rule does")
     s.add_argument("--left", metavar="TEXT", help="light mission: the largest part left, its time and why it stays"); s.add_argument("--build", help="light mission: as for `check`")
+    s.add_argument("--why", action="append", metavar="PART=REASON", help="light mission: what you measured that shows a part cannot get faster; repeat for more")
     s.set_defaults(f=cmd_close)
     s = sub.add_parser("mechanism", help="set a run's mechanism metric from a registered profile (py-spy, callgrind, nsys or torch profiler kernel table): perfctl mechanism --run runs/001-before.json --name hot_share --iteration 1 --phase before --frame 'fn (file.py'")
     s.add_argument("--run", required=True); s.add_argument("--name", required=True)

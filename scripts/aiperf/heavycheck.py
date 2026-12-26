@@ -115,6 +115,15 @@ INSPECTORS = {"pgrep", "pkill", "ps", "grep", "egrep", "fgrep", "rg", "ls", "whi
 PIPE_TO_SHELL = re.compile(r"\|\s*(bash|sh|zsh|python[\d.]*|xargs|source|\.)\b")
 
 
+def _json(token: str) -> bool:
+    if token[:1] not in "{[":
+        return False
+    try:
+        return isinstance(json.loads(token), (dict, list))
+    except ValueError:
+        return False
+
+
 def _strip_file_heredocs(cmd: str) -> str:
     def keep_head(mm):
         return mm.group(0).split("\n", 1)[0].split("<<", 1)[0]
@@ -124,6 +133,10 @@ def _strip_file_heredocs(cmd: str) -> str:
 def decide(cmd: str, perf_dir=None) -> dict:
     if os.environ.get("AIPERF_HEAVY_GATE", "on").strip().lower() in ("off", "0", "false", "no"):
         return {"allow": True, "what": None, "reason": "heavy gate disabled"}
+    def said(s: dict) -> str:
+        """The command without its JSON arguments: they are data that a program is given (a report, a request), not something it starts."""
+        return s["text"] if not any(map(_json, s["tokens"])) else " ".join(t for t in s["tokens"] if not _json(t))
+
     # Judge each command in the line: a guard on one does not cover its neighbour.
     names = recipe_scripts(perf_dir)
 
@@ -143,7 +156,7 @@ def decide(cmd: str, perf_dir=None) -> dict:
             return True  # short flags only at the end: `grep -h` means something else
         return not to_shell and bool(s["tokens"]) and Path(s["tokens"][0]).name in INSPECTORS
 
-    heavy = [(s, [] if harmless(s) else classify(s["text"]) or workload(s["tokens"])) for s in segments(_strip_file_heredocs(cmd))]
+    heavy = [(s, [] if harmless(s) else classify(said(s)) or workload(s["tokens"])) for s in segments(_strip_file_heredocs(cmd))]
     heavy = [(s, h) for s, h in heavy if h]
     hits = [what for _, h in heavy for what in h]
     if not hits:

@@ -29,7 +29,7 @@ perfctl session -- claude
 | Agents (6 levels, 7 stack divisions) | 39 agents + 4 division leads | `agents/`, generated from `spec/roster.json` |
 | Skills (method loop + domain playbooks) | 45 skills | `skills/` |
 | Slash commands | 11 commands | `commands/` |
-| Hooks | 9 hook scripts on 7 events | `hooks/hooks.json`, `scripts/hooks/` |
+| Hooks | 10 hook scripts on 7 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules | 8 rule files; only `always.md` is loaded in every session, the team routes read the others | `rules/aiperf/` |
 | Quick-win checklist | 32 items | `spec/checklist.json` |
 | Scenario cards | 56 scenarios and a general method | `spec/scenarios.json` |
@@ -43,17 +43,16 @@ The product charter and the plan live in `docs/`: [charter](docs/CHARTER.md), [p
 
 ## How a mission runs
 
-On one machine, `/perf` takes the **light route**. Claude works alone and freely; perfctl measures, compares and keeps the best version:
+On one machine, `/perf` takes the **light route**: one agent, one change at a time, from the largest part to the smallest. perfctl measures, compares and keeps the best version:
 
 ```
 /perf "this report takes a minute, make it faster"
 
 perfctl start (machine check, goal, recipe) -> you confirm the goal once -> perfctl measure (the original)
-   +--> perfctl time records the parts; change the largest -> perfctl check: timed again, answer compared with the original's
-   |    faster and the same: kept. Otherwise the best version is put back
-   +---- until Claude sees nothing more to fix
-perfctl left: every part of the best version with its time, adding up to the total
-   +--> try each part of a tenth or more, with the scenario card that fits -> perfctl check -> list again
+perfctl time: the time of every part, and the guide that fits
+   +--> one change to the largest part still open -> perfctl check: timed again, answer compared with the original's
+   |    faster and the same: kept. Otherwise the best version is put back. It names the next largest part
+   +---- until every part of a tenth or more was tried or has a measured reason to stay
 perfctl close: the original and the best version once more in turn, then the report
 ```
 

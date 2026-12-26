@@ -54,6 +54,23 @@ def listing(doc: dict) -> str:
                       *(f"{s['id']}: {s['title']}" for s in doc["scenarios"])])
 
 
+def ids() -> str:
+    """Only the ids, by area: short enough to be shown in every mission."""
+    areas: dict = {}
+    for s in load()["scenarios"]:
+        areas.setdefault(s["area"], []).append(s["id"])
+    return "; ".join(f"{k}: {', '.join(v)}" for k, v in areas.items()) + f"; anything else: {GENERAL}"
+
+
+def stuck_agent(key: str) -> str | None:
+    """The one agent that this card names for when its fixes did nothing."""
+    return next((s["stuck"] for s in load()["scenarios"] if s["id"] == key), None)
+
+
+def exists(key: str) -> bool:
+    return key == GENERAL or any(s["id"] == key for s in load()["scenarios"])
+
+
 def markdown() -> str:
     """docs/SCENARIOS.md, written from the same file so the two cannot differ."""
     doc = load()

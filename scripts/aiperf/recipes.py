@@ -31,6 +31,7 @@ LIGHT_HELP = """examples:
   perfctl start "faster report" --run "python3 report.py data.csv" --output out/report.json --compare json --rtol 1e-6 --keep "reads every row"
   perfctl start "faster scoring" --run "python3 score.py" --output - --keep "scores all users"    the answer is what it prints
   perfctl start "lower p95" --run "python3 .perf/bench/load.py" --metric p95_ms --unit ms --guard errors=max:0 --keep "answers every request"
+  perfctl start "shorter steps" --system --run "jobctl bench --json" --metric step_ms --guard completed=min:1 --keep "trains on all data"   changed only through commands
 
 Without --metric perfctl times the whole command itself. With --metric the command prints JSON lines such as
 {"p95_ms": 41.2, "errors": 0}: at least 3 lines, or one per run. A script in .perf/bench/ may be written any time."""

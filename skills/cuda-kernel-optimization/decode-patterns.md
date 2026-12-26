@@ -17,6 +17,8 @@ Bandwidth tuning in that study raised utilization from 58% to 68% of peak over f
 | Several decode steps captured in one CUDA graph | per-token graph launches | any model change silently invalidates the capture; re-capture on change |
 | Pre-allocated decode metadata (pinned buffers reused per step) | host allocation per token | the shapes must stay inside the buckets |
 
+Ready-made kernels to try before writing one: FlashMLA (multi-head latent attention, DeepSeek-style models), ThunderMLA (the same attention as one fused megakernel: fewer launches, less tail effect), FlexDecoding (PyTorch FlexAttention with a KV cache). Each fits certain models and GPU generations, so check that first.
+
 ## Before a whole-model persistent kernel
 
 A cooperative-groups kernel for the whole forward pass promised to save about 200 microseconds of launches per step and cost 700 microseconds of slower matrix-vector products plus 130 of grid syncs: throughput fell 91%. Write the cost side down before building one: parallelism lost to co-residency limits, grid-wide sync cost per layer, and register pressure. Build it only if the arithmetic says the saving wins.

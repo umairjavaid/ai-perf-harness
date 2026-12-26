@@ -46,19 +46,39 @@ def _footer(m: Mission, more: str) -> list:
             f"which only `perfctl` writes. {more} `perfctl reproduce N` shows what experiment N ran on and how to run it again.", ""]
 
 
+def _order(v: dict) -> list:
+    """Whether the version was one change to the largest part still open, and the reason when it was not."""
+    o = v.get("order") or {}
+    if not o:
+        return []
+    why = o.get("why") or "no reason was given"
+    says = [f"{o['parts_at_once']} parts changed at once ({why})"] if o["parts_at_once"] > 1 else []
+    if o.get("larger"):
+        says.append(f"{o['larger']['part']} ({o['larger']['share']:.0%}) was larger and still open ({why})")
+    if o.get("largest_first") is None:
+        says.append("the parts were not listed, so nobody knows whether this was the largest")
+    return [f"- Order: {'; '.join(says) or 'one change, to the largest part still open'}"]
+
+
 def _versions(m: Mission, unit: str) -> list:
     """Every version a light mission judged: what was slow, what changed and why, before and after, the answer, the decision."""
     L = ["## Every version", ""]
+    rows = [light.in_order(read_json(p) or {}) for p in sorted((m.root / "verdicts").glob("[0-9]*.json"))]
+    if rows:
+        L += [f"{sum(x is True for x in rows)} of {len(rows)} were one change to the largest part that was still open.", ""]
     said = {"accept": "kept", "reject": "dropped, the best version was put back", "void": "not judged"}
     for p in sorted((m.root / "verdicts").glob("[0-9]*.json")):
         v = read_json(p) or {}
         o = v.get("outcome") or {}
         L += [f"### {v.get('iteration')}. {v.get('change')}", "", f"- Decision: {said.get(v.get('verdict'), v.get('verdict'))}: {v.get('reason')}"]
-        rows = {k: [f"{x['part']} {_fmt(x['time'], unit) if x.get('time') is not None else ''} ({x['share']:.0%})".replace("  ", " ") for x in v.get(k) or []] for k in ("measured", "claimed")}
+        rows = {k: [f"{x['part']} (time not known)" if x["share"] is None else f"{x['part']} {_fmt(x['time'], unit) if x.get('time') is not None else ''} ({x['share']:.0%})".replace("  ", " ") for x in v.get(k) or []] for k in ("measured", "worked_out", "claimed")}
         if rows["measured"]:
             L.append(f"- Measured before the change: {', '.join(rows['measured'])}")
+        if rows["worked_out"]:
+            L.append(f"- Worked out from the timing of the version before: {', '.join(rows['worked_out'])}")
         if rows["claimed"]:
             L.append(f"- Claimed by Claude, not measured: {', '.join(rows['claimed'])}")
+        L += _order(v)
         if o:
             runs = lambda s: f"{_fmt(s['median'], unit)} ({s['n']} runs, {_fmt(s['min'])} to {_fmt(s['max'])})"  # noqa: E731
             L.append(f"- Before: {runs(o['before'])}. After: {runs(o['after'])}. {o['gain_pct']:+.1f}%")
@@ -68,10 +88,16 @@ def _versions(m: Mission, unit: str) -> list:
             L.append(f"- Work still done, as Claude stated: {'; '.join(v['work_kept'])}")
         L += [f"- Files: {', '.join(v.get('files') or {}) or 'outside the project'}. `perfctl use {v.get('iteration')}` puts this version in place", ""]
     L = L if len(L) > 2 else L + ["None yet.", ""]
-    tried = light.attempts(m)
+    seen = light.part_history(m)
+    cols = sorted({v for x in seen.values() for v in x})
+    if len(cols) > 1:
+        L += ["## Each part, version by version", "", "Seconds of the best version at that time, as perfctl timed them. Empty: not timed then.", "",
+              "| Part | " + " | ".join("original" if v == 0 else f"version {v}" for v in cols) + " |", "| --- |" + " --- |" * len(cols)]
+        L += [f"| {k} | " + " | ".join(_fmt(x[v]) if v in x else "" for v in cols) + " |" for k, x in seen.items()] + [""]
+    tried = light.attempts(m, also_unanswered=True)
     if tried:
         L += ["## Attempts in a scratch copy", "", "Their answers were not compared with the original's, so none of them is a result. What was kept is listed above.", ""]
-        L += [f"- {r['attempt']}: " + ", ".join(f"{p['part']}: " + ("the copy's own timer showed less time; not verified" if p["faster"] else
+        L += [f"- {r['attempt']}{' (it did not give the answer, so it does not count as tried)' if r.get('answer') is False else ''}: " + ", ".join(f"{p['part']}: " + ("the copy's own timer showed less time; not verified" if p["faster"] else
                                                                    f"not faster ({p['before']:.0%} of the time before, {p['after']:.0%} in the copy)")
                                                for p in r["parts"]) for r in tried] + [""]
     failed = light.unjudged(m)

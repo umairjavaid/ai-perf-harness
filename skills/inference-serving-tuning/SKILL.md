@@ -34,6 +34,8 @@ Every serving agent is judged on goodput: requests per second per GPU that meet 
 - Admission control and QoS tiers so overload sheds low-priority work early instead of breaking everyone's p99.
 - Autoscale with warm spares; cut model load time (local weights cache, safetensors, CUDA Graph prewarm).
 - Application level: shorter prompts, prefix-stable templates, model cascades (small model first), request coalescing.
+- Repeated requests: debouncing waits a moment for a user's quick repeats, coalescing answers equal requests once. The wait counts towards TTFT.
+- Hotspots: if TPOT rises while prefill GPUs are idle, decode is too small, and the reverse if TTFT rises. Move workers between the pools before adding any.
 
 For Dynamo deployments (router, Planner, simulation tools), see [dynamo.md](dynamo.md).
 

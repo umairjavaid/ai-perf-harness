@@ -9,10 +9,15 @@ Goal from the user: $ARGUMENTS
 
 `perfctl` below means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`.
 
+**First, on every path, read the guide.** Each known problem has a short one: what to measure first, how the result tells the causes apart, and the fixes. Before you measure or change anything, take the id closest to what the user describes and run `perfctl scenario <id>`. When a measurement points to another one, read that too.
+
+training: gpu-waits-for-data, slow-model-step, checkpoint-stalls, slows-down-over-time, lost-training-time, rl-post-training; framework: many-small-operations, compile-not-helping; memory: out-of-memory, data-in-wrong-memory; distributed: weak-multi-gpu-scaling, weak-multi-node-scaling, straggler, large-model-layout; correctness: wrong-after-speedup; inference: slow-first-token, slow-token-rate, low-serving-throughput, tail-latency, kv-cache-full, low-cache-reuse, split-prefill-decode, decoding-feature-slow, agents-and-retrieval, fixed-output-serving, recommender, image-video-generation, cpu-only-inference, quality-floor-shrink, edge-device, served-model-over-gpus, unneeded-model-work, load-changes; platform: slow-start, slow-or-sick-gpu, gpu-not-used, host-interference, container-slower, shared-gpu, slow-storage, everything-idle-but-slow, ordinary-program, tpu-and-other-accelerators; kernel: slow-kernel, host-device-copies, wrong-custom-kernel, gpu-work-in-series, uneven-work-inside-gpu; operations: hang-or-crash, slower-after-change, unstable-measurement, size-or-buy, energy-use, serving-failures, best-setting-unknown, early-warning; anything else: general.
+
 | The user wants | Path |
 | --- | --- |
 | Something faster, leaner or cheaper on one machine | the light route below |
 | The same over several GPUs or nodes, or "use the full team" | `/perf-mission` (several GPUs or nodes), `/perf-team` (one machine) |
+| Something faster in a system you reach only through commands (a cluster, a service, a remote machine), with no program here to time | "Through commands only" below |
 | A failure explained (hang, OOM, NaN, crash, XID) | `/perf-incident` |
 | A size, cost or hardware estimate, nothing run | `/perf-estimate` |
 | A model served and nothing is serving yet | `/perf-deploy`, then come back here to tune |
@@ -22,19 +27,33 @@ If `.perf/mission.json` exists and its mission is not done or stopped, run `perf
 
 ## The light route
 
-**The aim is the fastest version with the same answer.** Work exactly as you would without this harness, with everything you know. perfctl adds a fair timing, the same-answer check and a second pass over what is still slow. You need no agent and no other harness file.
+**The aim is steady improvement from the largest part to the smallest, each change timed, checked and recorded, down to the fastest version with the same answer.** Use everything you know; perfctl does the timing, the same-answer check and the record. You need no agent.
 
 1. **Start.** Read the program, then open the mission in one command:
    `perfctl start "<goal>" --run "<command>" --output <result file> --keep "<work that must stay>"`
    `--output -` when the answer is what it prints. `--keep` names what the program must go on doing, from the user's words and its own description; repeat it for more. perfctl times the whole command; for another number (p95, tokens/s) let a script in `.perf/bench/` print it and add `--metric`. `perfctl start --help` has examples. Use a real workload that runs for seconds, not milliseconds. `--target` or `--ratio` if the user named a number.
 2. **Confirm, once.** Tell the user the goal and what must hold in one sentence and give them the `confirm-slo` line that `start` printed. Never run it, alone or in a chain: only they can. Read the code meanwhile, then go on to step 3.
 3. **`perfctl measure`**, in a call of its own, times the original; do not run it yourself before that. It says so if the goal is not confirmed yet. If the answer holds a value that changes each run, it tells you how to leave out only that. It runs the program three to five times: give the Bash call a long timeout (600000 ms) here and for `check` and `close`.
-4. **Improve, with a measured reason each time.** Time the parts first: a scratch copy with timers that prints `<part>=<seconds>` lines, run as `perfctl time -- <command>` (`perfctl where` profiles Python). Take the largest, fix it, and time again, with the steps your change added. You choose the ideas, their number and their order; several changes at once are fine. Quick timings and scratch copies are free. `perfctl check "<what you changed and why it helps>" --part "<part>" --less none` records it all and keeps the version if it is faster with the same answer; otherwise the best version is put back and `perfctl use <N>` brings yours back for a repair. After an error your files stay as they are. `--less none` says that nothing the program did is skipped, shortened, sampled or taken from an earlier run. Speeding up the same work is the job, preparation included: the work stays, its method may change. Doing less of it needs the user's yes. A build for this machine's own CPU is fine when the program runs where it is built, as long as the answer stays the same; if it is shipped elsewhere, ask.
-5. **When you would stop, look once more.** Time every part of the best version with `perfctl time`, inside its container if it has one, and run `perfctl left "<part>" ...`; the parts must add up to the total. It shows which parts are open and the known situations to look up (`perfctl scenario <id>`). Take the largest, try it, repair it if it errors, list again. An attempt that failed in a scratch copy is recorded with `perfctl time --tried "<what and why>" --part "<part>" -- <command>`. One run does not show that a gain is lost in noise: `check` decides.
-6. **`perfctl close`** when `next` says so: every part of a tenth or more was tried or has a measured reason to stay. It compares the original and the best version once more and finishes `.perf/reports/report.md`, which holds every version. Tell the user what changed, before and after, and what is left. The gain you claim is the one `close` printed, not one you timed yourself.
+4. **Split the time.** Make a scratch copy with timers that prints `<part>=<seconds>` lines, inside its container if it has one, that still gives the program's answer, and run `perfctl time --guide <id> -- <command>`. The parts must add up to the total. `<id>` is the guide that fits what you see now, from the list above. `perfctl where` profiles Python when timers do not show it.
+5. **One change, to the largest part, then check.** Make one change to the largest part still open, then
+   `perfctl check "<what you changed and why it helps>" --part "<part>" --less none`
+   It keeps the version if it is faster with the same answer; otherwise the best version is put back, and `perfctl use <N>` brings yours back for a repair. After an error your files stay as they are. It then names the next largest part: go on with that one, and time the parts again when a change moved work around. Quick tries in a scratch copy are free; record one that failed with `perfctl time --tried "<what and why>" --part "<part>" -- <command>`. Changes that only work together, or a good reason to leave the largest part for later, go in one check with `--why "<reason>"`.
+   `--less none` says that nothing the program did is skipped, shortened, sampled or taken from an earlier run. Speeding up the same work is the job, preparation included: the work stays, its method may change. Doing less of it needs the user's yes. A build for this machine's own CPU is fine when the program runs where it is built, as long as the answer stays the same; if it is shipped elsewhere, ask.
+6. **`perfctl close`** when `next` says so: every part of a tenth or more was tried, or has a measured reason to stay (`--why "<part>=<what you measured>"`). It compares the original and the best version once more and finishes `.perf/reports/report.md`, which holds every version. Tell the user what changed, before and after, and what is left. The gain you claim is the one `close` printed, not one you timed yourself.
 
 If two fixes for a measured part did nothing, `perfctl stuck` names the one agent for it, and says when the record calls for the team (`perfctl route`).
 
 If the user is away and something is refused, do what the message says you can do yourself. End with a result, not only a question: what you measured, the cause, and the one command they need to run.
+
+## Through commands only
+
+The same method and the same record; what you change is not in this folder. Read the guide first, then:
+
+1. **Start** with the command that measures the number the user cares about: `perfctl start "<goal>" --system --run "<that command>" --metric <field> --guard <other field>=min:<limit> --keep "<work that must stay>"`. The command prints JSON lines such as `{"p95_ms": 41, "completed": 200}`; if it does not, let a script in `.perf/bench/` turn its output into them. Tell the user the goal and their `confirm-slo` line, then **`perfctl measure`**.
+2. **Where the time goes.** Run the system's own report through `perfctl time -- <command>`, then `perfctl left "<part>=<number in it>" ... --from <report>`.
+3. **One change, to the largest part**, with the system's own command, then `perfctl check "<what you changed and why>" --part "<part>" --less none`. Not kept: undo it yourself before the next change. Then the next largest part.
+4. **`perfctl close`**, as in step 6 above.
+
+Check every change this way, the first and the last one too, also when the system prints a before and after itself: what is not checked is not in the record.
 
 **Safety, always.** Model servers, training and other heavy jobs run only through `perfctl` (`measure`, `check`, `where`, or `perfctl guard --memory-gb N --device gpu|cpu -- <command>`), never in the background. sudo, drivers, reboots and changes to a live system are the user's: give them the command. A GPU that is present but unusable is a stop, not a reason to use the CPU. Ask before anything that changes accuracy or cannot be undone.

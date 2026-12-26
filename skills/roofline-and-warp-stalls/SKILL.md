@@ -5,6 +5,8 @@ description: Placing a kernel on the roofline (arithmetic intensity vs ridge poi
 
 # Roofline and warp stalls
 
+A warp is 32 threads that issue one instruction together (SIMT). Threads that take different branches run one branch after the other, so divergence shows as fewer active threads per instruction.
+
 ## Roofline in four numbers
 
 - Arithmetic intensity (AI) = FLOPs / bytes moved from DRAM (HBM).

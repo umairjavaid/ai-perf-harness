@@ -16,6 +16,10 @@ description: Getting the most from torch.compile. Use when compiling a model or 
 
 Pick the highest mode the workload's shapes and memory allow. Compile time is not step time: exclude it from the recipe's timed region.
 
+## Which stage is at fault
+
+TorchDynamo captures the Python code as a graph (graph breaks, recompiles). AOT Autograd traces forward and backward together. PrimTorch reduces the operators to a small set. TorchInductor generates the kernels (fusion, autotuning). To find the stage of an error or a wrong number, compile with `backend="eager"` (Dynamo only), then `"aot_eager"` (adds AOT Autograd), then `"inductor"`: the first that fails names it.
+
 ## Graph breaks and recompiles
 
 ```bash
