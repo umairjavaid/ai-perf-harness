@@ -57,7 +57,7 @@ def mission(here, a, program, files, prepare, goal, output, keep, memory_gb, cha
     parts("where the time goes")
     for name, why, part in changes:
         shutil.copy(here / "versions" / name, project / program)
-        res = perfctl(why, "check", why, "--part", part, "--less", "none")
+        res = perfctl(why, "check", why, "--part", part, "--less", "none", "--does", f"{program} still {keep}")
         print(f"   {res['verdict']}: {res['reason']}")
         if res["verdict"] == "kept":
             parts("where the time goes now")
