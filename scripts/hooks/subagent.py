@@ -26,7 +26,7 @@ def main():
     if not delegation.role_of(at, roster.agent_ids()):
         return
     row = {"phase": "started" if event == "SubagentStart" else "finished", "agent_type": at, "agent_id": data.get("agent_id"),
-           "at": now_iso(), "session_id": data.get("session_id")}
+           "at": now_iso(), "at_ns": delegation.now_ns(), "session_id": data.get("session_id")}
     if event == "SubagentStop":
         text = delegation.answer_of(data.get("last_assistant_message"))
         row.update(answer_chars=len(text), answer_sha=delegation.sha(text) if text else None, excerpt=clean(text[:delegation.EXCERPT_CHARS]))

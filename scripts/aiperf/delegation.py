@@ -44,10 +44,14 @@ def valid(row: dict) -> bool:
     return row.get("phase") == "finished" and int(row.get("answer_chars") or 0) >= MIN_ANSWER_CHARS
 
 
-def window(rows: list[dict], since: str) -> list[dict]:
-    """Rows after `since`. Strictly after: times have whole seconds, and work recorded in the second of the last verdict may
-    belong to it (found by tests/test_audit_delegation.py); an agent that finishes in that same second is asked for again."""
-    return [r for r in rows if not since or str(r.get("at", "")) > since]
+def window(rows: list[dict], since) -> list[dict]:
+    """Rows recorded after the last final verdict. `since` is (judged_at, judged_ns) from since_last_verdict, or a time string.
+    In nanoseconds when both sides have them; else by the whole second, strictly, because work recorded in the second of the
+    verdict may belong to it (an agent that finishes in that second is then asked for again)."""
+    at, ns = (since, None) if isinstance(since, str) else since
+    if not at:
+        return list(rows)
+    return [r for r in rows if (r["at_ns"] > ns if ns and isinstance(r.get("at_ns"), int) else str(r.get("at", "")) > at)]
 
 
 def legacy_only(rows: list[dict]) -> bool:
@@ -131,8 +135,19 @@ def summary(rows: list[dict], since: str, known: set) -> dict:
     return out
 
 
-def since_last_verdict(m) -> str:
-    """When the last final verdict was judged: the work for the next one is what counts. Empty before the first."""
+def since_last_verdict(m) -> tuple:
+    """When the last final verdict was judged, as (time string, nanoseconds or None): the work for the next one is what counts.
+    ("", None) before the first."""
     from .state import read_json
-    prev = [read_json(p) or {} for p in sorted((m.root / "verdicts").glob("*.json"))]
-    return max([v.get("judged_at", "") for v in prev if v.get("verdict") in ("accept", "reject")] or [""])
+    prev = [v for v in (read_json(p) for p in sorted((m.root / "verdicts").glob("*.json"))) if isinstance(v, dict)]
+    final = [v for v in prev if v.get("verdict") in ("accept", "reject")]
+    if not final:
+        return ("", None)
+    last = max(final, key=lambda v: (str(v.get("judged_at", "")), v.get("judged_ns") or 0))
+    ns = last.get("judged_ns")
+    return (str(last.get("judged_at", "")), ns if isinstance(ns, int) else None)
+
+
+def now_ns() -> int:
+    import time
+    return time.time_ns()

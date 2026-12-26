@@ -92,17 +92,36 @@ class DelegationEvidenceTest(unittest.TestCase):
                                      "last_assistant_message": "a long and detailed answer from someone else's agent"})
         self.assertIn("diagnosis was not asked for", self.verdict().stderr)
 
-    def test_work_before_the_last_verdict_is_stale(self):
+    def finish_at(self, at, ns):
+        """Finishes of every role recorded at an exact moment, as subagent.py writes them."""
+        from aiperf.state import append_jsonl
+        for r in self.ROLES:
+            append_jsonl(self.p.perf / "delegations.jsonl", {"phase": "finished", "agent_type": f"aiperf:{r}", "agent_id": r, "at": at,
+                                                             "at_ns": ns, "answer_chars": 80})
+
+    def second_iteration(self):
         for r in self.ROLES:
             replay(self.p, "agent_answers", r)
         self.assertEqual(json.loads(perfctl(self.p.perf, *self.args).stdout)["verdict"], "accept")
+        v = json.loads((self.p.perf / "verdicts/001.json").read_text())
         self.p.contract(2, key="k2")
         b = self.p.run("b2", [80, 81, 79.5, 80.2, 80.1], mech={"link_bw_gbs": 60}, guards={"peak_mem_gb": 70})
         a = self.p.run("a2", [70, 71, 69.5, 70.2, 70.1], mech={"link_bw_gbs": 88}, guards={"peak_mem_gb": 70})
-        import time
-        time.sleep(1.1)  # a new second, so the answers below are after the verdict
-        res = perfctl(self.p.perf, "verdict", "--contract", str(self.p.perf / "contracts/002.json"), "--before", str(b), "--after", str(a), check=False)
-        self.assertIn("diagnosis was not asked for", res.stderr, "the agents that answered for iteration 1 do not count for iteration 2")
+        return v, lambda: perfctl(self.p.perf, "verdict", "--contract", str(self.p.perf / "contracts/002.json"), "--before", str(b),
+                                  "--after", str(a), check=False)
+
+    def test_work_before_the_last_verdict_is_stale(self):
+        v, verdict2 = self.second_iteration()
+        self.assertIn("diagnosis was not asked for", verdict2().stderr, "the answers for iteration 1 do not count for iteration 2")
+
+    def test_work_in_the_same_second_counts_by_its_order(self):
+        """Times in whole seconds cannot tell work just before the verdict from work just after it; nanoseconds can."""
+        v, verdict2 = self.second_iteration()
+        self.finish_at(v["judged_at"], v["judged_ns"] - 1)  # finished in the verdict's second, before it: iteration 1's work
+        self.assertIn("diagnosis was not asked for", verdict2().stderr)
+        self.finish_at(v["judged_at"], v["judged_ns"] + 1)  # the same second, after it: work for iteration 2
+        res = verdict2()
+        self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_an_identical_request_that_already_answered_is_refused(self):
         replay(self.p, "agent_answers", "diagnosis")

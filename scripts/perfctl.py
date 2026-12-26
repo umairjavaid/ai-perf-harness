@@ -942,8 +942,8 @@ def _refuse_without_roles(m: Mission) -> None:
 def cmd_delegations(a, m: Mission):
     """What each agent was asked and answered since the last verdict (or in the whole mission with --all)."""
     from aiperf import delegation, roster
-    since = "" if a.all else delegation.since_last_verdict(m)
-    out({"since": since or "the start of the mission", "roles": delegation.summary(m.delegations(), since, roster.agent_ids()),
+    since = ("", None) if a.all else delegation.since_last_verdict(m)
+    out({"since": since[0] or "the start of the mission", "roles": delegation.summary(m.delegations(), since, roster.agent_ids()),
          "note": "characters stand in for tokens: Claude Code gives hooks no token counts. A role counts for a verdict only when it "
                  f"finished with an answer of {delegation.MIN_ANSWER_CHARS} characters or more"}, True)
 

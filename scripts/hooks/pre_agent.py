@@ -41,7 +41,7 @@ def main():
                   "measures nothing new.")
     append_jsonl(m.root / "delegations.jsonl", {"phase": "requested", "subagent_type": st, "description": ti.get("description"),
                                                 "tool_use_id": data.get("tool_use_id"), "prompt_sha": psha, "prompt_chars": len(prompt),
-                                                "at": now_iso(), "session_id": data.get("session_id")})
+                                                "at": now_iso(), "at_ns": delegation.now_ns(), "session_id": data.get("session_id")})
 
 
 if __name__ == "__main__":
