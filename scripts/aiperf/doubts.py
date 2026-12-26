@@ -15,6 +15,7 @@ from .state import read_json
 
 SLOW_START = 1.5      # a first run this much longer than the later ones, when the original's was not
 EVEN_START = 1.25
+STORED_PART = 0.25    # of the saving that the first run must lack: less than that is a cold start, not a stored result
 HALF = 0.5            # of a claimed saving that has to show in the whole run
 SEEN = 0.05           # a claimed saving below this share of the whole run cannot be seen in it
 LONGER = 1.1          # whole runs this much longer, while the printed metric says faster
@@ -100,7 +101,8 @@ def find(original: dict, best: dict, after: dict, lower: bool = True, added: str
     printed = after["outcome"].get("metric") != "wall_seconds"
     rest = lambda xs: stats.median(xs[1:])  # noqa: E731
     slow = lambda xs, k: len(xs) >= 3 and xs[0] >= k * rest(xs)  # noqa: E731
-    if lower and slow(a, SLOW_START) and not slow(b, EVEN_START) and not slow(best["outcome"]["values"], EVEN_START):
+    lacks = lambda: a[0] - rest(a) >= STORED_PART * (stats.median(best["outcome"]["values"]) - rest(a))  # noqa: E731
+    if lower and slow(a, SLOW_START) and lacks() and not slow(b, EVEN_START) and not slow(best["outcome"]["values"], EVEN_START):
         says.append(f"its first run took {a[0]:.3g} and the later ones {rest(a):.3g}: the later runs may take something that an earlier one stored")
     was, held, now = ((x.get("wrote") or {}).get("same") or {} for x in (original, best, after))
     was = {f: x for f, x in was.items() if held.get(f) == x} if best.get("wrote") else was
