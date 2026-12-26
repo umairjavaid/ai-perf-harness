@@ -107,8 +107,14 @@ def edits(m: Mission) -> dict:
     return {f: how for f, how in diff.items() if f not in strays}
 
 
+CUT_OFF = ("a `perfctl check` or `close` is still running or was cut off, and another version's files are in place. If none is running, run the same command "
+           "again: it puts your version back and goes on. `perfctl use best` drops it instead")
+
+
 def closed(m: Mission) -> str | None:
-    """Why the project may not change yet, or None. After the first measurement edits are free."""
+    """Why the project may not change now, or None. After the first measurement edits are free."""
+    if snapshot.swapped(m):
+        return CUT_OFF
     if m.baseline():
         return None
     return ("the program has not been measured yet, so there would be nothing to compare with. Run `perfctl measure` first; after that you may "
@@ -663,6 +669,8 @@ def advise(m: Mission) -> dict:
     """The next step, from the files on disk."""
     if not m.baseline():
         return {"action": "baseline", "why": "nothing has been measured yet: run `perfctl measure`"}
+    if snapshot.swapped(m):
+        return {"action": "check", "why": CUT_OFF}
     changed = edits(m)
     going = open_rounds(m)
     if changed and going:

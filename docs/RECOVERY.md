@@ -11,6 +11,19 @@ Work through this list from the top. In most cases the first step is all you nee
 
 "Not measured: ... is measuring" is not damage. Another mission holds the machine, and the message names its folder, process and start time. Wait for it and run the same command again. A killed command leaves no lock behind.
 
+## What a rollback does not cover
+
+perfctl copies the files that git lists, code or settings files that git ignores one by one, such as `local_settings.py`, the files of submodules (up to 2,000 files and 50 MB), and the program's own folder when git ignores that. Other files (in another ignored folder, a large submodule, another repository inside the project, or an environment such as `.venv`) are copied just before Claude changes them with its edit tools or with a shell command that names them. The rest is not covered:
+
+- **A script that changes such other files.** perfctl sees the script's name, not what it writes. Nothing reports this, so a version can be called "in place" although such a file still differs. The same holds for an installed package (`pip install`), and for anything outside the project.
+- **A folder that git ignores and that a command removes or moves**, when it holds more than 100 files, more than 20 MB or a secret. The answers of `check`, `use` and `close` then name it under `not_covered`.
+- **A link to a file outside the project**: perfctl notices when that file changed and names it, but does not write outside the project.
+- **Files over 10 MB** are noticed but not copied. When one changed, the answer says `not_in_place`, names it, and the command fails.
+- **Files that a benchmark run writes itself** count as its results and are not put back.
+- **A shell command that works on the whole project folder** (`patch`, `find . -exec`) covers only what perfctl has a copy of already.
+
+Claude may not change a file at all when perfctl could not undo it: a link, a file outside the project that a link in the project leads to, and a file with a password or key that git ignores. You can change these yourself. The hooks do this, so it does not hold with `AIPERF_HOOKS=off` or the profile `minimal`.
+
 ## What the lock does not cover
 
 perfctl does not isolate a measurement. It keeps other perfctl measurements away, and only these:
