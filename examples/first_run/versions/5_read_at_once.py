@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Summarise access.log per page and write report.json.
+
+  python3 make_log.py    # once: writes access.log
+  python3 report.py      # the program to make faster
+"""
+import json
+import re
+
+LINE = re.compile(r'(\S+) \[(.+?)\] "GET (\S+)" (\d+) (\S+)')
+
+
+def parse(path):
+    rows = []
+    with open(path) as f:
+        for line in f.read().splitlines():
+            visitor, when, page, status, millis = LINE.match(line).groups()
+            hour = int(when[12:14])
+            rows.append((visitor, hour, page, int(status), float(millis)))
+    return rows
+
+
+def visitors(rows):
+    """How many different visitors each page had."""
+    seen = {}
+    for visitor, _, page, _, _ in rows:
+        known = seen.setdefault(page, set())
+        known.add(visitor)
+    return {page: len(known) for page, known in seen.items()}
+
+
+def latency(rows):
+    """Median, 95th and 99th percentile of each page's response time in milliseconds."""
+    result = {}
+    by_page = {}
+    for row in rows:
+        by_page.setdefault(row[2], []).append(row[4])
+    for page, times in by_page.items():
+        times.sort()
+        result[page] = {f"p{percent}": times[len(times) * percent // 100] for percent in (50, 95, 99)}
+    return result
+
+
+def busiest_hour(rows):
+    counts = [0] * 24
+    for row in rows:
+        counts[row[1]] += 1
+    return counts.index(max(counts))
+
+
+def main():
+    rows = parse("access.log")
+    report = {"requests": len(rows), "errors": sum(row[3] >= 500 for row in rows), "busiest_hour": busiest_hour(rows),
+              "visitors": visitors(rows), "latency_ms": latency(rows)}
+    with open("report.json", "w") as f:
+        json.dump(report, f, indent=1, sort_keys=True)
+
+
+if __name__ == "__main__":
+    main()

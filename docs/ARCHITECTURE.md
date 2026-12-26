@@ -6,7 +6,7 @@ State described: `main` at PR 31, 2026-12-25, checked by reading the code and ru
 
 1. **Agents (reasoning).** 39 agents plus 4 division leads, each a Markdown subagent generated from `spec/roster.json` by `scripts/build_agents.py`. They profile, diagnose, plan and change code, and write hand-offs into `.perf/`. They are granted Claude Code's built-in tools only; specialised tools are shell commands listed in the roster. Each agent file preloads its skills and carries the resolved path of the engine and the hand-off rules (`tests/test_agent_context.py`). The main session starts every agent, so delegations are logged and gated in one place, and every agent has a named caller (a repo test enforces it).
 2. **perfctl (deterministic engine).** `scripts/perfctl.py` plus `scripts/aiperf/*.py`, standard library Python 3.9+, about 11,400 lines with the hooks and platform adapters. It never picks a fix. It keeps mission state, checks contracts, judges runs, ratchets the baseline, applies stop rules and names the next step. `perfctl scenario` (`spec/scenarios.json`) says what to measure first for a symptom; it holds candidates, not decisions.
-3. **Hooks (enforcement).** `hooks/hooks.json` registers 7 hook scripts on 5 events (`PreToolUse` Bash, Write/Edit and Agent; `PostToolUse` Write/Edit; `UserPromptSubmit`; `SessionStart`; `Stop`). They refuse what the rules forbid, and log each refusal to `.perf/audit.jsonl`. The Stop hook (no turn ends while a contract waits for its verdict) is on in the default `standard` profile.
+3. **Hooks (enforcement).** `hooks/hooks.json` registers 9 hook scripts on 7 events (`PreToolUse` Bash, Write/Edit and Agent; `PostToolUse` Write/Edit and Agent; `SubagentStart`; `SubagentStop`; `UserPromptSubmit`; `SessionStart`; `Stop`). They refuse what the rules forbid, and log each refusal to `.perf/audit.jsonl`. The Stop hook (no turn ends while a contract waits for its verdict) is on in the default `standard` profile.
 
 The orchestrator is the engineer's own Claude Code session playing the Chief Performance Engineer through `/perf` or `/perf-mission`. There is no running service.
 
@@ -77,7 +77,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 - **Commands:** 11 in `commands/`, with `/perf` as the front door.
 - **Rules:** 8 files in `rules/aiperf/` (a manual install loads only `always.md` into every session; the team commands read the rest). **Schemas:** 8 (breakdown, contract, hand-off, mission, proposal, recipe, run, work order) in `schemas/`. **Contexts:** 3 in `contexts/`.
 - **MCP servers:** none. `.claude-plugin/plugin.json` declares skills and commands; agents and hooks load by convention.
-- **Tests:** 548 unit tests, 574 labelled engine eval cases (569 pass; the 5 failures are documented gaps: 3 in the heavy-job gate, 2 in recognising a request), a demo mission, CI on Python 3.9 and 3.12.
+- **Tests:** 633 unit tests, 580 labelled engine eval cases (575 pass; the 5 failures are documented gaps: 3 in the heavy-job gate, 2 in recognising a request), a demo mission, CI on Python 3.9 and 3.12.
 - **Benchmark:** lives in the separate repo `umairjavaid/aiperf-bench` and drives this harness from outside.
 
 ## A mission

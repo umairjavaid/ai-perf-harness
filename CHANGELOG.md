@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.3.0-beta.1 (Early Access, not released yet)
+
+The first version meant for people outside the project. It is experimental and attended only: [what is supported](docs/EARLY_ACCESS.md). It is not shown to beat plain Claude Code.
+
+### For new users
+- A README for users, an [install and uninstall guide](docs/INSTALL.md), [getting started](docs/GETTING_STARTED.md), [release notes](docs/RELEASE_NOTES.md), [troubleshooting](docs/TROUBLESHOOTING.md), [support](SUPPORT.md), and forms for bugs, ideas and feedback. What the old README explained is in [REFERENCE.md](docs/REFERENCE.md).
+- `examples/first_run/`: a small Python program to try AIPERF on, and `demo.py`, which runs a whole mission on it with real timings and no model. `examples/pytorch_text/` does the same with a small PyTorch text generator (experimental).
+- **Uninstalling a manual install removes everything it installed**: agents, skills, commands and the `perfctl` program too. Before, about 100 files stayed. Files you changed are kept and named, and settings return to what they were.
+- An update of a manual install replaces files you did not change. Before, it skipped every file that differed, so an update without `--force` left old agents and skills in place.
+- The manual install no longer overwrites another program called `perfctl`, and stops with a clear message when `settings.json` is not valid JSON.
+- `perfctl --version`. The engine, the plugin and the marketplace now carry one version number.
+
+### Removed
+- The instructions for unattended runs with automatic permissions. Nothing isolates such a run yet.
 
 ### Added
 - **An automated audit of the workflow** (`audit/`, D-030), run by `.github/workflows/audit.yml` on every pull request and push. `audit/run.py contracts` runs the tests behind nine invariants (delegation, hooks, gates, priorities, verification, rollback, routing, loops, the audit itself) and fails when one is missing, skipped or failing. `audit/run.py mutants` weakens 28 gates on purpose, one at a time in a copy, and fails when the tests stay green.
@@ -28,6 +41,8 @@
 - Inline Python that is plain file access is read exactly, so a snippet that only names a project file is no longer taken for one that writes it. Code that is not understood as a whole still counts as writing every file it names. Installing packages in a throw-away container that sees only a project folder, and a result text that names a human-only command, are no longer refused.
 - A refused `confirm-slo` names `perfctl measure` when that is the next step, and `close` says which gain to claim.
 - **Rollback covers files that git does not list.** An ignored settings file, a file in a submodule or an environment kept its change after a rejected `check` or `perfctl use original`, and the answer still said that the version was in place. Such a file is now copied before Claude changes it. A change that could not be undone (a link, a file outside the project behind a link, an ignored file with a password) is refused. `check` fails and says `not_in_place` when a file could not be put back. What is still not covered is in docs/RECOVERY.md.
+- **A changed file without a copy is named.** When a script, not Claude's edit tools, changed a file in a folder that git ignores, `use`, `check`, `close` and the report said that the version was in place, although that file was not put back. They now name it under `not_covered`, and `use` says `in_place_except_not_covered`. The file itself still has no copy.
+- **`close` no longer calls a part "not tried yet" when an attempt is on record.** It says what the record holds: tried in a scratch copy, changed in a kept version, or not tried. `perfctl time` says `timed_but_not_counted` instead of `recorded` when the project has changes that were not checked, because those times count for no part.
 - **A check that was cut off no longer records one idea under another's name.** After a kill while the versions ran in turn, an edit was moved aside and the older idea was timed as the new one. Now `next` and the edit hook say that another version's files are in place, and `check` measures nothing when it had to move an edit aside, and names the copy.
 - **`perfctl time` shows parts as shares of the goal's own time.** With a time that the program prints as the goal, it divided by the time of the whole timing command, compile and container start included, so the largest part looked small. Parts longer than the goal's time are named as outside it.
 - **A program that its own command compiles is compared in turn.** Before, a gain under 20% was dropped when compiled sources had changed and `--build` was missing. `check` now sees that the measured command compiles, or asks for `--build` and leaves the files as they are. `--build none` says that the command compiles the program itself.

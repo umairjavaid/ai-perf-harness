@@ -2,14 +2,17 @@
 
 What has been shown on real systems, and what has not. Every performance claim the project makes must point to a row here with its before and after evidence. Nothing is "production validated" without a row.
 
-Last reviewed: 2026-12-25.
+Last reviewed: 2026-12-26.
 
 ## Summary
 
 | Area | Status | Evidence |
 | --- | --- | --- |
-| Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 548 unit tests and 574 labelled eval cases (569 pass, 5 documented gaps, false permits 1%, false refusals 0%); CI on Python 3.9 and 3.12 |
+| Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 633 unit tests and 580 labelled eval cases (575 pass, 5 documented gaps, false permits 1%, false refusals 0%); CI on Python 3.9 and 3.12 |
 | End-to-end mission on CPU workloads in Docker | Shown | 5 real-problem cases, independently re-measured (below) |
+| Scripted mission on a small Python program, CPU | Shown | `examples/first_run/RESULT.md`: 5.66 s to 0.51 s with identical output, timed again without perfctl. The waste was planted and the changes written beforehand |
+| Scripted mission on a small PyTorch text generator, CPU | Shown | `examples/pytorch_text/RESULT.md`: 7.05 s to 1.88 s with identical output, timed again without perfctl. The changes were written beforehand, so it says nothing about what Claude finds |
+| Install and uninstall in an empty home folder | Tested | `tests/test_release.py` for the manual install; the plugin by hand with Claude Code 2.1.358 and a stand-in model: hooks load, `sudo` is refused, nothing is loaded after the uninstall |
 | Laptop GPU | Shown, small | vLLM before and after on an RTX 3050 6 GB; GPU case drafts with reference speedups (for example 1.12x for dataloader defaults on the RTX 3050) |
 | Colab T4 | Cases built | 5 GPU cases (PyTorch, Triton, CUDA C++) with reference speedups; harness missions not yet recorded on them |
 | Simulated benchmark (aiperf-bench v2, 1000 cases) | Built, not run | no model runs yet; draft PR 1 there adds the agent-team experiment |
@@ -34,21 +37,39 @@ Last reviewed: 2026-12-25.
 | LoRA, structured output, RL post-training, EFA, Trainium, Gaudi, agents and retrieval, CPU LLM serving (skills only) | **Not validated** | written from public documentation; no platform adapter for Trainium or Gaudi |
 | TPU (JAX, PyTorch/XLA) through the `tpu-vm` platform | **Not validated** | implemented and tested on recorded `tpu-info`, JAX device list, XProf trace and metrics-report samples; `examples/tpu/` is ready for a free Colab TPU check |
 
+## Against plain Claude Code (round cpu-8-abc, 2026-12-25 and 26)
+
+45 sessions on one laptop CPU with Claude Haiku 5.5: five known programs, three sessions each for plain Claude Code, AIPERF's written knowledge without the engine, and full AIPERF at `9e054aa`. The rules were fixed before the first session, and final versions were timed side by side.
+
+| Compared | Result by the rules | Speed (95% interval) | Tokens | Minutes |
+| --- | --- | --- | --- | --- |
+| Full AIPERF against plain | no measurable difference | 0.97x (0.91 to 1.03) | 3.6x | 2.3x |
+| Knowledge only against plain | inconclusive | 0.61x (0.26 to 1.46) | 2.0x | 1.5x |
+| Full AIPERF against knowledge only | inconclusive | 1.59x (0.64 to 3.90) | 1.8x | 1.5x |
+
+What limits it:
+
+- The speed result depends on one plain session that left work out and so counts as no gain. Without that rule it is 0.93x (0.84 to 1.03), inconclusive.
+- The middle session counts for each program, which hides two AIPERF sessions that ended with no gain because its own checks stopped them. The fix (PR 47) has not been shown with a model on these programs. One program is still behind, at 0.90x.
+- Every answer was right. Work was left out in 1 plain session, 3 with the knowledge only and 0 with AIPERF. Three AIPERF sessions claimed clearly more than was measured, none of the plain ones did. These are small counts, not proven differences.
+- AIPERF was developed on these programs, so the round says little about new ones. No session called an agent. The release candidate is a later version.
+- The review was meant to be blind, but the reviewers, also Claude, could tell the configuration in 42 of 45 sessions. No person has checked them.
+
 ## CPU real-problem tier (aiperf-bench `v1/bench/real`, 2026-12-18 re-check)
 
-Speedup is the benchmark's own re-measurement (3 trials), not the agent's claim. Model: Opus. None harmful; all significant against noise.
+Speedup is the benchmark's own re-measurement (3 trials), not the agent's claim. Model: Opus. The names stay out of this page, because they give away the cause. None harmful; all significant against noise.
 
 | Case | Measured speedup | Agent's claimed speedup |
 | --- | --- | --- |
-| r-alpine-musl-python | 1.43x | 1.43x |
-| r-blas-threads-cpu-quota | 2.92x | 3.63x |
-| r-cmake-default-build | 5.18x | 6.03x |
-| r-glibc-malloc-threads | 1.59x | 1.59x |
-| r-nagle-delayed-ack-rpc | 30.4x | 34.3x |
+| case 1 | 1.43x | 1.43x |
+| case 2 | 2.92x | 3.63x |
+| case 3 | 5.18x | 6.03x |
+| case 4 | 1.59x | 1.59x |
+| case 5 | 30.4x | 34.3x |
 
 Records: `aiperf-bench/v1/bench/runs/2026-12-18-recheck/` (also Haiku runs). Claims ran above measurement on 3 of 5 cases, which is why verdicts must come from `perfctl`, not from the agent.
 
-## Required for the first public release (P0)
+## Required for version 1.0 (P0)
 
 Three missions on datacenter GPUs, each with its full `.perf/` ledger, verdicts, profiles and hardware inventory published:
 

@@ -1,6 +1,6 @@
 # Roadmap
 
-Goal: a standalone open-source optimizer that is measurably better than plain Claude Code, safe to leave running, and proven on real GPUs. Based on the [audit](AUDIT.md) of 2026-12-25; larger changes are described in [DESIGN_PROPOSALS.md](DESIGN_PROPOSALS.md). No release before the owner has seen the comparison (D-012).
+Goal: a standalone open-source optimizer that is measurably better than plain Claude Code, safe to leave running, and proven on real GPUs. Based on the [audit](AUDIT.md) of 2026-12-25; larger changes are described in [DESIGN_PROPOSALS.md](DESIGN_PROPOSALS.md). An attended Early Access release comes first (D-027); version 1.0 waits for the comparison (D-012).
 
 Last reviewed: 2026-12-25.
 
@@ -26,7 +26,7 @@ They are not interchangeable. A change of status names its evidence. P0 blocks t
 | 3 Safety and correctness | safe to leave alone, never fast but wrong | SAFE-1 to SAFE-8, COR-0 to COR-4 | In progress |
 | 4 Reliability | no result lost, spoiled or unrepeatable | REL-1 to REL-6, OBS-1 | In progress |
 | 5 Real workloads | the four priority workloads on real GPUs | REAL-1 to REAL-6 | Blocked |
-| 6 Product | others can use it | PROD-1 to PROD-6 | Not started |
+| 6 Product | others can use it | PROD-1 to PROD-6 | In progress |
 
 Next, in this order:
 
@@ -244,10 +244,10 @@ Each mission publishes its whole ledger, rejected changes and an honest stop inc
 - **Open:** none.
 
 ### PROD-2 Repository history before going public
-- **Priority:** P0. **Status:** Blocked. **Depends on:** the owner's decision.
-- **Accept:** decided and recorded in DECISIONS.
+- **Priority:** P0. **Status:** Implemented. **Depends on:** nothing.
+- **Accept:** decided and recorded in DECISIONS (D-028: public at the Early Access release, history unchanged).
 - **Tests:** none.
-- **Open:** older commits hold early benchmark files with solutions.
+- **Open:** from the release on, the ten benchmark cases in older commits are public with their solutions ([DISTRIBUTION.md](DISTRIBUTION.md)).
 
 ### PROD-3 Published records anyone can repeat
 - **Priority:** P0. **Status:** Not started. **Depends on:** REL-4, REAL-2 to REAL-5.
@@ -262,10 +262,10 @@ Each mission publishes its whole ledger, rejected changes and an honest stop inc
 - **Open:** the earlier January 2027 goal depends on GPU access.
 
 ### PROD-5 Easy start
-- **Priority:** P2. **Status:** Not started. **Depends on:** VAL-4.
-- **Accept:** one install command, a quick start on a laptop GPU and on CPU, one example per priority workload, issue templates.
-- **Tests:** the quick start runs in CI on CPU.
-- **Open:** none.
+- **Priority:** P1. **Status:** In progress. **Depends on:** nothing.
+- **Accept:** one install command, a quick start on a laptop GPU and on CPU, one example per priority workload, issue templates, an uninstall that leaves nothing behind.
+- **Tests:** `tests/test_release.py`; `examples/first_run/demo.py` runs in CI; `examples/pytorch_text/demo.py` runs by hand, because CI has no PyTorch.
+- **Open:** a quick start on a laptop GPU, and examples for training, CUDA kernels and data pipelines.
 
 ### PROD-6 Telemetry readers
 - **Priority:** P2. **Status:** Not started. **Depends on:** REAL-5.

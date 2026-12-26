@@ -1,0 +1,63 @@
+name: Bug report
+description: Something does not work, was refused by mistake, or gave a wrong result
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Everyone who can read this repository can read this. **Leave out** source code you may not share, keys, customer and host names, and the folders `.perf/snapshots/` and `.perf/outputs/`.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: The exact message helps most.
+    validations: {required: true}
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it too?
+      description: What you typed, in order. If the sample workload in examples/first_run shows it as well, say so.
+    validations: {required: true}
+  - type: dropdown
+    id: harm
+    attributes:
+      label: Did it do harm?
+      options:
+        - "No"
+        - It kept a wrong answer or recorded a false result
+        - It changed or removed files it should not have
+        - The machine froze or ran out of memory
+        - It let a dangerous command through
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes:
+      label: AIPERF version
+      description: "`claude plugin list` shows it"
+      placeholder: 0.3.0-beta.1
+    validations: {required: true}
+  - type: input
+    id: claude
+    attributes:
+      label: Claude Code version and model
+      placeholder: 2.1.358, Opus
+    validations: {required: true}
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installed as
+      options: [Plugin, Manual install (scripts/install.py)]
+    validations: {required: true}
+  - type: textarea
+    id: machine
+    attributes:
+      label: Machine
+      description: Operating system, Python version, CPU, GPU. The output of `perfctl doctor` is fine once you have removed private names and paths.
+    validations: {required: true}
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Before you send
+      options:
+        - label: I read this through and removed private data
+          required: true
