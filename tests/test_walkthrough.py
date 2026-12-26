@@ -172,9 +172,10 @@ class WalkthroughTest(unittest.TestCase):
             self.assertEqual(hot["name"], "main (app.py)")
             self.assertIn(".perf/bench/", s.write("app.py", FAST, refused=True))  # still no contract
 
-            # A change that does nothing is rejected and undone.
+            # A change that does not help is rejected and undone. It is a slower one, because the rule may keep an equal version by chance in a few of a
+            # hundred tries on a busy machine: how rarely is counted in test_light (test_real_gains_are_kept_and_equal_versions_are_not).
             self.contract(s, 1, "comment", hot)
-            s.write("app.py", SLOW + "# nothing\n")
+            s.write("app.py", SLOW.replace("    rest()\n", "    for _ in range(12):\n        rest()\n"))
             self.assertIn("verification", s.run("try --judge", ok=False))  # the judge is a separate agent, said before the runs
             s.agent("verification")
             res = self.try_change(s, 1)
