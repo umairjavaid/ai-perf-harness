@@ -2,6 +2,16 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-030 Work counts from its evidence, and an audit guards the gates (proposed, 2026-12-26)
+
+**Problem.** The owner's brief of 2026-12-26 asked that agents, skills, hooks, prioritisation and verification be checked by code on every change. Checked on main at 1419c4f: the verdict counted a request for an agent as its work (F10); a breakdown could reuse the profile of a version that no longer exists; a contract's `bottleneck.share` was never compared with the measured share, although the predicted gain and the ledger use it; a smaller share could go first with no reason; the route was chosen once from the number of GPUs; and nothing in CI failed when a gate was weakened while its tests still passed.
+
+**Decision.** Recorded from Claude Code 2.1.358 with a stand-in model: PostToolUse of the Agent tool fires at launch (`async_launched`), SubagentStop carries the agent's last message, an agent whose model call fails sends no SubagentStop and an empty one sends it without a message. So `pre_agent.py` records requests, `post_agent.py` launches and `subagent.py` starts and finishes, and the verdict counts a role only from a finish with an answer, from aiperf, recorded after the last verdict (in nanoseconds: verdicts now hold `judged_ns`). An empty finish is sent back once. The verdict and the contract hook refuse a stale profile, a claimed share more than 5 points from the measured one, and a smaller share ahead of a clearly larger, profiled, unparked one without `bottleneck.why_not_top`. `perfctl route` advises from the record. `audit/` holds the invariants, their tests and 28 mutants; CI runs both on every pull request and push.
+
+**Alternatives.** PostToolUse alone: it fires before the agent works. Reading the agent's transcript file: its format is not documented. Refusing an out-of-order contract with no way to explain it: a dependency or cheaper evidence is a good reason.
+
+**Trade-off.** A mission open during the update keeps counting old request rows, with a warning. Against a verdict written before this change (no `judged_ns`) the record is read by the whole second, so an agent that finished in that second is asked again. A profile registered in the same second as the last accept counts as fresh. A hand-written profile is judged by its file time, which catches reuse, not a forged time. Skill use cannot be observed by a hook and is not checked. A merge is blocked only once the owner makes the audit's checks required in the branch rules. Success: the audit passes, and each mutant fails it when applied.
+
 ## D-027 What the guard cannot hold is refused, and production is out of scope (accepted, 2026-12-25)
 
 **Problem.** The owner asked to restrict what lacks a guarantee, not only to document it. A job could still leave the guard through Docker's API, `docker` by its full path or a service of its own; several containers each got the whole budget; a detached container stayed after the run; and a person could approve a change to a production cluster.

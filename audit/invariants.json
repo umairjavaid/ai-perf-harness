@@ -1,0 +1,90 @@
+{
+  "about": "The critical properties of the optimisation workflow, each with the tests that protect it. audit/run.py contracts fails when one of these tests is missing, skipped or failing; audit/run.py mutants fails when weakening the code behind a property leaves every test green. Rename or remove a test only together with this file.",
+  "invariants": {
+    "DELEG": {
+      "what": "a method role counts for a verdict only when its agent finished with an answer, from aiperf, after the last verdict",
+      "tests": [
+        "test_audit_delegation.DelegationEvidenceTest",
+        "test_audit_delegation.DelegationRulesTest",
+        "test_hooks.TestHooks.test_verdict_requires_delegated_roles"
+      ]
+    },
+    "HOOKS": {
+      "what": "every hook is registered by plugin and installer on an event and tool the client sends; a gate that fails refuses",
+      "tests": [
+        "test_audit_hooks.RegistrationTest",
+        "test_audit_hooks.FailureTest",
+        "test_safety.DamagedMissionTest.test_any_fault_in_a_gate_refuses",
+        "test_safety.DamagedMissionTest.test_the_client_refuses_too_when_a_gate_fails"
+      ]
+    },
+    "GATES": {
+      "what": "no project change without a confirmed goal and an open contract; no stop with a contract open; state files and human switches stay perfctl's and the user's",
+      "tests": [
+        "test_hooks.TestHooks.test_edit_without_contract_blocked_in_active_mission",
+        "test_hooks.TestHooks.test_stop_gate_on_by_default",
+        "test_hooks.TestHooks.test_state_file_write_blocked",
+        "test_hooks.TestHooks.test_ledger_tamper_blocked",
+        "test_hooks.TestHooks.test_agent_cannot_approve",
+        "test_hooks.TestHooks.test_unconfirmed_mission_cannot_be_active",
+        "test_hooks.TestHooks.test_live_kubectl_blocked",
+        "test_mission_state.MissionStateTest",
+        "test_audit_workflow.TeamIteration"
+      ]
+    },
+    "PRIO": {
+      "what": "a contract targets a share measured by a profiler on the current version, claims the measured share, and goes after the largest first or says why",
+      "tests": [
+        "test_audit_priorities.Scenarios",
+        "test_audit_priorities.AfterAnAcceptedChangeTest",
+        "test_perfctl.TestLoop.test_rank",
+        "test_perfctl.TestPlanningChecks.test_rank_marks_parked",
+        "test_perfctl.TestLoop.test_attempt_limit_parks_bottleneck"
+      ]
+    },
+    "VERIFY": {
+      "what": "no accept without a passed answer check or a recorded human waiver; a faster wrong answer is rejected; insufficient evidence is void or suspicious, not accept",
+      "tests": [
+        "test_undo_outputs_pairs.Outputs.test_a_faster_wrong_answer_is_rejected",
+        "test_undo_outputs_pairs.Outputs.test_nothing_is_accepted_without_a_check_of_the_answer",
+        "test_perfctl.TestLoop.test_guard_breaks_reject",
+        "test_perfctl.TestLoop.test_unmeasured_guard_is_broken",
+        "test_perfctl.TestLoop.test_suspicious_then_rerun",
+        "test_perfctl.TestLoop.test_recipe_mismatch_voids",
+        "test_perfctl.TestLoop.test_mechanism_only_is_reject_shifted",
+        "test_perfctl.TestHardening.test_short_runs_void"
+      ]
+    },
+    "ROLLBACK": {
+      "what": "a reject puts the files back; a damaged copy is refused; an interrupted verdict is finished or undone and never counted twice",
+      "tests": [
+        "test_undo_outputs_pairs.Undo",
+        "test_journal.RecordTest",
+        "test_journal.KillTest"
+      ]
+    },
+    "ROUTE": {
+      "what": "the light route stays light for simple work; the record, not machine size alone, calls for a specialist or the team",
+      "tests": [
+        "test_audit_routing.DecisionTest",
+        "test_audit_routing.LightMissionTest"
+      ]
+    },
+    "LOOP": {
+      "what": "a rejected idea is not retried in the same context; oscillation and void loops stop; repeated identical delegations are refused",
+      "tests": [
+        "test_perfctl.TestLoop.test_rejected_change_not_retried_until_context_changes",
+        "test_perfctl.TestLoop.test_oscillation_block",
+        "test_perfctl.TestLoop.test_void_loop_stops_the_mission",
+        "test_audit_delegation.DelegationEvidenceTest.test_an_identical_request_that_already_answered_is_refused"
+      ]
+    },
+    "AUDIT": {
+      "what": "the audit itself: a missing, skipped or failing critical test fails it, and so does a mutant nobody catches",
+      "tests": [
+        "test_audit_runner.RunnerTest",
+        "test_audit_ci.WorkflowTest"
+      ]
+    }
+  }
+}

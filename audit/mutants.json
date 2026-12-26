@@ -1,0 +1,319 @@
+{
+ "about": "Each mutant weakens one gate on purpose, in a copy of the repository. audit/run.py mutants runs the named tests on the copy and fails if they all pass. A mutant that no longer applies (its text moved) also fails the audit, so a refactor updates it in the same pull request.",
+ "mutants": [
+  {
+   "id": "deleg-request-counts",
+   "invariant": "DELEG",
+   "what": "a request alone counts as a finished role",
+   "file": "scripts/aiperf/delegation.py",
+   "find": "return row.get(\"phase\") == \"finished\" and int(row.get(\"answer_chars\") or 0) >= MIN_ANSWER_CHARS",
+   "replace": "return row.get(\"phase\") in (\"finished\", \"requested\")",
+   "tests": [
+    "test_audit_delegation"
+   ]
+  },
+  {
+   "id": "deleg-empty-answer-counts",
+   "invariant": "DELEG",
+   "what": "an empty answer counts",
+   "file": "scripts/aiperf/delegation.py",
+   "find": "return row.get(\"phase\") == \"finished\" and int(row.get(\"answer_chars\") or 0) >= MIN_ANSWER_CHARS",
+   "replace": "return row.get(\"phase\") == \"finished\"",
+   "tests": [
+    "test_audit_delegation"
+   ]
+  },
+  {
+   "id": "deleg-stale-window",
+   "invariant": "DELEG",
+   "what": "work recorded in the second of the last verdict counts for the next one, whatever its order",
+   "file": "scripts/aiperf/delegation.py",
+   "find": "    return [r for r in rows if (r[\"at_ns\"] > ns if ns and isinstance(r.get(\"at_ns\"), int) else str(r.get(\"at\", \"\")) > at)]",
+   "replace": "    return [r for r in rows if str(r.get(\"at\", \"\")) >= at]",
+   "tests": [
+    "test_audit_delegation.DelegationEvidenceTest.test_work_in_the_same_second_counts_by_its_order"
+   ]
+  },
+  {
+   "id": "deleg-same-second-lost",
+   "invariant": "DELEG",
+   "what": "an agent that finishes in the verdict's second, after it, is not counted",
+   "file": "scripts/aiperf/delegation.py",
+   "find": "    return [r for r in rows if (r[\"at_ns\"] > ns if ns and isinstance(r.get(\"at_ns\"), int) else str(r.get(\"at\", \"\")) > at)]",
+   "replace": "    return [r for r in rows if str(r.get(\"at\", \"\")) > at]",
+   "tests": [
+    "test_audit_delegation.DelegationEvidenceTest.test_work_in_the_same_second_counts_by_its_order"
+   ]
+  },
+  {
+   "id": "deleg-other-plugin",
+   "invariant": "DELEG",
+   "what": "another plugin's agent of the same name counts",
+   "file": "scripts/aiperf/delegation.py",
+   "find": "    if \":\" in t:\n        return None\n",
+   "replace": "    if \":\" in t:\n        return t.split(\":\")[-1]\n",
+   "tests": [
+    "test_audit_delegation"
+   ]
+  },
+  {
+   "id": "deleg-verdict-skips-roles",
+   "invariant": "DELEG",
+   "what": "perfctl verdict no longer checks the roles",
+   "file": "scripts/perfctl.py",
+   "find": "    _refuse_without_roles(m)\n    # Every mode profiles",
+   "replace": "    # Every mode profiles",
+   "tests": [
+    "test_audit_delegation",
+    "test_audit_workflow"
+   ]
+  },
+  {
+   "id": "deleg-request-unmarked",
+   "invariant": "DELEG",
+   "what": "the request hook writes rows that read as the old, trusted format",
+   "file": "scripts/hooks/pre_agent.py",
+   "find": "{\"phase\": \"requested\", \"subagent_type\": st,",
+   "replace": "{\"subagent_type\": st,",
+   "tests": [
+    "test_audit_delegation"
+   ]
+  },
+  {
+   "id": "loop-duplicate-delegation",
+   "invariant": "LOOP",
+   "what": "an identical request that already answered runs again",
+   "file": "scripts/hooks/pre_agent.py",
+   "find": "        if twin:",
+   "replace": "        if False:",
+   "tests": [
+    "test_audit_delegation.DelegationEvidenceTest.test_an_identical_request_that_already_answered_is_refused"
+   ]
+  },
+  {
+   "id": "hooks-no-finish-hook",
+   "invariant": "HOOKS",
+   "what": "SubagentStop is no longer registered by the plugin",
+   "file": "hooks/hooks.json",
+   "find": "\"SubagentStop\": [",
+   "replace": "\"SubagentStopX\": [",
+   "tests": [
+    "test_audit_hooks"
+   ]
+  },
+  {
+   "id": "hooks-installer-no-agent-gate",
+   "invariant": "HOOKS",
+   "what": "the manual installer stops registering the agent gate",
+   "file": "scripts/install.py",
+   "find": "{\"matcher\": \"Agent|Task\", \"hooks\": [cmd(\"pre_agent.py\")]}",
+   "replace": "{\"matcher\": \"Agentx\", \"hooks\": [cmd(\"pre_agent.py\")]}",
+   "tests": [
+    "test_audit_hooks"
+   ]
+  },
+  {
+   "id": "hooks-gate-fails-open",
+   "invariant": "HOOKS",
+   "what": "a crashing gate exits 1, which the client lets through",
+   "file": "scripts/hooks/_common.py",
+   "find": "    os._exit(2)",
+   "replace": "    os._exit(1)",
+   "tests": [
+    "test_audit_hooks.FailureTest",
+    "test_safety.DamagedMissionTest"
+   ]
+  },
+  {
+   "id": "hooks-onfailure-dropped",
+   "invariant": "HOOKS",
+   "what": "the plugin's Bash gate no longer refuses when it cannot run",
+   "file": "hooks/hooks.json",
+   "find": "\"command\": \"python3 \\\"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/pre_bash.py\\\"\",\n            \"timeout\": 10,\n            \"onFailure\": \"block\"",
+   "replace": "\"command\": \"python3 \\\"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/pre_bash.py\\\"\",\n            \"timeout\": 10",
+   "tests": [
+    "test_audit_hooks"
+   ]
+  },
+  {
+   "id": "gates-edit-without-contract",
+   "invariant": "GATES",
+   "what": "an edit is allowed with no contract open",
+   "file": "scripts/hooks/pre_edit.py",
+   "find": "    if not ready and not shellwrite.scratch(Path(path), m)",
+   "replace": "    if False and not shellwrite.scratch(Path(path), m)",
+   "tests": [
+    "test_hooks.TestHooks.test_edit_without_contract_blocked_in_active_mission",
+    "test_audit_workflow"
+   ]
+  },
+  {
+   "id": "gates-stop-with-open-contract",
+   "invariant": "GATES",
+   "what": "Claude may stop with a contract open",
+   "file": "scripts/hooks/stop_gate.py",
+   "find": "    if oc:\n        block(",
+   "replace": "    if False:\n        block(",
+   "tests": [
+    "test_hooks.TestHooks.test_stop_gate_on_by_default",
+    "test_audit_workflow"
+   ]
+  },
+  {
+   "id": "gates-delegations-writable",
+   "invariant": "GATES",
+   "what": "the delegation record is no longer protected from the shell",
+   "file": "scripts/aiperf/shellwrite.py",
+   "find": "\"tried.jsonl\", \"delegations.jsonl\", \"confirmations.jsonl\"",
+   "replace": "\"tried.jsonl\", \"confirmations.jsonl\"",
+   "tests": [
+    "test_hooks.TestHooks.test_verdict_requires_delegated_roles"
+   ]
+  },
+  {
+   "id": "gates-heavy-job-unguarded",
+   "invariant": "GATES",
+   "what": "a heavy job outside the guard is let through",
+   "file": "scripts/hooks/pre_bash.py",
+   "find": "    if not h[\"allow\"]:",
+   "replace": "    if False:",
+   "tests": [
+    "test_hooks.TestHooks.test_profiler_launching_the_workload_needs_the_guard"
+   ]
+  },
+  {
+   "id": "prio-no-profile-needed",
+   "invariant": "PRIO",
+   "what": "a verdict needs no profile",
+   "file": "scripts/perfctl.py",
+   "find": "    why = _profile_missing(m, c)\n    if why:\n        sys.exit(\"perfctl: refused: \" + why)",
+   "replace": "    why = None",
+   "tests": [
+    "test_audit_workflow.TeamIteration.test_no_verdict_without_a_profile",
+    "test_audit_priorities"
+   ]
+  },
+  {
+   "id": "prio-stale-profile",
+   "invariant": "PRIO",
+   "what": "a registered profile from before the last accept counts",
+   "file": "scripts/aiperf/evidence.py",
+   "find": "        if since and str(e.get(\"at\", \"\")) < since:",
+   "replace": "        if False:",
+   "tests": [
+    "test_audit_priorities"
+   ]
+  },
+  {
+   "id": "prio-stale-file",
+   "invariant": "PRIO",
+   "what": "an unregistered evidence file from before the last accept counts",
+   "file": "scripts/aiperf/evidence.py",
+   "find": "    if since and _iso(p.stat().st_mtime) < since:",
+   "replace": "    if False:",
+   "tests": [
+    "test_audit_priorities"
+   ]
+  },
+  {
+   "id": "prio-claimed-share",
+   "invariant": "PRIO",
+   "what": "a contract may claim any share",
+   "file": "scripts/aiperf/evidence.py",
+   "find": "SHARE_SLACK = 0.05",
+   "replace": "SHARE_SLACK = 1.0",
+   "tests": [
+    "test_audit_priorities",
+    "test_audit_workflow"
+   ]
+  },
+  {
+   "id": "prio-order",
+   "invariant": "PRIO",
+   "what": "a much larger measured share may be passed over without a reason",
+   "file": "scripts/aiperf/evidence.py",
+   "find": "CLEARLY_LARGER = 0.05",
+   "replace": "CLEARLY_LARGER = 1.0",
+   "tests": [
+    "test_audit_priorities"
+   ]
+  },
+  {
+   "id": "verify-no-answer-check",
+   "invariant": "VERIFY",
+   "what": "a faster version is accepted with no check of its answer",
+   "file": "scripts/perfctl.py",
+   "find": "    if res[\"verdict\"] in (\"accept\", \"suspicious\") and not answer:",
+   "replace": "    if False:",
+   "tests": [
+    "test_undo_outputs_pairs.Outputs.test_nothing_is_accepted_without_a_check_of_the_answer"
+   ]
+  },
+  {
+   "id": "rollback-no-undo",
+   "invariant": "ROLLBACK",
+   "what": "a rejected change keeps its files",
+   "file": "scripts/perfctl.py",
+   "find": "    undo = res[\"verdict\"] == \"reject\" and not a.keep_changes",
+   "replace": "    undo = False and not a.keep_changes",
+   "tests": [
+    "test_undo_outputs_pairs.Undo.test_reject_puts_files_back"
+   ]
+  },
+  {
+   "id": "rollback-tamper-ignored",
+   "invariant": "ROLLBACK",
+   "what": "a verdict is judged on top of records changed outside perfctl",
+   "file": "scripts/perfctl.py",
+   "find": "def _refuse_if_tampered(m: Mission, what: str) -> None:\n    found = integrity.verify(m.root)[\"problems\"]\n    if found:",
+   "replace": "def _refuse_if_tampered(m: Mission, what: str) -> None:\n    found = integrity.verify(m.root)[\"problems\"]\n    if False:",
+   "tests": [
+    "test_journal.RecordTest"
+   ]
+  },
+  {
+   "id": "route-never-escalates",
+   "invariant": "ROUTE",
+   "what": "repeated failures never call for help",
+   "file": "scripts/aiperf/route.py",
+   "find": "FAILS_STRONG = 2",
+   "replace": "FAILS_STRONG = 99",
+   "tests": [
+    "test_audit_routing"
+   ]
+  },
+  {
+   "id": "route-machine-size-decides",
+   "invariant": "ROUTE",
+   "what": "many GPUs alone call the team",
+   "file": "scripts/aiperf/route.py",
+   "find": "STRENGTH = {\"repeated_failures\": \"strong\", \"many_layers\": \"medium\", \"unexplained\": \"medium\", \"wide_hardware\": \"medium\", \"engine\": \"weak\"}",
+   "replace": "STRENGTH = {\"repeated_failures\": \"strong\", \"many_layers\": \"medium\", \"unexplained\": \"medium\", \"wide_hardware\": \"strong\", \"engine\": \"weak\"}",
+   "tests": [
+    "test_audit_routing"
+   ]
+  },
+  {
+   "id": "audit-skips-pass",
+   "invariant": "AUDIT",
+   "what": "the audit lets a skipped critical test count as protection",
+   "file": "audit/run.py",
+   "find": "            for t, why in res.skipped:\n                problems.append(",
+   "replace": "            for t, why in res.skipped:\n                (",
+   "tests": [
+    "test_audit_runner"
+   ]
+  },
+  {
+   "id": "audit-ci-path-filter",
+   "invariant": "AUDIT",
+   "what": "the audit workflow stops running for changes outside a few paths",
+   "file": ".github/workflows/audit.yml",
+   "find": "on:\n  pull_request:\n",
+   "replace": "on:\n  pull_request:\n    paths: [\"docs/**\"]\n",
+   "tests": [
+    "test_audit_ci"
+   ]
+  }
+ ]
+}
