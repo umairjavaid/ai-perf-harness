@@ -2699,7 +2699,7 @@ def cmd_time(a, m: Mission):
     found = {k: v for k, v in found.items() if k not in outside}
     best = light.note_times(m, {k: v / whole for k, v in found.items()}, " ".join(cmd)[:300], whole)
     total = sum(found.values())
-    out({"recorded": {k: round(v, 4) for k, v in sorted(found.items(), key=lambda kv: -kv[1])}, "seconds_in_parts": round(total, 4),
+    out({"recorded" if best else "timed_but_not_counted": {k: round(v, 4) for k, v in sorted(found.items(), key=lambda kv: -kv[1])}, "seconds_in_parts": round(total, 4),
          "command_took": round(wall, 4), "best_version_takes": base["median"],
          "shares": {k: f"{v / whole:.0%}" for k, v in sorted(found.items(), key=lambda kv: -kv[1])},
          **({"not_in_the_goal": outside, "about_them": f"longer than the {base['metric']} of the best version, so they are not part of it and were not recorded"} if outside else {}),
@@ -2779,7 +2779,7 @@ def _light_close(a, m: Mission):
     res = dict(stand, status=m.status(), goal=light.confirmed(m), why=why, report=str(m.root / "reports" / "report.md"))
     res.update(snapshot.not_covered(m))
     if todo:
-        res["tell_the_user"] = f"closed before everything big was tried: {raw['unfinished']}"
+        res["tell_the_user"] = f"closed before the work on everything big was finished: {raw['unfinished']}"
     if final:
         res["original_and_best_in_turn"] = final
         res["claim"] = f"tell the user this result: {final['times_better']} times better. Timings of your own, made minutes apart, are not comparable"

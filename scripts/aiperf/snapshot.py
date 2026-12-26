@@ -326,15 +326,16 @@ def _before_folder(m: Mission, d: Path, f: str, removes: bool) -> None:
 
 def not_covered(m: Mission) -> dict:
     """For an answer that says a version is in place: files and folders of which that may not be true."""
-    changed = unseen(m)
-    gone = {**also(m)["not_covered"], **{f: UNSEEN for f in changed[:10]}}
+    changed, late = unseen(m), (read_json(m.root / WATCHED) or {}).get("late", [])
+    gone = {**also(m)["not_covered"], **{f: LATE if f in late else UNSEEN for f in changed[:10]}}
     if len(changed) > 10:
-        gone[f"{len(changed) - 10} more files"] = UNSEEN
+        gone[f"{len(changed) - 10} more files"] = "as the files above"
     gone.update({d: "perfctl neither copies nor watches what is in there" for d in (read_json(m.root / WATCHED) or {}).get("unwatched", [])})
     return {"not_covered": gone, "about_not_covered": "these may differ from that version: tell the user"} if gone else {}
 
 
 WATCHED = "snapshots/watched.json"
+LATE = "changed by a script or the program itself before Claude edited it. perfctl copied it only then, so what it held in the original is lost"
 UNSEEN = "changed since the original was measured, without an edit that perfctl saw (a script or the program itself). There is no copy, so it was not put back"
 
 
@@ -393,10 +394,21 @@ def unseen(m: Mission) -> list[str]:
         return []
     now, known = _uncopied(m)[0], {*also(m)["files"], *seen["written"]}
     was = seen["files"]
-    settings = CODE_SUFFIXES | {".json", ".yaml", ".yml"}
-    root = project(m)
+    root, folders = project(m), {str(Path(f).parent) for f in was}
+
+    def places(f: str) -> set:
+        """Where a result like this one may turn up: its folder, and the one above when each run makes a folder of its own."""
+        d = Path(f).parent
+        up = d.parent if str(d) not in folders and len(d.parts) > 1 else d
+        return {(str(d), Path(f).suffix), (str(up), Path(f).suffix)}
+
+    results = set().union(*(places(f) for f in seen["written"] if f not in was))
+
+    def counts(f: str) -> bool:
+        return Path(f).suffix in CODE_SUFFIXES or (Path(f).suffix in {".json", ".yaml", ".yml"} and not places(f) & results)
+
     return sorted({*seen["late"], *(f for f, x in was.items() if f not in known and now.get(f) != x and (f in now or not (root / f).exists())),
-                   *(f for f in now if f not in was and f not in known and Path(f).suffix in settings)})
+                   *(f for f in now if f not in was and f not in known and counts(f))})
 
 
 def note_generated(m: Mission, n: int, start: dict) -> None:

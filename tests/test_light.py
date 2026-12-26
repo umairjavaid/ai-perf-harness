@@ -428,7 +428,9 @@ class LightMissionTest(unittest.TestCase):
         self.time_parts(score=0.3, load=0.1, start=0.02)
         self.assertIn("bring it into the project", self.time_parts(tried, score=0.1)["next"])
         self.assertIn("score", s.run('left score load start --why "load=the disk, measured"')["split"])
-        self.assertIn("score", s.run("next")["why"])
+        for said in (s.run("next")["why"], s.run("close", ok=False)):  # an attempt on record is never called "not tried"
+            self.assertRegex(said, r"score \(\d+%, tried in a scratch copy, where its own timer showed less time")
+            self.assertNotIn("not tried yet", said)
         self.assertIn("not faster", self.time_parts(tried, score=0.35)["next"])
         self.assertIn("perfctl close", s.run("left")["next"])
         self.assertIn("score in blocks", s.run("close")["report"] and (s.dir / ".perf/reports/report.md").read_text())
@@ -658,7 +660,7 @@ class LightMissionTest(unittest.TestCase):
             s.run('close --left "nothing"', ok=False)  # sent back to the second pass, but never more often than this
         res = s.run('close --left "nothing"')
         self.assertIn("confirmed by tester", res["goal"])
-        self.assertIn("before everything big was tried", res["tell_the_user"])
+        self.assertIn("before the work on everything big was finished", res["tell_the_user"])
         self.assertEqual(self.app.read_text(), app(0.1, 0.1))
 
     @unittest.skipUnless(shutil.which("cc"), "no C compiler")

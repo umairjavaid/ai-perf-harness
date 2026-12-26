@@ -125,7 +125,7 @@ def build(m: Mission) -> str:
         L.append(f"- **Not put back, no copy**: {', '.join(loose)}. A script or the program itself changed these, or they could not be "
                  "watched, so the version in the project may differ there from what was measured.")
     if mi.get("unfinished"):
-        L.append(f"- **Closed before everything big was tried**: {mi['unfinished']}")
+        L.append(f"- **Closed before the work on everything big was finished**: {mi['unfinished']}")
     fired = stop.get("fired") or []
     if mi.get("mode") == "light":
         L.append(f"- **Status**: {mi.get('status')}.")

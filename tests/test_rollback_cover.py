@@ -172,7 +172,7 @@ class RollbackCoverTest(unittest.TestCase):
             res = s.run(f"use {version}")
             self.assertEqual((res.get("in_place"), res["in_place_except_not_covered"], list(res["not_covered"])), (None, version, ["settings/run.json"]))
         s.write("settings/run.json", "N = 2\n")  # copied only now, so the first content is still lost
-        self.assertIn("settings/run.json", s.run("use original")["not_covered"])
+        self.assertIn("copied it only then", s.run("use original")["not_covered"]["settings/run.json"])
         s.run("use best")
         self.assertIn("settings/run.json", s.run('close --stopped "enough"')["not_covered"])
         self.assertIn("settings/run.json", s.run("use original")["not_covered"])
@@ -185,6 +185,28 @@ class RollbackCoverTest(unittest.TestCase):
         self.assertEqual(s.run("use original")["in_place"], "original")
         (s.dir / "shared/late.py").write_text("N = 1\n")
         self.assertEqual(list(s.run("use original")["not_covered"]), ["shared/late.py"])
+
+    def test_a_program_that_writes_a_new_result_file_on_every_run(self):
+        """In a folder of results, and in a folder for each run: neither is a change of the program."""
+        folder = self.top / "writer"
+        (folder / "settings").mkdir(parents=True)
+        (folder / "settings/run.json").write_text("{}")
+        (folder / ".gitignore").write_text("settings/\nshared/\n")
+        git(folder, "init", "-q")
+        s = Session(self, str(folder))
+        writes = ("import json, os, time\nk = str(time.time_ns())\nos.makedirs('shared/runs/' + k)\n"
+                  "for p in (f'shared/out/{k}.json', f'shared/runs/{k}/result.json'):\n    os.makedirs(os.path.dirname(p), exist_ok=True)\n"
+                  "    json.dump({'k': k}, open(p, 'w'))\n")
+        (s.dir / "app.py").write_text(writes + app(0.3, 0.1))
+        s.run('start "faster" --keep "loads the scores" --run "python3 app.py" --output out.json --device cpu --memory-gb 0.5')
+        s.run("confirm-slo --by tester", human=True)
+        s.run("measure")
+        s.write("app.py", writes + app(0.05, 0.1))
+        self.assertEqual(s.run('check "faster" --part load=0.2 --less none')["verdict"], "kept")
+        subprocess.run([sys.executable, "app.py"], cwd=s.dir, check=True, capture_output=True)
+        self.assertEqual(s.run("use original")["in_place"], "original")
+        (s.dir / "settings/extra.json").write_text("{}")
+        self.assertEqual(list(s.run("use original")["not_covered"]), ["settings/extra.json"])
 
     def test_a_file_without_a_copy_is_no_success(self):
         s = self.s
