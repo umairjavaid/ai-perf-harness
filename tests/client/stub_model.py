@@ -1,8 +1,9 @@
-"""Scripted stand-in for the Anthropic Messages API: the main session delegates once to the subagent `probe`, then ends."""
+"""A scripted stand-in for the Anthropic Messages API, for tests/client/record_hooks.py. The main session delegates once to the agent
+`probe`, then ends. Mode ok: the agent answers; empty: it ends with nothing to say; error: its model call fails. Localhost only."""
 import json, sys, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 MODE = sys.argv[2] if len(sys.argv) > 2 else "ok"   # ok | empty
-LOG = open("requests.log", "a")
+LOG = open("requests.log", "a")  # in the recorder's temporary folder
 
 def sse(events):
     return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)

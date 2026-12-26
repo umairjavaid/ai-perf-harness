@@ -1,5 +1,7 @@
 """Audit invariant ROUTE: the light route stays light for simple work, and the record (not the machine's size alone) says
 when to ask one specialist or hand over to the team."""
+from __future__ import annotations
+
 import json
 import sys
 import tempfile

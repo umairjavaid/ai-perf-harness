@@ -1,5 +1,7 @@
 """Audit invariant PRIO: a contract targets the share the profile of the current version measured, reads it truly, and goes
 after the largest one first or says why not. Controlled scenarios from the owner's brief of 2026-12-26."""
+from __future__ import annotations
+
 import json
 import os
 import sys

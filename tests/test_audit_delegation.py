@@ -4,6 +4,8 @@ The hook payloads come from Claude Code 2.1.358 driven by a stand-in model (test
 answers, one that ends with nothing to say, and one whose model call fails. Each is replayed through the real hook scripts,
 then `perfctl verdict` decides.
 """
+from __future__ import annotations
+
 import json
 import sys
 import unittest
