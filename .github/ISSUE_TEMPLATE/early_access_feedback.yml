@@ -1,0 +1,63 @@
+name: Early Access feedback
+description: You tried AIPERF on a workload. Tell us how it went, also when it did not help
+labels: [feedback]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. A mission that did not help is as useful to us as one that did. Everything here is voluntary, and everyone who can read this repository can read it. **Leave out** source code, keys, customer names and anything your employer would not want shared. Rough numbers are fine.
+  - type: dropdown
+    id: workload
+    attributes:
+      label: What kind of program?
+      options: [LLM inference or serving, Other model inference, Model training, CUDA or GPU kernels, Data loading or preprocessing, Other Python, Something else]
+    validations: {required: true}
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware
+      placeholder: 8 cores, 32 GB, one RTX 4090
+    validations: {required: true}
+  - type: dropdown
+    id: result
+    attributes:
+      label: How did it end?
+      options:
+        - Faster, and I kept the change
+        - Faster, but I did not keep the change
+        - No useful speedup
+        - It gave up or got stuck
+        - It never got started
+    validations: {required: true}
+  - type: input
+    id: numbers
+    attributes:
+      label: Before and after
+      description: The report's first lines have them. Say so if you timed it again yourself.
+      placeholder: 41 s to 12 s, timed again by me
+  - type: dropdown
+    id: correct
+    attributes:
+      label: Was the answer still right?
+      options: ["Yes, I checked", "Yes, going by AIPERF's check", "No", "Not sure"]
+    validations: {required: true}
+  - type: dropdown
+    id: plain
+    attributes:
+      label: Would plain Claude Code have done as well?
+      options: ["I tried it: AIPERF did better", "I tried it: about the same", "I tried it: plain did better", "I did not try"]
+    validations: {required: true}
+  - type: textarea
+    id: friction
+    attributes:
+      label: What confused you, slowed you down or was refused for no good reason?
+  - type: textarea
+    id: missing
+    attributes:
+      label: What would make you use it again?
+  - type: input
+    id: version
+    attributes:
+      label: AIPERF version, and the model in Claude Code
+      placeholder: 0.3.0-beta.1, Opus
+    validations: {required: true}

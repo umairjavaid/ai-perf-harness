@@ -45,6 +45,16 @@ Newest first. Each entry: date, decision, why, status. "Proposed" means waiting 
 
 **Trade-off.** perfctl sees only the parts Claude names, so two changes inside one part look like one. A change can move time into another part, which the worked-out shares miss; `close` asks for a real timing. One change at a time needs more checks. Kept from D-014: Claude is free in its ideas, doing less work needs the user's yes, and nothing makes it stop earlier. Not proven yet: 13 sessions follow. Success: 90% of the versions in five known apps are one change to the largest part (or say why not), timed, with the answer checked, at no more than twice plain Claude Code's tokens; and the right card is opened in 7 of 8 cases.
 
+## D-028 Early Access before the comparison is finished (accepted, 2026-12-25)
+
+**Problem.** D-012 held every release until experiments show whether the harness helps. Real users and their workloads are the fastest way to learn that, and what to fix.
+
+**Decision.** The owner wants a controlled Early Access release for the first 10 to 20 engineers now. This replaces D-012 for prereleases (0.x versions marked beta); version 1.0 still waits for the comparison. The conditions: it installs and uninstalls cleanly, the core tests pass, the first optimization can be repeated, limits and unvalidated parts are named, and nothing claims an advantage over plain Claude Code. It is attended only: permission prompts stay on, and no document shows an unattended run. AIPERF collects nothing; feedback is what users write themselves.
+
+**The repository.** It becomes public with its history as it is; the owner did this on 2026-12-26, shortly before the release. The owner chose this twice on 2026-12-25. The first time they were told that the history holds solutions to retired benchmark cases, which was wrong: they belong to ten cases still in use. The second time they knew that, and that a clean public repository was recommended ([DISTRIBUTION.md](DISTRIBUTION.md)). From the release on, those ten cases count as public. Tagging and publishing still need the owner's yes.
+
+**Trade-off.** Early users may find that it costs more than it gives. The documents say so first.
+
 ## D-027 What the guard cannot hold is refused, and production is out of scope (accepted, 2026-12-25)
 
 **Problem.** The owner asked to restrict what lacks a guarantee, not only to document it. A job could still leave the guard through Docker's API, `docker` by its full path or a service of its own; several containers each got the whole budget; a detached container stayed after the run; and a person could approve a change to a production cluster.
