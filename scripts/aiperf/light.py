@@ -302,12 +302,21 @@ def unjudged(m: Mission) -> list[dict]:
     return [r for r in read_jsonl(m.root / "timings.jsonl") if r.get("unjudged")]
 
 
-def note_times(m: Mission, shares: dict, source: str) -> bool:
-    """Store part times that perfctl saw itself. True when they are about the best version, False when the project was already edited."""
+def note_times(m: Mission, shares: dict, source: str, whole: float | None = None) -> bool:
+    """Store part times that perfctl saw itself. True when they are about the best version, False when the project was already edited.
+
+    `whole`: the seconds that the shares are of."""
     best = not edits(m)
     append_jsonl(m.root / "timings.jsonl", {"version": m.baseline()["iteration"], "best": best, "shares": {k: round(v, 4) for k, v in shares.items()},
-                                            "source": source, "at": now_iso()})
+                                            **({"of_seconds": whole} if whole else {}), "source": source, "at": now_iso()})
     return best
+
+
+def timed_whole(m: Mission, parts: list) -> float | None:
+    """The seconds that the recorded shares of these parts are of, so that an attempt is compared in the same terms."""
+    now, wanted = (m.baseline() or {}).get("iteration"), {p.lower() for p in parts}
+    rows = [r for r in read_jsonl(m.root / "timings.jsonl") if r["best"] and r["version"] == now and wanted & {k.strip().lower() for k in r["shares"]}]
+    return rows[-1].get("of_seconds") if rows else None
 
 
 def timings(m: Mission) -> dict:
@@ -361,6 +370,24 @@ def parse_parts(items: list, base: dict, seen: dict, claimed: dict | None = None
     return out, timed
 
 
+SECONDS = {"s": 1.0, "sec": 1.0, "secs": 1.0, "second": 1.0, "seconds": 1.0, "ms": 1e-3, "millisecond": 1e-3, "milliseconds": 1e-3, "us": 1e-6}
+LONGER = 1.1  # a part this many times longer than the goal's time is not inside it
+
+
+def whole_seconds(base: dict, wall: float, found: dict) -> float:
+    """The seconds that a part is a share of: the best version's time in the goal's own metric.
+
+    The timing command also compiles, starts containers or loads what the goal does not count, so its own time would make every part look small.
+    It is used only when the goal is not a time, or no part fits into the goal's time."""
+    if base["metric"] == "wall_seconds":
+        return base["median"]
+    unit = SECONDS.get(str(base.get("unit") or re.split(r"[^A-Za-z]+", base["metric"])[-1]).lower())
+    if unit is None or base["direction"] != "lower" or base["median"] <= 0:
+        return wall
+    whole = base["median"] * unit
+    return whole if any(0 < v <= whole * LONGER for v in found.values()) else wall
+
+
 ELSEWHERE = re.compile(r"\b(docker|podman|nerdctl|kubectl)\b")
 
 
@@ -380,6 +407,15 @@ def _command_texts(recipe: dict, root) -> tuple[list, bool]:
         except OSError:
             pass
     return texts, compiled
+
+
+BUILDS = re.compile(r"(?:^|[\s;&|(\"'/])(?:gcc|g\+\+|cc|c\+\+|clang|clang\+\+|nvcc|rustc|javac|cythonize|make|ninja|cargo|cmake\s+--build|go\s+(?:build|run)|"
+                    r"(?:docker|podman|buildx)\s+build|compose\b[^\n]*(?:\bbuild\b|--build))(?=$|[\s;&|)\"'])")
+
+
+def builds_itself(recipe: dict, root) -> bool:
+    """Does the measured command compile the program? Then each version is built when it is timed. A wrong yes times one binary twice, and nothing is kept."""
+    return any(BUILDS.search(t) for t in _command_texts(recipe, root)[0])
 
 
 CPUS = re.compile(r"--cpus[\"',=\s]+([\d.]+)|\bcpus:\s*[\"']?([\d.]+)")

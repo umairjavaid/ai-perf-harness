@@ -106,6 +106,27 @@ class RoundsTest(unittest.TestCase):
         self.assertIn("given up", res["reason"])
 
 
+class SharesTest(unittest.TestCase):
+    def test_the_time_that_parts_are_shares_of(self):
+        def whole(found, **base):
+            return light.whole_seconds({"metric": "seconds", "median": 2.0, "unit": None, "direction": "lower", **base}, 9.0, found)
+        self.assertEqual(whole({"a": 1.0}), 2.0)
+        self.assertEqual(whole({"a": 1.0, "setup": 5.0}), 2.0)
+        self.assertEqual(whole({"a": 5.0}), 9.0)  # added up over many requests: the command's time, as before
+        self.assertEqual(whole({"a": 0.1}, metric="latency_ms", median=200.0), 0.2)
+        self.assertEqual(whole({"a": 0.1}, metric="p99", unit="ms", median=200.0), 0.2)
+        self.assertEqual(whole({"a": 0.1}, metric="tokens_per_s", direction="higher"), 9.0)
+        self.assertEqual(whole({"a": 0.1}, metric="loss"), 9.0)
+
+    def test_commands_that_compile_the_program(self):
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "bench.sh").write_text("# make sure\ndocker compose run --build app\n")
+            (Path(t) / "plain.sh").write_text("# make\npython3 app.py --cc 3\ndocker run app\n")
+            for cmd, want in (("sh bench.sh", True), ("sh plain.sh", False), ("cargo run --release", True), ("make bench", True), ("./app", False),
+                              ("python3 makefile_reader.py", False), ("bash -c 'g++ -O2 a.cc && ./a.out'", True)):
+                self.assertEqual(light.builds_itself({"command": cmd.split()}, t), want, cmd)
+
+
 class ReadTimesTest(unittest.TestCase):
     def test_lines_that_name_a_part(self):
         text = "load=0.5\npart score = 250 ms\nscore: 0.05 s\n{\"write\": 0.1, \"name\": \"x\"}\nrows=1000\nhello world\n"
@@ -662,6 +683,55 @@ class LightMissionTest(unittest.TestCase):
         t = __import__("time").perf_counter()
         subprocess.run(["./p"], cwd=s.dir, check=True, capture_output=True)
         self.assertLess(__import__("time").perf_counter() - t, 0.7)  # the program was rebuilt from the best source
+
+    @unittest.skipUnless(shutil.which("cc"), "no C compiler")
+    def test_a_program_that_its_command_compiles_runs_in_turn(self):
+        s = self.s
+        src = '#include <stdio.h>\n#include <unistd.h>\nint main(void){usleep(%d);puts("42");return 0;}\n'
+        (s.dir / "p.c").write_text(src % 500000)
+        (s.dir / "run.sh").write_text("cc -o /tmp/aiperf-p-$$ p.c && /tmp/aiperf-p-$$; rm -f /tmp/aiperf-p-$$\n")
+        self.start(run="sh run.sh", more="--output -")
+        self.confirm()
+        s.run("measure")
+        s.write("p.c", src % 400000)
+        res = s.run('check "sleep less" --part load=0.1 --less none')
+        self.assertEqual(res["verdict"], "kept", res)
+        self.assertTrue(list((s.dir / ".perf/runs").glob("001-*-round*.json")))  # too small a gain for separate runs
+        self.end_with_final_check()
+
+    @unittest.skipUnless(shutil.which("cc"), "no C compiler")
+    def test_a_missing_build_command_is_asked_for_and_drops_nothing(self):
+        s = self.s
+        src = '#include <stdio.h>\n#include <unistd.h>\nint main(void){usleep(%d);puts("42");return 0;}\n'
+        (s.dir / "p.c").write_text(src % 500000)
+        (s.dir / "tool.py").write_text("import subprocess\nC = 'c' + 'c'\nsubprocess.run([C, '-o', '.perf/runs/p', 'p.c'], check=True)\n"
+                                       "print(subprocess.run(['.perf/runs/p'], capture_output=True, text=True).stdout)\n")
+        self.start(run="python3 tool.py", more="--output -")
+        self.confirm()
+        s.run("measure")
+        s.write("p.c", src % 400000)
+        self.assertIn("--build none", s.run('check "sleep less" --part load=0.1 --less none', ok=False))
+        self.assertEqual((s.dir / "p.c").read_text(), src % 400000)
+        self.assertEqual((s.dir / ".perf/ledger.jsonl").read_text() if (s.dir / ".perf/ledger.jsonl").exists() else "", "")
+        self.assertEqual(s.run('check "sleep less" --part load=0.1 --less none --build none')["verdict"], "kept")
+
+    def end_with_final_check(self):
+        for _ in range(light.MOST_REFUSALS):
+            self.s.run('close --left "nothing"', ok=False)
+        self.assertGreater(self.s.run('close --left "nothing"')["original_and_best_in_turn"]["times_better"], 1.05)
+
+    def test_parts_are_shares_of_the_goals_own_time(self):
+        s = self.s
+        self.app.write_text("import time\ntime.sleep(0.8)\nt = time.time()\ntime.sleep(0.4)\nprint('{\"seconds\": %.4f}' % (time.time() - t))\n"
+                            "open('out.json', 'w').write('{\"total\": 1}')\n")
+        self.start(more="--output out.json --metric seconds")
+        self.confirm()
+        self.assertLess(s.run("measure")["original"], 0.6)
+        res = self.time_parts(setup=0.8, search=0.2, sort=0.1)
+        self.assertEqual(res["not_in_the_goal"], {"setup": 0.8})
+        self.assertAlmostEqual(light.timings(Mission(s.dir / ".perf"))["search"], 0.5, delta=0.05)
+        res = self.time_parts('--tried "sort less" --part sort', sort=0.05)
+        self.assertIn("faster for sort", res["next"])
 
     def test_where_does_not_profile_the_client_of_a_container(self):
         s = self.s
