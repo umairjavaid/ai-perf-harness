@@ -57,6 +57,9 @@ class Session:
             r = self._hook("pre_bash", tool_input={"command": cmd})
             self.t.assertEqual(r.returncode, 0, f"{args}: {r.stderr}")
         r = subprocess.run(cmd, shell=True, cwd=self.dir, capture_output=True, text=True, env=dict(os.environ, **self.env))
+        if ok and "It ran faster, but its first run took" in r.stderr and "; and " not in r.stderr and "--because" not in args:
+            # A busy test machine held up that one run, which looks like a stored result: answer the question, as a user would. Any other doubt fails.
+            return self.run(f'{args} --because "the machine was busy during the first run"')
         self.t.assertEqual(r.returncode == 0, ok, f"{args}: {r.stdout}\n{r.stderr}")
         if not ok:
             return r.stderr

@@ -9,6 +9,7 @@ from helpers import ROOT
 from test_walkthrough import Session
 
 sys.path.insert(0, str(ROOT / "scripts"))
+from aiperf import doubts  # noqa: E402
 
 HEAD = "import json, os, pickle, sys, time\n"
 WORK = HEAD + "time.sleep({t})\nopen('out.txt', 'w').write('42')\n"
@@ -89,6 +90,20 @@ class FalseGainsTest(unittest.TestCase):
         self.assertEqual(self.check()["verdict"], "kept")
         self.assertIn("refused", s.run('measure --second "python3 app.py in.txt"', ok=False))
         self.assertIn("small.txt", (s.dir / ".perf/reports/report.md").read_text())
+
+    def test_a_gain_that_only_the_runs_in_turn_show_is_asked_about_too(self):
+        code = "import json, pathlib\n{count}open('out.txt', 'w').write('42')\nprint(json.dumps({{'seconds': {says}}}))\n"
+        s = self.begin(code.format(count="", says="8.0"), "--metric seconds --unit s")
+        count = "c = pathlib.Path('../runs')\nn = len(c.read_text()) if c.exists() else 0\nc.write_text('x' * (n + 1))\n"
+        s.write("app.py", code.format(count=count, says="8.01 if n < 3 else 3.0"))
+        self.assertIn("moved out of the timed part", self.check(ok=False))
+        self.assertGreater(len((self.top / "runs").read_text()), 3, "the separate runs showed next to nothing, the runs in turn did")
+        self.assertFalse((s.dir / ".perf/verdicts/001.json").exists())
+        (self.top / "runs").unlink()
+        res = self.check('--because "a made-up number"')
+        self.assertEqual((res["verdict"], res["doubt"]["your_reason"]), ("kept", "a made-up number"), res)
+        run = s.read(".perf/runs/001-after.json")
+        self.assertAlmostEqual(doubts.per_start(run), run["wall_seconds"] / len(run["outcome"]["values"]))
 
     def test_work_that_left_the_timed_part(self):
         code = HEAD + "{before}t = time.time()\ntime.sleep({inside})\nopen('out.txt', 'w').write('42')\nprint(json.dumps({{'seconds': time.time() - t}}))\n"
