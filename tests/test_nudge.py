@@ -66,6 +66,17 @@ class NudgeTest(unittest.TestCase):
         self.s.run("report")
         self.assertIn("## Commands outside perfctl", (self.s.dir / ".perf/reports/report.md").read_text())
 
+    def test_times_printed_outside_perfctl_are_asked_for(self):
+        s = self.s
+        (s.dir / "app.py").write_text("import time\ntime.sleep(0.2)\nprint(42)\n")
+        self.hook("prompt_submit.py", prompt="/perf make this faster")
+        s.run('start "make this faster" --run "python3 app.py" --output - --keep "all of it" --device cpu --memory-gb 0.5')
+        s.run("confirm-slo --by tester", human=True)
+        s.run("measure")
+        out = {"stdout": "load=0.15\nscore=0.05\n42\n"}
+        self.assertIn("time -- <command>", self.ran("docker run x python3 /tmp/timed.py", tool_response=out))
+        self.assertEqual(self.ran("docker run x python3 app.py", tool_response={"stdout": "42\n"}), "")
+
     def test_a_guide_says_first_how_to_open_the_mission(self):
         text = subprocess.run([sys.executable, str(ROOT / "scripts/perfctl.py"), "scenario", "slow-start"], cwd=self.s.dir, capture_output=True, text=True).stdout
         self.assertLess(text.index("start \"<goal>\" --system"), text.index("Measure first"))

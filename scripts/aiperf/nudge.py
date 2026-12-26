@@ -42,7 +42,7 @@ def watch(session: str | None) -> None:
             pass
 
 
-def after(m: Mission, session: str | None, cmd: str) -> str | None:
+def after(m: Mission, session: str | None, cmd: str, result=None) -> str | None:
     """What to say beside the result of this command, or None."""
     f = _store(session or "")
     seen = read_json(f) if session and f.is_file() else None
@@ -63,6 +63,10 @@ def after(m: Mission, session: str | None, cmd: str) -> str | None:
     if not m.baseline():
         return f"aiperf: the mission is open and nothing is measured yet. {light.advise(m)['why']}" if n in AT else None
     if not light.in_system(m):
+        parts = [k for k in light.read_times(said(result), float("inf"))]
+        if len(parts) >= 2 and not light.timings(m):
+            return (f"aiperf: that printed times ({', '.join(parts[:4])}), and the record has none, so it cannot say which part is the largest. Run the same command once more as "
+                    f"`python3 {PERFCTL} time -- <command>` before you change the program: lines `<part>=<seconds>`, and the program's own answer as well")
         return None
     named = mi.get("changes_with")
     if named and _same_start(cmd, named) or not named and n in AT:
@@ -70,6 +74,10 @@ def after(m: Mission, session: str | None, cmd: str) -> str | None:
         return (f"aiperf: {'that changed the system' if named else 'if that changed the system'}, and no version is on record for it. Before anything else: `python3 {PERFCTL} check "
                 f"\"<what you changed and why it helps>\" --part \"{part}\" --less none`. A before and after that the system prints itself is not in the record")
     return None
+
+
+def said(result) -> str:
+    return "\n".join(str(result.get(k) or "") for k in ("stdout", "stderr")) if isinstance(result, dict) else str(result or "")
 
 
 def note(m: Mission, session: str | None, cmd: str, result) -> None:
@@ -83,10 +91,9 @@ def note(m: Mission, session: str | None, cmd: str, result) -> None:
         log.write_text(HEAD)
     if len(rows(m)) >= MOST_ROWS:
         return
-    said = "\n".join(str(result.get(k) or "") for k in ("stdout", "stderr")) if isinstance(result, dict) else str(result or "")
     line = lambda text, most: " ".join(likely(text).replace("`", "'").split())[-most:]  # noqa: E731
     with log.open("a", encoding="utf-8") as f:
-        f.write(f"- {now_iso()} `{' '.join(likely(cmd).replace('`', chr(39)).split())[:300]}`: {line(said, 300) or 'no output'}\n")
+        f.write(f"- {now_iso()} `{' '.join(likely(cmd).replace('`', chr(39)).split())[:300]}`: {line(said(result), 300) or 'no output'}\n")
 
 
 def rows(m: Mission) -> list[str]:

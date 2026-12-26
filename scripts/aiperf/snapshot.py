@@ -513,7 +513,29 @@ def changed(m: Mission, n: int, new: dict | None = None) -> dict:
         if f in skip or (x and y and x["sha"] == y["sha"] and runnable(x["mode"]) == runnable(y["mode"])):
             continue
         out[f] = "added" if not x else "removed" if not y else "modified"
-    return out
+    beside = scratch(m, b["files"], a["files"])
+    return {f: how for f, how in out.items() if f not in beside}
+
+
+def scratch(m: Mission, b: dict, a: dict) -> set[str]:
+    """The files of `a` in a new top folder whose name stands in no other file and not in the recipe: a copy with timers, a try. They are no part of
+    a version: nobody compares, moves or undoes them, and they may come and go."""
+    old = {f.split("/")[0] for f in b}
+    tops = {f.split("/")[0] for f in a if f not in b and "/" in f and not f.startswith(".")} - old
+    if not tops:
+        return set()
+    texts = [m.root / "recipes" / "main.json", *(m.root / "bench").rglob("*")]
+    for f, row in a.items():
+        if f.split("/")[0] not in tops and Path(f).suffix.lower() not in (".md", ".log", ".csv", ".tsv", ".html", ".svg"):
+            kept = store(m) / "objects" / str((row or {}).get("sha"))  # as it stood in that version: another one may be in place now
+            texts.append(kept if kept.is_file() else project(m) / f)
+    for p in texts:
+        try:
+            text = p.read_text(errors="replace") if p.is_file() and p.stat().st_size < 2**20 else ""
+        except OSError:
+            continue
+        tops = {t for t in tops if not re.search(rf"(?<!\w){re.escape(t)}(?!\w)", text)}
+    return {f for f in a if f.split("/")[0] in tops}
 
 
 def data_files(diff: dict, hows=("added",)) -> list[str]:

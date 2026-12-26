@@ -20,7 +20,7 @@ def main():
         return
     m = mission_for(data)
     nudge.note(m, data.get("session_id"), ti["command"], data.get("tool_response"))
-    say = nudge.after(m, data.get("session_id"), ti["command"])
+    say = nudge.after(m, data.get("session_id"), ti["command"], data.get("tool_response"))
     if say:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": say}}))
 

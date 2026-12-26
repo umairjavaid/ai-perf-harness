@@ -69,6 +69,33 @@ class OwnershipTest(unittest.TestCase):
         self.assertNotIn("changed_by_someone_else", res)
         self.assertEqual(self.looks("other.py")["other.py"], "before\n")
 
+    def test_a_scratch_folder_is_no_part_of_a_version_and_blocks_nothing(self):
+        s = self.begin()
+        s.write("tries/app_timed.py", "import time\nt = time.perf_counter()\n" + (s.dir / "app.py").read_text())
+        self.assertIn("no program file differs", s.run('check "nothing yet" --part wait=90% --less none', ok=False))
+        s.write("app.py", (s.dir / "app.py").read_text().replace("time.sleep(", "time.sleep(0.1 * "))
+        res = s.run('check "wait less" --part wait=90% --less none')  # and no doubt about the clock calls in the scratch copy
+        self.assertEqual(res["verdict"], "kept", res)
+        self.assertNotIn("tries/app_timed.py", s.read(".perf/snapshots/002-before.json")["files"])
+        (s.dir / "tries/app_timed.py").unlink()  # it may go, and another may come
+        s.write("tries/second.py", "print(1)\n")
+        self.assertNotIn("not measured", s.run("close", ok=False).split("claimed")[0])
+        s.run("use original")
+        self.assertTrue((s.dir / "tries/second.py").exists())
+
+    def test_a_new_folder_that_the_program_uses_is_part_of_the_version(self):
+        s = self.begin()
+        s.write("fast/__init__.py", "SLOWER = 0.1\n")
+        s.write("app.py", "from fast import SLOWER\n" + (s.dir / "app.py").read_text().replace("time.sleep(", "time.sleep(SLOWER * "))
+        self.assertEqual(s.run('check "wait less" --part wait=90% --less none')["verdict"], "kept")
+        self.assertIn("fast/__init__.py", s.read(".perf/snapshots/002-before.json")["files"])
+        s.run("use original")
+        self.assertFalse((s.dir / "fast/__init__.py").exists())
+        s.run("use best")
+        self.assertTrue((s.dir / "fast/__init__.py").exists())
+        (s.dir / "other.py").write_text("changed\n")
+        self.assertIn("other.py", s.run("close", ok=False))  # the refusal names the file
+
     def test_a_data_file_that_nothing_names_can_be_the_change(self):
         s = self.begin()
         s.write("conf/prod.json", '{"wait": 0.02}')

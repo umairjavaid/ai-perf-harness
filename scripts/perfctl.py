@@ -2198,7 +2198,7 @@ def cmd_left(a, m: Mission):
     if not base:
         sys.exit("perfctl: run `perfctl measure` first")
     if light.edits(m):
-        sys.exit("perfctl: there are changes that were not measured, so this list would not be about the best version. Run `perfctl check` first")
+        sys.exit("perfctl: " + _some(light.edits(m)) + " changed and was not measured, so this list would not be about the best version. Run `perfctl check` first")
     doc = light.leftovers(m)
     known = {p["name"]: p["share"] for p in doc["parts"]} if doc else {}
     if a.report:
@@ -2493,6 +2493,8 @@ def _light_only(m: Mission) -> None:
 def _carry(m: Mission, n: int, files: dict) -> None:
     """The best version's files become the before copy of the next iteration; result files stay marked as such."""
     old = snapshot.manifest(m, n, "before") or {}
+    beside = snapshot.scratch(m, old.get("files") or {}, files) if old else set()
+    files = {f: x for f, x in files.items() if f not in beside}
     write_json(snapshot.store(m) / f"{n + 1:03d}-before.json", {"iteration": n + 1, "phase": "before", "at": now_iso(), "project": str(snapshot.project(m)),
                                                                 "files": files, "generated": old.get("generated") or []})
 
@@ -2966,12 +2968,18 @@ def cmd_mode(a, m: Mission):
                                "contract, a profile and the separate agents. The best version stays the baseline"}, True)
 
 
+def _some(files, most: int = 5) -> str:
+    names = sorted(files)
+    return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
+
+
 def _light_close(a, m: Mission):
     """End a light mission: the original and the best version run once more in turn, then status, memory and the report."""
     _light_only(m)
     base = m.baseline()
     if light.edits(m):
-        sys.exit("perfctl: refused: there are changes that were not measured. Run `perfctl check \"<what you changed>\"`, or `perfctl use best`")
+        sys.exit("perfctl: refused: these files differ from the best version and were not measured: " + _some(light.edits(m)) + ". A change: `perfctl check \"<what you changed>\"`. A try that stays out: `perfctl use best` "
+                 "puts the best version back. Scratch files belong in /tmp or in a new folder of their own")
     _give_up(m)
     raw = read_json(m.mission_path)
     doc = light.leftovers(m)
