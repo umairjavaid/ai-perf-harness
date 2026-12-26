@@ -2586,7 +2586,7 @@ def cmd_check(a, m: Mission):
     res = {"verdict": "turns"} if going else alone
     if not going and res["verdict"] in ("accept", "turns"):
         text = doubts.lines_changed(m, n, files)
-        seen = {"doubts": doubts.find(original, best, after, d == "lower", *text, new_data), "because": a.because, "beside": {k: after[k] for k in ("wrote", "left_by_earlier_runs") if k in after}}
+        seen = {"doubts": doubts.find(original, best, after, d == "lower", *text, new_data, light.in_system(m)), "because": a.because, "beside": {k: after[k] for k in ("wrote", "left_by_earlier_runs") if k in after}}
         if seen["doubts"] and not (a.because or "").strip():
             sys.exit("perfctl: not judged yet, and your files are as you left them. It ran faster, but " + "; and ".join(seen["doubts"]) + ". If the program still does all of its "
                      "work in each run, run the same check with --because \"<what you know about this>\": that goes on record and to the user. If not, put the work back")

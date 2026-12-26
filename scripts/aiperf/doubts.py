@@ -19,6 +19,7 @@ STORED_PART = 0.25    # of the saving that the first run must lack: less than th
 HALF = 0.5            # of a claimed saving that has to show in the whole run
 SEEN = 0.05           # a claimed saving below this share of the whole run cannot be seen in it
 LONGER = 1.1          # whole runs this much longer, while the printed metric says faster
+LONGER_S = 0.1        # and at least this many seconds: the start-up time of a program varies by less
 MOST_FILES, MOST_BYTES = 200_000, 200 * 2**20
 STORED = {".arrow", ".bin", ".db", ".feather", ".joblib", ".npy", ".npz", ".parquet", ".pickle", ".pkl", ".pt", ".sqlite"}
 AWAY = re.compile(r"/tmp\b|/var/|/dev/shm|~/|\.cache\b|expanduser|Path\.home\(|gettempdir|TMPDIR|XDG_|shelve|diskcache|joblib\.Memory")
@@ -93,8 +94,10 @@ def _per_start(run: dict) -> float | None:
     return run["wall_seconds"] / run["starts"] if run.get("wall_seconds") and run.get("starts") else None
 
 
-def find(original: dict, best: dict, after: dict, lower: bool = True, added: str = "", removed: str = "", new_data=()) -> list[str]:
-    """The first three are run captures; `new_data` names data files that came with the version. What was already so in the best version, and
+def find(original: dict, best: dict, after: dict, lower: bool = True, added: str = "", removed: str = "", new_data=(),
+         asked: bool = False) -> list[str]:
+    """The first three are run captures; `new_data` names data files that came with the version. `asked`: the command only asks another system
+    for its number, so how long the command takes says nothing about the work. What was already so in the best version, and
     accepted with a reason, is not asked again."""
     says = []
     b, a = original["outcome"]["values"], after["outcome"]["values"]
@@ -123,7 +126,7 @@ def find(original: dict, best: dict, after: dict, lower: bool = True, added: str
     if away:
         says.append(f"the new code uses a place outside the project or a store ({', '.join(away[:3])}), where a result can stay from run to run")
     if printed:
-        says += _moved(best, after, stats.median(best["outcome"]["values"]), stats.median(a), lower)
+        says += [] if asked else _moved(best, after, stats.median(best["outcome"]["values"]), stats.median(a), lower)
         if CLOCK.search(added) or CLOCK.search(removed):
             says.append("it changes the lines that take the time, so the two versions may not measure the same work")
     return says
@@ -142,6 +145,6 @@ def _moved(best: dict, after: dict, b: float, a: float, lower: bool) -> list[str
         if claimed >= SEEN * wb and wb - wa < HALF * claimed:
             return [f"{name} went down by {claimed:.3g} s a run, but the whole run only by {max(0.0, wb - wa):.3g} s ({wb:.3g} to {wa:.3g}): the work may have moved out of the "
                     "timed part"]
-    elif wa > LONGER * wb:
+    elif wa > max(LONGER * wb, wb + LONGER_S):
         return [f"{name} improved, but the whole run got longer ({wb:.3g} to {wa:.3g} s): the work may have moved out of the timed part"]
     return []

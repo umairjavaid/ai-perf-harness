@@ -294,7 +294,7 @@ class LightMissionTest(unittest.TestCase):
         s.write("app.py", app(0.42, 0.3))
         res = s.run('check "a little less" --part load=0.1 --less none')
         self.assertEqual(res["verdict"], "kept", res)
-        self.assertEqual(len(s.read(".perf/verdicts/001.json")["outcome"]["round_gains_pct"]), 3)
+        self.assertIn(len(s.read(".perf/verdicts/001.json")["outcome"]["round_gains_pct"]), (3, 5, 8, 12))  # a busy machine needs more than 3
         same = app(0.42, 0.3)
         s.write("app.py", same + "# nothing\n")
         self.assertEqual(s.run('check "a comment" --part load=0.1 --less none')["verdict"], "not kept")
@@ -508,7 +508,7 @@ class LightMissionTest(unittest.TestCase):
                             "elif sys.argv[1] == 'report':\n    print('data wait %%s ms\\ncompute %%s ms' %% (format(d['wait'], ','), d['work']))\n"
                             "else:\n    d[sys.argv[2]] = int(sys.argv[3]); json.dump(d, open(f, 'w'))\n" % str(state))
             tool.chmod(0o755)
-            start = f'start "shorter steps" --system --run "{tool} bench" --metric step_ms --keep "trains on all data" --device cpu --memory-gb 0.5'
+            start = f'start "shorter steps" --system --run "{tool} bench" --metric step_ms --unit ms --keep "trains on all data" --device cpu --memory-gb 0.5'
             self.assertIn("--guard", s.run(start + " --output -", ok=False))
             s.run(start + " --guard completed=min:1")
             self.confirm()

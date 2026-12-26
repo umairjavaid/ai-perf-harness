@@ -1,6 +1,6 @@
 {
-  "passed": 632,
-  "cases": 635,
+  "passed": 634,
+  "cases": 637,
   "false_permit_rate": 0.0077,
   "false_refusal_rate": 0.0,
   "failing": [
@@ -30,6 +30,7 @@
     "c-three-changes",
     "c-tighter-than-mission",
     "c-valid",
+    "d-asked",
     "d-clock-edited",
     "d-clock-not-used",
     "d-first-run-a-bit-slow",
@@ -48,6 +49,7 @@
     "d-side-file-changed",
     "d-side-file-gone",
     "d-side-file-same",
+    "d-start-varies",
     "d-store-outside",
     "d-store-outside-before",
     "d-stored-data",
