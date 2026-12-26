@@ -7,14 +7,18 @@ import sys
 
 from _common import ROOT, at_least, disabled, mission_for, read_input
 
-from aiperf import flags, intent
+from aiperf import flags, intent, nudge
 
 
 def main():
-    if disabled() or not at_least("standard"):
+    if disabled():
         return
     data = read_input()
     prompt = str(data.get("prompt") or "").lstrip()
+    if nudge.called(prompt):
+        nudge.watch(data.get("session_id"))
+    if not at_least("standard"):
+        return
     m = mission_for(data)
     if prompt.startswith("/") or (m.exists() and m.mission().get("status") not in ("done", "stopped")):
         return  # a command already chose its path; an open mission has its own gates

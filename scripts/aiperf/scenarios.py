@@ -2,17 +2,21 @@
 
 Cards live in spec/scenarios.json and are printed one at a time by `perfctl scenario`, so they cost nothing until someone asks.
 A card names candidate causes and how to tell them apart; the measurement decides, never the card. A problem that fits no card
-gets the general method, which needs no list. The reader chooses the card from the list; nothing here guesses it from words.
+gets the general method, which needs no list. `closest` finds the card whose words are nearest, so that one is always shown; the reader may
+choose another.
 """
 from __future__ import annotations
 
 import json
+import math
+import re
 from pathlib import Path
 
 SPEC = Path(__file__).resolve().parent.parent.parent / "spec" / "scenarios.json"
 LEVELS = {"session": "used in a real session with before and after", "checks": "only its code is tested, no real session",
           "never": "guidance only, never tested"}
 GENERAL = "general"
+CLEAR = 3.6  # one word that several fields share, such as "load" or "compute", stays below it
 
 
 def load() -> dict:
@@ -65,6 +69,31 @@ def ids() -> str:
 def stuck_agent(key: str) -> str | None:
     """The one agent that this card names for when its fixes did nothing."""
     return next((s["stuck"] for s in load()["scenarios"] if s["id"] == key), None)
+
+
+COMMON = set("a an and are as at be by for from get give had has have how i in into is it its make me my no not of off on or our out so than that the their them then they this to too up "
+             "us use was we what when where which while why will with you your faster slow slower speed time takes long better".split())
+
+
+def _words(text: str) -> set:
+    one = (re.sub(r"(?<=[a-z]{3})(?<!s)s$", "", w) for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in COMMON)
+    return {re.sub(r"(ing|ed|er|e)$", "", w) if len(w) > 4 else w for w in one}
+
+
+def closest(text: str, bar: float = 0.0, beside: str = "", failures: bool = True) -> str | None:
+    """The id of the card whose own words cover these words best, rare words counting more. None when nothing is above the
+    bar. `beside`: words that only decide between cards which `text` names already. Without `failures` no card about a failure or a wrong
+    answer: the words are a goal of speed, or a part of the time."""
+    cards = {s["id"]: (_words(" ".join([s["title"], s["id"].replace("-", " "), *s["seen_as"]])), _words(" ".join([s["first"], *(r["if"] for r in s["read"])]))) for s in load()["scenarios"]
+             if failures or s["area"] not in ("operations", "correctness")}
+    want = _words(text)
+    worth = {w: math.log(len(cards) / (1 + sum(w in names for names, _ in cards.values()))) + 0.2 for w in want}
+    score = {k: sum(v * (1.0 if w in names else 0.4 if w in rest else 0.0) for w, v in worth.items()) for k, (names, rest) in cards.items()}
+    for s in (s for s in load()["scenarios"] if s["id"] in cards):  # a phrase that is there as a whole says more than the same words spread over the card
+        score[s["id"]] += 1.5 * max(len(p & want) / len(p) if p else 0 for p in map(_words, s["seen_as"])) if score[s["id"]] else 0
+    hint = _words(beside) - want
+    best = max(score, key=lambda k: score[k] + (0.3 * len(hint & cards[k][0]) if score[k] else 0))
+    return best if score[best] > bar else None
 
 
 def exists(key: str) -> bool:

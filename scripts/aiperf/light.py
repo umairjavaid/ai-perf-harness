@@ -759,7 +759,7 @@ def stuck_on(m: Mission) -> str | None:
     if part is None or count[part] < FAILED_TRIES:
         return None
     from . import scenarios
-    read = [g for g in guided(m, ever=True) if g != scenarios.GENERAL]
+    read = [g for g in guided(m, ever=True, shown=False) if g != scenarios.GENERAL]
     says = f"{count[part]} tries at {part} gained nothing. "
     if not read:
         return says + ("Before another try, read the guide that fits what you measured: `perfctl scenario <id>` (without an id it lists them). It says how "
@@ -771,6 +771,12 @@ def stuck_on(m: Mission) -> str | None:
         return None
     return says + (f"The guide {read[-1]} names one specialist for this: ask the agent aiperf:{agent} once, with the file, the measured time and what you "
                    "tried. It advises; you change and check")
+
+
+def next_open(m: Mission) -> dict | None:
+    """The largest part of the best version that is still open."""
+    doc = leftovers(m)
+    return next(iter(open_parts(m, doc)), None) if doc else None
 
 
 def next_part(m: Mission, hint: bool = True) -> str | None:
@@ -793,15 +799,15 @@ def next_part(m: Mission, hint: bool = True) -> str | None:
 GUIDE = "`perfctl scenario <id>`, the one that fits what you measured (without an id it lists them)"
 
 
-def note_guide(m: Mission, key: str) -> None:
-    """Which guide was read for the best version's parts, for the record."""
-    append_jsonl(m.root / "timings.jsonl", {"version": (m.baseline() or {}).get("iteration"), "best": False, "guide": key, "at": now_iso()})
+def note_guide(m: Mission, key: str, shown: bool = False) -> None:
+    """Which guide was read for the best version's parts, for the record. `shown`: perfctl printed it without being asked."""
+    append_jsonl(m.root / "timings.jsonl", {"version": (m.baseline() or {}).get("iteration"), "best": False, "guide": key, **({"shown": True} if shown else {}), "at": now_iso()})
 
 
-def guided(m: Mission, ever: bool = False) -> list[str]:
-    """The guides read since the best version is in place, or in the whole mission."""
+def guided(m: Mission, ever: bool = False, shown: bool = True) -> list[str]:
+    """The guides read since the best version is in place, or in the whole mission; without `shown` only those Claude asked for."""
     now = (m.baseline() or {}).get("iteration")
-    return [r["guide"] for r in read_jsonl(m.root / "timings.jsonl") if r.get("guide") and (ever or r["version"] == now)]
+    return [r["guide"] for r in read_jsonl(m.root / "timings.jsonl") if r.get("guide") and (shown or not r.get("shown")) and (ever or r["version"] == now)]
 
 
 def advise(m: Mission) -> dict:

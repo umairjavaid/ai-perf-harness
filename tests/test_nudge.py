@@ -1,0 +1,117 @@
+"""After /perf was called, a hook says beside a command's result what the record still lacks, and perfctl prints the nearest guide itself."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import ROOT
+from test_agent_context import Api
+from test_walkthrough import Session
+
+sys.path.insert(0, str(ROOT / "scripts"))
+from aiperf import nudge, scenarios  # noqa: E402
+
+
+class NudgeTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.far = Path(tmp.name) / "far"
+        self.far.mkdir()
+        (Path(tmp.name) / "project").mkdir()
+        self.s = Session(self, str(Path(tmp.name) / "project"))
+        self.env = dict(os.environ, AIPERF_MEMORY_DIR=str(self.far / "store"), AIPERF_HOOK_PROFILE="minimal")
+
+    def hook(self, script, **data):
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/hooks" / script)], input=json.dumps(dict(data, cwd=str(self.s.dir), session_id="s1")), env=self.env,
+                           capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"] if r.stdout else ""
+
+    def ran(self, cmd, **more):
+        return self.hook("post_bash.py", tool_name="Bash", tool_input={"command": cmd}, **more)
+
+    def test_only_after_perf_was_called_and_not_after_every_command(self):
+        self.assertEqual(self.ran("./jobctl status"), "")
+        self.hook("prompt_submit.py", prompt="/aiperf:perf-status")
+        self.assertEqual(self.ran("./jobctl status"), "")
+        self.hook("prompt_submit.py", prompt="/aiperf:perf make the job faster")
+        self.assertEqual(self.ran("ls -la"), "")  # reading the program comes first
+        said = [bool(self.ran("./jobctl status")) for _ in range(9)]
+        self.assertEqual([i for i, x in enumerate(said, 1) if x], list(nudge.AT))
+        self.assertEqual(self.ran("python3 /x/perfctl.py scenario general"), "")
+        self.assertIn("start \"<goal>\" --system", self.ran("./jobctl status"))
+        self.assertEqual(self.ran("./jobctl status", agent_id="a1"), "")
+
+    def test_the_skill_tool_counts_as_calling_it(self):
+        self.hook("post_bash.py", tool_name="Skill", tool_input={"skill": "aiperf:perf", "args": "x"})
+        self.assertIn("no mission is open", self.ran("./jobctl status"))
+
+    def test_a_change_of_the_system_asks_for_its_check(self):
+        s, state, tool = self.s, self.far / "state.json", self.far / "jobctl"
+        state.write_text('{"wait": 1600, "work": 400}')
+        tool.write_text("#!/usr/bin/env python3\nimport json, sys\nf = %r\nd = json.load(open(f))\n"
+                        "if sys.argv[1] == 'bench':\n    [print(json.dumps({'step_ms': sum(d.values()) + i, 'completed': 1})) for i in range(3)]\n"
+                        "elif sys.argv[1] == 'report':\n    print('data wait %%s ms, compute %%s ms' %% (d['wait'], d['work']))\n"
+                        "else:\n    d[sys.argv[2]] = int(sys.argv[3]); json.dump(d, open(f, 'w'))\n" % str(state))
+        tool.chmod(0o755)
+        self.hook("prompt_submit.py", prompt="/perf make the training step shorter")
+        res = s.run(f'start "a cheaper nightly job" --system --run "{tool} bench" --metric step_ms --unit ms --guard completed=min:1 --keep "all data" --changes-with "{tool} set" '
+                    "--device cpu --memory-gb 0.5")
+        self.assertIn("general", res["about_the_guide"])
+        self.assertIn("nothing is measured yet", self.ran(f"{tool} report"))
+        s.run("confirm-slo --by tester", human=True)
+        s.run("measure")
+        self.assertEqual(self.ran(f"{tool} report"), "")
+        s.run(f"time -- {tool} report")
+        res = s.run('left "data wait=1600" "compute=400" --from report-1')
+        self.assertIn("[gpu-waits-for-data]", res["guide"][0])
+        self.assertNotIn("guide", s.run("left"))  # once
+        said = self.ran(f"cd /tmp && {tool} set wait 100")
+        self.assertIn("that changed the system", said)
+        self.assertIn('--part "data wait"', said)
+
+    def test_a_program_gets_the_guide_for_programs_when_no_words_fit(self):
+        (self.s.dir / "app.py").write_text("print(42)\n")
+        res = self.s.run('start "make this faster" --run "python3 app.py" --output - --keep "all of it" --device cpu --memory-gb 0.5')
+        self.assertIn("[ordinary-program]", res["guide"][0])
+
+    def test_the_nearest_guide(self):
+        for words, want in {"the GPU idles while it waits for the next batch": "gpu-waits-for-data", "time to first token is 3 seconds": "slow-first-token",
+                            "p99 latency spikes": "tail-latency", "training across nodes is slow": "weak-multi-node-scaling", "cold start of the pod": "slow-start"}.items():
+            self.assertEqual(scenarios.closest(words), want, words)
+        self.assertIsNone(scenarios.closest("make this faster"))
+        every = [(q, s["id"]) for s in scenarios.load()["scenarios"] for q in s["seen_as"]]
+        self.assertGreater(sum(scenarios.closest(q) == k for q, k in every) / len(every), 0.9)
+
+
+@unittest.skipUnless(shutil.which("claude"), "Claude Code is not installed")
+class LiveNudgeTest(unittest.TestCase):
+    def test_claude_code_shows_the_reminder_beside_the_result(self):
+        """The real client against a stand-in for the model that runs one command after /aiperf:perf. No model is called."""
+        import threading
+        from http.server import ThreadingHTTPServer
+
+        class OneCommand(Api):
+            seen: list = []
+            call = ("Bash", {"command": "uname -a && true", "description": "x"})
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), OneCommand)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as t:
+                env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "AIPERF"))}
+                env.update(HOME=t, ANTHROPIC_BASE_URL=f"http://127.0.0.1:{srv.server_port}", ANTHROPIC_API_KEY="none", NO_PROXY="127.0.0.1", AIPERF_HOOK_PROFILE="minimal")
+                subprocess.run(["claude", "-p", "/aiperf:perf make the job faster", "--plugin-dir", str(ROOT), "--allowedTools", "Bash"], cwd=t, env=env, stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=90)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        self.assertIn("no mission is open, so nothing of this work", json.dumps([b.get("messages") for b in OneCommand.seen]))
+
+
+if __name__ == "__main__":
+    unittest.main()

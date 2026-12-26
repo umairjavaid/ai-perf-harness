@@ -66,6 +66,7 @@ def hook_entries(runtime: Path, profile: str) -> dict:
                        {"matcher": "PowerShell", "hooks": [cmd("pre_other.py")]},
                        {"matcher": OTHER_WRITERS, "hooks": [cmd("pre_other.py")]}],
         "PostToolUse": [{"matcher": "Write|Edit|MultiEdit", "hooks": [cmd("post_write.py")]},
+                        {"matcher": "Bash|Skill", "hooks": [cmd("post_bash.py")]},
                         {"matcher": "Agent|Task", "hooks": [cmd("post_agent.py")]}],
         "SubagentStart": [{"hooks": [cmd("subagent.py")]}],
         "SubagentStop": [{"hooks": [cmd("subagent.py")]}],
