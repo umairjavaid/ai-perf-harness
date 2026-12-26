@@ -686,6 +686,24 @@ def open_parts(m: Mission, doc: dict) -> list[dict]:
     return [p for p in doc["parts"] if p["share"] >= BIG_PART and not explained(p) and not _in(p["name"], tried)]
 
 
+def _state(m: Mission, name: str) -> str:
+    """What the record says about a big part that is still open."""
+    kept = {p for r in m.ledger() if r["verdict"] == "accept" for p in _names(str(r["bottleneck"]))}
+    dropped = {p for r in m.ledger() if r["verdict"] != "accept" for p in _names(str(r["bottleneck"]))}
+    now = m.baseline()["iteration"]
+    scratch = {p["part"].lower(): r["version"] for r in attempts(m) for p in r["parts"] if p["faster"]}
+    parts = {name.lower(), *(q.strip().lower() for q in name.split("+"))}
+    if any(scratch.get(p) == now for p in parts):
+        return "tried in a scratch copy, where its own timer showed less time: bring it into the project and check it"
+    if parts & kept:
+        return "changed in a version that was kept, and still big"
+    if parts & scratch.keys():
+        return "tried in a scratch copy of an earlier version"
+    if parts & dropped:
+        return "tried in a version that did not count, because it failed, was not judged or gave another answer"
+    return "not tried yet"
+
+
 def untouched(m: Mission) -> dict | None:
     """The largest open part that no version and no attempt was ever about, by the last list there is: {"name", "share"}.
 
@@ -724,11 +742,8 @@ def unfinished(m: Mission) -> str | None:
                        f", not measured: {', '.join(p['name'] for p in guessed)}. {split(m)}")
     if todo:
         how = "Make one change to the largest, then check it" if in_system(m) else f"{ASK}. {TRY}"
-        names = lambda ps: ", ".join(f"{p['name']} ({p['share']:.0%})" for p in ps)  # noqa: E731
-        ready, rest = [p for p in todo if was_won(m, p["name"])], [p for p in todo if not was_won(m, p["name"])]
-        says = ([f"faster in a scratch copy, but not in the project yet: {names(ready)}. Bring that change in and `perfctl check` it"] if ready else []) + (
-            [f"not tried yet: {names(rest)}. {how}"] if rest else [])
-        missing.append(". Also ".join(says) + ". For a part that cannot get "
+        parts = ", ".join(f"{p['name']} ({p['share']:.0%}, {_state(m, p['name'])})" for p in todo)
+        missing.append(f"big parts still open: {parts}. {how}. For a part that cannot get "
                        "faster: `perfctl close --why \"<part>=<what you measured that shows it>\"`. A part is at its limit only when its rate is near what this "
                        "hardware is known to reach, or when changing what could move it (threads against the CPU limit, block or batch size, library, build) "
                        "gained nothing. The largest part needs an attempt all the same")
@@ -786,6 +801,9 @@ def next_part(m: Mission, hint: bool = True) -> str | None:
     took = f", {p['share'] * b['median']:.3g} {b.get('unit') or ''}".rstrip() if b["direction"] == "lower" else ""
     how = "" if p["measured"] else (" (worked out from the version before; time the parts again if the change moved work around)" if p.get("worked_out") else " (claimed)")
     inside = "" if in_system(m) else " It is half of the time or more: time the steps inside it, and change the largest." if p["share"] >= HUGE_PART and p["measured"] else ""
+    if was_won(m, p["name"]):
+        return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}. It was faster in a scratch copy: bring that change into the project, then "
+                f"`perfctl check \"<what and why>\" --part \"{p['name']}\" --less none`{hidden}")
     return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}.{inside} Make one change to it, then `perfctl check \"<what and why>\" "
             f"--part \"{p['name']}\" --less none`{'' if guided(m) or not hint else '. Its guide: ' + GUIDE}{hidden}")
 
@@ -827,8 +845,9 @@ def advise(m: Mission) -> dict:
     stuck = stuck + ". " if stuck else ""
     if not todo:
         return {"action": "close", "why": stuck + "Every big part was tried or has a reason. Run `perfctl close`"}
+    but = ", except what `not_covered` names" if snapshot.not_covered(m) else ""
     back = ("" if not misses(m) else "not kept: undo that change with the system's own command, unless it did so itself. " if in_system(m) else
-            f"not kept, so the best version is back in place; `perfctl use {led[-1]['iteration']}` brings yours back for a repair. ")
+            f"not kept, so the best version is back in place{but}; `perfctl use {led[-1]['iteration']}` brings yours back for a repair. ")
     back += stuck
     if not leftovers(m):
         b = m.baseline()

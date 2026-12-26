@@ -3,17 +3,7 @@
 ## Unreleased
 
 ### Added
-- **An automated audit of the workflow** (`audit/`, D-030), run by `.github/workflows/audit.yml` on every pull request and push. `audit/run.py contracts` runs the tests behind ten invariants (delegation, hooks, gates, priorities, verification, rollback, routing, loops, the light route, the audit itself) and fails when one is missing, skipped or failing. `audit/run.py mutants` weakens 36 gates on purpose, one at a time in a copy, and fails when the tests stay green.
-- `perfctl delegations` shows each agent's requests, finishes, answers and repeated requests; `perfctl route` says from the record whether to go on alone, ask one specialist or hand over to the team.
-- `docs/AUDIT.md` (engineering audit of 2026-12-25), `docs/DESIGN_PROPOSALS.md` (five proposed designs, none built) and a roadmap ordered by the audit's findings, with one status per task.
-- **The light route**, now the default of `/perf` on one machine. Claude works alone and freely. `perfctl start` opens the mission in one command, the user confirms the goal once, `perfctl measure` times the original, `perfctl check` times each version, compares its answer with the original's and keeps the best one in place, and `perfctl close` runs the original and the best version once more in turn. There are no contracts, hand-offs or required agents, and changes that only work together are judged together.
-- `perfctl where` profiles in one command, only when it is needed, and says so when the program mostly waits for a child process, a container or a server. `perfctl use best|N` puts a version in place. `perfctl stuck` names the specialists that fit this machine and the scenarios in which to ask each, taken from the scenario cards. `perfctl mode quick` hands a light mission to the team.
-- `/perf-team`: the small team loop that `/perf` used before.
-- A recipe can time the whole command (`parse.format: wall`) and compare what a program prints (`outputs.file: "-"`), so most programs need no benchmark script.
-- **`perfctl reproduce N`** prints what experiment N ran on, its result and the commands that run it again; `--to <folder>` also writes both versions of the project, the benchmark and the recipe into a new folder (D-025). Every run now stores its environment in `.perf/provenance/`: aiperf and project commit, Python, packages, OS, hardware, driver, CUDA, model, recipe and settings, without secrets.
-- `docs/RECOVERY.md`: what to do by hand after an interrupted mission, and what the measurement lock does not cover.
 - Book details that only the agents' files named are now in the skills (GPU process checkpoints, tensor memory, DP4A, decode kernels, compiler stages, SimpleFSDP and others). A test keeps it so. They were written from the book, not tried on hardware.
-
 - **Doubts about a gain** (`aiperf/doubts.py`, D-031). `check` compares more than the program's answer: files that every run of the original wrote, a first run much longer than the later ones, new stored data, code that keeps results outside the project, and a printed time that improves while the whole run does not. Such a version is judged only with `--because "<why>"`, and the record, the report and the user get both.
 - `perfctl measure --second "<command>"` names a second input. The program's answer to it is compared too, untimed, so a version that returns a stored answer is dropped.
 - `check --data FILE` says that a data file is the change itself. `use best --all` also takes out edits that no call of Claude's was seen to write.
@@ -30,7 +20,6 @@
 - **The scenario cards reach the work**: `/perf` lists their ids and asks for the fitting one first, and `time --guide <id>` prints the card with the times.
 - `start` names variables of the shell that the project's code mentions and the program will not get, also for scripts without a file suffix.
 - A light mission no longer ends after three misses or a small gain while a large part was never tried, or while most of the time has no name. One that ends anyway names that part.
-- `close` no longer says "not tried yet" for a part that was faster in a scratch copy: it asks to bring that change into the project.
 - Part times count as measured only when the timed copy also gave the program's answer. Typed or partial times are kept as claimed, and such an attempt does not count as tried.
 - `perfctl time` shows each part's own before and after and names a part that a change made slower. The report has a table of the parts, version by version.
 - After two tries at one part that gained nothing, `next` names the guide, or the one specialist that the guide names.
@@ -39,7 +28,35 @@
 - A JSON argument whose text names a profiler or model server is no longer taken for a heavy job.
 - More requests in plain words are recognised: memory running out, cloud bills, jobs that hang, drag or miss the night.
 - Fewer refused calls in a light mission: a change to a part that nobody timed or listed is judged and marked, after a kept version the shares of the parts are worked out from the ones before (marked as such), a part is found by a unique part of its name, a refusal lists the recorded names, and `close` names everything that is missing at once and takes reasons with `--why`.
-- **A role counts only when its agent finished with an answer** (D-030). With Claude Code 2.1.358 the Agent tool returns when the agent is launched, an agent whose model call fails reports no finish, and one with nothing to say reports an empty one. New hooks record the launch, start and finish; `perfctl verdict` counts a role only from a finish with an answer of 20 characters or more, from aiperf and after the last verdict. An identical request that was already answered is refused.
+
+## 0.3.0-beta.1 (Early Access, 2026-12-26)
+
+The first version meant for people outside the project. It is experimental and attended only: [what is supported](docs/EARLY_ACCESS.md). It is not shown to beat plain Claude Code.
+
+### For new users
+- A README for users, an [install and uninstall guide](docs/INSTALL.md), [getting started](docs/GETTING_STARTED.md), [release notes](docs/RELEASE_NOTES.md), [troubleshooting](docs/TROUBLESHOOTING.md), [support](SUPPORT.md), and forms for bugs, ideas and feedback. What the old README explained is in [REFERENCE.md](docs/REFERENCE.md).
+- `examples/first_run/`: a small Python program to try AIPERF on, and `demo.py`, which runs a whole mission on it with real timings and no model. `examples/pytorch_text/` does the same with a small PyTorch text generator (experimental).
+- **Uninstalling a manual install removes everything it installed**: agents, skills, commands and the `perfctl` program too. Before, about 100 files stayed. Files you changed are kept and named, and settings return to what they were.
+- An update of a manual install replaces files you did not change. Before, it skipped every file that differed, so an update without `--force` left old agents and skills in place.
+- The manual install no longer overwrites another program called `perfctl`, and stops with a clear message when `settings.json` is not valid JSON.
+- `perfctl --version`. The engine, the plugin and the marketplace now carry one version number.
+
+### Removed
+- The instructions for unattended runs with automatic permissions. Nothing isolates such a run yet.
+
+### Added
+- **An automated audit of the workflow** (`audit/`, D-030), run by `.github/workflows/audit.yml` on every pull request and push. `audit/run.py contracts` runs the tests behind nine invariants (delegation, hooks, gates, priorities, verification, rollback, routing, loops, the audit itself) and fails when one is missing, skipped or failing. `audit/run.py mutants` weakens 28 gates on purpose, one at a time in a copy, and fails when the tests stay green.
+- `perfctl delegations` shows each agent's requests, finishes, answers and repeated requests; `perfctl route` says from the record whether to go on alone, ask one specialist or hand over to the team.
+- `docs/AUDIT.md` (engineering audit of 2026-12-25), `docs/DESIGN_PROPOSALS.md` (five proposed designs, none built) and a roadmap ordered by the audit's findings, with one status per task.
+- **The light route**, now the default of `/perf` on one machine. Claude works alone and freely. `perfctl start` opens the mission in one command, the user confirms the goal once, `perfctl measure` times the original, `perfctl check` times each version, compares its answer with the original's and keeps the best one in place, and `perfctl close` runs the original and the best version once more in turn. There are no contracts, hand-offs or required agents, and changes that only work together are judged together.
+- `perfctl where` profiles in one command, only when it is needed, and says so when the program mostly waits for a child process, a container or a server. `perfctl use best|N` puts a version in place. `perfctl stuck` names the specialists that fit this machine and the scenarios in which to ask each, taken from the scenario cards. `perfctl mode quick` hands a light mission to the team.
+- `/perf-team`: the small team loop that `/perf` used before.
+- A recipe can time the whole command (`parse.format: wall`) and compare what a program prints (`outputs.file: "-"`), so most programs need no benchmark script.
+- **`perfctl reproduce N`** prints what experiment N ran on, its result and the commands that run it again; `--to <folder>` also writes both versions of the project, the benchmark and the recipe into a new folder (D-025). Every run now stores its environment in `.perf/provenance/`: aiperf and project commit, Python, packages, OS, hardware, driver, CUDA, model, recipe and settings, without secrets.
+- `docs/RECOVERY.md`: what to do by hand after an interrupted mission, and what the measurement lock does not cover.
+
+### Changed
+- **A role counts only when its agent finished with an answer** (D-030). With Claude Code 2.1.358 the Agent tool returns when the agent is launched, an agent whose model call fails reports no finish, and one with nothing to say reports an empty one. New hooks record the launch, start and finish; `perfctl verdict` counts a role only from a finish with an answer of 20 characters or more, from aiperf and after the last verdict. An identical request whose twin already answered is refused.
 - **Breaking for the team routes: a contract reads its profile truly** (D-030). The profile behind the targeted share must be of the current version (registered after the last accepted change, unaltered), the contract's share must be the measured one within 5 points, and a clearly larger measured share that ranks first needs `bottleneck.why_not_top`.
 - **The guard refuses what it cannot hold** (D-027). A job reaches Docker only through the `docker` command, not through its API or a full path, and cannot start services of its own. The memory limits of a job's containers must fit its budget together, what it leaves running is stopped, and options that lift the limits are refused. A job stops at 4,096 processes. Programs that use Docker's API cannot be measured in this release.
 - `perfctl approve` refuses changes to clusters and other shared systems unless the person states `--not-production` (D-027).
@@ -53,6 +70,8 @@
 - Inline Python that is plain file access is read exactly, so a snippet that only names a project file is no longer taken for one that writes it. Code that is not understood as a whole still counts as writing every file it names. Installing packages in a throw-away container that sees only a project folder, and a result text that names a human-only command, are no longer refused.
 - A refused `confirm-slo` names `perfctl measure` when that is the next step, and `close` says which gain to claim.
 - **Rollback covers files that git does not list.** An ignored settings file, a file in a submodule or an environment kept its change after a rejected `check` or `perfctl use original`, and the answer still said that the version was in place. Such a file is now copied before Claude changes it. A change that could not be undone (a link, a file outside the project behind a link, an ignored file with a password) is refused. `check` fails and says `not_in_place` when a file could not be put back. What is still not covered is in docs/RECOVERY.md.
+- **A changed file without a copy is named.** When a script, not Claude's edit tools, changed a file in a folder that git ignores, `use`, `check`, `close` and the report said that the version was in place, although that file was not put back. They now name it under `not_covered`, and `use` says `in_place_except_not_covered`. The file itself still has no copy.
+- **`close` no longer calls a part "not tried yet" when an attempt is on record.** It says what the record holds: tried in a scratch copy, changed in a kept version, or not tried. `perfctl time` says `timed_but_not_counted` instead of `recorded` when the project has changes that were not checked, because those times count for no part.
 - **A check that was cut off no longer records one idea under another's name.** After a kill while the versions ran in turn, an edit was moved aside and the older idea was timed as the new one. Now `next` and the edit hook say that another version's files are in place, and `check` measures nothing when it had to move an edit aside, and names the copy.
 - **`perfctl time` shows parts as shares of the goal's own time.** With a time that the program prints as the goal, it divided by the time of the whole timing command, compile and container start included, so the largest part looked small. Parts longer than the goal's time are named as outside it.
 - **A program that its own command compiles is compared in turn.** Before, a gain under 20% was dropped when compiled sources had changed and `--build` was missing. `check` now sees that the measured command compiles, or asks for `--build` and leaves the files as they are. `--build none` says that the command compiles the program itself.

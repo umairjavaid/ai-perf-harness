@@ -294,7 +294,7 @@ class LightMissionTest(unittest.TestCase):
         s.write("app.py", app(0.42, 0.3))
         res = s.run('check "a little less" --part load=0.1 --less none')
         self.assertEqual(res["verdict"], "kept", res)
-        self.assertIn(len(s.read(".perf/verdicts/001.json")["outcome"]["round_gains_pct"]), (3, 5, 8, 12))  # a busy machine needs more than 3
+        self.assertIn(len(s.read(".perf/verdicts/001.json")["outcome"]["round_gains_pct"]), light.LOOKS)  # 3 when quiet, more on a busy machine
         same = app(0.42, 0.3)
         s.write("app.py", same + "# nothing\n")
         self.assertEqual(s.run('check "a comment" --part load=0.1 --less none')["verdict"], "not kept")
@@ -533,7 +533,7 @@ class LightMissionTest(unittest.TestCase):
             self.assertIn("earlier version", s.run('left "compute=388" --from report-1', ok=False))
             s.run(f"time -- {tool} report")
             s.run('left "data wait=100" "compute=388" --from report-2')
-            self.assertIn("not tried yet: compute", s.run('close --why "compute=x" --why "data wait=one pass over the disk"', ok=False))
+            self.assertRegex(s.run('close --why "compute=x" --why "data wait=one pass over the disk"', ok=False), r"compute \(\d+%, not tried yet\)")
             s.run('check "another data type" --part compute --less none')
             res = s.run("close")
             self.assertIn(res["status"], ("done", "stopped"))
@@ -629,10 +629,10 @@ class LightMissionTest(unittest.TestCase):
         self.time_parts(score=0.3, load=0.1, start=0.02)
         self.assertIn("bring it into the project", self.time_parts(tried, score=0.1)["next"])
         self.assertIn("score", s.run('left score load start --why "load=the disk, measured"')["split"])
-        said = s.run("close", ok=False)  # an attempt that was faster in the copy was tried: it has to come into the project
-        self.assertIn("faster in a scratch copy, but not in the project yet: score", said)
+        said = s.run("close", ok=False)  # an attempt on record is never called "not tried"
+        self.assertRegex(said, r"score \(\d+%, tried in a scratch copy, where its own timer showed less time")
         self.assertNotIn("not tried yet", said)
-        self.assertIn("score", s.run("next")["why"])
+        self.assertRegex(s.run("next")["why"], r"score .*faster in a scratch copy: bring that change into the project")
         self.assertIn("not faster", self.time_parts(tried, score=0.35)["next"])
         self.assertIn("perfctl close", s.run("left")["next"])
         self.assertIn("score in blocks", s.run("close")["report"] and (s.dir / ".perf/reports/report.md").read_text())
@@ -790,13 +790,13 @@ class LightMissionTest(unittest.TestCase):
         self.start()
         self.confirm()
         s.run("measure")
-        s.write("app.py", app(0.42, 0.3))
+        s.write("app.py", app(0.38, 0.3))  # under the 20% that needs no rounds, and far enough from noise on a busy machine
         check = 'check "a little less" --part load=0.5 --less none'
         with mock.patch.dict("os.environ", AIPERF_CALL_SECONDS="0"):  # the first call only measures, then one round in each
             res = s.run(check)
             self.assertEqual((res["verdict"], res["rounds_done"], res["rounds_at_most"]), ("not decided yet", 0, 12), res)
             self.assertIn("run the same `perfctl check` again", res["next"])
-            self.assertEqual(self.app.read_text(), app(0.42, 0.3))
+            self.assertEqual(self.app.read_text(), app(0.38, 0.3))
             self.assertIn("not decided yet", s.run("next")["why"])
             self.assertIn("not measured", s.run("close", ok=False))
             f = s.dir / ".perf/rounds.json"  # as a killed call leaves it
@@ -813,14 +813,14 @@ class LightMissionTest(unittest.TestCase):
 
         # Another version, or `use best`, gives the undecided one up; the record keeps it.
         with mock.patch.dict("os.environ", AIPERF_CALL_SECONDS="0"):
-            s.write("app.py", app(0.42, 0.29))
+            s.write("app.py", app(0.38, 0.29))
             self.assertEqual(s.run('check "score a bit" --part score=0.3 --less none')["verdict"], "not decided yet")
-            s.write("app.py", app(0.42, 0.28))
+            s.write("app.py", app(0.38, 0.28))
             for done in (0, 1):
                 res = s.run('check "score a bit more" --part score=0.3 --less none')
                 self.assertEqual((res["verdict"], res["version"], res["rounds_done"]), ("not decided yet", 2, done))
             s.run("use best")
-        self.assertEqual(self.app.read_text(), app(0.42, 0.3))
+        self.assertEqual(self.app.read_text(), app(0.38, 0.3))
         rows = [json.loads(x) for x in (s.dir / ".perf/ledger.jsonl").read_text().splitlines()]
         self.assertEqual([(r["change"], r["verdict"], r["flags"]) for r in rows[1:]],
                          [("score a bit more", "reject", ["undecided"])])
@@ -864,7 +864,7 @@ class LightMissionTest(unittest.TestCase):
             s.run('close --left "nothing"', ok=False)  # sent back to the second pass, but never more often than this
         res = s.run('close --left "nothing"')
         self.assertIn("confirmed by tester", res["goal"])
-        self.assertIn("before everything big was tried", res["tell_the_user"])
+        self.assertIn("before the work on everything big was finished", res["tell_the_user"])
         self.assertEqual(self.app.read_text(), app(0.1, 0.1))
 
     @unittest.skipUnless(shutil.which("cc"), "no C compiler")

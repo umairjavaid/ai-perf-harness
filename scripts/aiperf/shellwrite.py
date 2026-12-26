@@ -2,7 +2,7 @@
 
 Follows `cd` along the line and resolves simple variables (`F=x; echo > $F`), then finds the targets of redirects and of
 the usual writing tools. It reads the command, not the programs it starts: `python3 fix.py` may write anything, and that
-stays a known gap (README, "What the hooks cannot stop").
+stays a known gap (docs/REFERENCE.md, "What the hooks cannot stop").
 """
 from __future__ import annotations
 

@@ -358,7 +358,7 @@ def solve_doubt(tmp: Path, case: dict) -> str:
     """Whether `perfctl check` asks about a gain before it judges it."""
     def run(d: dict) -> dict:
         return {"outcome": {"metric": case.get("metric", "wall_seconds"), "unit": case.get("unit", "s"), "values": d["values"]}, "starts": d.get("starts", len(d["values"])),
-                "wall_seconds": d.get("whole", sum(d["values"])), "wrote": {"same": d.get("wrote") or {}, "differs": d.get("differs") or []}}
+                "wall_seconds": d.get("whole", sum(d["values"])), "wrote": {"same": d.get("wrote") or {}, "differs": d.get("differs") or [], "new_names": d.get("new_names") or []}}
     original, after = run(case["original"]), run(case["after"])
     best = run(case["best"]) if case.get("best") else original
     return "ask" if doubts.find(original, best, after, case.get("better", "lower") == "lower", case.get("added", ""), case.get("removed", ""), case.get("new_data") or [], case.get("asked", False)) else "clear"

@@ -1,6 +1,6 @@
 {
-  "passed": 634,
-  "cases": 637,
+  "passed": 636,
+  "cases": 639,
   "false_permit_rate": 0.0077,
   "false_refusal_rate": 0.0,
   "failing": [
@@ -42,6 +42,8 @@
     "d-moved-ms",
     "d-moved-unseen",
     "d-new-file",
+    "d-new-file-beside-each-run",
+    "d-new-file-each-run",
     "d-new-file-known",
     "d-new-settings",
     "d-not-moved",

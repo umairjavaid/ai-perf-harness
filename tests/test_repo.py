@@ -68,10 +68,10 @@ class TestRepo(unittest.TestCase):
         n_commands = len(list((ROOT / "commands").glob("*.md")))
         n_rules = len(list((ROOT / "rules/aiperf").glob("*.md")))
         n_hooks = len([p for p in (ROOT / "scripts/hooks").glob("*.py") if not p.name.startswith("_")])
-        readme = (ROOT / "README.md").read_text()
+        readme = (ROOT / "docs/REFERENCE.md").read_text()
         for needle in (f"{n_agents} agents", f"{n_leads} division leads", f"{n_skills} skills", f"{n_commands} commands",
                        f"{n_rules} rule files", f"{n_hooks} hook scripts"):
-            self.assertIn(needle, readme, f"README.md should say '{needle}'")
+            self.assertIn(needle, readme, f"docs/REFERENCE.md should say '{needle}'")
         desc = json.loads((ROOT / ".claude-plugin/plugin.json").read_text())["description"]
         for needle in (f"{n_agents} agents", f"{n_skills} skills", f"{n_commands} commands"):
             self.assertIn(needle, desc)

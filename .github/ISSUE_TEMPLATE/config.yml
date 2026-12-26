@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Troubleshooting
+    url: https://github.com/umairjavaid/ai-perf-harness/blob/main/docs/TROUBLESHOOTING.md
+    about: Common problems and what to do. Please look here first.
+  - name: Report a security problem
+    url: https://github.com/umairjavaid/ai-perf-harness/security
+    about: Please do not open a public issue for a security problem.

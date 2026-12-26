@@ -21,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from aiperf import __version__  # noqa: E402
 from aiperf import contract as C  # noqa: E402
 from aiperf import doubts, failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, outputs, preflight, provenance, redact, snapshot, stats, stoprules, tools, window  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
@@ -2330,7 +2331,11 @@ def _light_capture(m: Mission, name: str, label: str) -> str:
                 first["copy"].write_bytes(p.read_bytes())
         return light.enough(values)
 
+    if name == "base":
+        snapshot.watch(m)
     do_capture(m, recipe, path, label, repeat=light.MAX_TRIALS, snap=False, each=each)
+    if name == "base":
+        snapshot.watch_ran(m)
     if was is not None:
         snapshot.note_generated(m, n, was)
     run = load(path)
@@ -2656,7 +2661,6 @@ def cmd_check(a, m: Mission):
             more["copies_of_what_was_replaced"] = undone["copies"]
         if undone["left_alone"]:
             more.update(not_in_place="best", left_alone=undone["left_alone"])
-        more.update(snapshot.not_covered(m))
         if a.build and undone.get("rebuild"):
             _build(m, a.build, str(recipe_file))
         elif undone.get("rebuild") and not itself:
@@ -2666,6 +2670,7 @@ def cmd_check(a, m: Mission):
         more["note"] = "your files are as you left them: fix what kept the run from being judged and check again"
     elif res["verdict"] == "reject":
         more["undo"] = "perfctl has no copy of the files, so take the change out yourself"
+    more.update(snapshot.not_covered(m))
     _step(m, "report")  # the trail is readable at any time, also when the mission is never closed
     o = res["outcome"] or {}
     _shown(m, version=n, verdict={"accept": "kept", "reject": "not kept", "void": "not judged"}[res["verdict"]], reason=res["reason"],
@@ -2742,16 +2747,17 @@ def cmd_use(a, m: Mission):
     if rebuild:
         stay["rebuild"] = rebuild
     stay.update(snapshot.not_covered(m))
+    place = "in_place_except_not_covered" if "not_covered" in stay else "in_place"
     if left:
         out({"not_in_place": a.version, "changed": files, "left_alone": list(left.values()), **stay}, True)
         sys.exit(f"perfctl: version {a.version} is not completely in place: {', '.join(left)} could not be changed. Repair what `left_alone` says and run this again")
     if ended:
         write_json(m.mission_path, dict(read_json(m.mission_path), in_place=a.version))
         _step(m, "report")
-        out({"in_place": a.version, "files": files, **stay, "mission": "ended; its record is unchanged, and the report names the version in place"}, True)
+        out({place: a.version, "files": files, **stay, "mission": "ended; its record is unchanged, and the report names the version in place"}, True)
     else:
         snapshot.note_written(m, n, files)
-        _shown(m, in_place=a.version, files=files, **stay)
+        _shown(m, **{place: a.version}, files=files, **stay)
 
 
 def cmd_where(a, m: Mission):
@@ -2899,7 +2905,7 @@ def cmd_time(a, m: Mission):
     total = sum(found.values())
     doc = light.list_times(m, {k: v / whole for k, v in found.items()}, answered is not False) if best and found else None
     moved, slower = light.since_before(m) if best and answered is not False else ({}, [])
-    out({"recorded": {k: round(v, 4) for k, v in sorted(found.items(), key=lambda kv: -kv[1])}, "best_version_takes": base["median"],
+    out({"recorded" if best else "timed_but_not_counted": {k: round(v, 4) for k, v in sorted(found.items(), key=lambda kv: -kv[1])}, "best_version_takes": base["median"],
          "shares": {k: f"{v / whole:.0%}" for k, v in sorted(found.items(), key=lambda kv: -kv[1])},
          **({"not_in_the_goal": outside, "about_them": f"longer than the {base['metric']} of the best version, so they are not part of it and were not recorded"} if outside else {}),
          **({} if best else {"not_the_best_version": "the project has changes that were not checked yet, so these times count for no `--part`. "
@@ -2991,7 +2997,7 @@ def _light_close(a, m: Mission):
     res = dict(stand, status=m.status(), goal=light.confirmed(m), why=why, report=str(m.root / "reports" / "report.md"))
     res.update(snapshot.not_covered(m))
     if raw.get("unfinished"):
-        res["tell_the_user"] = f"closed before everything big was tried: {raw['unfinished']}"
+        res["tell_the_user"] = f"closed before the work on everything big was finished: {raw['unfinished']}"
     if final:
         res["original_and_best_in_turn"] = final
         res["claim"] = f"tell the user this result: {final['times_better']} times better. Timings of your own, made minutes apart, are not comparable"
@@ -3085,6 +3091,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog="perfctl", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--perf-dir", help="path to the .perf directory (default: nearest .perf upward, or $PERF_DIR)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.add_argument("--version", action="version", version=f"aiperf {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("init", help="create .perf/ with a draft mission; picks light or full mode from the hardware")

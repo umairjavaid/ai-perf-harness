@@ -59,8 +59,14 @@ def start_of(t: float | None = None) -> float:
 
 
 def same_twice(first: dict, last: dict) -> dict:
-    """What the original writes beside its result: `same` in each run, so a version can be compared by it, and `differs`, which nobody compares."""
-    return {"same": {f: x for f, x in last.items() if first.get(f) == x}, "differs": sorted(f for f, x in last.items() if f in first and first[f] != x)}
+    """What the original writes beside its result: `same` in each run, so a version can be compared by it, `differs`, which nobody compares, and `new_names`,
+    the names without their numbers of files that every run calls something else, such as by the time of day."""
+    return {"same": {f: x for f, x in last.items() if first.get(f) == x}, "differs": sorted(f for f, x in last.items() if f in first and first[f] != x),
+            "new_names": sorted({unnumbered(f) for f in first if f not in last} & {unnumbered(f) for f in last if f not in first})}
+
+
+def unnumbered(f: str) -> str:
+    return re.sub(r"[0-9a-f]{8,}|[0-9]+", "#", f)
 
 
 def earlier_files(root: Path) -> list[str]:
@@ -117,6 +123,8 @@ def find(original: dict, best: dict, after: dict, lower: bool = True, added: str
         says.append(f"{', '.join(other[:5])} came out differently, and the original wrote the same each time")
     known = {*was, *held, *((original.get("wrote") or {}).get("same") or {}), *((original.get("wrote") or {}).get("differs") or [])}
     left = sorted({f for f in now if f not in known} | {f for f in after.get("left_by_earlier_runs") or [] if f not in known and Path(f).name in added})
+    usual = set((original.get("wrote") or {}).get("new_names") or [])  # the original leaves such files too
+    left = [f for f in left if unnumbered(f) not in usual]
     if left and original.get("wrote"):
         says.append(f"its runs left new files behind ({', '.join(left[:5])}), and a later run may read them instead of doing the work")
     stored = sorted(f for f in new_data if Path(f).suffix.lower() in STORED and f not in left)
