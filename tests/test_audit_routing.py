@@ -76,6 +76,10 @@ class LightMissionTest(unittest.TestCase):
         self.assertEqual(r["route"], "team")
         self.assertIn("perfctl mode quick", r["next"])
 
+    def test_counts_written_in_words_do_not_break_the_advice(self):
+        write_json(self.perf / "workload.json", {"nodes": "two machines"})
+        self.assertEqual(self.advise()["route"], "stay")
+
     def test_a_single_gpu_serving_engine_with_time_unexplained_escalates(self):
         write_json(self.perf / "inventory/hardware.json", {"accelerator": {"status": "usable", "count": 1}})
         write_json(self.perf / "recipes/main.json", {"command": ["vllm", "bench", "serve"]})

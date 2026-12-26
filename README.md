@@ -29,7 +29,7 @@ perfctl session -- claude
 | Agents (6 levels, 7 stack divisions) | 39 agents + 4 division leads | `agents/`, generated from `spec/roster.json` |
 | Skills (method loop + domain playbooks) | 45 skills | `skills/` |
 | Slash commands | 11 commands | `commands/` |
-| Hooks | 7 hook scripts on 5 events | `hooks/hooks.json`, `scripts/hooks/` |
+| Hooks | 9 hook scripts on 7 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules | 8 rule files; only `always.md` is loaded in every session, the team routes read the others | `rules/aiperf/` |
 | Quick-win checklist | 32 items | `spec/checklist.json` |
 | Scenario cards | 56 scenarios and a general method | `spec/scenarios.json` |

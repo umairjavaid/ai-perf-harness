@@ -2,6 +2,7 @@
 empty fails `audit/run.py contracts`; a mutant whose tests stay green, or that no longer applies, fails `audit/run.py mutants`."""
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
 import sys
@@ -12,8 +13,10 @@ from pathlib import Path
 
 from helpers import ROOT
 
-sys.path.insert(0, str(ROOT / "audit"))
-import run as audit  # noqa: E402
+# loaded under its own name: evals/run.py is also a module called "run" in the same test process
+_spec = importlib.util.spec_from_file_location("aiperf_audit_run", ROOT / "audit" / "run.py")
+audit = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(audit)
 
 
 class RunnerTest(unittest.TestCase):

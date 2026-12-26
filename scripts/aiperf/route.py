@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 
-from .state import Mission, read_json, read_jsonl
+from .state import Mission, read_json
 
 FAILS_STRONG = 2
 LAYERS = 3
@@ -52,7 +52,8 @@ def _failures(m: Mission) -> tuple[int, str | None]:
 
 def _latest_breakdown(m: Mission) -> dict:
     files = sorted((m.root / "breakdowns").glob("*.json"))
-    return (read_json(files[-1]) or {}) if files else {}
+    doc = read_json(files[-1]) if files else None
+    return doc if isinstance(doc, dict) and isinstance(doc.get("items"), list) else {}
 
 
 def signals(m: Mission) -> list[dict]:
@@ -60,7 +61,8 @@ def signals(m: Mission) -> list[dict]:
     n, part = _failures(m)
     if n >= FAILS_STRONG:
         out.append({"signal": "repeated_failures", "evidence": f"{n} measured attempts at '{part}' were not faster"})
-    left = read_json(m.root / "left.json") or {}
+    left = read_json(m.root / "left.json")
+    left = left if isinstance(left, dict) else {}
     big = [p["name"] for p in left.get("parts") or [] if float(p.get("share") or 0) >= 0.10]
     bd = _latest_breakdown(m)
     regimes = {i.get("regime") for i in bd.get("items") or [] if float(i.get("share") or 0) >= 0.10 and i.get("regime")}
@@ -72,14 +74,14 @@ def signals(m: Mission) -> list[dict]:
         out.append({"signal": "unexplained", "evidence": f"{float(left['unexplained']):.0%} of the time has no measured part"})
     elif bd.get("items") and float(bd.get("attributed_share", 1)) < float(th.get("min_attributed_share") or 0.7):
         out.append({"signal": "unexplained", "evidence": f"the latest breakdown attributes {float(bd['attributed_share']):.0%} of the time"})
-    inv = read_json(m.root / "inventory" / "hardware.json") or {}
-    acc = inv.get("accelerator") or {}
-    wl = read_json(m.root / "workload.json") or {}
-    gpus, nodes = int(acc.get("count") or 0), int(wl.get("nodes") or 1)
+    from . import roster
+    f = roster.facts(m)  # the same reading of the inventory and workload.json as the agent filter, safe for any shape
+    wl = m.inventory() if m.exists() else {}
+    gpus, nodes = f["gpus"], f["nodes"]
     if gpus > 1 or nodes > 1:
         out.append({"signal": "wide_hardware", "evidence": f"{gpus} accelerators, {nodes} node(s)"})
-    recipe = read_json(m.root / "recipes" / "main.json") or {}
-    cmd = recipe.get("command")
+    recipe = read_json(m.root / "recipes" / "main.json")
+    cmd = recipe.get("command") if isinstance(recipe, dict) else None
     cmd = " ".join(map(str, cmd)) if isinstance(cmd, list) else str(cmd or "")
     hit = ENGINES.search(" ".join([cmd, str(wl.get("engine") or ""), str(wl.get("framework") or "")]))
     if hit:
@@ -101,7 +103,8 @@ def advise(m: Mission) -> dict:
     sig = signals(m)
     want = decide(sig)
     mode = (m.mission().get("mode") if m.exists() else None) or "light"
-    nodes = int((read_json(m.root / "workload.json") or {}).get("nodes") or 1)
+    from . import roster
+    nodes = roster.facts(m)["nodes"]
     team_cmd = "/perf-mission" if nodes > 1 else "/perf-team"
     if want == "team" and mode == "light":
         step = (f"hand over to the team: `perfctl mode quick` keeps the goal, baseline and record, then {team_cmd}. "
