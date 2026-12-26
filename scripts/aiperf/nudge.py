@@ -1,0 +1,120 @@
+"""After /perf, a hook writes down every command that perfctl does not see, and says what the record still lacks. It reminds and never refuses.
+
+Real sessions read /perf and then worked with the system's own commands from start to end, without a mission and so without a record. Text
+that is read once does not change that; the exact next command beside a result may."""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shlex
+from pathlib import Path
+
+from . import light, livecheck
+from .redact import likely
+from .state import Mission, keep_out_of_git, now_iso, read_json, write_json
+
+PERFCTL = Path(__file__).resolve().parents[1] / "perfctl.py"
+AT = (1, 2, 4, 8)  # after which of the commands in a row that perfctl did not see
+IN_FULL, SHORT_UNTIL = (1, 4, 8), 10  # without a mission: the whole command after these, one line after the others
+LOG, MOST_ROWS = "commands.md", 500
+HEAD = ("# Commands outside perfctl\n\nWritten by a hook after /perf was called, so that nothing goes without a trace. perfctl did not measure, compare or judge any of "
+        "these; a number here is what the command said itself.\n\n")
+CALLED = re.compile(r"^/(aiperf:)?perf(?![\w-])")
+
+
+def _store(session: str) -> Path:
+    base = Path(os.environ.get("AIPERF_MEMORY_DIR") or Path.home() / ".aiperf")
+    return base / "pending" / f"perf-{hashlib.sha256(session.encode()).hexdigest()[:16]}.json"
+
+
+def called(prompt: str) -> bool:
+    return bool(CALLED.match(prompt.lstrip()))
+
+
+def watch(session: str | None) -> None:
+    """/perf was called in this session."""
+    if session:
+        try:
+            _store(session).parent.mkdir(parents=True, exist_ok=True)
+            write_json(_store(session), {"alone": 0})
+        except OSError:
+            pass
+
+
+def after(m: Mission, session: str | None, cmd: str) -> str | None:
+    """What to say beside the result of this command, or None."""
+    f = _store(session or "")
+    seen = read_json(f) if session and f.is_file() else None
+    if seen is None or livecheck.only_reads(cmd):
+        return None
+    mi = m.mission() if m.exists() else {}
+    opened = mi.get("status") not in (None, "done", "stopped")
+    if "perfctl" in cmd:
+        if opened:  # reading a guide opens nothing
+            write_json(f, {"alone": 0})
+        return None
+    n = seen["alone"] + 1
+    write_json(f, {"alone": n})
+    if not opened:
+        return opening() if n in IN_FULL else f"aiperf: still no mission open, so this is not measured or compared. Open it now: `python3 {PERFCTL} start ...`, as said before" if n <= SHORT_UNTIL else None
+    if not light.on(m):
+        return None
+    if not m.baseline():
+        return f"aiperf: the mission is open and nothing is measured yet. {light.advise(m)['why']}" if n in AT else None
+    if not light.in_system(m):
+        return None
+    named = mi.get("changes_with")
+    if named and _same_start(cmd, named) or not named and n in AT:
+        part = (light.next_open(m) or {}).get("name") or "<part>"
+        return (f"aiperf: {'that changed the system' if named else 'if that changed the system'}, and no version is on record for it. Before anything else: `python3 {PERFCTL} check "
+                f"\"<what you changed and why it helps>\" --part \"{part}\" --less none`. A before and after that the system prints itself is not in the record")
+    return None
+
+
+def note(m: Mission, session: str | None, cmd: str, result) -> None:
+    """One line for each command after /perf that perfctl does not see: when, what, and the end of what it said."""
+    if not session or not _store(session).is_file() or "perfctl" in cmd or livecheck.only_reads(cmd):
+        return
+    log = m.root / LOG
+    if not log.exists():
+        m.root.mkdir(parents=True, exist_ok=True)
+        keep_out_of_git(m.root, LOG)
+        log.write_text(HEAD)
+    if len(rows(m)) >= MOST_ROWS:
+        return
+    said = "\n".join(str(result.get(k) or "") for k in ("stdout", "stderr")) if isinstance(result, dict) else str(result or "")
+    line = lambda text, most: " ".join(likely(text).replace("`", "'").split())[-most:]  # noqa: E731
+    with log.open("a", encoding="utf-8") as f:
+        f.write(f"- {now_iso()} `{' '.join(likely(cmd).replace('`', chr(39)).split())[:300]}`: {line(said, 300) or 'no output'}\n")
+
+
+def rows(m: Mission) -> list[str]:
+    log = m.root / LOG
+    return [x for x in log.read_text(encoding="utf-8").splitlines() if x.startswith("- ")] if log.is_file() else []
+
+
+def before_the_guide(m: Mission) -> str:
+    """Printed above a guide while no mission is open: Claude reads the guide, and the guide is about measuring."""
+    if m.exists() and m.status() not in ("done", "stopped"):
+        return ""
+    return ("Step 1, your next command, if something is to get faster, leaner or cheaper: open the mission. It measures and records what the guide below asks for.\n"
+            + _ways() + "\n\nStep 2, the guide:\n")
+
+
+def _same_start(cmd: str, named: str) -> bool:
+    """Does one of the commands in this line begin with the words of the named one?"""
+    want = shlex.split(named)
+    return any(s["tokens"][:len(want)] == want for s in livecheck.segments(cmd))
+
+
+def opening() -> str:
+    return ("aiperf: no mission is open, so nothing of this work is measured, compared or on record. If the user wants something faster, leaner or cheaper, open it with your next "
+            "command, also when you already see the cause; it prints the guide that fits. One of:\n" + _ways())
+
+
+def _ways() -> str:
+    p = f"python3 {PERFCTL} start"
+    return (f"- the program is in this folder: `{p} \"<goal>\" --run \"<command>\" --output <result file, or - for what it prints> --keep \"<work that must stay>\"`\n"
+            f"- a system reached only through commands: `{p} \"<goal>\" --system --run \"<command that prints the number as JSON lines>\" --metric <its field> --guard <another field>=min:<limit> "
+            "--changes-with \"<first words of the command that changes the system>\" --keep \"<work that must stay>\"` (run that command once first if you do not know its fields)")

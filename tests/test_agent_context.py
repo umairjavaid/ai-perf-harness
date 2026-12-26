@@ -74,6 +74,7 @@ class Api(BaseHTTPRequestHandler):
     """Answers the main session with one Agent call and everything else with a word."""
     seen: list = []
     agent = "aiperf:diagnosis"
+    call: tuple | None = None  # another tool to call once instead, and its input
 
     def log_message(self, *a):
         pass
@@ -95,6 +96,8 @@ class Api(BaseHTTPRequestHandler):
         text = json.dumps(body.get("system")) + json.dumps(body.get("messages"))
         tools = [t.get("name") for t in body.get("tools") or []]
         agent = next((t for t in ("Agent", "Task") if t in tools), None)
+        if self.call:
+            agent = self.call[0] if self.call[0] in tools else None
         call = agent and "Level 2, method engine" not in text and '"tool_result"' not in text
 
         def event(kind, **d):
@@ -104,7 +107,7 @@ class Api(BaseHTTPRequestHandler):
         if call:
             event("content_block_start", index=0, content_block={"type": "tool_use", "id": "toolu_1", "name": agent, "input": {}})
             event("content_block_delta", index=0, delta={"type": "input_json_delta", "partial_json": json.dumps(
-                {"subagent_type": self.agent, "description": "d", "prompt": "diagnose", "run_in_background": False})})
+                self.call[1] if self.call else {"subagent_type": self.agent, "description": "d", "prompt": "diagnose", "run_in_background": False})})
         else:
             event("content_block_start", index=0, content_block={"type": "text", "text": ""})
             event("content_block_delta", index=0, delta={"type": "text_delta", "text": "ok"})

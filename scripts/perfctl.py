@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import __version__  # noqa: E402
 from aiperf import contract as C  # noqa: E402
-from aiperf import doubts, failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, outputs, preflight, provenance, redact, snapshot, stats, stoprules, tools, window  # noqa: E402
+from aiperf import doubts, failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, nudge, outputs, preflight, provenance, redact, snapshot, stats, stoprules, tools, window  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, keep_out_of_git, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, stable_hash, write_json  # noqa: E402
 
@@ -1343,13 +1343,31 @@ def cmd_scenario(a, m: Mission):
         print(scenarios.markdown() if a.markdown else _guide(m, a.id) if a.id else scenarios.answer(a.id))
 
 
+def _guide_for(m: Mission, words: str, beside: str = "", else_: str | None = None) -> dict:
+    """The guide nearest to these words, printed without being asked for, once each."""
+    from aiperf import scenarios
+    key = scenarios.closest(words, scenarios.CLEAR, beside, failures=False) or else_
+    if not key or key in light.guided(m, ever=True):
+        return {}
+    light.note_guide(m, key, shown=True)
+    return {"guide": scenarios.answer(key).splitlines(),
+            "about_the_guide": "no guide's words are near enough to the goal, so this is the general one. The list: `perfctl scenario`" if key == else_ else f"nearest to \"{words}\". Another one fits better? `perfctl scenario <id>`"}
+
+
+def _part_guide(m: Mission) -> dict:
+    """The guide for the largest part still open, when a guide's words clearly name it."""
+    p = light.next_open(m)
+    fits = light.in_system(m) or (load(str(m.root / "recipes" / "main.json"))).get("device") != "cpu"  # the parts of an ordinary program share words with other fields
+    return _guide_for(m, p["name"], m.mission()["title"]) if p and fits else {}
+
+
 def _guide(m: Mission, key: str) -> str:
     """The card, or the list when the id is unknown. An open light mission notes which one was read."""
     from aiperf import scenarios
     key = key.strip().lower()
     if scenarios.exists(key) and m.exists() and light.on(m) and m.baseline() and m.mission().get("status") == "active":
         light.note_guide(m, key)
-    return scenarios.answer(key)
+    return (nudge.before_the_guide(m) if scenarios.exists(key) else "") + scenarios.answer(key)
 
 
 def cmd_report(a, m: Mission):
@@ -2216,7 +2234,7 @@ def cmd_left(a, m: Mission):
          "no_name_yet": doc["unexplained"],
          **({"split": f"{', '.join(huge)} is half of the time or more: time the steps inside it (reading, copying, converting, computing, writing) and list those"}
             if huge else {}),
-         "next": light.advise(m)["why"]}, True)
+         "next": light.advise(m)["why"], **_part_guide(m)}, True)
 
 
 def _reasons(items: list | None, parts) -> dict:
@@ -2252,7 +2270,7 @@ def _light_goal(a) -> tuple[dict, list]:
 
 def cmd_start(a, m: Mission):
     """Open a light mission in one command: machine check, goal, recipe and its preflight. The user then confirms the goal once."""
-    from aiperf import doctor, recipes
+    from aiperf import doctor, recipes, scenarios
     if a.system and a.output:
         sys.exit("perfctl: with --system the program's files are not here, so --output cannot be compared. Give --guard NAME=KIND:LIMIT for a number that shows that the "
                  "work is still done and right, such as errors=max:0")
@@ -2275,7 +2293,7 @@ def cmd_start(a, m: Mission):
     m.init(a.title)
     write_json(preflight.inventory_path(m), inv)
     raw = read_json(m.mission_path)
-    raw.update(title=a.title, mode="light", **({"in_system": True} if a.system else {}), started_with={"command": a.run, "outputs": a.output}, slo=slo, guards=guards, constraints=dict(raw.get("constraints") or {}, work_to_keep=a.keep), budget=dict(raw.get("budget") or {}, max_iterations=30))
+    raw.update(title=a.title, mode="light", **({"in_system": True} if a.system else {}), **({"changes_with": a.changes_with} if a.changes_with else {}), started_with={"command": a.run, "outputs": a.output}, slo=slo, guards=guards, constraints=dict(raw.get("constraints") or {}, work_to_keep=a.keep), budget=dict(raw.get("budget") or {}, max_iterations=30))
     bad = goal_problems(raw)
     if bad:
         sys.exit("perfctl: " + "; ".join(bad))
@@ -2304,7 +2322,8 @@ def cmd_start(a, m: Mission):
          **({"confirmed": "the user has confirmed this goal", "next": "`perfctl measure`"} if sure else {
              "for_the_user_only": f"! python3 {Path(__file__).resolve()} confirm-slo --by <name>",
              "next": "tell the user the goal and what must hold in one sentence and give them the command above; only they can run it. Read the code, then run "
-                     "`perfctl measure` in a call of its own: it knows whether they have confirmed, and starts if so"})}, True)
+                     "`perfctl measure` in a call of its own: it knows whether they have confirmed, and starts if so"}),
+         **_guide_for(m, a.title, else_=scenarios.GENERAL if a.system else "ordinary-program")}, True)
 
 
 def _light_capture(m: Mission, name: str, label: str) -> str:
@@ -3249,6 +3268,7 @@ def main(argv=None):
     s.add_argument("--output", help="result file that must stay the same, or - for what the command prints")
     s.add_argument("--compare", choices=outputs.KINDS, help="default exact"); s.add_argument("--rtol", type=float, help="with --compare json: allowed relative difference")
     s.add_argument("--system", action="store_true", help="what you change is a system that is reached only through commands (a cluster, a service, a remote machine), not files here")
+    s.add_argument("--changes-with", metavar="COMMAND", help="with --system: the first words of the command that changes the system, so that no change goes without a check")
     s.add_argument("--metric", help="field the command prints as JSON lines, one per trial (default: perfctl times the command)")
     s.add_argument("--better", choices=["lower", "higher"], default="lower"); s.add_argument("--unit")
     s.add_argument("--target", type=float); s.add_argument("--ratio", type=float, help="target as a share of today's value (default 0.5)")
