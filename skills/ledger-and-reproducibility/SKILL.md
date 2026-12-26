@@ -35,3 +35,5 @@ The store is `~/.aiperf/experience.jsonl`. It holds change names, hypotheses and
 ## Reproducibility check
 
 Pick a random accepted iteration. From its contract, recipe and comment alone, could a teammate rerun it? If not, fix the record.
+
+For results that others will compare, MLPerf's logging rules are a good model: fixed seeds, system description, start and stop events, and every run kept, also the bad ones.

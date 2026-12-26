@@ -24,5 +24,6 @@ Know the split: parameters, gradients, optimizer state, activations, temporary b
 4. Activation checkpointing on the largest blocks only (selective), trading recompute for memory.
 5. Offload: optimizer or parameters to CPU or NVMe; on superchips (Grace Hopper/Blackwell) use the fast CPU-GPU link.
 6. Preallocate and reuse buffers in serving; set engine memory fractions deliberately.
+7. Another allocator for one kind of buffer, when the allocation pattern shows the need: fixed-size slabs for many equal small buffers, stream-ordered (`cudaMallocAsync`) for short-lived ones, `torch.cuda.memory.CUDAPluggableAllocator` for buffers a library must own (for example NCCL's, for zero-copy reductions).
 
 Each option is one contract with peak memory as the mechanism or guard and step time as the outcome.

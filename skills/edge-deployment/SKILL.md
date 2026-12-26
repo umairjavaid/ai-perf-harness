@@ -27,6 +27,8 @@ power mode in the ledger: results under MAXN and under 15 W are different experi
   where only one side throttled is voided, as on a GPU host. Let the device cool between runs; heat soak is real noise.
 - Per-layer time: `perfctl profile --tool trtexec --device edge --out .perf/profiles/NNN-trt.json -- trtexec ... --exportProfile=...`
   (copy the file back first), or `--tool tflite-benchmark` with `benchmark_model --enable_op_profiling=true` output.
+- PyTorch models on phones and embedded devices can also run through ExecuTorch, which exports and profiles them. The harness has no recipe or
+  parser for it: write the timing script in `.perf/bench/`, and check which operators the chosen backend takes over.
 
 ## Usual wins, each one contract
 

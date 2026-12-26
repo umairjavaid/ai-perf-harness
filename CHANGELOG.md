@@ -10,6 +10,7 @@
 - A recipe can time the whole command (`parse.format: wall`) and compare what a program prints (`outputs.file: "-"`), so most programs need no benchmark script.
 - **`perfctl reproduce N`** prints what experiment N ran on, its result and the commands that run it again; `--to <folder>` also writes both versions of the project, the benchmark and the recipe into a new folder (D-025). Every run now stores its environment in `.perf/provenance/`: aiperf and project commit, Python, packages, OS, hardware, driver, CUDA, model, recipe and settings, without secrets.
 - `docs/RECOVERY.md`: what to do by hand after an interrupted mission, and what the measurement lock does not cover.
+- Book details that only the agents' files named are now in the skills (GPU process checkpoints, tensor memory, DP4A, decode kernels, compiler stages, SimpleFSDP and others). A test keeps it so. They were written from the book, not tried on hardware.
 
 ### Changed
 - **The guard refuses what it cannot hold** (D-027). A job reaches Docker only through the `docker` command, not through its API or a full path, and cannot start services of its own. The memory limits of a job's containers must fit its budget together, what it leaves running is stopped, and options that lift the limits are refused. A job stops at 4,096 processes. Programs that use Docker's API cannot be measured in this release.

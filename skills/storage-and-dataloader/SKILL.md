@@ -31,4 +31,5 @@ Deduplicate and filter before training (NeMo Curator): fewer wasted steps is a p
 - Async checkpoints (`torch.distributed.checkpoint.async_save`) and sharded state dicts (DCP) so each rank writes its own shard in parallel.
 - Cadence: with checkpoint time C and mean time between failures M, the near-optimal interval is about sqrt(2 x C x M) (Young's formula). Plan with Training Resilience.
 - Measure restore time, not only save time. A checkpoint you cannot restore quickly is not resilience.
+- A whole GPU process, not only the model: `cuda-checkpoint` suspends CUDA in it, copies device memory to the host and frees the GPU, then CRIU saves the process. Useful for preemption and quick restarts. The time grows with the device memory in use and is limited by the host link. Try it on a copy of the job first.
 - Mechanism metric: training stall per checkpoint (ms) and checkpoint overhead as % of wall time.

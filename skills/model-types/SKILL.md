@@ -25,7 +25,7 @@ guards, memory model and agents. `perfctl model types` lists them all.
 | --- | --- | --- | --- | --- |
 | `llm_serving` | TTFT, TPOT, output tok/s, goodput | `perfctl distmatch` on token probabilities; golden-set accuracy | weights + KV cache | `engine-tuning`, `scale-out-inference`, `deployment`, `serving-operations` |
 | `classic_serving` | request latency p95/p99, req/s, items/s | top-1 or mAP on a labelled set; `perfctl distmatch` on class probabilities | weights + activations at the largest batch | `classic-model-serving`, `deployment`, `serving-operations` |
-| `recommender` | ranking latency p99, queries/s, step time | AUC or NDCG on a held-out set | embedding tables (rows x dim x bytes) | `recommender-systems`, `data-pipeline` |
+| `recommender` | ranking latency p99, queries/s, step time | AUC or NDCG on a held-out set | embedding tables (rows x dim x bytes); fused `EmbeddingBag` lookups, TorchRec sharding by table, row or column | `recommender-systems`, `data-pipeline` |
 | `image_generation` | seconds per image, images/s | quality score on fixed prompts and seeds | every component + activations at the resolution | `generative-media`, `quantization` |
 | `training` | step time, samples/s, MFU | final loss band at a fixed seed | weights, gradients, optimizer, activations | `distributed-training`, `data-pipeline`, `pytorch-hygiene`, `compiler` |
 
@@ -40,6 +40,8 @@ guards, memory model and agents. `perfctl model types` lists them all.
   training, where the type's own accuracy guard applies. With the type unknown it behaves as before.
 - **Recipes**: `perfctl recipe init --kind triton|torchserve|onnxruntime` for fixed-output servers;
   `${CLAUDE_PLUGIN_ROOT}/examples/serving/bench_http.py` and `bench_ort.py` print latency percentiles per trial.
+- **ONNX Runtime**: the execution provider decides most of the speed (CUDA, TensorRT, OpenVINO on Intel CPUs, plain CPU). Check in its
+  log that operators do not fall back to the CPU.
 
 ## Not yet validated
 

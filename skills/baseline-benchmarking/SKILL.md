@@ -92,6 +92,10 @@ perfctl baseline set --run .perf/runs/base.json  # refuses noisy or duplicate ba
 perfctl measure                                  # one machine: capture, baseline set, profile and breakdown in one command
 ```
 
+## Tracking over time
+
+Run the same recipe on every change or every night (`perfctl regress`, exit code 3 when slower beyond noise) and plot the history, as the PyTorch HUD does. A slow drift shows there and not in one comparison.
+
 ## When noise is too high
 
 Pin clocks in the sandbox (`nvidia-smi -lgc`), isolate the node, raise warm-up, lengthen the timed region, check for thermal throttling (`nvidia-smi -q -d PERFORMANCE`), and look for background jobs. Then measure again.
