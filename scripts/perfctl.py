@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import __version__  # noqa: E402
 from aiperf import contract as C  # noqa: E402
-from aiperf import doubts, failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, nudge, outputs, preflight, provenance, redact, snapshot, stats, stoprules, tools, window  # noqa: E402
+from aiperf import attended, doubts, failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, nudge, outputs, preflight, provenance, redact, snapshot, stats, stoprules, tools, window  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, keep_out_of_git, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, stable_hash, write_json  # noqa: E402
 
@@ -1804,6 +1804,46 @@ def cmd_preflight(a, m: Mission):
         sys.exit(4)
 
 
+def _before_times(m: Mission, cmd: list) -> dict:
+    """What must be known before a command runs, so that part times in its output can be recorded afterwards."""
+    if not m.baseline():
+        return {"early": True}
+    n = m.next_iteration()
+    original = load(read_jsonl(m.baselines_history_path)[0]["source_run"])
+    return {"n": n, "was": snapshot.scan(m, n, keep=False) if snapshot.manifest(m, n, "before") else None, "original": original,
+            "places": outputs.places((original.get("outputs") or {}).get("rule") or {}, cmd, Path.cwd())}
+
+
+def _times_seen(m: Mission, cmd: list, g: dict, kept: dict) -> None:
+    """Record the part times that a command under `perfctl guard` printed, as `perfctl time` would."""
+    wall, base = g["guard"].get("seconds", g["guard"]["wall_seconds"]), m.baseline()
+    if kept.get("was") is not None:
+        snapshot.note_generated(m, kept["n"], kept["was"])
+    found = light.read_times((g["stdout"] or "") + "\n" + (g["stderr"] or ""), wall)
+    if len(found) < 2:  # one number can be anything: `perfctl time` is there to say that it is a part
+        return
+    if not base:
+        print("perfctl guard: these part times are not on record, because the original was not measured yet. Run `perfctl measure`, then the same command as "
+              "`perfctl time -- <command>`, before you change the program", file=sys.stderr)
+        return
+    answered = outputs.gave_answer(m.root, kept["original"], cmd, g["stdout"] or "", kept["places"], light.is_time)
+    whole = light.whole_seconds(base, wall, found)
+    if base["metric"] == "wall_seconds":
+        found = {k: v for k, v in found.items() if v <= whole * light.LONGER}
+    if not found or sum(found.values()) > light.OVERLAP * whole:
+        print("perfctl guard: these part times are not on record: they add up to more than the run. Use `perfctl time -- <command>` with parts that do not contain "
+              "each other", file=sys.stderr)
+        return
+    shares = {k: v / whole for k, v in found.items()}
+    if not light.note_times(m, shares, " ".join(cmd)[:300], whole, answered):
+        print("perfctl guard: these part times are not on record for the best version, because the project has changes that were not checked yet", file=sys.stderr)
+        return
+    if answered is not False:
+        light.list_times(m, shares)
+    print("perfctl guard: recorded as part times of the best version: " + ", ".join(f"{k} {v:.0%}" for k, v in sorted(shares.items(), key=lambda kv: -kv[1]))
+          + (". Claimed only: the command did not give the program's answer" if answered is False else "") + f". {light.advise(m)['why']}", file=sys.stderr)
+
+
 def cmd_guard(a, m):
     """Run one heavy command under the same checks and limits as a recipe: inventory, preflight, then the guard."""
     import os
@@ -1830,10 +1870,16 @@ def cmd_guard(a, m):
           f"CPUs {b['cpus']}, cgroup={guard.cgroup_available()}{'' if guard.cgroup_available() else ' (weaker: the cap is checked five times a second, not enforced by the kernel)'}"
           + (f"; GPU {v['vram_cap_gb']} GB declared (memory fraction {v['fraction']}), stopped if the card passes "
              f"{v['kill_used_gb']} GB in use" if v else ""), file=sys.stderr)
+    kept = _before_times(m, cmd) if m.exists() and light.on(m) and m.status() == "active" else None
     try:
-        g = guard.run(cmd, b, env=jobenv.build(None, _budget_env(pf), a.pass_env), timeout=a.timeout, stdout=None, stderr=None)
+        g = guard.run(cmd, b, env=jobenv.build(None, _budget_env(pf), a.pass_env), timeout=a.timeout, **({} if kept else {"stdout": None, "stderr": None}))
     except guard.GuardRefused as e:
         sys.exit(f"perfctl guard: refused: {e}")
+    if kept:  # held back to look for part times in it
+        print(g["stdout"] or "", end="")
+        print(g["stderr"] or "", end="", file=sys.stderr)
+        if g["returncode"] == 0 and not g["guard"]["killed"]:
+            _times_seen(m, cmd, g, kept)
     print("perfctl guard: " + json.dumps(g["guard"]), file=sys.stderr)
     sys.exit(g["returncode"] if not g["guard"]["killed"] else 137)
 
@@ -2255,6 +2301,8 @@ def _light_goal(a) -> tuple[dict, list]:
         slo["target"] = a.target
     else:
         slo["target_ratio_to_baseline"] = a.ratio if a.ratio is not None else 0.5 if a.better == "lower" else 2.0
+        if a.ratio is None:
+            slo["nobody_named_a_number"] = True  # the ratio only fills the field: it is not a wish of the user
     guards = []
     for g in a.guard or []:
         name, _, limit = g.partition("=")
@@ -2310,6 +2358,8 @@ def cmd_start(a, m: Mission):
     unit = f" {slo['unit']}" if slo.get("unit") else ""
     if slo.get("target") is not None:
         goal = f"{slo['outcome_metric']} at {'most' if a.better == 'lower' else 'least'} {slo['target']:g}{unit}"
+    elif slo.get("nobody_named_a_number"):
+        goal = f"the best {slo['outcome_metric']} with the same answer, one checked step at a time from the largest part down. No number was asked for"
     else:
         r = slo["target_ratio_to_baseline"]
         goal = f"the best {slo['outcome_metric']} with the same answer, at least {(1 / r if a.better == 'lower' else r):.3g} times better than now"
@@ -2320,6 +2370,8 @@ def cmd_start(a, m: Mission):
          "limits": dict(recipe["limits"], device=recipe["device"]), **({"not_given_to_the_program": f"{', '.join(unseen)}: set in this shell and named in the project's code. If the program needs one, "
              "add its name to pass_env in the recipe before `perfctl measure`; the value is not stored"} if unseen else {}), **({"fix_before_measuring": pf["failures"]} if pf["failures"] else {}),
          **({"confirmed": "the user has confirmed this goal", "next": "`perfctl measure`"} if sure else {
+             "next": "whoever started this session unattended confirms the goal from outside; you cannot, so do not try. Read the code, then run `perfctl measure` in a "
+                     "call of its own: it starts once the goal is confirmed"} if attended.switched_on(snapshot.project(m)) else {
              "for_the_user_only": f"! python3 {Path(__file__).resolve()} confirm-slo --by <name>",
              "next": "tell the user the goal and what must hold in one sentence and give them the command above; only they can run it. Read the code, then run "
                      "`perfctl measure` in a call of its own: it knows whether they have confirmed, and starts if so"}),
@@ -2551,6 +2603,9 @@ def cmd_check(a, m: Mission):
                  + "Only the user can drop it: change constraints.work_to_keep in .perf/mission.json and ask them to confirm the goal again")
     if light.spent(m):
         sys.exit("perfctl: the budget of versions to try is spent: run `perfctl close`")
+    if not light.in_system(m) and not light.timings(m):
+        print(f"perfctl: no part times of the best version are on record, so nothing will show that this change went to the largest part. Before the next change: {light.TIME}",
+              file=sys.stderr)
     recipe_file = m.root / "recipes" / "main.json"
     recipe = load(str(recipe_file))
     if recipe_hash(recipe, recipe_file) != base["recipe_hash"]:

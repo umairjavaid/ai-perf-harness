@@ -67,6 +67,9 @@
             "null"
           ],
           "exclusiveMinimum": 0
+        },
+        "nobody_named_a_number": {
+          "type": "boolean"
         }
       }
     },

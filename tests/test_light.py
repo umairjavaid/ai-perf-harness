@@ -2,13 +2,14 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT, perfctl
+from helpers import PERFCTL, ROOT, perfctl
 from test_walkthrough import Session
 
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -159,7 +160,7 @@ class LightMissionTest(unittest.TestCase):
         s = self.s
         res = self.start()
         self.assertIn("confirm-slo", res["for_the_user_only"])
-        self.assertIn("2 times better", res["goal"])
+        self.assertIn("No number was asked for", res["goal"])
         self.assertEqual(s.run("next")["action"], "intake")
         s.write("app.py", app(0, 0), refused=True)  # not before the goal is confirmed
         self.assertIn("confirm", s.run("measure", ok=False))
@@ -486,6 +487,35 @@ class LightMissionTest(unittest.TestCase):
             tried = '--tried "nothing real" --part load'
             res = s.run(f'time {tried} -- bash -c "sleep 0.8; echo load=0.6"') if echo else self.time_parts(tried, load=0.6)
             self.assertEqual(("not_counted_as_tried" in res, "load" in str(light.open_parts(Mission(s.dir / ".perf"), s.read(".perf/left.json")))), (echo, echo))
+
+    def test_part_times_printed_under_the_guard_are_recorded(self):
+        s = self.s
+        self.start()
+        self.confirm()
+
+        def guarded(answer=True, **parts):
+            gives = f"open(r'{t}/out.json', 'w').write({(s.dir / 'out.json').read_text()!r})\n" if answer else ""
+            (Path(t) / "copy.py").write_text(timers(**parts) + gives)
+            return subprocess.run([sys.executable, str(PERFCTL), "guard", "--memory-gb", "0.5", "--device", "cpu", "--", "python3", f"{t}/copy.py"],
+                                  cwd=s.dir, env={**os.environ, **s.env}, capture_output=True, text=True)
+        with tempfile.TemporaryDirectory() as t:
+            self.assertIn("perfctl measure", guarded(False, load=0.5, score=0.3).stderr)  # the original has no time yet
+            s.run("measure")
+            self.assertIn("Claimed only", guarded(False, load=0.5, score=0.3).stderr)
+            self.assertFalse(any(p["measured"] for p in s.read(".perf/left.json")["parts"]) if (s.dir / ".perf/left.json").exists() else False)
+            res = guarded(load=0.5, score=0.3)
+            self.assertIn("load=", res.stdout)  # what the command prints still arrives
+            self.assertIn("recorded as part times of the best version: load", res.stderr)
+        s.write("app.py", app(0.1, 0.3))
+        self.assertEqual(s.run('check "load in one go" --part load --less none')["verdict"], "kept")
+        self.assertTrue(s.read(".perf/verdicts/001.json")["order"]["largest_first"])
+        self.assertIn("no number was asked for", (s.dir / ".perf/reports/report.md").read_text())
+
+    def test_an_unattended_session_is_not_told_to_confirm(self):
+        self.s.env["AIPERF_UNATTENDED"] = "1"
+        res = self.start()
+        self.assertNotIn("for_the_user_only", res)
+        self.assertIn("perfctl measure", res["next"])
 
     def test_the_answer_of_a_timed_copy_can_be_printed_between_the_times(self):
         s = self.s

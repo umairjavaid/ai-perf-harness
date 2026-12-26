@@ -131,7 +131,9 @@ def build(m: Mission) -> str:
         L.append(f"- **{slo.get('outcome_metric') or base.get('metric')}**: {_fmt(first['median'], unit)} before, "
                  f"{_fmt(base['median'], unit)} after ({change:+.1f}% {'better' if change >= 0 else 'worse'}; "
                  f"run-to-run noise {first.get('noise_pct', 0):.1f}% before, {base.get('noise_pct', 0):.1f}% after).")
-        if slo.get("target") is not None:
+        if slo.get("nobody_named_a_number"):
+            L.append("- **Target**: no number was asked for.")
+        elif slo.get("target") is not None:
             met = base["median"] <= slo["target"] if d == "lower" else base["median"] >= slo["target"]
             L.append(f"- **Target**: {_fmt(slo['target'], unit)} ({d} is better): {'met' if met else 'not met'}.")
     else:

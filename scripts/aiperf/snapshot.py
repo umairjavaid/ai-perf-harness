@@ -522,7 +522,7 @@ def scratch(m: Mission, b: dict, a: dict) -> set[str]:
     a version: nobody compares, moves or undoes them, and they may come and go."""
     old = {f.split("/")[0] for f in b}
     tops = {f.split("/")[0] for f in a if f not in b and "/" in f and not f.startswith(".")} - old
-    if not tops:
+    if not tops or m.mission().get("mode") != "light":  # a contract names the files of its change itself
         return set()
     texts = [m.root / "recipes" / "main.json", *(m.root / "bench").rglob("*")]
     for f, row in a.items():
