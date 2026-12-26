@@ -41,11 +41,38 @@ class NudgeTest(unittest.TestCase):
         self.assertEqual(self.ran("./jobctl status"), "")
         self.hook("prompt_submit.py", prompt="/aiperf:perf make the job faster")
         self.assertEqual(self.ran("ls -la"), "")  # reading the program comes first
-        said = [bool(self.ran("./jobctl status")) for _ in range(9)]
-        self.assertEqual([i for i, x in enumerate(said, 1) if x], list(nudge.AT))
-        self.assertEqual(self.ran("python3 /x/perfctl.py scenario general"), "")
-        self.assertIn("start \"<goal>\" --system", self.ran("./jobctl status"))
+        said = [self.ran("./jobctl status") for _ in range(4)]
+        self.assertEqual(self.ran("python3 /x/perfctl.py scenario general"), "")  # reading a guide opens nothing, so the count goes on
+        said += [self.ran("./jobctl status") for _ in range(8)]
+        self.assertEqual([i for i, x in enumerate(said, 1) if "start \"<goal>\" --system" in x], list(nudge.IN_FULL))
+        self.assertEqual([i for i, x in enumerate(said, 1) if not x], [11, 12])
         self.assertEqual(self.ran("./jobctl status", agent_id="a1"), "")
+
+    def test_every_command_leaves_a_line_also_without_a_mission(self):
+        log = self.s.dir / ".perf" / nudge.LOG
+        self.ran("./jobctl set workers 8", tool_response={"stdout": "step 90 ms\n"})
+        self.assertFalse(log.exists())  # only after /perf
+        self.hook("prompt_submit.py", prompt="/perf make the job faster")
+        self.ran("ls")
+        self.ran("./jobctl set workers 8 --token=abcdefgh1234", tool_response={"stdout": "step 90 ms\n-> step 40 ms\n", "stderr": ""})
+        text = log.read_text()
+        self.assertIn("step 90 ms -> step 40 ms", text)
+        self.assertNotIn("abcdefgh1234", text)
+        self.assertIn("perfctl did not measure", text)
+        self.assertEqual(len([x for x in text.splitlines() if x.startswith("- ")]), 1)
+        self.assertIn(nudge.LOG, (self.s.dir / ".perf/.gitignore").read_text())
+        (self.s.dir / "app.py").write_text("print(42)\n")
+        self.s.run('start "make this faster" --run "python3 app.py" --output - --keep "all of it" --device cpu --memory-gb 0.5')  # the folder is no obstacle
+        self.s.run("report")
+        self.assertIn("## Commands outside perfctl", (self.s.dir / ".perf/reports/report.md").read_text())
+
+    def test_a_guide_says_first_how_to_open_the_mission(self):
+        text = subprocess.run([sys.executable, str(ROOT / "scripts/perfctl.py"), "scenario", "slow-start"], cwd=self.s.dir, capture_output=True, text=True).stdout
+        self.assertLess(text.index("start \"<goal>\" --system"), text.index("Measure first"))
+        (self.s.dir / "app.py").write_text("print(42)\n")
+        self.s.run('start "make this faster" --run "python3 app.py" --output - --keep "all of it" --device cpu --memory-gb 0.5')
+        text = subprocess.run([sys.executable, str(ROOT / "scripts/perfctl.py"), "scenario", "slow-start"], cwd=self.s.dir, capture_output=True, text=True).stdout
+        self.assertTrue(text.startswith("Slow start"), text)
 
     def test_the_skill_tool_counts_as_calling_it(self):
         self.hook("post_bash.py", tool_name="Skill", tool_input={"skill": "aiperf:perf", "args": "x"})

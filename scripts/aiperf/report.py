@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import attended, light, stoprules
+from . import attended, light, nudge, stoprules
 from .state import Mission, read_json, read_jsonl
 
 
@@ -107,6 +107,9 @@ def _versions(m: Mission, unit: str) -> list:
     failed = light.unjudged(m)
     if failed:
         L += ["## Versions that failed before they could be judged", ""] + [f"- {r['unjudged']}: {r['why']}" for r in failed] + [""]
+    loose = nudge.rows(m)
+    if loose:
+        L += ["## Commands outside perfctl", "", f"{len(loose)} commands, listed in `.perf/{nudge.LOG}`. perfctl did not judge what they changed or said.", ""]
     return L
 
 

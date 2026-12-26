@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import contract as C  # noqa: E402
-from aiperf import doubts, failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, outputs, preflight, provenance, redact, snapshot, stats, stoprules, tools, window  # noqa: E402
+from aiperf import doubts, failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, nudge, outputs, preflight, provenance, redact, snapshot, stats, stoprules, tools, window  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, keep_out_of_git, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, stable_hash, write_json  # noqa: E402
 
@@ -1366,7 +1366,7 @@ def _guide(m: Mission, key: str) -> str:
     key = key.strip().lower()
     if scenarios.exists(key) and m.exists() and light.on(m) and m.baseline() and m.mission().get("status") == "active":
         light.note_guide(m, key)
-    return scenarios.answer(key)
+    return (nudge.before_the_guide(m) if scenarios.exists(key) else "") + scenarios.answer(key)
 
 
 def cmd_report(a, m: Mission):
