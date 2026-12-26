@@ -19,6 +19,7 @@
 - **The scenario cards reach the work**: `/perf` lists their ids and asks for the fitting one first, and `time --guide <id>` prints the card with the times.
 - `start` names variables of the shell that the project's code mentions and the program will not get, also for scripts without a file suffix.
 - A light mission no longer ends after three misses or a small gain while a large part was never tried, or while most of the time has no name. One that ends anyway names that part.
+- `close` no longer says "not tried yet" for a part that was faster in a scratch copy: it asks to bring that change into the project.
 - Part times count as measured only when the timed copy also gave the program's answer. Typed or partial times are kept as claimed, and such an attempt does not count as tried.
 - `perfctl time` shows each part's own before and after and names a part that a change made slower. The report has a table of the parts, version by version.
 - After two tries at one part that gained nothing, `next` names the guide, or the one specialist that the guide names.
