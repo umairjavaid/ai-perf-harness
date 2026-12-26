@@ -395,15 +395,17 @@ def read_times(text: str, wall: float) -> dict:
     """{part: seconds} from lines such as `load=0.52`, `load: 520 ms` or {"load": 0.52}. A name printed again is added up.
 
     What took longer than the command itself is not a time of it."""
-    lines, fields = {}, {}  # a line of its own is meant as a part; a field of a JSON line may be anything, so it counts only without such lines
+    lines, fields = {}, {}  # fields of a JSON line that also reports counts or a total may be anything: they count only when nothing else does
     for line in _with_quoted(text):
         mm = LINE.match(line)
         if mm:
             k, v = mm.group(1).strip(), float(mm.group(2)) / (1000 if mm.group(3) == "ms" else 1)
             lines[k] = lines.get(k, 0.0) + v
-        for k, v in _fields(line).items():
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and not NO_PART.match(k):
-                fields[k] = fields.get(k, 0.0) + v
+        numbers = {k: v for k, v in _fields(line).items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+        to = fields if any(isinstance(v, int) or NO_PART.match(k) for k, v in numbers.items()) else lines
+        for k, v in numbers.items():
+            if not NO_PART.match(k):
+                to[k] = to.get(k, 0.0) + v
     keep = lambda d: {k: v for k, v in d.items() if 0 <= v <= wall}  # noqa: E731
     return keep({k: v for k, v in lines.items() if not NO_PART.match(k)}) or keep(fields)
 
