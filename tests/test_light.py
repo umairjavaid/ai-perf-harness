@@ -571,7 +571,7 @@ class LightMissionTest(unittest.TestCase):
         says = s.run('close --why "load=already near what the hardware can do" --why "score=the same"', ok=False)
         self.assertIn("gives no rate", says)
         self.assertIn(light.KINDS[1], says)
-        self.assertEqual(s.run('close --why "load=3.1 GB/s of 3.3 GB/s that the disk reaches"')["status"], "done")
+        self.assertEqual(s.run('close --why "load=3.1 GB/s of 3.3 GB/s that the disk reaches" --why "time without a name=start-up, 0.04 s"')["status"], "done")
 
     def test_times_of_a_copy_with_a_dropped_change_are_only_claimed(self):
         s = self.s
