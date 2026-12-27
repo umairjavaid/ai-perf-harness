@@ -1830,6 +1830,7 @@ def _times_seen(m: Mission, cmd: list, g: dict, kept: dict) -> None:
               "`perfctl time -- <command>`, before you change the program", file=sys.stderr)
         return
     away = light.other_place(load(str(m.root / "recipes" / "main.json")), cmd, snapshot.project(m))
+    away = away or light.dropped_lines(m, cmd)
     answered = False if away else outputs.gave_answer(m.root, kept["original"], cmd, g["stdout"] or "", kept["places"], light.is_time,
                                                                 light.scripted(load(str(m.root / "recipes" / "main.json"))))
     whole = light.whole_seconds(base, wall, found)
@@ -2654,10 +2655,10 @@ def cmd_check(a, m: Mission):
     if copied and not set(files) - strays and not a.outside:
         sys.exit("perfctl: no program file differs from the best version, so nothing was timed. For a change outside the project (a package, a setting) add --outside. For an "
                  "attempt in a scratch copy: `perfctl time --tried \"<what and why>\" --part \"<part>\" -- <command>`, or bring it into the project")
-    asks = None if going else light.before_judging(keep, a.does or [], bool(files) and not a.outside, bool(light.timings(m) or doc), a.untimed, not doc or all(parts.values()))
+    asks = None if going else light.before_judging(keep, a.does or [], bool(files) and not a.outside, bool(light.timings(m) or doc), a.untimed, not doc or all(v or k.lower() == light.EVERYTHING for k, v in parts.items()))
     if asks == "part":
         sys.exit(f"perfctl: not timed yet, and your files are as you left them. Not in the list of parts: {', '.join(k for k, v in parts.items() if not v)}. Run the same check with the --part "
-                 f"it belongs to: {', '.join(p['name'] for p in doc['parts'])}. A part that is really new: --untimed \"<why it is not in the list>\"")
+                 f"it belongs to: {', '.join(p['name'] for p in doc['parts'])}. A change to the build, the image or the interpreter: --part \"{light.EVERYTHING}\". A part that is really new: --untimed \"<why it is not in the list>\"")
     if asks == "times":
         sys.exit(f"perfctl: not timed yet, and your files are as you left them. No part times of the best version are on record, so nothing would show that this change went to the largest "
                  f"part. The best version without your change is in {snapshot.best_copy(m, n)}: put timers around its parts there, let it print a line `<part>=<seconds>` for each and "
@@ -2996,7 +2997,7 @@ def cmd_time(a, m: Mission):
                  f"the {wall:.3g} s the command took")
     whole = light.whole_seconds(base, wall, found)
     answered = outputs.gave_answer(m.root, original, cmd, g["stdout"], places, light.is_time, light.scripted(main_recipe))
-    away = None if light.in_system(m) else light.other_place(main_recipe, cmd, snapshot.project(m))
+    away = None if light.in_system(m) else light.other_place(main_recipe, cmd, snapshot.project(m)) or (None if a.tried else light.dropped_lines(m, cmd))
     answered = False if away else answered
     unseen = away or ("the command did not give the program's answer, so nothing shows that these are times of its work. Let the timed copy do the whole job and "
               + ("print the answer" if ((original.get("outputs") or {}).get("rule") or {}).get("file") == outputs.PRINTED else "write the result file into its own folder")
@@ -3085,7 +3086,10 @@ def _light_close(a, m: Mission):
                              _reasons(a.why, [p["name"] for p in doc["parts"]]), {p["name"] for p in doc["parts"] if p.get("worked_out")})
     todo = light.unfinished(m) if base and not a.stopped else None
     said = light.only_said(m) if base and not a.stopped and not light.spent(m) else None
-    if said:
+    if said == light.REST:
+        todo = (f"the reason for the {light.leftovers(m)['unexplained']:.0%} without a name has no number. Measure it, such as the same command with an empty program, and write: `--why \"{light.REST}=<what it "
+                "is>, <seconds you measured> s\"`" + (f". Also {todo}" if todo else ""))
+    elif said:
         todo = (f"{said} is the largest part, and its reason gives no rate to compare. {light.idea(m, said)}Try one change to it (`perfctl check`, or `perfctl time --tried` in a copy). When it "
                 f"really is at its limit, give both numbers: `--why \"{said}=<the rate you measured> of <the rate this hardware is known to reach>\"`" + (f". Also {todo}" if todo else ""))
     if todo and raw.get("sent_back", 0) < light.MOST_REFUSALS:
@@ -3128,6 +3132,8 @@ def _light_close(a, m: Mission):
     m.set_status(raw, "done" if stand.get("target_met") else "stopped")
     _step(m, "memory", "promote")
     _step(m, "report")
+    if (m.mission().get("slo") or {}).get("nobody_named_a_number"):
+        stand = {k: v for k, v in stand.items() if k not in ("target", "target_met")}  # the default is no wish of the user that could be missed
     res = dict(stand, status=m.status(), goal=light.confirmed(m), why=why, report=str(m.root / "reports" / "report.md"))
     res.update(snapshot.not_covered(m))
     if raw.get("unfinished"):

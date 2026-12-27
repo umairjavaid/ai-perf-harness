@@ -194,15 +194,26 @@ def _printed_fields(text: str) -> dict:
             doc = json.loads(line) if line.lstrip().startswith("{") else None
         except ValueError:
             continue
-        out.update(dict(_leaves(doc)) if isinstance(doc, dict) else {})
+        out.update({k: v for k, v in _leaves(doc) if not k.endswith("{}")} if isinstance(doc, dict) else {})  # the number of fields may differ
     return out
 
 
+SAYS_LITTLE = re.compile(r"(?:^|[._\]])(?:n|num\w*|\w*count|rows|items|size|name|id|version|status|ok|seed|runs?|trials?|threads|mode)$", re.I)
+
+
+def _result(key, value) -> bool:
+    """Is this field worked out by the program, by its looks? A count, a name or a yes is printed by a program that did nothing too."""
+    if isinstance(value, bool) or SAYS_LITTLE.search(str(key)):
+        return False
+    return len(value) >= 8 if isinstance(value, str) else isinstance(value, float) and value != int(value) or isinstance(value, int) and abs(value) >= 10_000
+
+
 def _agrees(answer: str, printed: str) -> bool:
-    """The measured command goes through a script of its own, which may add or leave out fields: do those that both print agree?"""
+    """The measured command goes through a script of its own, which may add or leave out fields. Those that both print must agree, be at least half of the answer,
+    and one of them must be a result."""
     a, b = _printed_fields(answer), _printed_fields(printed)
     both = a.keys() & b.keys()
-    return bool(both) and all(_same(a[k], b[k], 0.0, 0.0) for k in both)
+    return 2 * len(both) >= max(1, len(a)) and any(_result(k, a[k]) for k in both) and all(_same(a[k], b[k], 0.0, 0.0) for k in both)
 
 
 def gave_answer(root: Path, original: dict, cmd: list, printed: str, was: dict, is_timer, scripted: bool = False) -> bool | None:

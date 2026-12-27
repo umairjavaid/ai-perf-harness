@@ -573,6 +573,35 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn(light.KINDS[1], says)
         self.assertEqual(s.run('close --why "load=3.1 GB/s of 3.3 GB/s that the disk reaches"')["status"], "done")
 
+    def test_times_of_a_copy_with_a_dropped_change_are_only_claimed(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        self.time_parts(load=0.5, score=0.3)
+        s.write("app.py", app(0.5, 0.3) + "time.sleep(0.2)  # an idea that was slower\n")
+        self.assertEqual(s.run('check "x" --part load --less none')["verdict"], "not kept")
+        with tempfile.TemporaryDirectory() as t:
+            gives = f"open(r'{t}/out.json', 'w').write({(s.dir / 'out.json').read_text()!r})\n"
+            for extra, bad in (("", False), ("time.sleep(0.2)  # an idea that was slower\n", True)):
+                (Path(t) / "app.py").write_text(timers(load=0.3, score=0.2) + extra + gives)
+                says = s.run(f"time -- python3 {t}/app.py").get("claimed_not_measured") or ""
+                self.assertEqual("version 1, which was not kept" in says, bad, says)
+
+    def test_a_change_to_the_whole_program_and_no_invented_target(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        self.time_parts(load=0.5, score=0.1)
+        s.write("app.py", app(0.3, 0.2))
+        self.assertEqual(s.run('check "another build" --part "whole program" --less none --does "app.py:load() loads them"', bare=True)["verdict"], "kept")
+        self.assertIn("a change to the whole program", (s.dir / ".perf/reports/report.md").read_text())
+        self.time_parts(load=0.02, score=0.3)
+        self.assertIn("has no number", s.run('close --why "time without a name=start-up" --why "score=not ours: a fixed wait of the task"', ok=False))
+        res = s.run('close --why "time without a name=start-up, 0.2 s with an empty program"')
+        self.assertFalse({"target", "target_met"} & set(res))
+
     def test_parts_that_ran_side_by_side_share_the_time(self):
         self.assertEqual(light.side_by_side({"read": 3.0, "score": 1.0}, 1.0), {"read": 0.75, "score": 0.25})
         nested = {"load": 0.9, "parse": 0.6}
@@ -588,7 +617,12 @@ class LightMissionTest(unittest.TestCase):
             self.assertTrue(told(says, True))
             self.assertFalse(told(says, False))
             self.assertFalse(told(says.replace("2.5", "2.6"), True))
-            self.assertFalse(told("load=0.3\n", True))
+            self.assertFalse(told("load=0.3\n", True))  # nothing is shared
+            self.assertFalse(told('load=0.3\n{"other": 2.5}\n', True))
+            self.assertFalse(told('load=0.3\n{"rows": 7, "checked": true}\n', True))  # a count and a yes prove no work
+            (Path(t) / "a.txt").write_text('{"mean": 2.5, "p50": 1.5, "p95": 9.5, "top": "a1b2c3d4e5"}\n')
+            self.assertFalse(told('load=0.3\n{"mean": 2.5}\n', True))  # one of four
+            self.assertTrue(told('load=0.3\n{"mean": 2.5, "top": "a1b2c3d4e5"}\n', True))
 
     def test_a_failed_idea_is_followed_by_another_kind_and_names_come_from_the_list(self):
         s = self.s

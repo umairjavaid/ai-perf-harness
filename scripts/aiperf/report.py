@@ -57,7 +57,9 @@ def _order(v: dict) -> list:
     says = [f"{o['parts_at_once']} parts changed at once ({why})"] if o["parts_at_once"] > 1 else []
     if o.get("larger"):
         says.append(f"{o['larger']['part']} ({o['larger']['share']:.0%}) was larger and still open ({why})")
-    if o.get("largest_first") is None:
+    if o.get("whole"):
+        says.append("a change to the whole program, such as its build, not to one part")
+    elif o.get("largest_first") is None:
         says.append("the parts were not listed, so nobody knows whether this was the largest")
     return [f"- Order: {'; '.join(says) or 'one change, to the largest part still open'}"]
 

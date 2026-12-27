@@ -29,6 +29,7 @@
 - `check` asks for a part from the recorded list when another name is given. After each version `next` names one part and one kind of idea not taken yet, instead of a list of questions.
 - `--does` has to name a place in the code, not repeat the words of `--keep`. When a version won more than its part took, perfctl asks for new part times instead of working them out. Parts that ran at the same time are counted with their share of the sum (`time --parallel`). A timed copy may print other fields than an answer script does.
 - `close` sends Claude back when only a sentence says that the largest part is at its limit: it asks for a try, or for the measured rate beside the known one, and names an idea not taken yet.
+- Times of a copy that holds lines of a version that was not kept are only claimed. `--part "whole program"` is for a change to the build, image or interpreter. `close` shows no target when nobody named one, and a reason for time without a name needs a number.
 - `start` replaces a mission in which nothing was measured yet. A changed goal has to be confirmed again.
 - After a mission is closed the reminder stays quiet until /perf is called again. The report's "What is left" shows the time without a name and its reason.
 - `close --why` takes a reason for time without a name, and `not ours: <what it is>` for a part that may not be changed, also the largest.

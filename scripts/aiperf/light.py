@@ -41,6 +41,7 @@ WHOLE = 0.97         # a claimed time from this share on is the whole run's, not
 SAME_SIZE = 0.02     # parts whose shares differ by less than this are equally large: either may go first
 OVERLAP = 1.1        # parts that add up to more than this contain each other
 
+EVERYTHING = "whole program"  # the part of a change to the build, the image or the interpreter: it reaches all parts
 WHOLE_NAMES = {"main", "<module>", "__main__", "total", "whole", "all", "run"}
 
 WHERE = "`perfctl where` profiles when your own timings do not show it"
@@ -354,6 +355,8 @@ def order_of(m: Mission, parts: dict, why: str | None = None) -> dict:
     A part that was tried without a gain, or has a measured reason to stay, no longer counts as open."""
     doc = leftovers(m)
     res: dict = {"parts_at_once": len(parts), **({"why": why} if why else {})}
+    if EVERYTHING in {k.lower() for k in parts}:
+        return dict(res, largest_first=None, whole=True)
     if not doc or not all(parts.values()):
         return dict(res, largest_first=None)  # no times to compare, or a part that nobody timed
     listed = {p["name"].lower(): p for p in doc["parts"]}
@@ -855,10 +858,39 @@ def stuck_on(m: Mission) -> str | None:
                    "tried. It advises; you change and check")
 
 
+def dropped_lines(m: Mission, cmd: list) -> str | None:
+    """Why the files that this command names are not the best version with timers: they hold lines that only a version that was not kept has.
+
+    Files inside an image or behind a script are not seen."""
+    from pathlib import Path
+    from . import doubts
+    top = snapshot.project(m).resolve()
+    places = {Path(x) for t in cmd for x in re.split(r"[:=,]", str(t)) if x.startswith("/")}
+    places = {p for p in places if p.exists() and len(p.parts) > 2 and p.resolve() != top and top not in p.resolve().parents}
+    for r in reversed(m.ledger()):
+        n = r["iteration"]
+        files = snapshot.changed(m, n) if r["verdict"] == "reject" and snapshot.manifest(m, n, "after") else {}
+        best = {x.strip() for f in ((snapshot.manifest(m, m.next_iteration(), "before") or {}).get("files") or {}).values() for x in doubts._text(m, (f or {}).get("sha"))} if files else set()
+        gone = {x.strip() for x in doubts.lines_changed(m, n, files)[0].splitlines() if len(x.strip()) > 8} - best
+        names = {Path(f).name for f in files}
+        for p in places:
+            for f in ([p] if p.is_file() else [p / x for x in names if (p / x).is_file()]):
+                try:
+                    has = gone & {x.strip() for x in f.read_text(errors="replace").splitlines()} if f.stat().st_size < 2**20 else set()
+                except OSError:
+                    continue
+                if has:
+                    return (f"{f} holds lines of version {n}, which was not kept (such as `{sorted(has, key=len)[-1][:100]}`), so these are not times of the best version. Put the timers "
+                            "into a fresh copy of it")
+    return None
+
+
 def only_said(m: Mission) -> str | None:
     """The largest part, when only a sentence without a rate says that it cannot get faster: no try since its last gain, and no two numbers to compare."""
     doc = leftovers(m)
     p = doc["parts"][0] if doc and doc["parts"] else None
+    if p and doc["unexplained"] > BIG_PART and doc.get("why_unexplained") and not in_system(m) and not re.search(r"\d", doc["why_unexplained"]):
+        return REST
     if not p or p["share"] < BIG_PART or not p["why"] or in_system(m) or NOT_OURS.match(p["why"]) or _in(p["name"], _tried(m)):
         return None
     return None if len(re.findall(r"(?<![\w.])\d+(?:\.\d+)?", p["why"])) >= 2 else p["name"]
