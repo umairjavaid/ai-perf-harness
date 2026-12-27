@@ -338,6 +338,8 @@ def carry_times(m: Mission, doc: dict | None, parts: dict, before: float, after:
     if len(parts) > 1 or not doc or not before or not after or not any(p["name"].lower() in done for p in doc["parts"]):
         return None
     ratio = before / after if m.baseline()["direction"] == "lower" else after / before
+    if 1 - 1 / ratio > sum(p["share"] for p in doc["parts"] if p["name"].lower() in done) + SAME_SIZE:
+        return None  # more was won than that part took, so other parts got shorter too (it may run in parallel now): only a new timing can say
     same = {p["name"]: p["share"] * ratio for p in doc["parts"] if p["name"].lower() not in done}
     changed = {p["name"]: p["share"] for p in doc["parts"] if p["name"].lower() in done}
     room, was = max(0.0, 1 - sum(same.values()) - doc["unexplained"] * ratio), sum(changed.values())
@@ -409,6 +411,15 @@ def read_times(text: str, wall: float) -> dict:
 
 
 NO_PART = re.compile(r"(?:seconds|secs?|elapsed|duration|wall|wall_seconds|return_?code|exit_?(?:code|status)|status|code|rc|pid|seed|count|runs?|trials?|repeats?|threads|cpus)$", re.I)
+
+
+def side_by_side(found: dict, whole: float, said: bool = False) -> dict:
+    """Parts that ran at the same time add up to more than the run. Each gets its share of the sum. Known when one alone is longer than the run,
+    or when Claude says so (`time --parallel`); otherwise parts that add up to too much may contain each other."""
+    total = sum(found.values())
+    if total > whole and (said or any(v > whole * LONGER for v in found.values())):
+        return {k: v * whole / total for k, v in found.items()}
+    return found
 
 
 def _fields(line: str) -> dict:
@@ -668,6 +679,12 @@ def earlier(m: Mission, most: int = 8) -> list[str]:
 REST = "time without a name"
 
 
+def located(does: str, keep: str) -> bool:
+    """Does it name a place in the code, and is it more than the words of `--keep` again?"""
+    words = lambda t: set(re.findall(r"\w+", t.lower()))  # noqa: E731
+    return len(does.split()) >= 2 and any(words(place) - words(keep) for place in re.findall(r"[\w./:-]*\w(?:\(|\.\w|/\w|_\w|:\d)[\w./:-]*", does))
+
+
 def before_judging(keep: list, does: list, changed: bool, known: bool, untimed: str | None, listed: bool = True) -> str | None:
     """What `check` asks before it times a version, so that it is on record in time: `times` of the parts, a `part` of the list, `work` that has to stay, or None.
 
@@ -676,7 +693,7 @@ def before_judging(keep: list, does: list, changed: bool, known: bool, untimed: 
         return "times"
     if changed and not listed and not (untimed or "").strip():
         return "part"
-    if changed and len([d for d in does if len(d.split()) >= 2]) < len(keep):
+    if changed and (len(does) < len(keep) or not all(located(d, k) for d, k in zip(does, keep))):
         return "work"
     return None
 
@@ -838,6 +855,15 @@ def stuck_on(m: Mission) -> str | None:
                    "tried. It advises; you change and check")
 
 
+def only_said(m: Mission) -> str | None:
+    """The largest part, when only a sentence without a rate says that it cannot get faster: no try since its last gain, and no two numbers to compare."""
+    doc = leftovers(m)
+    p = doc["parts"][0] if doc and doc["parts"] else None
+    if not p or p["share"] < BIG_PART or not p["why"] or in_system(m) or NOT_OURS.match(p["why"]) or _in(p["name"], _tried(m)):
+        return None
+    return None if len(re.findall(r"(?<![\w.])\d+(?:\.\d+)?", p["why"])) >= 2 else p["name"]
+
+
 def next_open(m: Mission) -> dict | None:
     """The largest part of the best version that is still open."""
     doc = leftovers(m)
@@ -847,10 +873,15 @@ def next_open(m: Mission) -> dict | None:
 def does(m: Mission) -> str:
     """The part of a `check` command that says where the work that has to stay is done."""
     keep = (m.mission().get("constraints") or {}).get("work_to_keep") or []
-    return "" if in_system(m) else "".join(f" --does \"<where the new code still {k[:60].strip()}>\"" for k in keep)
+    return "" if in_system(m) else "".join(f" --does \"<file:function where the new code still {k[:60].strip()}>\"" for k in keep)
 
 
 OWN_TIME = re.compile(r"""["']((?:\w+_)?(?:seconds|secs|elapsed|elapsed_s|duration|duration_s|latency|latency_ms|time_s|time_ms|wall_s|ms))["']\s*[:\]]""")
+
+
+def scripted(recipe: dict) -> bool:
+    """Does the measured command go through a script that Claude wrote for the mission?"""
+    return any(".perf/bench/" in str(t) for t in recipe.get("command") or [])
 
 
 def own_time(recipe: dict, root) -> str | None:

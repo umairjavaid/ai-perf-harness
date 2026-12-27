@@ -217,7 +217,7 @@ class RollbackCoverTest(unittest.TestCase):
             f.truncate(11 * 2**20)
         s.write("settings/run.json", "N = 1\n")
         s.write("app.py", app(0.6, 0.1))
-        r = perfctl(s.dir / ".perf", "check", "slower", "--part", "load=0.2", "--less", "none", "--does", "the same loop loads them", "--untimed", "a test", check=False)
+        r = perfctl(s.dir / ".perf", "check", "slower", "--part", "load=0.2", "--less", "none", "--does", "app.py: the same loop loads them", "--untimed", "a test", check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn('"not_in_place": "best"', r.stdout)
         self.assertIn("settings/run.json", r.stderr)
@@ -227,7 +227,7 @@ class RollbackCoverTest(unittest.TestCase):
         s = self.s
         first, second = app(0.25, 0.1), app(0.0, 0.1)
         s.write("app.py", first)
-        p = subprocess.Popen([sys.executable, str(PERFCTL), "check", "first idea", "--part", "load=0.2", "--less", "none", "--does", "the same loop loads them", "--untimed", "a test"], cwd=s.dir,
+        p = subprocess.Popen([sys.executable, str(PERFCTL), "check", "first idea", "--part", "load=0.2", "--less", "none", "--does", "app.py: the same loop loads them", "--untimed", "a test"], cwd=s.dir,
                              env=dict(os.environ, **s.env), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         marker, end = s.dir / ".perf/snapshots/swapped.json", time.time() + 60
         while time.time() < end and not (marker.exists() and (s.dir / "app.py").read_text() != first):

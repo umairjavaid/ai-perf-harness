@@ -14,7 +14,7 @@ from helpers import PERFCTL, ROOT, perfctl
 from test_walkthrough import Session
 
 sys.path.insert(0, str(ROOT / "scripts"))
-from aiperf import light, snapshot  # noqa: E402
+from aiperf import light, outputs, snapshot  # noqa: E402
 from aiperf.state import Mission  # noqa: E402
 
 TH = {"noise_multiple": 2.0, "min_effect_pct": 1.0}
@@ -212,11 +212,11 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("no program file differs", s.run('check "nothing" --part load=10% --less none', ok=False))
 
         self.assertIn("parts of the best version are not known", s.run("close", ok=False))
-        res = s.run('left "load=90%" "start-up=9%" --why "load=0.05 s, not ours" --why "start-up=Python"')
+        res = s.run('left "load=90%" "start-up=9%" --why "load=not ours: a fixed wait of the task" --why "start-up=Python"')
         self.assertIn("only claimed", res["next"])
         base = s.read(".perf/baseline.json")["median"]
         self.time_parts(load=round(base * 0.9, 4), start=round(base * 0.05, 4))
-        res = s.run('left load start --why "load=0.05 s, not ours"')
+        res = s.run('left load start --why "load=not ours: a fixed wait of the task"')
         self.assertIn("perfctl close", res["next"])
         res = s.run("close")
         self.assertEqual(res["status"], "done")
@@ -385,7 +385,7 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("loads the scores", s.run('check "load less" --part load=0.5 --less "half of it"', ok=False))
         self.assertIn("where do the 0.", s.run('check "load faster" --part load=0.5 --less none')["next"])
         v = s.read(".perf/verdicts/001.json")
-        self.assertEqual((v["claimed"][0]["part"], v["work_kept"]), ("load", ["loads the scores (the same loops do it)"]))
+        self.assertEqual((v["claimed"][0]["part"], v["work_kept"]), ("load", ["loads the scores (app.py: the same loops do it)"]))
         self.assertIn("load faster", (s.dir / ".perf/reports/report.md").read_text())  # readable before the mission is closed
         res = s.run('left "score=0.3"')
         self.assertIn("no name yet", res["next"])  # the rest of the time was left out
@@ -445,7 +445,7 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("each gets its own before and after", res["next"])
         base = s.read(".perf/baseline.json")["median"]
         self.time_parts(load=round(base * 0.55, 4), score=round(base * 0.25, 4), start=round(base * 0.18, 4))
-        self.assertEqual(s.run('close --why "load=the disk, measured" --why "score=memory speed" --why "start=Python"')["status"], "done")
+        self.assertEqual(s.run('close --why "load=the disk: 480 of 500 MB/s" --why "score=memory speed" --why "start=Python"')["status"], "done")
         report = (s.dir / ".perf/reports/report.md").read_text()
         for text in ("1 of 3 were one change to the largest part", "load (62%) was larger and still open (no reason was given)", "the loop is shared"):
             self.assertIn(text.split(" (62%)")[0], report)
@@ -534,6 +534,61 @@ class LightMissionTest(unittest.TestCase):
         v = s.read(".perf/verdicts/001.json")
         self.assertTrue(v["order"]["largest_first"])
         self.assertEqual(v["work_kept"], ["loads the scores (load() still reads every score)"])
+
+    def test_a_gain_larger_than_its_part_asks_for_new_times(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        self.time_parts(load=0.3, score=0.5)
+        s.write("app.py", app(0.05, 0.05))  # as if load and score now ran at the same time
+        self.assertEqual(s.run('check "in parallel" --part load --less none')["verdict"], "kept")
+        self.assertIsNone(light.leftovers(Mission(s.dir / ".perf")))
+        self.assertIn("Time the parts", s.run("next")["why"])
+
+    def test_a_mission_that_measured_nothing_can_be_opened_again(self):
+        s = self.s
+        self.app.write_text("import json\nprint(json.dumps({'seconds': 0.1, 'rows': 7}))\n")
+        self.assertEqual(next(iter(self.start(more="--output -"))), "its_own_time")
+        self.confirm()
+        res = self.start(more="--output - --metric seconds --unit s")
+        self.assertIn("for_the_user_only", res)  # another goal: the yes to the first one does not count for it
+        self.assertIn("confirm", s.run("measure", ok=False))
+        self.confirm()
+        self.assertNotIn("for_the_user_only", self.start(more="--output - --metric seconds --unit s"))  # the same goal again
+        s.run("measure")
+        self.assertIn("open here already", self.s.run('start "x" --keep "y" --run "python3 app.py" --output - --device cpu --memory-gb 0.5', ok=False))
+
+    def test_a_bare_claim_about_the_largest_part_does_not_close(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        self.time_parts(load=0.5, score=0.3)
+        s.write("app.py", app(0.3, 0.05))
+        self.assertEqual(s.run('check "x" --part load,score --less none')["verdict"], "kept")
+        self.time_parts(load=0.3, score=0.05)
+        says = s.run('close --why "load=already near what the hardware can do" --why "score=the same"', ok=False)
+        self.assertIn("gives no rate", says)
+        self.assertIn(light.KINDS[1], says)
+        self.assertEqual(s.run('close --why "load=3.1 GB/s of 3.3 GB/s that the disk reaches"')["status"], "done")
+
+    def test_parts_that_ran_side_by_side_share_the_time(self):
+        self.assertEqual(light.side_by_side({"read": 3.0, "score": 1.0}, 1.0), {"read": 0.75, "score": 0.25})
+        nested = {"load": 0.9, "parse": 0.6}
+        self.assertEqual(light.side_by_side(nested, 1.0), nested)
+        self.assertEqual({k: round(v, 6) for k, v in light.side_by_side(nested, 1.0, said=True).items()}, {"load": 0.6, "parse": 0.4})
+
+    def test_the_answer_may_go_through_a_script_with_other_fields(self):
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "a.txt").write_text('{"rows": 7, "mean": 2.5, "checked": true}\n')
+            original = {"outputs": {"copy": "a.txt", "rule": {"file": "-", "compare": "exact"}}}
+            told = lambda text, script: outputs.gave_answer(Path(t), original, ["python3", "x.py"], text, {}, light.is_time, script)  # noqa: E731
+            says = 'load=0.3\n{"rows": 7, "mean": 2.5, "seconds": 1.2}\n'
+            self.assertTrue(told(says, True))
+            self.assertFalse(told(says, False))
+            self.assertFalse(told(says.replace("2.5", "2.6"), True))
+            self.assertFalse(told("load=0.3\n", True))
 
     def test_a_failed_idea_is_followed_by_another_kind_and_names_come_from_the_list(self):
         s = self.s
@@ -734,7 +789,7 @@ class LightMissionTest(unittest.TestCase):
             self.assertIn("nothing to compare", s.run(f"time {tried} -- python3 {t}/copy.py", ok=False))
         self.time_parts(score=0.3, load=0.1, start=0.02)
         self.assertIn("bring it into the project", self.time_parts(tried, score=0.1)["next"])
-        self.assertIn("score", s.run('left score load start --why "load=the disk, measured"')["split"])
+        self.assertIn("score", s.run('left score load start --why "load=the disk: 480 of 500 MB/s"')["split"])
         said = s.run("close", ok=False)  # an attempt on record is never called "not tried"
         self.assertRegex(said, r"score \(\d+%, tried in a scratch copy, where its own timer showed less time")
         self.assertNotIn("not tried yet", said)

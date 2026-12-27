@@ -187,7 +187,25 @@ def places(rule: dict, cmd: list, cwd: Path) -> dict:
     return {p: stamp(p) for p in found}
 
 
-def gave_answer(root: Path, original: dict, cmd: list, printed: str, was: dict, is_timer) -> bool | None:
+def _printed_fields(text: str) -> dict:
+    out: dict = {}
+    for line in text.splitlines():
+        try:
+            doc = json.loads(line) if line.lstrip().startswith("{") else None
+        except ValueError:
+            continue
+        out.update(dict(_leaves(doc)) if isinstance(doc, dict) else {})
+    return out
+
+
+def _agrees(answer: str, printed: str) -> bool:
+    """The measured command goes through a script of its own, which may add or leave out fields: do those that both print agree?"""
+    a, b = _printed_fields(answer), _printed_fields(printed)
+    both = a.keys() & b.keys()
+    return bool(both) and all(_same(a[k], b[k], 0.0, 0.0) for k in both)
+
+
+def gave_answer(root: Path, original: dict, cmd: list, printed: str, was: dict, is_timer, scripted: bool = False) -> bool | None:
     """Did the command that timed the parts also give the original program's answer? None: this mission compares no output.
 
     Without that nobody knows that the times come from the program's own work. What the command prints may hold more lines than the answer;
@@ -205,7 +223,7 @@ def gave_answer(root: Path, original: dict, cmd: list, printed: str, was: dict, 
         with tempfile.TemporaryDirectory() as t:
             said = Path(t) / "said"
             said.write_text("".join(x + "\n" for x in printed.splitlines() if not is_timer(x)))
-            return compare(rule, copy, said)[0]
+            return compare(rule, copy, said)[0] or scripted and _agrees(copy.read_text(errors="replace"), printed)
     return any(p.is_file() and stamp(p) != before and compare(rule, copy, p)[0] for p, before in was.items())
 
 
