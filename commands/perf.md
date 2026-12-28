@@ -49,10 +49,10 @@ If the user is away and something is refused, do what the message says you can d
 
 The same method and the same record; what you change is not in this folder. Read the guide first, then:
 
-1. **Start** with the command that measures the number the user cares about: `perfctl start "<goal>" --system --run "<that command>" --metric <field> --guard <other field>=min:<limit> --changes-with "<first words of the command that changes the system>" --keep "<work that must stay>"`. The command prints JSON lines such as `{"p95_ms": 41, "completed": 200}`; if it does not, let a script in `.perf/bench/` turn its output into them. Tell the user the goal and their `confirm-slo` line, then **`perfctl measure`**.
+1. **Start** with the command that measures the number the user cares about: `perfctl start "<goal>" --system --run "<that command>" --metric <field> --target <the user's number, if they named one> --guard <other field>=min:<limit> --changes-with "<first words of the command that changes the system>" --keep "<work that must stay>"`. The command prints JSON lines such as `{"p95_ms": 41, "completed": 200}`; if it does not, let a script in `.perf/bench/` turn its output into them. Tell the user the goal and their `confirm-slo` line, then **`perfctl measure`**.
 2. **Where the time goes.** Run the system's own report through `perfctl time -- <command>`, then `perfctl left "<part>=<number in it>" ... --from <report>`.
 3. **One change, to the largest part**, with the system's own command, then `perfctl check "<what you changed and why>" --part "<part>" --less none`. Not kept: undo it yourself before the next change. Then the next largest part.
-4. **`perfctl close`**, as in step 6 above.
+4. **`perfctl close`**, as in step 6 above. When the system gives no more measurements: `perfctl close --stopped "<what is not measured, and why>"`.
 
 Check every change this way, the first and the last one too, also when the system prints a before and after itself: what is not checked is not in the record.
 

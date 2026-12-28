@@ -130,6 +130,12 @@ class SharesTest(unittest.TestCase):
 
 
 class ReadTimesTest(unittest.TestCase):
+    def test_metrics_where_more_is_better(self):
+        for name in ("tokens_per_s", "throughput_rps", "goodput", "cache_hit_rate", "gpu_util_pct"):
+            self.assertTrue(light.RATE.search(name), name)
+        for name in ("p95_ms", "seconds", "step_ms", "cost_usd", "error_rate", "ms_per_step", "futile"):
+            self.assertFalse(light.RATE.search(name), name)
+
     def test_lines_that_name_a_part(self):
         text = "load=0.5\npart score = 250 ms\nscore: 0.05 s\n{\"write\": 0.1, \"name\": \"x\"}\nrows=1000\nhello world\n"
         self.assertEqual({k: round(v, 3) for k, v in light.read_times(text, 1.0).items()}, {"load": 0.5, "score": 0.3, "write": 0.1})
@@ -545,7 +551,7 @@ class LightMissionTest(unittest.TestCase):
         s.write("app.py", app(0.05, 0.05))  # as if load and score now ran at the same time
         self.assertEqual(s.run('check "in parallel" --part load --less none')["verdict"], "kept")
         self.assertIsNone(light.leftovers(Mission(s.dir / ".perf")))
-        self.assertIn("Time the parts", s.run("next")["why"])
+        self.assertIn("make the same change in that copy", s.run("next")["why"])
 
     def test_a_mission_that_measured_nothing_can_be_opened_again(self):
         s = self.s
@@ -958,6 +964,12 @@ class LightMissionTest(unittest.TestCase):
             self.assertEqual((res["verdict"], "put_back" in res), ("not kept", False))
             self.assertIn("Undo the change where you made it", res["undo"])
             self.assertNotIn("back in place", res["next"])
+            # Files of this folder are not what is judged: another program's notes are neither put back nor in the way of `close`.
+            s.write("notes.json", '{"turn": 1}')
+            res = s.run('check "even fewer workers" --part "data wait" --less none')
+            self.assertEqual((res["verdict"], "put_back" in res, (s.dir / "notes.json").read_text()), ("not kept", False, '{"turn": 1}'))
+            s.write("notes.json", '{"turn": 2}')
+            self.assertIn("perfctl close --stopped", s.run("close", ok=False))
             __import__("subprocess").run([str(tool), "set", "wait", "100"], check=True)
             res = s.run('check "more workers" --part "data wait" --less none')
             self.assertEqual((res["verdict"], res["times_better"] > 4), ("kept", True))
@@ -971,7 +983,7 @@ class LightMissionTest(unittest.TestCase):
             self.assertIn(res["status"], ("done", "stopped"))
             report = (s.dir / ".perf/reports/report.md").read_text()
             self.assertIn("fewer workers", report)
-            self.assertIn("3 of 3 were one change to the largest part", report)
+            self.assertIn("4 of 4 were one change to the largest part", report)
 
     def test_each_part_gets_its_own_before_and_after(self):
         s = self.s

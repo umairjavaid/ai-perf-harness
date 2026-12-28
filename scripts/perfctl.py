@@ -963,10 +963,10 @@ def _follow_up(m: Mission, then: dict) -> dict:
     if "undo" in then:
         return snapshot.restore(m, then["undo"])
     n, res = then["settle"], {}
-    if then["verdict"] == "reject":
+    if then["verdict"] == "reject" and not then.get("files_stay"):
         res = {**_spare_data(m, n, snapshot.changed(m, n)), "undone": snapshot.restore(m, n, skip=snapshot.others(m, n))}
         journal.reached("files put back")
-    _carry(m, n, snapshot.manifest(m, n, "after" if then["verdict"] == "accept" else "before")["files"])  # after a reject the best version is the same
+    _carry(m, n, snapshot.manifest(m, n, "after" if then["verdict"] == "accept" or then.get("files_stay") else "before")["files"])  # after a reject the best version is the same
     if then["verdict"] == "void":  # its files stay in place, so they are part of the next version
         snapshot.note_written(m, n + 1, snapshot.written(m, n) | set(snapshot.changed(m, n)) - snapshot.others(m, n))
     journal.reached("best version carried over")
@@ -2371,6 +2371,8 @@ def cmd_start(a, m: Mission):
         a.metric, a.unit = itself, a.unit or ("ms" if itself.endswith("ms") else "s")
     whole = a.metric == "wall_seconds"
     a.metric = None if whole else a.metric
+    by_name = not a.better and bool(a.metric) and bool(light.RATE.search(a.metric))
+    a.better = a.better or ("higher" if by_name else "lower")
     slo, guards = _light_goal(a)
     m.init(a.title)
     write_json(preflight.inventory_path(m), inv)
@@ -2417,7 +2419,7 @@ def cmd_start(a, m: Mission):
              "command instead: `start` again with --metric wall_seconds"} if itself else {}),
          **({"its_own_time": f"the command's script seems to print a field `{own}`. If that is the time of the program's own work, run `start` again with --metric {own} (and --unit) before anything else: now the whole "
              "command is timed, with the start of a container or an interpreter in it"} if own else {}),
-         "mission": str(m.root), "goal": goal, **({"tried_here_before": past} if past else {}), **({"cpu_limit": cpus} if cpus else {}), "must_hold": same + [f"it still does this work: {k}" for k in a.keep] + [f"{g['name']} {g['kind']} {g['limit']:g}" for g in guards], "recipe": str(path),
+         "mission": str(m.root), "goal": goal, **({"more_is_better": f"taken from the name {a.metric}. If less is better: `start` again with --better lower"} if by_name else {}), **({"tried_here_before": past} if past else {}), **({"cpu_limit": cpus} if cpus else {}), "must_hold": same + [f"it still does this work: {k}" for k in a.keep] + [f"{g['name']} {g['kind']} {g['limit']:g}" for g in guards], "recipe": str(path),
          "limits": dict(recipe["limits"], device=recipe["device"]), **({"not_given_to_the_program": f"{', '.join(unseen)}: set in this shell and named in the project's code. If the program needs one, "
              "add its name to pass_env in the recipe before `perfctl measure`; the value is not stored"} if unseen else {}), **({"fix_before_measuring": pf["failures"]} if pf["failures"] else {}),
          **({"confirmed": "the user has confirmed this goal", "next": "`perfctl measure`"} if sure else {
@@ -2777,7 +2779,7 @@ def cmd_check(a, m: Mission):
     if "outcome" not in res:
         res["outcome"] = None
     res["disturbed"] = window.disturbed({"before": before, "after": after})
-    then = {"settle": n, "verdict": res["verdict"]} if copied else None
+    then = {"settle": n, "verdict": res["verdict"], **({"files_stay": True} if light.in_system(m) else {})} if copied else None  # the change was made in the system, so files here are not its undo
     does = seen.get("does") or a.does or []
     keep = [f"{k} ({does[i]})" if i < len(does) else k for i, k in enumerate(keep)]
     res = light.record(m, n, a.change, parts, timed, keep, files, res, before, after, before_path, after_path, then, order)
@@ -2801,6 +2803,8 @@ def cmd_check(a, m: Mission):
     if res["verdict"] == "reject" and a.outside and not files:
         did.pop("undone", None)
         more["undo"] = "nothing in this project changed, so perfctl put nothing back. Undo the change where you made it, unless the system did so itself"
+    elif res["verdict"] == "reject" and light.in_system(m):
+        more["undo"] = "Undo the change where you made it, unless the system did so itself. perfctl put no file back: if a file here belongs to the change, put that back too"
     elif res["verdict"] == "reject" and copied:
         undone = did.pop("undone")
         more.update(did)
@@ -3145,7 +3149,9 @@ def _light_close(a, m: Mission):
         todo = wrong + (f". Also {todo}" if todo else "")
     if todo and raw.get("sent_back", 0) < light.MOST_REFUSALS:
         write_json(m.mission_path, dict(raw, sent_back=raw.get("sent_back", 0) + 1))
-        sys.exit(f"perfctl: not closed yet: {todo}{light.in_one_call(m)}")
+        end = (". When the system gives no more measurements (its budget is spent, access is gone), end with what is known: `perfctl close --stopped \"<what is not measured, and why>\"`. The report says it in "
+               "your words") if light.in_system(m) else ""
+        sys.exit(f"perfctl: not closed yet: {todo}{light.in_one_call(m)}{end}")
     final, n = {}, m.next_iteration()
     first, now = snapshot.manifest(m, 1, "before"), snapshot.manifest(m, n, "before")
     if any(r["verdict"] == "accept" for r in m.ledger()) and first and now and not a.stopped:
@@ -3438,7 +3444,7 @@ def main(argv=None):
     s.add_argument("--system", action="store_true", help="what you change is a system that is reached only through commands (a cluster, a service, a remote machine), not files here")
     s.add_argument("--changes-with", metavar="COMMAND", help="with --system: the first words of the command that changes the system, so that no change goes without a check")
     s.add_argument("--metric", help="field the command prints as JSON lines, one per trial (default: perfctl times the command)")
-    s.add_argument("--better", choices=["lower", "higher"], default="lower"); s.add_argument("--unit")
+    s.add_argument("--better", choices=["lower", "higher"], help="default: lower, or higher for a metric whose name says that it is a rate, such as tokens_per_s"); s.add_argument("--unit")
     s.add_argument("--target", type=float); s.add_argument("--ratio", type=float, help="target as a share of today's value (default 0.5)")
     s.add_argument("--guard", action="append", metavar="NAME=KIND:LIMIT", help="another printed field that must hold, such as errors=max:0")
     s.add_argument("--device", choices=["gpu", "tpu", "cpu"]); s.add_argument("--memory-gb", type=float); s.add_argument("--vram-gb", type=float)
@@ -3480,7 +3486,7 @@ def main(argv=None):
     s.add_argument("--frame", action="append", help="function whose share of samples is the mechanism metric (default: the contract's bottleneck)")
     s.add_argument("--judge", action="store_true", help="also run the verdict (for the verification agent)"); s.set_defaults(f=cmd_try)
     s = sub.add_parser("close", help="end a finished mission: status, memory and the report")
-    s.add_argument("--stopped", metavar="REASON", help="the user ends it before a stop rule does")
+    s.add_argument("--stopped", metavar="REASON", help="the user ends it before a stop rule does, or the system gives no more measurements")
     s.add_argument("--left", metavar="TEXT", help="light mission: the largest part left, its time and why it stays"); s.add_argument("--build", help="light mission: as for `check`")
     s.add_argument("--why", action="append", metavar="PART=REASON", help="light mission: what you measured that shows a part cannot get faster; repeat for more")
     s.set_defaults(f=cmd_close)

@@ -33,12 +33,22 @@ def called(prompt: str) -> bool:
     return bool(CALLED.match(prompt.lstrip()))
 
 
-def watch(session: str | None) -> None:
+TARGET = re.compile(r"(?:\b(?:under|below|within|at (?:most|least)|(?:less|more|better|faster) than|no more than|above|over|target\w*|down to|up to|reach\w*)\b|[<>]=?)[^\d.;\n]{0,40}\d[\d.,]*\s?[\w%/]{0,12}"
+                    r"|\b\d+(?:\.\d+)?\s?(?:x|times)\b[^.;\n]{0,20}", re.I)
+
+
+def wanted(prompt: str) -> str | None:
+    """The user's own words around a number that may be the target, such as "under 200 ms"."""
+    found = TARGET.search(prompt)
+    return " ".join(found.group().split()).rstrip(".,") if found else None
+
+
+def watch(session: str | None, prompt: str = "") -> None:
     """/perf was called in this session."""
     if session:
         try:
             _store(session).parent.mkdir(parents=True, exist_ok=True)
-            write_json(_store(session), {"alone": 0})
+            write_json(_store(session), {"alone": 0, **({"wanted": likely(w)} if (w := wanted(prompt)) else {})})
         except OSError:
             pass
 
@@ -54,13 +64,16 @@ def after(m: Mission, session: str | None, cmd: str, result=None) -> str | None:
     if "perfctl" in cmd:
         if opened:  # reading a guide opens nothing
             write_json(f, {"alone": 0, "had_one": True})
+            if seen.get("wanted") and (mi.get("slo") or {}).get("nobody_named_a_number") and not m.baseline():
+                return (f"aiperf: the mission has no target, and the user wrote \"{seen['wanted']}\". If that is about the number you measure, run the same `start` again with `--target <that number, in the unit of the "
+                        "metric>` (a factor: `--ratio`, 0.5 for half the time) before the user confirms; it replaces this mission")
         return None
     if not opened and seen.get("had_one"):
         return None  # this session closed its mission: the next /perf asks for the next one
     n = seen["alone"] + 1
     write_json(f, dict(seen, alone=n))
     if not opened:
-        return opening() if n in IN_FULL else f"aiperf: still no mission open, so this is not measured or compared. Open it now: `python3 {PERFCTL} start ...`, as said before" if n <= SHORT_UNTIL else None
+        return opening(cmd, result, seen.get("wanted")) if n in IN_FULL else f"aiperf: still no mission open, so this is not measured or compared. Open it now: `python3 {PERFCTL} start ...`, as said before" if n <= SHORT_UNTIL else None
     if not light.on(m):
         return None
     if not m.baseline():
@@ -118,9 +131,9 @@ def _same_start(cmd: str, named: str) -> bool:
     return any(s["tokens"][:len(want)] == want for s in livecheck.segments(cmd))
 
 
-def opening() -> str:
+def opening(cmd: str = "", result=None, number: str | None = None) -> str:
     return ("aiperf: no mission is open, so nothing of this work is measured, compared or on record. If the user wants something faster, leaner or cheaper, open it with your next "
-            "command, also when you already see the cause; it prints the guide that fits. One of:\n" + _ways())
+            "command, also when you already see the cause; it prints the guide that fits. One of:\n" + _ways(cmd, result, number))
 
 
 def _guides(root: Path) -> Path:
@@ -146,8 +159,23 @@ def guide_before(m: Mission) -> str | None:
     return doc.get("guide") if time.time() - float(doc.get("at") or 0) < 3600 else None
 
 
-def _ways() -> str:
+def _measures(cmd: str, result) -> tuple[str, list]:
+    """The command that just ran and the numbers it printed as JSON, when it is one plain command: then it may be the one to measure with."""
+    fields = [k for line in said(result).splitlines() for k, v in light._fields(line).items() if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    if any(re.search(r"\.(?:py|sh|js|ts|rb|pl|R|jl)$", t) and not t.startswith("/") for t in cmd.split()):
+        return "", []  # a program of this folder: both ways are open
+    plain = len(livecheck.segments(cmd)) == 1 and not re.search(r"[|<>;&$`\n]", cmd) and likely(cmd) == cmd
+    return (cmd.strip(), list(dict.fromkeys(fields))[:8]) if fields and plain else ("", [])
+
+
+def _ways(cmd: str = "", result=None, number: str | None = None) -> str:
     p = f"python3 {PERFCTL} start"
-    return (f"- the program is in this folder: `{p} \"<goal>\" --run \"<command>\" --output <result file, or - for what it prints> --keep \"<work that must stay>\"`\n"
-            f"- a system reached only through commands: `{p} \"<goal>\" --system --run \"<command that prints the number as JSON lines>\" --metric <its field> --guard <another field>=min:<limit> "
+    goal = f" --target <the number in the user's \"{number}\">" if number else " --target <the user's number, if they named one>"
+    run, fields = _measures(cmd, result)
+    if run:
+        return (f"- your last command printed numbers ({', '.join(fields)}). If it measures what the user cares about: `{p} \"<goal>\" --system --run {shlex.quote(run)} --metric <one of them>{goal} "
+                "--guard <another one>=min:<limit> --changes-with \"<first words of the command that changes the system>\" --keep \"<work that must stay>\"`\n"
+                "- otherwise the same with the command that does. If what you change is a program in this folder: without --system and --changes-with, and with --output <result file> in place of --guard")
+    return (f"- the program is in this folder: `{p} \"<goal>\" --run \"<command>\" --output <result file, or - for what it prints>{goal} --keep \"<work that must stay>\"`\n"
+            f"- a system reached only through commands: `{p} \"<goal>\" --system --run \"<command that prints the number as JSON lines>\" --metric <its field>{goal} --guard <another field>=min:<limit> "
             "--changes-with \"<first words of the command that changes the system>\" --keep \"<work that must stay>\"` (run that command once first if you do not know its fields)")

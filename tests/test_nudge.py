@@ -102,6 +102,27 @@ class NudgeTest(unittest.TestCase):
         self.hook("post_bash.py", tool_name="Skill", tool_input={"skill": "aiperf:perf", "args": "x"})
         self.assertIn("no mission is open", self.ran("./jobctl status"))
 
+    def test_the_command_that_just_measured_and_the_users_number_stand_in_the_start_line(self):
+        self.hook("prompt_submit.py", prompt="/perf bring the p95 under 30 ms, same answers")
+        said = self.ran("./jobctl bench --short", tool_response={"stdout": '{"p95_ms": 41, "completed": 200, "ok": true}\n'})
+        self.assertIn("--system --run './jobctl bench --short' --metric <one of them> --target <the number in the user's \"under 30 ms\">", said)
+        self.assertIn("(p95_ms, completed)", said)
+        for cmd, out in (("./jobctl bench | tail -1", '{"p95_ms": 41}'), ("python3 app.py", '{"p95_ms": 41}'), ("./jobctl set", "done")):
+            self.assertEqual(nudge._measures(cmd, {"stdout": out}), ("", []), cmd)
+
+    def test_a_target_that_start_left_out_is_named_once_before_the_measurement(self):
+        (self.s.dir / "app.py").write_text("print(42)\n")
+        self.hook("prompt_submit.py", prompt="/perf make it at least 3x faster")
+        start = 'start "make this faster" --run "python3 app.py" --output - --keep "all of it" --device cpu --memory-gb 0.5'
+        self.s.run(start)
+        self.assertIn('the user wrote "at least 3x"', self.ran("python3 /x/perfctl.py start x"))
+        self.s.run(start + " --ratio 0.33")
+        self.assertEqual(self.ran("python3 /x/perfctl.py start x"), "")
+
+    def test_numbers_that_are_no_target(self):
+        for text, want in (("3 files, make it faster", None), ("p95 under 200 ms, please", "under 200 ms"), ("throughput > 1,000 req/s", "> 1,000 req/s"), ("run 2 times faster", "2 times faster")):
+            self.assertEqual(nudge.wanted(text), want, text)
+
     def test_a_change_of_the_system_asks_for_its_check(self):
         s, state, tool = self.s, self.far / "state.json", self.far / "jobctl"
         state.write_text('{"wait": 1600, "work": 400}')

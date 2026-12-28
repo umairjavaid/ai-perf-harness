@@ -16,7 +16,7 @@ def main():
     data = read_input()
     prompt = str(data.get("prompt") or "").lstrip()
     if nudge.called(prompt):
-        nudge.watch(data.get("session_id"))
+        nudge.watch(data.get("session_id"), prompt)
     if not at_least("standard"):
         return
     m = mission_for(data)

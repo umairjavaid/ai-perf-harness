@@ -14,7 +14,7 @@ def main():
     ti = data.get("tool_input") or {}
     if data.get("tool_name") == "Skill":
         if nudge.called("/" + str(ti.get("skill") or "")):
-            nudge.watch(data.get("session_id"))
+            nudge.watch(data.get("session_id"), str(ti.get("args") or ""))
         return
     if data.get("agent_id") or not ti.get("command"):
         return

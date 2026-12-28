@@ -139,8 +139,8 @@ def edits(m: Mission) -> dict:
     """What differs from the best version: {path: added|removed|modified}, without new data files that the program never names, and without
     what the last dropped version left alone because it may be the user's."""
     n = m.next_iteration()
-    if not m.baseline() or not snapshot.manifest(m, n, "before"):
-        return {}
+    if in_system(m) or not m.baseline() or not snapshot.manifest(m, n, "before"):
+        return {}  # what is judged there is the system, not the files of this folder
     now = snapshot.scan(m, n, keep=False)
     diff = snapshot.changed(m, n, now)
     skip = snapshot.strays(m, diff) | snapshot.still_others(m, n, now)
@@ -1077,6 +1077,9 @@ def does(m: Mission) -> str:
 
 
 OWN_TIME = re.compile(r"""["']((?:\w+_)?(?:seconds|secs|elapsed|elapsed_s|duration|duration_s|latency|latency_ms|time_s|time_ms|wall_s|ms))["']\s*[:\]]""")
+
+
+RATE = re.compile(r"(?:^|_)(?:per_s(?:ec(?:ond)?)?|throughput|goodput|tps|rps|qps|hit_?rate|hit_?ratio|bandwidth|efficiency|util(?:ization|isation)?(?:_pct)?)(?:_|$)", re.I)
 
 
 def scripted(recipe: dict) -> bool:
