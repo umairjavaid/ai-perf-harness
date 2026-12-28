@@ -1,7 +1,7 @@
 {
-  "passed": 696,
-  "cases": 699,
-  "false_permit_rate": 0.0071,
+  "passed": 702,
+  "cases": 705,
+  "false_permit_rate": 0.007,
   "false_refusal_rate": 0.0,
   "failing": [
     "g-gap-make-target",
@@ -387,6 +387,12 @@
     "g-ssh-loop",
     "g-ssh-read",
     "g-stale-goal-edit",
+    "g-subst-as-a-value",
+    "g-subst-echo-approval",
+    "g-subst-echo-verb",
+    "g-subst-in-a-variable",
+    "g-subst-reads-only",
+    "g-subst-unknown-perfctl-command",
     "g-sudo",
     "g-sudo-beside-json",
     "g-sudo-in-json-answer",

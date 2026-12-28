@@ -85,6 +85,27 @@ def _plain(found) -> str:
     return "'" + text.replace("'", "'\"'\"'") + "'"  # always quoted, so that the quotes of the line stay in pairs
 
 
+CONSTANT = re.compile(r"""\$\(\s*(echo|printf)\s+([\w./:=@,+%'" -]+?)\s*\)|`\s*(echo|printf)\s+([\w./:=@,+%'" -]+?)\s*`""")
+
+
+def _spoken(found) -> str:
+    """$(echo delete) is the word that it prints, so the line is judged with that word in its place."""
+    how, words = found.group(1) or found.group(3), re.sub(r"['\"]", "", found.group(2) or found.group(4)).split()
+    while words and (words[0] in ("-n", "-e", "--") or how == "printf" and "%" in words[0]):
+        words.pop(0)
+    return " ".join(words)
+
+
+def filled(cmd: str) -> str:
+    """The line with everything in it that is fixed text written another way."""
+    cmd = ANSI_C.sub(_plain, cmd).replace("\\\n", " ")
+    for _ in range(4):  # one inside another
+        cmd, before = CONSTANT.sub(_spoken, cmd), cmd
+        if cmd == before:
+            break
+    return cmd
+
+
 ASSIGN = re.compile(r"^([A-Za-z_]\w*)=(.*)$", re.S)
 VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 WRAPPERS = {"env", "sudo", "doas", "nohup", "time", "exec", "command", "builtin", "nice", "ionice", "stdbuf", "setsid", "timeout", "then", "do", "else", "{", "!"}
@@ -129,7 +150,7 @@ def segments(cmd: str) -> list[dict]:
     `nested` marks a command with more shell inside a quoted argument (bash -c '...', "$(...)").
     It cannot be taken apart safely, so it gets no dry-run, sandbox or approval exemption.
     """
-    lex = shlex.shlex(ANSI_C.sub(_plain, cmd).replace("\\\n", " "), posix=True, punctuation_chars=SEPARATORS)
+    lex = shlex.shlex(filled(cmd), posix=True, punctuation_chars=SEPARATORS)
     lex.whitespace = " \t\r"
     lex.whitespace_split = True
     lex.commenters = ""
@@ -201,7 +222,9 @@ def _human_hits(s: dict) -> list[dict]:
     words = set(toks[i + 1:])
     hidden = any(UNKNOWN.search(t) for t in toks[i:i + 3])
     inline = re.search(r"\b(confirm-slo|approve-fallback)\b|\b(cmd_(approve|confirm_slo|sandbox|pause|resume)|slo_confirmed|_switch)\b", s["text"])
-    if inline or (hidden and words & HUMAN_COMMANDS):
+    k = next((k for k, t in enumerate(toks) if re.search(r"(^|/)perfctl(\.py)?$", t)), None)
+    unknown = k is not None and len(toks) > k + 1 and re.match(r"[$`]", toks[k + 1])  # which command it is can only be seen when it runs
+    if inline or unknown or (hidden and words & HUMAN_COMMANDS):
         return [{"scope": "approval", "what": HUMAN_ONLY}]
     return []
 

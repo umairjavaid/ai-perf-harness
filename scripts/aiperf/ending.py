@@ -48,7 +48,7 @@ def too_high(m: Mission, text: str) -> float | None:
 
 def ask(m: Mission, session: str | None, text: str) -> str | None:
     """What Claude is sent back with, once per mission: its message names a higher gain than the record. Whether there is a record at all is the user's choice."""
-    if nudge.watched(session) is None or not m.exists() or not light.on(m) or m.status() == "active":
+    if nudge.watched(session) is None or not m.exists() or not light.on(m) or m.status() == "active" or (m.root / nudge.DECLINED).exists():
         return None
     high = too_high(m, text)
     return high and (f"aiperf: your message says {high:.3g} times faster, and the record says {recorded(m):.3g} times for the whole. The recorded gain is the one that counts: write the result again with it. A higher "

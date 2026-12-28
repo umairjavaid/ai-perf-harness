@@ -349,10 +349,17 @@ def leftovers(m: Mission) -> dict | None:
     return doc if usable(doc, ("measured", "why")) and "unexplained" in doc and doc.get("version") == (m.baseline() or {}).get("iteration") else None
 
 
+TOTAL_WORDS = {"total", "whole", "overall", "elapsed", "wall"}
+
+
 def _whole(name: str, share: float, of: int) -> bool:
     """Is this line the total of the run, printed beside its parts?"""
     words = set(re.split(r"[^a-z<>]+", name.lower()))
-    return name.strip().lower() in WHOLE_NAMES or (of > 1 and (share >= WHOLE or share >= HUGE_PART and bool(words & {"total", "whole", "overall", "elapsed", "wall"})))
+    return name.strip().lower() in WHOLE_NAMES or (of > 1 and (share >= WHOLE or share >= HUGE_PART and bool(words & TOTAL_WORDS)))
+
+
+def _says_total(name: str) -> bool:
+    return name.strip().lower() in WHOLE_NAMES or bool(set(re.split(r"[^a-z<>]+", name.lower())) & TOTAL_WORDS)
 
 
 def list_times(m: Mission, shares: dict, measured: bool = True) -> dict | None:
@@ -360,7 +367,7 @@ def list_times(m: Mission, shares: dict, measured: bool = True) -> dict | None:
 
     A timing of only some parts, or of the steps inside one, completes the list that is there: those steps replace the part they add up to."""
     fits = sum(shares.values()) <= 1 + SAME_SIZE  # a total beside its parts would count the time twice; one part may well be nearly all of it
-    new = {k: v for k, v in shares.items() if not _whole(k, 0.0 if fits and k.strip().lower() not in WHOLE_NAMES else v, len(shares))} or shares
+    new = {k: v for k, v in shares.items() if not _whole(k, 0.0 if fits and not _says_total(k) else v, len(shares))} or shares
     if sum(new.values()) > OVERLAP:
         return None
     have = {k.lower() for k in new}
@@ -847,17 +854,21 @@ def reach(m: Mission) -> str:
         return ""
     want, now, doc = float(slo["target"]), float(b["median"]), leftovers(m)
     lower = b["direction"] == "lower"
+    if want <= 0 < now and lower and (b.get("unit") in ("s", "ms", "us", "ns") or b.get("metric") == "wall_seconds"):
+        return " The target is 0, and no work takes no time: it cannot be reached. Ask the user for the number they need before any change."
     if want <= 0 or (now <= want if lower else now >= want):
         return ""
     need = now / want if lower else want / now
     said = f"The target asks for {need:.3g} times"
-    if doc and lower:
+    if doc:
         fixed = sum(p["share"] for p in doc["parts"] if NOT_OURS.match(p["why"] or ""))
-        if fixed * now > want:
+        if lower and fixed * now > want:
             return f" {said}, and what may not be changed alone takes {fixed * now:.4g} of the {want:.4g} {b.get('unit') or ''}: it cannot be reached. Tell the user this number before any change."
         top = doc["parts"][0] if doc["parts"] else None
-        if top and top["measured"] and 1 / (1 - min(top["share"], 0.999)) < need:
-            said += f", and with {top['name']} gone altogether it would be {1 / (1 - top['share']):.3g} times, so more than one part has to shrink"
+        most = 1 / (1 - min(top["share"], 0.999)) if top and top["measured"] else need
+        if most < need:
+            said += (f", and with {top['name']} gone altogether it would be {most:.3g} times" + (", so more than one part has to shrink" if lower else " with as much running at once as now, so more than one part has "
+                     "to shrink, or more has to run at once"))
     return (f" {said}. Before the first change compare it with the hardware's limit: the least work or data there is, divided by the rate this hardware was measured to give. If the target is beyond that, try nothing: tell the user "
             "both numbers and what can be reached, and `perfctl close --stopped \"<both numbers>\"`.")
 
