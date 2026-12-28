@@ -4,6 +4,8 @@ the goal and before any change was judged (standard and strict profiles; minimal
 
 After /perf, in every profile: Claude is sent back once when the record is open and nothing was measured, once when its message names a higher gain than the record, and the user gets one line from the record itself: the
 gain, or that there is no record or that it is still open (aiperf/ending.py)."""
+from __future__ import annotations
+
 import contextlib
 import json
 import sys
