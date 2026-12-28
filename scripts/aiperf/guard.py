@@ -180,7 +180,8 @@ def _libc():
     if not sys.platform.startswith("linux"):
         return None
     try:
-        return ctypes.CDLL(None, use_errno=True)
+        libc = ctypes.CDLL(None, use_errno=True)
+        return libc if hasattr(libc, "prctl") else None
     except OSError:
         return None
 
@@ -496,7 +497,7 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
     t0 = time.time()
     try:
         proc = subprocess.Popen(full, cwd=cwd, env=env, stdout=stdout, stderr=stderr, text=True, preexec_fn=pre)
-    except OSError:
+    except (OSError, subprocess.SubprocessError):
         job.close()
         shutil.rmtree(ids or "", ignore_errors=True)
         raise

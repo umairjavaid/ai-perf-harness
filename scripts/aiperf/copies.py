@@ -93,33 +93,67 @@ def _best(m: Mission) -> dict:
     return files
 
 
-def _place(m: Mission, top: Path, f: str, row: dict | None) -> None:
-    """Put this file of the best version into a copy, or take it out. One that is too large to be kept is a link to the project's own."""
+def _mark(p: Path) -> str | None:
+    """What stands here: the content and whether it may be run, or `link:<where to>`. None when there is nothing."""
+    if p.is_symlink():
+        return f"link:{os.readlink(p)}"
+    now = snapshot._current(p)
+    return now and now + ("|x" if snapshot.runnable(p.stat().st_mode) else "")
+
+
+def _was(row: dict | None) -> str | None:
+    """The mark that a file of the best version had when it was put into the copy."""
+    return row and (row.get("mark") or row["sha"] + ("|x" if snapshot.runnable(row["mode"]) else ""))
+
+
+def _large(m: Mission, src: Path, dst: Path, f: str, row: dict) -> None:
+    """A real copy of a file that is too large for the snapshots, so that nothing written in the copy reaches the project's own. It shares the blocks on the disk where the file system can."""
+    now = snapshot._current(src)
+    if now is None or now != row["sha"] and f not in ((snapshot.manifest(m, m.next_iteration(), "before") or {}).get("generated") or []):
+        raise ValueError(f"{f} is not in the project as the best version had it, and perfctl keeps no copy of a file above {snapshot.MAX_FILE // 2**20} MB")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.unlink(missing_ok=True)
+    with open(src, "rb") as a, open(dst, "wb") as b:
+        try:
+            import fcntl
+            fcntl.ioctl(b.fileno(), 0x40049409, a.fileno())  # FICLONE: Btrfs, XFS and others
+        except (ImportError, OSError):
+            size = src.stat().st_size
+            if size + LEFT_FREE > shutil.disk_usage(dst.parent).free:
+                raise ValueError(f"{f} has {size / 2**30:.1f} GB, and a copy of it for each idea does not fit on the disk. Free some space, or make the ideas in the project, one after another") from None
+            shutil.copyfileobj(a, b, 2**22)
+    shutil.copystat(src, dst)
+
+
+def _place(m: Mission, top: Path, f: str, row: dict | None) -> dict | None:
+    """Put this file of the best version into a copy, or take it out. Returns its row, with the mark that it has in the copy."""
     p, root = top / f, snapshot.project(m)
     if p.is_symlink() or row is None:
         p.unlink(missing_ok=True)
     if row is None:
-        pass
-    elif row["sha"].startswith("link:"):
+        snapshot._forget_bytecode(p)
+        return None
+    if row["sha"].startswith("link:"):
         to = row["sha"][5:].split("|")[0]
+        p.unlink(missing_ok=True)
         p.parent.mkdir(parents=True, exist_ok=True)
         inside = Path(to).is_absolute() and root in Path(to).parents
         p.symlink_to(top / Path(to).relative_to(root) if inside else to if Path(to).is_absolute() or root in (root / f).resolve().parents else (root / f).resolve())
     elif ":" in row["sha"]:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.symlink_to((root / f).resolve())
+        _large(m, root / f, p, f, row)
     else:
         snapshot._put(m, p, row)
     snapshot._forget_bytecode(p)
+    return dict(row, mark=_mark(p))
 
 
-def _fill(m: Mission, top: Path, files: dict) -> None:
+def _fill(m: Mission, top: Path, files: dict) -> dict:
+    """Returns the files with their marks."""
     size = sum((m.root / "snapshots" / "objects" / r["sha"]).stat().st_size for r in files.values() if ":" not in r["sha"])
     top.parent.mkdir(parents=True, exist_ok=True)
     if size + LEFT_FREE > shutil.disk_usage(top.parent).free:
         raise ValueError(f"a copy of {size / 2**20:.0f} MB does not fit on the disk")
-    for f, row in files.items():
-        _place(m, top, f, row)
+    return {f: _place(m, top, f, row) for f, row in files.items()}
 
 
 def missing(m: Mission, files: dict, links: list[str]) -> list[str]:
@@ -155,12 +189,13 @@ def new(m: Mission, ideas: list[tuple[str, str]], links: list[str]) -> dict:
         name = next(x for x in NAMES if x not in doc)
         shutil.rmtree(folder(m, name), ignore_errors=True)
         try:
-            _fill(m, folder(m, name), files)
+            marked = _fill(m, folder(m, name), files)
             link(m, name, links)
         except (OSError, ValueError):
-            shutil.rmtree(folder(m, name), ignore_errors=True)
+            for k in [name, *made]:  # all or none
+                shutil.rmtree(folder(m, k), ignore_errors=True)
             raise
-        doc[name] = made[name] = {"part": part, "idea": idea, "version": m.next_iteration(), "files": files, "generated": [], "links": links, "at": now_iso()}
+        doc[name] = made[name] = {"part": part, "idea": idea, "version": m.next_iteration(), "files": marked, "generated": [], "links": links, "at": now_iso()}
     save(m, doc)
     return made
 
@@ -190,14 +225,13 @@ def here(m: Mission, name: str) -> dict:
 
 
 def _here(top: Path) -> dict:
-    """{file: what it is now} in a copy. Links are left out: they lead to the project."""
+    """{file or link: its mark} in a copy."""
     out = {}
     for d, dirs, names in os.walk(top):
-        dirs[:] = [x for x in dirs if x not in snapshot.SKIP_DIRS and not (Path(d) / x).is_symlink()]
-        for f in names:
-            p = Path(d) / f
-            if not p.is_symlink():
-                out[p.relative_to(top).as_posix()] = snapshot._current(p)
+        links = [x for x in dirs if (Path(d) / x).is_symlink()]
+        dirs[:] = [x for x in dirs if x not in snapshot.SKIP_DIRS and x not in links]
+        for f in names + links:
+            out[(Path(d) / f).relative_to(top).as_posix()] = _mark(Path(d) / f)
     return out
 
 
@@ -215,12 +249,11 @@ def _ignored(m: Mission, names: list[str]) -> set[str]:
 def changed(m: Mission, name: str) -> dict:
     """{file: added|removed|modified} that was written in this copy; not what a build or a run left there."""
     row = load(m)[name]
-    was, now, skip = row["files"], _here(folder(m, name)), set(row["generated"])
-    out = {f: "modified" for f, x in now.items() if f in was and x != was[f]["sha"] and f not in skip}
+    was, now, skip = row["files"], _here(folder(m, name)), {*row["generated"], *row["links"]}
+    out = {f: "modified" for f, x in now.items() if f in was and x != _was(was[f]) and f not in skip}
     extra = [f for f in now if f not in was and f not in skip]
     out.update({f: "added" for f in set(extra) - _ignored(m, extra)})
-    out.update({f: "removed" for f in was if f not in now and not os.path.lexists(folder(m, name) / f)})
-    # A link in place of a file of ours leads to the project; a new link of the writer's is not carried over.
+    out.update({f: "removed" for f in was if f not in now and f not in skip})
     return dict(sorted(out.items()))
 
 
@@ -248,70 +281,126 @@ def update(m: Mission, name: str) -> list[str]:
     doc = load(m)
     row, top, best = doc[name], folder(m, name), _best(m)
     was, mine = row["files"], changed(m, name)
+    is_x = lambda files, f: snapshot.runnable((files.get(f) or {}).get("mode", 0))  # noqa: E731
     sha = lambda files, f: (files.get(f) or {}).get("sha")  # noqa: E731
-    moved = [f for f in sorted({*was, *best}) if sha(was, f) != sha(best, f)]
+    moved = [f for f in sorted({*was, *best}) if sha(was, f) != sha(best, f) or is_x(was, f) != is_x(best, f)]
+    files = {f: was[f] if f in was and f not in moved else r for f, r in best.items()}  # with their marks
     if not moved:
         if row["version"] != m.next_iteration():
-            row.update(version=m.next_iteration(), files=best)
+            row.update(version=m.next_iteration(), files=files)
             save(m, doc)
         return []
-    objects, write, bad = m.root / "snapshots" / "objects", {}, []
-    for f in moved:
-        if f not in mine:
-            write[f] = best.get(f)
-        elif ":" in (sha(was, f) or "") + (sha(best, f) or "") or mine[f] != "modified" or f not in best:
-            same = (top / f).is_file() and snapshot._current(top / f) == sha(best, f) or mine[f] == "removed" and f not in best
-            bad += [] if same else [f]
-        else:
-            data = _merge((objects / sha(was, f)).read_bytes(), (objects / sha(best, f)).read_bytes(), (top / f).read_bytes())
-            bad += [f] if data is None else []
-            write[f] = data
+    objects, merged, bad = m.root / "snapshots" / "objects", {}, []
+    for f in [f for f in moved if f in mine]:
+        now = _mark(top / f)
+        if now == _was(best.get(f)):
+            continue  # the same change was kept meanwhile
+        if ":" in (sha(was, f) or ":") + (sha(best, f) or ":") + (now or ":"):  # a link, a large file, or one that is new or gone on one side
+            bad.append(f)
+            continue
+        base, ours, theirs = (objects / sha(was, f)).read_bytes(), (objects / sha(best, f)).read_bytes(), (top / f).read_bytes()
+        data = ours if theirs == base else theirs if ours == base else _merge(base, ours, theirs)
+        if data is None:
+            bad.append(f)
+        merged[f] = data, is_x(best, f) if now.endswith("|x") == is_x(was, f) else now.endswith("|x")
     if bad:
         return bad
-    for f, x in write.items():
-        if isinstance(x, bytes):
-            (top / f).write_bytes(x)
-            snapshot._forget_bytecode(top / f)
-        else:
-            _place(m, top, f, x)
-    row.update(version=m.next_iteration(), files=best, generated=[f for f in row["generated"] if f not in write])
+    for f in sorted((f for f in moved if f not in mine), key=lambda f: "unstored:" not in (sha(best, f) or "")):  # the large ones first: only they can fail
+        placed = _place(m, top, f, best.get(f))
+        if placed:
+            files[f] = placed
+    for f, (data, x) in merged.items():
+        p = top / f
+        p.write_bytes(data)
+        mode = p.stat().st_mode
+        p.chmod(mode | 0o111 if x else mode & ~0o111)
+        snapshot._forget_bytecode(p)
+    row.update(version=m.next_iteration(), files=files, generated=[f for f in row["generated"] if f not in moved])
     row.pop("result", None)  # timed on another version
     save(m, doc)
     return []
 
 
+def _goes_to(top: Path, root: Path, f: str) -> str:
+    """Where this link of a copy has to lead when it stands in the project."""
+    to, at = os.readlink(top / f), (top / f).resolve()
+    if top not in at.parents:
+        raise ValueError(f"{f} is now a link out of the copy, to {to}. perfctl does not bring that in: make this change in the project, and check it without --from")
+    return str(root / Path(to).relative_to(top)) if Path(to).is_absolute() and top in Path(to).parents else to
+
+
 def bring(m: Mission, name: str) -> list[str]:
-    """Write the change of this copy into the project, which holds the best version. Doing it twice is fine; other edits there are not touched but refused."""
+    """Write the change of this copy into the project, which holds the best version. Doing it twice is fine; other edits there are not touched but refused. Everything that can be refused is, before the first write."""
     bad = update(m, name)
     if bad:
         raise ValueError(f"{', '.join(bad)} was changed here and in the version that was kept since, on the same lines. Make this change in {folder(m, name)} again, or in the project by hand")
     mine, top, root = changed(m, name), folder(m, name), snapshot.project(m)
     if not mine:
         raise ValueError(f"nothing was changed in {top}")
-    want = {f: None if how == "removed" else snapshot._current(top / f) for f, how in mine.items()}
-    other = [f for f in light.edits(m) if f not in want or snapshot._current(root / f, root) != want[f]]
+    was, want = load(m)[name]["files"], {}
+    for f, how in mine.items():
+        now = None if how == "removed" else _mark(top / f)
+        want[f] = f"link:{_goes_to(top, root, f)}" if now and now.startswith("link:") else now
+    large = [f for f in mine if (was.get(f) or {}).get("sha", "").startswith("unstored:")]
+    if large:
+        raise ValueError(f"{large[0]} is above {snapshot.MAX_FILE // 2**20} MB, so perfctl keeps no copy of it and could not put it back if this version is not kept. Leave it as it was in the copy; to change it, ask the user first")
+    there = {f: _mark(root / f) for f in mine}
+    other = [f for f in light.edits(m) if f not in want or there[f] != want[f]]
     if other:
         raise ValueError(f"the project holds edits that were not checked and are not from this copy ({', '.join(other[:5])}): check them, or `perfctl use best`, first. A repair that you made in the project "
                          "is checked without --from")
-    late = [f for f, how in mine.items() if how == "added" and (root / f).exists() and snapshot._current(root / f, root) != want[f]]
-    if late:
-        raise ValueError(f"{late[0]} is new in the copy, and the project has another file of that name")
-    n = m.next_iteration()
     for f, how in mine.items():
         p = root / f
-        if snapshot._current(p, root) == want[f]:
+        if p.parent.resolve() != p.parent:
+            raise ValueError(f"the folder of {f} is reached through a link in the project")
+        if p.is_dir() and not p.is_symlink():
+            raise ValueError(f"{f} is a folder in the project")
+        if how == "added" and there[f] is not None and there[f] != want[f]:
+            raise ValueError(f"{f} is new in the copy, and the project has another file of that name")
+    doc = load(m)
+    fresh = {d.relative_to(root).as_posix() for f, how in mine.items() if how != "removed" for d in (root / f).parents if root in d.parents and not d.exists()}
+    doc[name]["made"] = sorted({*doc[name].get("made", []), *fresh})
+    doc[name]["brought"] = {**doc[name].get("brought", {}), **{f: want[f] for f, how in mine.items() if how == "added" and there[f] is None}}
+    save(m, doc)
+    for f in sorted(mine, key=lambda f: want[f] is not None):  # what goes first makes room, for example for a folder of the same name
+        p = root / f
+        if there[f] == want[f]:
             continue  # done before
-        if root not in p.parent.resolve().parents and p.parent.resolve() != root:
-            raise ValueError(f"the folder of {f} leads outside the project")
-        if how == "removed":
+        if want[f] is None:
             p.unlink(missing_ok=True)
         else:
             p.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(top / f, p)
-            p.touch()  # a build decides by the time of a file
+            new = p.with_name(f".{p.name}.{os.getpid()}.aiperf")  # takes the place of what is there: nothing is written through a link
+            if want[f].startswith("link:"):
+                new.symlink_to(want[f][5:])
+            else:
+                shutil.copy2(top / f, new)
+                if ":" not in want[f]:
+                    new.touch()  # a build decides by the time of a file; a large one is recognised by it
+            new.replace(p)
         snapshot._forget_bytecode(p)
-    snapshot.note_written(m, n, mine)
+    snapshot.note_written(m, m.next_iteration(), mine)
     return list(mine)
+
+
+def tidy(m: Mission, n: int, names=None) -> None:
+    """The version of these copies is gone from the project: take out what `bring` added and the undo leaves because it may be the user's (data files, a folder that no program names),
+    and the folders it made, when nothing else is in them. A copy of each file is kept with those of version n."""
+    doc, root = load(m), snapshot.project(m)
+    for k in list(doc) if names is None else [k for k in names if k in doc]:
+        for f, mark in doc[k].pop("brought", {}).items():
+            p = root / f
+            if p.parent.resolve() == p.parent and _mark(p) == mark:  # nobody changed it since
+                if not p.is_symlink():
+                    snapshot._keep(m, n, f, p)
+                p.unlink()
+                snapshot._forget_bytecode(p)
+        for d in sorted(doc[k].get("made", []), key=len, reverse=True):
+            for x in (root / d / "__pycache__", root / d):
+                if not x.is_symlink() and root in x.resolve().parents:
+                    with contextlib.suppress(OSError):  # something is in it, or it is gone
+                        x.rmdir()
+    save(m, doc)
 
 
 def recipe_for(m: Mission, name: str) -> Path:

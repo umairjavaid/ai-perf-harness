@@ -98,10 +98,10 @@ class RollbackCoverTest(unittest.TestCase):
             (s.dir / "linked.py").unlink()
             (s.dir / "linked.py").write_text("N = 1\n")
         s.script(change)
-        self.assertIn("linked.py", s.run("use original", ok=False))  # not put back, and said so
+        self.assertIn("linked.py", s.run("use original")["files"])
         self.assertEqual((s.dir / "lib/fast.py").read_text(), "N = 200\n")
-        (s.dir / "linked.py").unlink()
-        self.assertEqual(s.run("use original")["in_place"], "original")
+        self.assertTrue((s.dir / "linked.py").is_symlink(), "the link is back")
+        self.assertEqual([p.read_text() for p in (s.dir / ".perf/snapshots").glob("*-removed/linked.py*")], ["N = 1\n"], "and the file that took its place is kept")
         self.looks(200)
         s.script(lambda: (self.top / "outside.py").write_text("N = 1\n"))
         s.write("app.py", app(0.6, 0.1))

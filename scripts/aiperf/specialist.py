@@ -143,7 +143,7 @@ def review(m: Mission) -> dict | None:
     for r in reversed([r for r in m.ledger() if r["verdict"] == "accept"]):
         n = int(r["iteration"])
         files = {} if light.in_system(m) else snapshot.changed(m, n)
-        new = "\n".join([str(r.get("change") or ""), *([doubts.lines_changed(m, n, files)[0]] if files else [])])
+        new = "\n".join([str(r.get("change") or ""), *(doubts.lines_changed(m, n, files) if files else [])])  # a line that is gone, such as one that kept TF32 off, counts too
         hit = NUMBERS.search(new)
         kernel = next((f for f in files if Path(f).suffix.lower() in KERNELS), None)
         if hit or kernel:

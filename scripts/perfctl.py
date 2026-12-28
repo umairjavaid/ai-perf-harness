@@ -597,7 +597,7 @@ def _in_turn(m: Mission, n: int, recipe_file: str, count: int, per: int, build: 
         if left:
             sys.exit(f"perfctl: could not put {left[0]['file']} into its {to} state: {left[0]['why']}")
         if build:
-            _build(m, build, recipe_file)
+            _build(m, build, recipe_file, go_on=True)
 
     def decided() -> bool:
         rounds = _per_round(rows)
@@ -728,7 +728,24 @@ def _refuse_live(m: Mission, command, what: str) -> None:
         sys.exit(f"perfctl: refused to run {what}: live-change gate: {', '.join(h['what'] for h in d['hits'])}. {d['reason']}")
 
 
-def _build(m: Mission, command: str, recipe_file: str) -> None:
+def _no_timing(m: Mission, go_on: bool = False):
+    """Hold the machine for a build: it would slow down a timing of another project, and that timing would not show why. With `go_on` a build that has to happen starts after the wait anyway."""
+    held = window.alone([("machine", True)], f"a build of `perfctl {COMMAND}` in {m.root.resolve().parent.name}", min(window.LONGEST_WAIT_S, max(30, _call_seconds() - (time.monotonic() - STARTED))))
+    if not go_on:
+        return held
+
+    @contextlib.contextmanager
+    def anyway():
+        with contextlib.ExitStack() as stack:
+            try:
+                stack.enter_context(held)
+            except window.Busy as e:
+                print(f"perfctl: warning: the best version is built although another timing runs, because it has to be in place: {e}", file=sys.stderr)
+            yield
+    return anyway()
+
+
+def _build(m: Mission, command: str, recipe_file: str, go_on: bool = False) -> None:
     import os
     import shlex
     from aiperf import platforms
@@ -737,7 +754,8 @@ def _build(m: Mission, command: str, recipe_file: str) -> None:
     pf = preflight.check(m, recipe, Path(recipe_file))
     if not pf["ok"]:
         sys.exit("perfctl: preflight refused to build:\n  - " + "\n  - ".join(pf["failures"]))
-    g = platforms.get(pf["budget"].get("platform")).run(shlex.split(command), pf["budget"], cwd=snapshot.project(m), env=jobenv.build(recipe), timeout=3600)
+    with _no_timing(m, go_on):
+        g = platforms.get(pf["budget"].get("platform")).run(shlex.split(command), pf["budget"], cwd=snapshot.project(m), env=jobenv.build(recipe), timeout=3600)
     if g["guard"]["killed"] or g["returncode"] != 0:
         sys.exit(f"perfctl: --build failed: {g['guard'].get('reason') or g['stderr'][-1500:]}")
 
@@ -2758,6 +2776,8 @@ def cmd_check(a, m: Mission):
     _check(a, m)
     led = m.ledger()
     if a.copy and len(led) > had and led[-1]["verdict"] in ("accept", "reject"):
+        if led[-1]["verdict"] == "reject":
+            copies.tidy(m, led[-1]["iteration"], [a.copy])
         copies.drop(m, [a.copy])
     if not a.time or len(led) == had or led[-1]["verdict"] != "accept":
         return
@@ -2835,7 +2855,7 @@ def cmd_copies(a, m: Mission):
         lost = copies.missing(m, copies.load(m)[next(iter(made))]["files"], a.link or [])
     except (ValueError, OSError) as e:
         sys.exit(f"perfctl: no copy was made: {e}")
-    out({"copies": {k: str(copies.folder(m, k)) for k in made}, **({"not_in_the_copies": lost, "about_them": "git ignores them. What the program reads: --link <path>"} if lost else {}),
+    out({"copies": {k: str(copies.folder(m, k)) for k in made}, **({"not_in_the_copies": lost, "about_them": "git ignores them. What the program only reads: --link <path>. It is the project's own then, so what a run writes there is written in the project"} if lost else {}),
          "next": "write each idea in its own folder, small ones yourself in one go. One that needs much reading of its own goes to an agent with the brief below, all agents in one message, so that they work at the "
                  "same time; each costs its own tokens. Then `perfctl copies compare`" + (" --build \"<command>\" for a compiled program" if not light.builds_itself(load(str(m.root / "recipes" / "main.json")), snapshot.project(m)) else ""),
          "briefs": {k: copies.brief(m, k) for k in made}}, True)
@@ -2863,12 +2883,13 @@ def _build_copies(m: Mission, names: list[str], command: str) -> dict:
         return name, was, (g["guard"].get("reason") or _said(g)) if g["guard"]["killed"] or g["returncode"] != 0 else None
 
     failed = {}
-    with ThreadPoolExecutor(jobs) as pool:
-        for name, was, why in pool.map(one, names):
-            if name != copies.CONTROL:
-                copies.note_generated(m, name, was)
-            if why:
-                failed[name] = why[-600:]
+    with _no_timing(m), ThreadPoolExecutor(jobs) as pool:
+        done = list(pool.map(one, names))
+    for name, was, why in done:
+        if name != copies.CONTROL:
+            copies.note_generated(m, name, was)
+        if why:
+            failed[name] = why[-600:]
     return failed
 
 
@@ -2881,7 +2902,11 @@ def _compare_copies(a, m: Mission) -> None:
         sys.exit(f"perfctl: there is no copy {', '.join(sorted(unknown))}" if unknown else "perfctl: no copy stands: `perfctl copies new \"<part>: <idea>\"` makes them")
     base, res = m.baseline(), {}
     for k in list(doc):
-        bad = copies.update(m, k)
+        try:
+            bad = copies.update(m, k)
+        except (OSError, ValueError) as e:
+            res[k] = {"verdict": "not timed", "why": str(e)}
+            continue
         if bad:
             res[k] = {"verdict": "not timed", "why": f"the version kept since changed the same lines of {', '.join(bad)}: make this idea again in a new copy"}
         elif not copies.changed(m, k):
@@ -2898,7 +2923,10 @@ def _compare_copies(a, m: Mission) -> None:
     links = sorted({x for k in names for x in doc[k]["links"]})
     lower, original = base["direction"] == "lower", load(read_jsonl(m.baselines_history_path)[0]["source_run"])
     try:
-        copies.control(m, links)
+        try:
+            copies.control(m, links)
+        except (OSError, ValueError) as e:
+            sys.exit(f"perfctl: nothing was timed: no unchanged copy could be made: {e}")
         recipes = {k: copies.recipe_for(m, k) for k in [copies.CONTROL, *names]}
         lost = copies.missing(m, doc[names[0]]["files"], links)
         about = f" Not in the copies, because git ignores it: {', '.join(lost)}. What the program reads: `perfctl copies link <path>`." if lost else ""
@@ -2965,15 +2993,15 @@ def _compare_copies(a, m: Mission) -> None:
 
 def _note_copies(m: Mission, doc: dict, res: dict, gains: dict, same: bool) -> None:
     """An idea that did not gain in its copy counts as a try at its part; one that did goes on record with its check."""
-    seen = light.timings(m)
+    seen, had = light.timings(m), {(x.get("attempt") or x.get("unjudged"), x.get("version")) for x in read_jsonl(m.root / "timings.jsonl")}
     for k, r in res.items():
         row = doc[k]
+        if (row["idea"], m.baseline()["iteration"]) in had:
+            continue  # the same idea against the same version is one try, however often it is compared
         if r["verdict"] in ("failed", "does not build", "wrong answer"):
             light.note_unjudged(m, m.next_iteration(), row["idea"], f"in a copy: {r['verdict']}: {r['why']}")
         elif r["verdict"] == "not faster" and not same and row["part"].lower() in seen:
-            was = seen[row["part"].lower()]
-            # The whole was timed, not the part: a difference too small to be one is written down as none.
-            light.note_attempt(m, row["idea"], {row["part"]: max(was, was + 1 / stats.median(gains[k]) - 1)}, "perfctl copies compare: the whole program, timed beside an unchanged copy")
+            light.note_attempt(m, row["idea"], {row["part"]: seen[row["part"].lower()]}, light.WHOLE_IN_COPY)  # the part itself was not timed
 
 
 def cmd_wait(a, m: Mission):
@@ -3191,7 +3219,7 @@ def _check(a, m: Mission):
         if undone["left_alone"]:
             more.update(not_in_place="best", left_alone=undone["left_alone"])
         if a.build and undone.get("rebuild"):
-            _build(m, a.build, str(recipe_file))
+            _build(m, a.build, str(recipe_file), go_on=True)
         elif undone.get("rebuild") and not itself:
             more["rebuild"] = undone["rebuild"]
         more["bring_it_back"] = f"perfctl use {n}"
@@ -3305,15 +3333,16 @@ def cmd_use(a, m: Mission):
         if others:
             stay["left_as_they_are"] = {"files": others, "why": "no call of yours was seen to write them, so they may be the user's. `--all` takes them out too"}
     res = snapshot.place(m, target, n, a.all)
+    copies.tidy(m, n)
     left = {x["file"]: x for x in (dropped.get("left_alone") or []) + res["left_alone"]}
     files = sorted({*res["restored"], *res["moved_aside"], *(dropped.get("restored") or []), *(dropped.get("moved_aside") or [])})
     rebuild = res.get("rebuild") or dropped.get("rebuild")
     if res["stay"]:
         old = stay.get("new_files_left_in_place") or []
         stay.update(new_files_left_in_place=sorted({*old, *res["stay"]}), about_them="data files that this version did not have: remove them yourself if nobody needs them")
-    copies = {**(dropped.get("edits_kept") or {}), **res["edits_kept"]}
-    if copies:
-        stay["your_edits_are_kept_in"] = copies
+    kept = {**(dropped.get("edits_kept") or {}), **res["edits_kept"]}
+    if kept:
+        stay["your_edits_are_kept_in"] = kept
     elif dropped.get("copies"):
         stay["copies_of_what_was_replaced"] = dropped["copies"]
     if rebuild:
@@ -3691,8 +3720,8 @@ def cmd_status(a, m: Mission):
 
 
 ROUNDS_HELP = "run exactly this many rounds and look once (default: up to 12, with looks after 3, 5, 8 and 12; a slow program goes on in the next call)"
-# These read the mission's record, decide and write it, or swap the project's files.
-ONE_AT_A_TIME = {"baseline", "capture-pair", "check", "close", "confirm", "measure", "snapshot", "try", "use", "verdict"}
+# These read the mission's record, decide and write it, swap the project's files or time them.
+ONE_AT_A_TIME = {"baseline", "capture-pair", "check", "close", "confirm", "measure", "snapshot", "time", "try", "use", "verdict", "where"}
 
 
 def main(argv=None):

@@ -716,6 +716,10 @@ def restore(m: Mission, n: int, to: str = "before", force: bool = False, everyth
             if not want:
                 res["moved_aside"].append(f)
                 continue
+        if (was or "").startswith("link:") and now and ":" not in now and now == (had or {}).get("sha") and (m.root / "snapshots" / "objects" / now).is_file():
+            if not force:
+                _keep(m, n, f, p)
+            p.unlink()  # a version put this file in the link's place, and its content is stored
         if p.is_dir() or p.is_symlink() or (was or "").startswith("link:"):
             why = _put_link(p, was)
             if why:
@@ -793,6 +797,8 @@ def place(m: Mission, target: dict, tag: int, everything: bool = False) -> dict:
             if not want:
                 res["moved_aside"].append(f)
                 continue
+        if (was or "").startswith("link:") and now and ":" not in now and now in known[f] and (m.root / "snapshots" / "objects" / now).is_file():
+            p.unlink()  # a version put this file in the link's place, and its content is stored
         if p.is_dir() or p.is_symlink() or (was or "").startswith("link:"):
             why = _put_link(p, was)
             if why:

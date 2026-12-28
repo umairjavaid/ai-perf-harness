@@ -33,7 +33,7 @@ class AdapterTest(unittest.TestCase):
             ea.write("codex", self.dir)
         text = (self.dir / "AGENTS.md").read_text()
         self.assertTrue(text.startswith(own))
-        self.assertEqual((text.count(ea.BEGIN), len(text)), (1, len(own) + 1 + len(ea.POINTER)))
+        self.assertEqual((text.count(ea.BEGIN), len(text)), (1, len(own) + 2 + len(ea.POINTER)))
         ea.remove("codex", self.dir)
         self.assertEqual((self.dir / "AGENTS.md").read_text(), own)
         self.assertFalse((self.dir / ".aiperf").exists())

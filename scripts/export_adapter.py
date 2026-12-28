@@ -56,31 +56,42 @@ Guides, for `--guide <id>` and `perfctl scenario <id>`: {guides}
 """
 
 
-def _without(text: str) -> str:
-    return re.sub(rf"\n?{re.escape(BEGIN)}.*?{re.escape(END)}\n?", "", text, flags=re.S)
+BLOCK = rf"{re.escape(BEGIN)}.*?{re.escape(END)}(?:\r?\n)?"
+
+
+def _read(p: Path) -> str:
+    """The user's text as it is: line ends and bytes that are no UTF-8 too."""
+    return p.read_bytes().decode("utf-8", "surrogateescape")
+
+
+def _write(p: Path, text: str) -> None:
+    p.write_bytes(text.encode("utf-8", "surrogateescape"))
 
 
 def write(agent: str, project: Path) -> list[Path]:
     where = project / READS[agent]
-    old = where.read_text(encoding="utf-8") if where.exists() else CURSOR_HEAD if agent == "cursor" else ""
-    rest = _without(old).rstrip("\n")
+    old = _read(where) if where.exists() else CURSOR_HEAD if agent == "cursor" else None
     (project / STEPS).parent.mkdir(exist_ok=True)
     (project / STEPS).write_text(steps(), encoding="utf-8")
     where.parent.mkdir(parents=True, exist_ok=True)
-    where.write_text((rest + "\n\n" if rest else "") + POINTER, encoding="utf-8")
+    if old and BEGIN in old:
+        _write(where, re.sub(BLOCK, lambda _: POINTER, old, count=1, flags=re.S))
+    else:
+        _write(where, POINTER if old is None else old + "\n\n" + POINTER)  # always these two line ends, so that `remove` knows what is the user's
     return [where, project / STEPS]
 
 
 def remove(agent: str, project: Path) -> list[Path]:
     where, out = project / READS[agent], []
-    if where.exists() and BEGIN in where.read_text(encoding="utf-8"):
-        rest = _without(where.read_text(encoding="utf-8"))
-        if rest.strip() in ("", CURSOR_HEAD.strip()):
+    if where.exists() and BEGIN in _read(where):
+        text = _read(where)
+        rest = re.sub(rf"(?:\r?\n\r?\n)?{BLOCK}", "", text, count=1, flags=re.S)
+        if rest == CURSOR_HEAD or not rest and text.startswith(BEGIN):  # `write` made this file
             where.unlink()
         else:
-            where.write_text(rest.rstrip("\n") + "\n", encoding="utf-8")
+            _write(where, rest)
         out.append(where)
-    used = [f for f in set(READS.values()) if (project / f).exists() and BEGIN in (project / f).read_text(encoding="utf-8")]
+    used = [f for f in set(READS.values()) if (project / f).exists() and BEGIN in _read(project / f)]
     if not used and (project / STEPS).exists():
         (project / STEPS).unlink()
         if not any((project / STEPS).parent.iterdir()):

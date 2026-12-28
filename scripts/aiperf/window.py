@@ -4,7 +4,8 @@ Locks are files outside any project, so missions of different projects, sessions
   a CPU measurement      takes the whole machine
   a GPU or TPU one       shares the machine with other device measurements, and takes its own devices (all of them, unless CUDA_VISIBLE_DEVICES names them)
   a remote or cluster one takes its target only
-Building, editing, checking and `perfctl guard` (servers, downloads) take no lock. The system drops a lock when its process ends, also after a kill,
+  a build by perfctl     takes the whole machine: it uses every processor
+Editing, checking and `perfctl guard` (servers, downloads) take no lock. The system drops a lock when its process ends, also after a kill,
 so there is no stale lock to clean up. This is an agreement between perfctl commands, not a limit on other programs: their load is measured and noted.
 """
 from __future__ import annotations
@@ -29,7 +30,9 @@ class Busy(SystemExit):
 def folder() -> Path:
     """Where the locks are: one folder for all users and sessions of this machine. A sandbox that shares it sees the same locks."""
     if os.environ.get("AIPERF_LOCK_DIR"):
-        return Path(os.environ["AIPERF_LOCK_DIR"])
+        d = Path(os.environ["AIPERF_LOCK_DIR"])
+        d.mkdir(parents=True, exist_ok=True)  # without the folder nothing would keep two timings apart
+        return d
     top = Path("/tmp") if os.name == "posix" and os.path.isdir("/tmp") else Path(tempfile.gettempdir())  # not TMPDIR: sessions may differ in it
     d = top / "aiperf-locks"
     try:

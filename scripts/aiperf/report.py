@@ -121,7 +121,7 @@ def _versions(m: Mission, unit: str) -> list:
     tried = light.attempts(m, also_unanswered=True)
     if tried:
         L += ["## Attempts in a scratch copy", "", "Their answers were not compared with the original's, so none of them is a result. What was kept is listed above.", ""]
-        L += [f"- {r['attempt']}{' (it did not give the answer, so it does not count as tried)' if r.get('answer') is False else ''}: " + ", ".join(f"{p['part']}: " + ("the copy's own timer showed less time; not verified" if p["faster"] else
+        L += [f"- {r['attempt']}{' (it did not give the answer, so it does not count as tried)' if r.get('answer') is False else ''}: " + ", ".join(f"{p['part']}: " + ("the whole program did not get faster in the copy; the part itself was not timed" if r.get("source") == light.WHOLE_IN_COPY else "the copy's own timer showed less time; not verified" if p["faster"] else
                                                                    f"not faster ({p['before']:.0%} of the time before, {p['after']:.0%} in the copy)")
                                                for p in r["parts"]) for r in tried] + [""]
     failed = light.unjudged(m)

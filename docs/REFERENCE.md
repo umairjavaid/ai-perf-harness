@@ -213,7 +213,7 @@ What still protects the machine in those cases: start the session with `perfctl 
 
 ## Mission state
 
-Everything lives in `.perf/` in the project being optimized: `mission.json`, `status.jsonl`, `workload.json`, `checklist.json`, `baseline.json`, `recipes/`, `runs/`, `breakdowns/`, `work-orders/`, `proposals/`, `contracts/`, `sweeps/`, `verdicts/`, `approval-requests/`, `approvals/` (human-only switches and approvals), `snapshots/` and `outputs/` (file copies and results, git-ignored), `ledger.jsonl`, `tried.jsonl`, `voids.jsonl`, `reports/`. See `rules/aiperf/handoffs.md` and `schemas/`.
+Everything lives in `.perf/` in the project being optimized: `mission.json`, `status.jsonl`, `workload.json`, `checklist.json`, `baseline.json`, `recipes/`, `runs/`, `breakdowns/`, `work-orders/`, `proposals/`, `contracts/`, `sweeps/`, `verdicts/`, `approval-requests/`, `approvals/` (human-only switches and approvals), `snapshots/`, `outputs/` and `copies/` (file copies, results and the copies for ideas, git-ignored), `ledger.jsonl`, `tried.jsonl`, `voids.jsonl`, `reports/`. See `rules/aiperf/handoffs.md` and `schemas/`.
 
 ## Is a change to the harness an improvement?
 

@@ -32,9 +32,9 @@ def _part(name: str, text: str) -> str:
     if name == "package.json":
         try:
             doc = json.loads(text)
-            own = {k: doc.get(k) for k in ("jest", "vitest", "mocha", "eslintConfig")}
+            own = {k: doc[k] for k in ("jest", "vitest", "mocha", "eslintConfig") if doc.get(k)}
             own["scripts"] = {k: v for k, v in (doc.get("scripts") or {}).items() if SCRIPTS.search(k)}
-            return json.dumps(own, sort_keys=True)
+            return json.dumps(own, sort_keys=True) if any(own.values()) else ""
         except (ValueError, AttributeError):
             return text
     out, inside = [], False

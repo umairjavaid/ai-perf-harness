@@ -37,6 +37,14 @@ Newest first. Each entry: date, decision, why, status. "Proposed" means waiting 
 | Blocking until facts are written, or until a review ran | Left | Every refused call reads the conversation again, and the open version adds no forced steps |
 | Reviewers per language, web, business, writing, languages' rules, learned instincts | Left | Not performance engineering |
 
+**What a copy is, after a seventh review.** It found 13 faults (`tests/test_review_seventh.py`, `test_review_seventh_large.py`), two of which could destroy a user's file. Now:
+
+- A file above 10 MB is a real copy too, sharing its blocks on the disk where the file system can. Without room for it no copy is made, and the message names the file. A copy that changes such a file is refused by `check --from`, because perfctl keeps no copy that could bring it back.
+- What a link leads to and whether a file may be run are part of a version, in the copy and in the project. A file takes the place of a link and is never written through it. A link that leads out of the copy is refused. Only what `--link` names is the project's own, and the answer says so.
+- After a version that was not kept, the files and folders that it added are gone as well.
+- `perfctl time` and `where` hold the mission like `check` does, so no edit changes what they time. A build by perfctl waits until no other timing runs on the machine.
+- An idea counts as one try, however often it is compared, and no time of its part is written down, because the whole program was timed.
+
 **Alternatives.** Timing the copies at the same time: they would share processors, memory bandwidth or the GPU, and the numbers would be about the sharing. Letting the comparison decide: three runs of a copy are too few, and changes can cancel each other out.
 
 **Trade-off.** An agent for each idea costs its own tokens, and this harness is above its token limit already. So `next` offers copies only with the flag `side_by_side`, which is off, and only when two parts are open or a try gained nothing. The command itself always works. A program that is installed as a package, or that finds its files by a full path, runs the project's own files in every copy: the first case is reported when all copies are equally fast, the second is refused.

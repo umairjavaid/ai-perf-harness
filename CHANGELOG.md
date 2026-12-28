@@ -33,6 +33,8 @@
 - The report says what the answer check was: a comparison by perfctl, or only a field that the measuring command prints. It also says when the record was changed outside perfctl.
 
 ### Changed
+- `perfctl time` and `where` count as a measurement of the mission: an edit of the project, or another judging command, waits for their end. A build by perfctl waits for a timing of another project. `AIPERF_LOCK_DIR` is made when it does not exist.
+- `export_adapter.py --remove` leaves the user's file byte for byte as it was. A new `package.json` without tests is no longer taken for a changed check. The second review also sees a line that was taken out.
 - On Linux a job ends when the perfctl that guards it is killed outright; it used to go on without a memory limit.
 - While a `measure`, `check` or `close` runs in the background, an edit of the project is refused with a way to prepare the change in a copy. It would have changed what was being timed.
 - A mission learns from earlier ones on the same program (the same folder, or the same command with the same files): `start` names what was tried, and `next` says it for the part at hand, kept or not, with the number.

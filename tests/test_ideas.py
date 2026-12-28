@@ -175,6 +175,99 @@ class IdeasTest(Case):
             self.assertIn("copies new", light.advise(self.m)["why"])
 
 
+class LinksAndLargeFilesTest(Case):
+    """What a copy does with links, permissions and large files, and that the project is whole again when the version is not kept."""
+
+    def files(self):
+        super().files()
+        self.out = self.dir.parent / "outside.txt"
+        self.out.write_text("the user's\n")
+        (self.dir / "note.txt").symlink_to(self.out)
+        (self.dir / "impl.py").write_text("A = 1\n")
+        (self.dir / "impl2.py").write_text("A = 2\n")
+        (self.dir / "use.py").symlink_to("impl.py")
+        self.big = self.dir / "big.bin"
+        self.big.write_bytes(b"a" * (11 * 2**20))
+        with open(self.dir / "app.py", "a") as f:
+            f.write("import use, os\nassert os.path.getsize('big.bin') and open('note.txt').read()\n")
+
+    def state(self):
+        return {p.relative_to(self.dir).as_posix(): copies._mark(p) for p in self.dir.rglob("*")
+                if not {".perf", "__pycache__"} & set(p.relative_to(self.dir).parts) and (p.is_symlink() or p.is_file() or p.is_dir()) and p.name != "out.json"}
+
+    def test_a_version_that_is_not_kept_leaves_everything_as_it_was(self):
+        was = self.state()
+        self.new("score: slower")
+        top = copies.folder(self.m, "a")
+        self.assertEqual(copies.changed(self.m, "a"), {})
+        self.assertFalse((top / "big.bin").is_symlink())
+        (top / "use.py").unlink()
+        (top / "use.py").symlink_to(top / "impl2.py")  # a full path into the copy leads into the project there
+        (top / "note.txt").unlink()
+        (top / "note.txt").write_text("a file now\n")
+        (top / "impl.py").chmod(0o755)
+        (top / "deep" / "er").mkdir(parents=True)
+        (top / "deep" / "er" / "table.json").write_text("{}")
+        self.write("a", "score.py", stage("score", .6))
+        self.assertEqual(copies.changed(self.m, "a"), {"deep/er/table.json": "added", "impl.py": "modified", "note.txt": "modified", "score.py": "modified", "use.py": "modified"})
+        self.assertEqual(copies.bring(self.m, "a"), copies.bring(self.m, "a"), "twice is fine")
+        self.assertEqual(os.readlink(self.dir / "use.py"), str(self.dir / "impl2.py"))
+        self.assertEqual((self.dir / "note.txt").read_text(), "a file now\n")
+        self.assertTrue(os.access(self.dir / "impl.py", os.X_OK))
+        self.assertIn('"not kept"', self.check("a"))
+        self.assertEqual([p.read_text() for p in (self.m.root / "snapshots").glob("*-removed/note.txt")], ["a file now\n"])
+        self.assertEqual(self.out.read_text(), "the user's\n")
+        self.assertEqual(self.state(), was)
+
+    def test_a_kept_version_with_a_file_in_place_of_a_link_runs_in_turn_and_goes_back(self):
+        was = self.state()
+        self.new("score: one")
+        top = copies.folder(self.m, "a")
+        (top / "note.txt").unlink()
+        (top / "note.txt").write_text("a file now\n")
+        self.write("a", "score.py", stage("score", .05))
+        self.assertIn('"kept"', self.check("a"))  # both versions ran once more in turn, so the link and the file changed places
+        self.assertEqual((self.dir / "note.txt").read_text(), "a file now\n")
+        self.assertEqual(self.out.read_text(), "the user's\n")
+        self.p("use", "original")
+        self.assertEqual(self.state(), was)
+
+    def test_a_large_file_can_be_written_in_a_copy_and_not_brought_in(self):
+        self.new("score: one")
+        top = copies.folder(self.m, "a")
+        self.write("a", "score.py", stage("score", .05))
+        (top / "big.bin").write_bytes(b"b")
+        self.assertIn("above 10 MB", self.check("a", ok=False))
+        self.assertEqual((self.dir / "score.py").read_text(), stage("score", .35), "nothing was written before the refusal")
+        self.assertEqual(self.big.stat().st_size, 11 * 2**20)
+
+    def test_no_room_for_a_large_file_is_said(self):
+        few = mock.Mock(free=copies.LEFT_FREE + 5 * 2**20)
+        with mock.patch.object(copies.shutil, "disk_usage", return_value=few), mock.patch("fcntl.ioctl", side_effect=OSError):
+            with self.assertRaisesRegex(ValueError, "big.bin has .* does not fit"):
+                copies.new(self.m, [("score", "one")], [])
+        self.assertEqual(copies.load(self.m), {})
+        self.assertFalse(copies.folder(self.m, "a").exists())
+
+    def test_a_link_out_of_the_copy_and_a_linked_folder_are_refused(self):
+        self.new("score: one")
+        top = copies.folder(self.m, "a")
+        (top / "x.py").symlink_to("/etc/hosts")
+        self.assertIn("link out of the copy", self.check("a", ok=False))
+        self.assertFalse(os.path.lexists(self.dir / "x.py"))
+
+    def test_a_copy_follows_a_kept_version_with_its_marks(self):
+        self.new("score: one", "load: two")
+        self.write("a", "score.py", stage("score", .05))
+        (copies.folder(self.m, "a") / "load.py").chmod(0o755)
+        self.write("b", "load.py", stage("load", .02))
+        self.assertIn('"kept"', self.check("a"))
+        self.assertEqual(copies.update(self.m, "b"), [])
+        self.assertEqual(copies.changed(self.m, "b"), {"load.py": "modified"})
+        self.assertTrue(os.access(copies.folder(self.m, "b") / "load.py", os.X_OK), "the permission that was kept meanwhile")
+        self.assertEqual((copies.folder(self.m, "b") / "load.py").read_text(), stage("load", .02))
+
+
 class BusyTest(Case):
     def test_the_next_change_is_prepared_while_this_one_is_timed(self):
         (self.dir / "score.py").write_text(stage("score", .3))
