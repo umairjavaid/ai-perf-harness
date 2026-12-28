@@ -6,17 +6,17 @@ You need Linux, `python3` 3.9 or later, git, and Claude Code 2.1.295 or later. O
 
 ```bash
 python3 --version && claude --version
-claude plugin marketplace add umairjavaid/ai-perf-harness#v0.3.0-beta.1
+claude plugin marketplace add umairjavaid/ai-perf-harness
 claude plugin install aiperf@aiperf
 ```
 
-`#v0.3.0-beta.1` pins this release. Start a new session afterwards. `claude plugin list` should show `aiperf@aiperf`, version 0.3.0-beta.1, enabled.
+This installs the current state of `main`: no release is tagged yet. Start a new session afterwards. `claude plugin list` should show `aiperf@aiperf`, version 0.3.0-beta.1, enabled.
 
 To have it in one project only, add `--scope local` to the install command.
 
 ## Update
 
-Uninstall as below, then install again with the new version in place of `v0.3.0-beta.1`. Your records in `.perf/` stay. A beta may not read the mission of an older one: finish or close open missions first.
+Uninstall as below, then install again. Your records in `.perf/` stay. A beta may not read the mission of an older one: finish or close open missions first.
 
 ## Uninstall
 
@@ -34,7 +34,7 @@ Your records stay until you delete them: `.perf/` in each project, `~/.aiperf` a
 For a machine where you cannot use plugins, or to change AIPERF itself:
 
 ```bash
-git clone --branch v0.3.0-beta.1 https://github.com/umairjavaid/ai-perf-harness
+git clone https://github.com/umairjavaid/ai-perf-harness
 python3 ai-perf-harness/scripts/install.py --target project --project-dir /path/to/your/project
 ```
 

@@ -7,7 +7,7 @@ About fifteen minutes from nothing to a first report. AIPERF is in Early Access:
 Follow [INSTALL.md](INSTALL.md). In short, on Linux with `python3` 3.9 or later:
 
 ```bash
-claude plugin marketplace add umairjavaid/ai-perf-harness#v0.3.0-beta.1
+claude plugin marketplace add umairjavaid/ai-perf-harness
 claude plugin install aiperf@aiperf
 ```
 
@@ -41,7 +41,7 @@ To stop at any time, press Esc. `/aiperf:perf-status` says where the mission sta
 | your project's files | the best version so far |
 | `.perf/` in the project | goal, runs, versions, copies of changed files, report |
 | `~/.aiperf/` | results across projects; set `AIPERF_MEMORY_DIR` to keep clients apart |
-| `~/.cache/aiperf/` | profilers, only after `perfctl tools --install` |
+| `~/.cache/aiperf/` | profilers, after `perfctl tools --install`, or when `perfctl where` finds py-spy missing and downloads it |
 
 `.perf/` can hold commands, paths and pieces of your output. Look through it before you share it, or add it to `.gitignore`.
 

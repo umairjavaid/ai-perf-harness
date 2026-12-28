@@ -35,7 +35,7 @@ From the release on, the ten cases are public with their answers. They stay usef
 
 1. Merge the release pull request and check that every test passed on that commit.
 2. The owner makes the repository public (done on 2026-12-26) and turns on private vulnerability reporting (GitHub, Settings).
-3. Tag `v0.3.0-beta.1` on that commit and publish it as a pre-release.
+3. Tag `v0.3.0-beta.1` on that commit and publish it as a pre-release. Then pin the install commands to it again (`#v0.3.0-beta.1` in `README.md`, `docs/INSTALL.md` and `docs/GETTING_STARTED.md`, the tag in the links and `git clone` lines of `docs/INSTALL.md` and `examples/`); they use `main` until the tag exists.
 4. Install it once from GitHub in an empty home folder, before inviting anyone.
 
 `umairjavaid/aiperf-bench` stays private.
