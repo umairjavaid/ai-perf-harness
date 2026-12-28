@@ -44,13 +44,22 @@ def called(prompt: str) -> bool:
     return bool(CALLED.match(prompt.lstrip()))
 
 
-TARGET = re.compile(r"(?:\b(?:under|below|within|at (?:most|least)|(?:less|more|better|faster) than|no more than|above|over|target\w*|down to|up to|reach\w*)\b|[<>]=?)[^\d.;\n]{0,40}\d[\d.,]*\s?[\w%/]{0,12}"
-                    r"|\b\d+(?:\.\d+)?\s?(?:x|times)\b[^.;\n]{0,20}", re.I)
+_GAP = r"(?:(?!\b(?:is|are|was|were|now|today|currently)\b)(?:\bp\d\d\b|[^\d.,;\n])){0,40}"  # "under real traffic p95 is 900 ms" names no target
+_NUMBER = r"(?<![A-Za-z\d])\d[\d.,]*(?![\d>]|\s?-?(?:x\b|GPUs?\b|TPUs?\b|CPUs?\b|cores?\b|nodes?\b|hosts?\b|racks?\b))\s?[\w%/]{0,12}"
+TARGET = re.compile(rf"(?:\b(?:under|below|within|at (?:most|least)|(?:less|more|better) than|faster than(?=\s\d[\d.,]*\s?[a-z%])|no more than|above|over|down to|up to)\b|[<>]=?){_GAP}{_NUMBER}"
+                    rf"|\b(?:target\w*|reach\w*)\b(?:\bp\d\d\b|[^\d.;\n]){{0,40}}{_NUMBER}"
+                    # "3x faster" is a factor. "8x H200" is hardware, and "3x slower" says how it is now.
+                    r"|(?:\b(?:at least|up to|by)\s+)?\b\d+(?:\.\d+)?\s?(?:x|times)(?=\s*(?:[.,;!?)]|$)|\s+(?:as|the|more|less|fewer|faster|quicker|higher|lower|better|cheaper|smaller|shorter|speed-?ups?|improvements?|gains?|throughput)\b)[^.;\n]{0,20}", re.I)
+
+
+WANTS = re.compile(r"\b(?:needs?|want\w*|must|should|target\w*|goal|make|get|bring|reach\w*|aim|cut|reduce|lower|improve|speed)\b", re.I)
 
 
 def wanted(prompt: str) -> str | None:
     """The user's own words around a number that may be the target, such as "under 200 ms"."""
-    found = TARGET.search(prompt)
+    all_ = list(TARGET.finditer(prompt))
+    asks = [t for t in all_ if WANTS.search(prompt[max(prompt.rfind(c, 0, t.start()) for c in ".;!?\n") + 1:t.end()])]
+    found = next(iter(asks or all_), None)  # "2.3x faster than one GPU" may only say how it is now
     return " ".join(found.group().split()).rstrip(".,") if found else None
 
 

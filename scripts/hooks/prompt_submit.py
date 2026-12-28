@@ -7,7 +7,7 @@ import sys
 
 from _common import ROOT, at_least, disabled, mission_for, read_input
 
-from aiperf import flags, intent, nudge
+from aiperf import flags, intent, liveload, nudge
 
 
 def main():
@@ -18,6 +18,8 @@ def main():
     if nudge.called(prompt):
         nudge.watch(data.get("session_id"), prompt)
         (mission_for(data).root / nudge.DECLINED).unlink(missing_ok=True)
+        if hint := liveload.hint(prompt):
+            print(hint)
     else:
         nudge.see(data.get("session_id"), prompt)  # "it serves live users" may come later
     if not at_least("standard"):
