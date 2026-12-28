@@ -142,9 +142,16 @@ class NudgeTest(unittest.TestCase):
         self.s.run("allow-live-load --by dana", human=True)
         self.assertEqual(self.pre("./svcctl loadtest --rps 50")[0], 0)
 
+    def test_real_traffic_in_the_users_words_leads_to_a_question_and_not_to_a_refusal(self):
+        said = subprocess.run([sys.executable, str(ROOT / "scripts/hooks/prompt_submit.py")], input=json.dumps(dict(cwd=str(self.s.dir), session_id="s1", prompt="/perf the endpoint is slow under real traffic")),
+                              env=self.env, capture_output=True, text=True).stdout
+        self.assertIn('the user speaks of "real traffic"', said)
+        self.assertEqual(self.pre("./svcctl loadtest --rps 5")[0], 0)
+
     def test_what_says_that_a_system_is_live(self):
         for text, live in (("it serves live users", True), ("this runs in production", True), ("a copy of the production cluster", False), ("it does not serve real users yet", False),
-                           ("a staging system without live traffic", False), ("train the production model faster", False)):
+                           ("a staging system without live traffic", False), ("train the production model faster", False), ("make our production endpoint faster", True), ("it slows while serving live users", True),
+                           ("slow under real traffic but fine in a quick test", False), ("Production traffic uses the same network", False), ("it shares the node with a production service", False)):
             self.assertEqual(bool(liveload.says_live(text)), live, text)
 
     def test_a_target_that_start_left_out_is_named_once_before_the_measurement(self):
@@ -152,7 +159,7 @@ class NudgeTest(unittest.TestCase):
         self.hook("prompt_submit.py", prompt="/perf make it at least 3x faster")
         start = 'start "make this faster" --run "python3 app.py" --output - --keep "all of it" --device cpu --memory-gb 0.5'
         self.s.run(start)
-        self.assertIn('the user wrote "at least 3x"', self.ran("python3 /x/perfctl.py start x"))
+        self.assertIn('the user wrote "at least 3x faster"', self.ran("python3 /x/perfctl.py start x"))
         self.s.run(start + " --ratio 0.33")
         self.assertEqual(self.ran("python3 /x/perfctl.py start x"), "")
 
@@ -162,7 +169,10 @@ class NudgeTest(unittest.TestCase):
         return r.returncode, r.stderr
 
     def test_numbers_that_are_no_target(self):
-        for text, want in (("3 files, make it faster", None), ("p95 under 200 ms, please", "under 200 ms"), ("throughput > 1,000 req/s", "> 1,000 req/s"), ("run 2 times faster", "2 times faster")):
+        for text, want in (("3 files, make it faster", None), ("p95 under 200 ms, please", "under 200 ms"), ("throughput > 1,000 req/s", "> 1,000 req/s"), ("run 2 times faster", "2 times faster"),
+                           ("Serving on a 4x L40S node. Today p95 is 900 ms, we need it under 300 ms.", "under 300 ms"), ("run it on 8x A100", None), ("under real traffic p95 is 900 ms", None),
+                           ("it is 3x slower than before", None), ("four GPUs are only 2.3x faster than one; we need the step under 69 ms", "under 69 ms"), ("make it 3x", "3x"), ("the target p95 is 250 ms", "target p95 is 250 ms"),
+                           ("optimize fused<128>(Params), we need it under 5 ms", "under 5 ms"), ("over 8 GPUs it scales badly", None)):
             self.assertEqual(nudge.wanted(text), want, text)
 
     def test_a_change_of_the_system_asks_for_its_check(self):
