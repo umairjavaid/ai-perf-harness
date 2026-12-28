@@ -1100,7 +1100,7 @@ def dropped_lines(m: Mission, cmd: list) -> str | None:
     for r in reversed(m.ledger()):
         n = r["iteration"]
         files = snapshot.changed(m, n) if r["verdict"] == "reject" and snapshot.manifest(m, n, "after") else {}
-        best = {x.strip() for f in ((snapshot.manifest(m, m.next_iteration(), "before") or {}).get("files") or {}).values() for x in doubts._text(m, (f or {}).get("sha"))} if files else set()
+        best = {x.strip() for f in ((snapshot.manifest(m, m.next_iteration(), "before") or {}).get("files") or {}).values() for x in snapshot.text(m, (f or {}).get("sha"))} if files else set()
         gone = {x.strip() for x in doubts.lines_changed(m, n, files)[0].splitlines() if len(x.strip()) > 8 and not TIMER.search(x)} - best
         names = {Path(f).name for f in files}
         for p in places:
