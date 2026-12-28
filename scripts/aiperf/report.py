@@ -80,6 +80,7 @@ def _versions(m: Mission, unit: str) -> list:
             L.append(f"- Measured before the change: {', '.join(rows['measured'])}")
         if rows["worked_out"]:
             L.append(f"- Worked out from the timing of the version before: {', '.join(rows['worked_out'])}")
+        rows["claimed"] = [] if (v.get("order") or {}).get("whole") else rows["claimed"]
         if rows["claimed"]:
             L.append(f"- Claimed by Claude, not measured: {', '.join(rows['claimed'])}")
         L += _order(v)

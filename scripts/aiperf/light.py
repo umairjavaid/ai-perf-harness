@@ -468,17 +468,27 @@ def unjudged(m: Mission) -> list[dict]:
     return [r for r in read_jsonl(m.root / "timings.jsonl") if r.get("unjudged")]
 
 
-def note_times(m: Mission, shares: dict, source: str, whole: float | None = None, answered: bool | None = None, runs: int | None = None) -> bool:
+def note_times(m: Mission, shares: dict, source: str, whole: float | None = None, answered: bool | None = None, runs: int | None = None, beside: str | None = None) -> bool:
     """Store part times that perfctl saw itself. True when they are about the best version, False when the project was already edited.
 
     `whole`: the seconds that the shares are of. `answered` is False when the timed copy did not give the program's answer: such times are
     kept as claimed, because nothing shows that they are the program's."""
-    copied = bool(edits(m)) and answered is not False and snapshot.copy_folder(m, m.next_iteration()).is_dir()  # `check` gave Claude the best version in a folder to time
-    best = copied or not edits(m)
+    changed = bool(edits(m))
+    copied = changed and not beside and answered is not False and snapshot.copy_folder(m, m.next_iteration()).is_dir()  # `check` gave Claude the best version in a folder to time
+    best = copied or bool(beside) or not changed
     append_jsonl(m.root / "timings.jsonl", {"version": m.baseline()["iteration"], "best": best, "shares": {k: round(v, 4) for k, v in shares.items()},
                                             **({"of_seconds": whole} if whole else {}), **({"runs": runs} if runs else {}), "source": source, "at": now_iso(),
                                             **({"answer": False} if answered is False else {}), **({"of_the_copy": True} if copied else {})})
     return best
+
+
+def beside_copy(m: Mission, cmd: list) -> str | None:
+    """Why these times are only claimed for the best version: the project holds a change that was not checked, `check` has put the best version into a
+    folder, and this command does not use that folder. It may run the changed files, or the image that they name."""
+    folder = snapshot.copy_folder(m, m.next_iteration())
+    if not folder.is_dir() or not edits(m) or any(str(folder) in t or folder.name in t for t in _command_texts({"command": cmd}, snapshot.project(m))[0]):
+        return None
+    return f"the project has changes that were not checked yet, and this command does not use the best version in {folder}, so nothing shows which version it timed"
 
 
 def timed_whole(m: Mission, parts: list) -> float | None:
@@ -516,7 +526,7 @@ def since_before(m: Mission) -> tuple[dict, list]:
         old = [v for v in seen if v < now]
         if now in seen and old:
             moved[k] = [seen[max(old)], seen[now], max(old)]
-    total = sum(x[1] for x in moved.values())
+    total = max(sum(x[1] for x in moved.values()), timed_whole(m, list(moved)) or 0.0)
     return moved, [k for k, (b, a, _) in moved.items() if a > b * (1 + 2 * SMALL_GAIN_PCT / 100) and a - b > total * SAME_SIZE]
 
 
@@ -925,11 +935,23 @@ def dropped_lines(m: Mission, cmd: list) -> str | None:
     return None
 
 
+SPAN = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?)\b", re.I)
+
+
+def explains_rest(m: Mission, doc: dict) -> bool:
+    """Is there a number in the reason for the time without a name, and when it is a time, does it cover at least half of that time?"""
+    said = [float(x) * SECONDS[u.lower()] for x, u in SPAN.findall(doc["why_unexplained"])]
+    whole = timed_whole(m, [p["name"] for p in doc["parts"]])
+    if not said or not whole:
+        return bool(re.search(r"\d", doc["why_unexplained"]))
+    return sum(said) >= doc["unexplained"] * whole / 2
+
+
 def only_said(m: Mission) -> str | None:
     """The largest part, when only a sentence without a rate says that it cannot get faster: no try since its last gain, and no two numbers to compare."""
     doc = leftovers(m)
     p = doc["parts"][0] if doc and doc["parts"] else None
-    if p and doc["unexplained"] > BIG_PART and doc.get("why_unexplained") and not in_system(m) and not re.search(r"\d", doc["why_unexplained"]):
+    if p and doc["unexplained"] > BIG_PART and doc.get("why_unexplained") and not in_system(m) and not explains_rest(m, doc):
         return REST
     if not p or p["share"] < BIG_PART or not p["why"] or in_system(m) or NOT_OURS.match(p["why"]) or _in(p["name"], _tried(m)):
         return None

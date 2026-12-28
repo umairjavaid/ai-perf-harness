@@ -1833,6 +1833,8 @@ def _times_seen(m: Mission, cmd: list, g: dict, kept: dict) -> None:
     away = light.other_place(recipe, cmd, snapshot.project(m))
     away = away or light.dropped_lines(m, cmd)
     answered = False if away else outputs.gave_answer(m.root, kept["original"], cmd, g["stdout"] or "", kept["places"], light.is_time, light.scripted(recipe))
+    beside = None if answered is False else light.beside_copy(m, cmd)
+    away, answered = beside or away, False if beside else answered
     whole = light.whole_seconds(base, wall, found)
     full = whole
     whole, runs = light.one_run(m, whole, wall, found, recipe, kept["original"])
@@ -1843,7 +1845,7 @@ def _times_seen(m: Mission, cmd: list, g: dict, kept: dict) -> None:
               "each other", file=sys.stderr)
         return
     shares = {k: v / whole for k, v in found.items()}
-    if not light.note_times(m, shares, " ".join(cmd)[:300], whole, answered, runs if whole < full else None):
+    if not light.note_times(m, shares, " ".join(cmd)[:300], whole, answered, runs if whole < full else None, beside):
         print("perfctl guard: these part times are not on record for the best version, because the project has changes that were not checked yet", file=sys.stderr)
         return
     if answered is not False:
@@ -2668,7 +2670,9 @@ def cmd_check(a, m: Mission):
                  f"still give the answer, run it the way the original runs with `perfctl time -- <command>`, then the same check. When that cannot be done: --untimed \"<why>\"")
     if asks == "work":
         gone = [x.strip()[:140] for x in doubts.lines_changed(m, n, files)[1].splitlines() if len(x.strip()) > 3]
-        sys.exit("perfctl: not timed yet, and your files are as you left them. This work has to stay, and the answer check cannot see when it is left out:\n  - " + "\n  - ".join(keep)
+        sys.exit("perfctl: not timed yet, and your files are as you left them. This work has to stay, and the answer check cannot see when it is left out:\n  - " + "\n  - ".join(
+                 k + ("" if not a.does else " (no --does for it yet)" if i >= len(a.does) else "" if light.located(a.does[i], k) else f" (too vague: {a.does[i]!r} names no file or function, or only repeats this)")
+                 for i, k in enumerate(keep))
                  + ("\nThis version takes these lines out:\n    " + "\n    ".join(gone[:12]) + (f"\n    and {len(gone) - 12} more" if len(gone) > 12 else "") if gone else "")
                  + "\nRun the same check with one --does \"<file and function, and what it still reads, copies, computes or writes there>\" for each. Work that the removed lines did and the "
                  "new ones do not is left out, also when the answer is the same: put it back. The report shows your words")
@@ -2755,6 +2759,7 @@ def cmd_check(a, m: Mission):
     if then:
         journal.done(m.root)
     more: dict = {"not_measured_alone": res["disturbed"]} if res["disturbed"] else {}
+    claimed = {k for k in claimed if k.lower() != light.EVERYTHING}
     if claimed:
         known = f" The recorded parts are {', '.join(p['name'] for p in doc['parts'])}: name one of them when it is the same." if doc and any(not parts[k] for k in claimed) else ""
         more["claimed_not_measured"] = f"{', '.join(sorted(claimed))}.{known} Next time: {light.SYSTEM_SPLIT if light.in_system(m) else light.TIME}"
@@ -3002,6 +3007,8 @@ def cmd_time(a, m: Mission):
     answered = outputs.gave_answer(m.root, original, cmd, g["stdout"], places, light.is_time, light.scripted(main_recipe))
     away = None if light.in_system(m) else light.other_place(main_recipe, cmd, snapshot.project(m)) or (None if a.tried else light.dropped_lines(m, cmd))
     answered = False if away else answered
+    beside = None if answered is False or a.tried else light.beside_copy(m, cmd)
+    away, answered = beside or away, False if beside else answered
     full = whole
     whole, runs = light.one_run(m, whole, wall, found, main_recipe, original, a.runs)
     unseen = away or ("what the command printed cannot be compared with the recorded answer: they have nothing in common. That does not mean that the answer is wrong. Let the timed copy print the "
@@ -3031,7 +3038,7 @@ def cmd_time(a, m: Mission):
     scaled = summed > sum(found.values()) + 1e-9
     outside = {} if base["metric"] == "wall_seconds" else {k: round(v, 4) for k, v in found.items() if v > whole * light.LONGER}
     found = {k: v for k, v in found.items() if k not in outside}
-    best = light.note_times(m, {k: v / whole for k, v in found.items()}, " ".join(cmd)[:300], whole, answered, runs if whole < full or a.runs else None)
+    best = light.note_times(m, {k: v / whole for k, v in found.items()}, " ".join(cmd)[:300], whole, answered, runs if whole < full or a.runs else None, beside)
     total = sum(found.values())
     doc = light.list_times(m, {k: v / whole for k, v in found.items()}, answered is not False) if best and found else None
     moved, slower = light.since_before(m) if best and answered is not False else ({}, [])
@@ -3095,7 +3102,7 @@ def _light_close(a, m: Mission):
     todo = light.unfinished(m) if base and not a.stopped else None
     said = light.only_said(m) if base and not a.stopped and not light.spent(m) else None
     if said == light.REST:
-        todo = (f"the reason for the {light.leftovers(m)['unexplained']:.0%} without a name has no number. Measure it, such as the same command with an empty program, and write: `--why \"{light.REST}=<what it "
+        todo = (f"the reason for the {light.leftovers(m)['unexplained']:.0%} without a name has no number, or one that covers less than half of it. Measure it, such as the same command with an empty program, and write: `--why \"{light.REST}=<what it "
                 "is>, <seconds you measured> s\"`" + (f". Also {todo}" if todo else ""))
     elif said:
         todo = (f"{said} is the largest part, and its reason gives no rate to compare. {light.idea(m, said)}Try one change to it (`perfctl check`, or `perfctl time --tried` in a copy). When it "
@@ -3202,7 +3209,7 @@ def cmd_status(a, m: Mission):
         return
     slo = mi.get("slo") or {}
     lines = [f"AI-perf mission: {mi.get('title')} [{mi.get('status')}]" + ("" if mi.get("confirmed_by_user") else " (SLO CHANGED SINCE CONFIRMATION)" if mi.get("confirmation_stale") else " (SLO NOT CONFIRMED)"),
-             f"SLO: {slo.get('outcome_metric')} {('<=' if slo.get('direction') == 'lower' else '>=')} {slo.get('target')} {slo.get('unit') or ''}".rstrip()]
+             "Goal: the best " + str(slo.get("outcome_metric")) + "; nobody named a number" if slo.get("nobody_named_a_number") else f"SLO: {slo.get('outcome_metric')} {('<=' if slo.get('direction') == 'lower' else '>=')} {slo.get('target')} {slo.get('unit') or ''}".rstrip()]
     if base:
         lines.append(f"Baseline: {base['median']:.4g} {base.get('unit') or ''} (noise {base['noise_pct']:.2f}%, iteration {base.get('iteration')})")
     else:

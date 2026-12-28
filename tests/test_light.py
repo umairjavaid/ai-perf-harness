@@ -596,11 +596,46 @@ class LightMissionTest(unittest.TestCase):
         self.time_parts(load=0.5, score=0.1)
         s.write("app.py", app(0.3, 0.2))
         self.assertEqual(s.run('check "another build" --part "whole program" --less none --does "app.py:load() loads them"', bare=True)["verdict"], "kept")
-        self.assertIn("a change to the whole program", (s.dir / ".perf/reports/report.md").read_text())
+        text = (s.dir / ".perf/reports/report.md").read_text()
+        self.assertIn("a change to the whole program", text)
+        self.assertNotIn("Claimed by Claude, not measured: whole program", text)
+        self.assertIn("nobody named a number", s.run("status"))
         self.time_parts(load=0.02, score=0.3)
         self.assertIn("has no number", s.run('close --why "time without a name=start-up" --why "score=not ours: a fixed wait of the task"', ok=False))
         res = s.run('close --why "time without a name=start-up, 0.2 s with an empty program"')
         self.assertFalse({"target", "target_met"} & set(res))
+
+    def test_times_taken_beside_an_unchecked_change_are_measured_only_in_the_copy_of_the_best_version(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        s.write("app.py", app(0.1, 0.3))
+        says = s.run('check "x" --part load --less none --does "app.py:load() loads them"', ok=False, bare=True)
+        folder = Path(re.search(r"\S*/aiperf-best-\w+-\d+", says).group(0).rstrip(":"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        res = self.time_parts(load=0.5, score=0.2)  # some other folder: it may hold the changed files
+        self.assertIn(str(folder), res["claimed_not_measured"])
+        self.assertEqual(light.timings(Mission(s.dir / ".perf")), {})
+        gives = f"open(r'{folder}/out.json', 'w').write({(s.dir / 'out.json').read_text()!r})\n"
+        (folder / "timed.py").write_text(timers(load=0.5, score=0.2) + gives)
+        self.assertNotIn("claimed_not_measured", s.run(f"time -- python3 {folder}/timed.py"))
+        self.assertEqual(set(light.timings(Mission(s.dir / ".perf"))), {"load", "score"})
+
+    def test_a_number_for_the_time_without_a_name_has_to_cover_half_of_it(self):
+        doc = {"unexplained": 0.4, "parts": [{"name": "score"}]}
+        with mock.patch.object(light, "timed_whole", return_value=1.0):
+            says = lambda why: light.explains_rest(None, dict(doc, why_unexplained=why))  # noqa: E731
+            self.assertFalse(says("start-up"))
+            self.assertFalse(says("start-up, 120 ms"))
+            self.assertTrue(says("start-up, 0.35 s with an empty program"))
+            self.assertTrue(says("container 0.1 s, interpreter 0.15 s"))
+            self.assertTrue(says("40% in the profile"))
+
+    def test_a_tiny_part_that_got_slower_is_no_reason_to_take_a_change_out(self):
+        for now, slower in ((0.0026, []), (0.1, ["setup"])):
+            with mock.patch.object(light, "part_history", return_value={"setup": {0: 0.002, 1: now}}), mock.patch.object(light, "timed_whole", return_value=1.0):
+                self.assertEqual(light.since_before(mock.Mock(baseline=lambda: {"iteration": 1}))[1], slower)
 
     def test_parts_that_ran_side_by_side_share_the_time(self):
         self.assertEqual(light.side_by_side({"read": 3.0, "score": 1.0}, 1.0), {"read": 0.75, "score": 0.25})
@@ -694,6 +729,7 @@ class LightMissionTest(unittest.TestCase):
         s.run("measure")
         self.time_parts(load=0.5, score=0.3)
         s.write("app.py", app(0.1, 0.3))
+        self.assertIn("too vague: 'it loads'", s.run('check "x" --part load --less none --does "it loads"', ok=False, bare=True))
         says = s.run('check "x" --part reading --less none --does "load() reads the scores"', ok=False, bare=True)
         self.assertIn("Not in the list of parts: reading", says)
         self.assertIn("load, score", says)
