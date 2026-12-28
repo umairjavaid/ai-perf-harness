@@ -131,6 +131,20 @@ def small(inv: dict) -> bool:
     return int(acc.get("count") or 0) <= 1 or acc.get("status") != "usable"
 
 
+def route_line(inv: dict, mode: str) -> str:
+    """The route and its reason in one line, said up front so the user can switch before tokens are spent."""
+    acc = inv.get("accelerator") or {}
+    n, usable = int(acc.get("count") or 0), acc.get("status") == "usable"
+    seen = (f"{n} usable GPU{'s' if n != 1 else ''}" if usable else
+            f"no usable accelerator ({acc.get('status') or 'none'})" if n else "no GPU")
+    if mode == "light":
+        why = f"light route, because this machine has {seen} on one node"
+        return why + ("; the team route is open too: `perfctl mode full` hands the mission over" if usable and n > 1 else
+                      "; to use the whole team instead, say so, then `perfctl mode full` after the goal is confirmed")
+    return (f"{'quick' if mode == 'quick' else 'full'} team route, because this machine has {seen}; for one small job on one device, "
+            "`perfctl init --mode light` in a fresh folder uses one agent")
+
+
 def render(res: dict) -> str:
     mark = {"ok": "ok  ", "warn": "WARN", "fail": "FAIL", "note": "note"}
     lines = []

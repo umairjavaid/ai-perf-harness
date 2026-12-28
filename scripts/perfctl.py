@@ -97,6 +97,7 @@ def cmd_init(a, m: Mission):
             inv = hwprobe.probe()
             write_json(preflight.inventory_path(m), inv)
         mode = "light" if doctor.small(inv) else "full"
+    route = doctor.route_line(read_json(preflight.inventory_path(m)) or {}, mode) if a.mode == "auto" else ""
     if fresh:
         raw = read_json(m.mission_path)
         raw["mode"] = mode
@@ -113,6 +114,7 @@ def cmd_init(a, m: Mission):
            "verification stay separate. Quick mode still profiles: no verdict without a measured profile. " if mode == "quick" else
            "Light mode: work freely; perfctl times each version, compares its answer and keeps the best. `perfctl start` sets the goal and recipe in one command. "
            if mode == "light" else "Full mode: the whole team. ")
+        + (f"Route: {route}. Tell the user this line first, so they can switch. " if route else "")
         + "Next: fill mission.json with the SLO, guards and budget, then the user confirms it with `perfctl confirm-slo --by <name>`.",
         a.json)
 
@@ -2259,7 +2261,7 @@ def cmd_start(a, m: Mission):
     same = [f"{'what it prints' if a.output == outputs.PRINTED else a.output} stays the same"] if a.output else []
     past, cpus = light.earlier(m), light.cpu_limit(recipe, snapshot.project(m), inv)
     sure = m.mission().get("confirmed_by_user")  # they may answer while the machine is checked
-    out({"mission": str(m.root), "goal": goal, **({"tried_here_before": past} if past else {}), **({"cpu_limit": cpus} if cpus else {}), "must_hold": same + [f"it still does this work: {k}" for k in a.keep] + [f"{g['name']} {g['kind']} {g['limit']:g}" for g in guards], "recipe": str(path),
+    out({"mission": str(m.root), "route": doctor.route_line(inv, "light"), "goal": goal, **({"tried_here_before": past} if past else {}), **({"cpu_limit": cpus} if cpus else {}), "must_hold": same + [f"it still does this work: {k}" for k in a.keep] + [f"{g['name']} {g['kind']} {g['limit']:g}" for g in guards], "recipe": str(path),
          "limits": dict(recipe["limits"], device=recipe["device"]), **({"fix_before_measuring": pf["failures"]} if pf["failures"] else {}),
          **({"confirmed": "the user has confirmed this goal", "next": "`perfctl measure`"} if sure else {
              "for_the_user_only": f"! python3 {Path(__file__).resolve()} confirm-slo --by <name>",
