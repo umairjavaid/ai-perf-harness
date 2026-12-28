@@ -2,6 +2,25 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-032 perfctl names the specialist for the largest part, and /perf calls it (accepted, 2026-12-28; revises D-013)
+
+**Problem.** In 17 real sessions on the light route no agent and no skill was called, because D-013 left that to Claude and allowed one agent, only when stuck. The owner's words: "no, keep the agents. By lighter I meant use them in an effective way. I want all the skills learned by the book to be effectively used by our harness without wasting so many tokens".
+
+**Decision.**
+- When the parts are timed, `next` names one specialist for the largest open part and writes the whole call out. The agent comes from the guide: the one Claude read since the best version is in place, otherwise the one that the part's name clearly points to. Claude may read a better guide first, and then that guide's agent is named.
+- The agent runs `perfctl brief <agent>`: parts, place, limits, what was tried, the guide, and the form of the answer (cause, proof, change, expected effect, what if not). It reads in its own context with its own skills. The main conversation gets one line and a short answer.
+- It advises. A hook refuses its edits of project files on this route; Claude makes the change and perfctl measures it.
+- Called again only when the largest part is of another field, or a try since the last call gained nothing: then `diagnosis`, then `research-scout`. A third of the time without a name calls `profiling-triage`. At most three calls a mission.
+- None for a part under a fifth of the time, and none for an ordinary program until two tries at a part gained nothing: one Claude solved those.
+- Nothing is refused when Claude goes on without the call.
+- For a system elsewhere, the hardware of this machine no longer rules an agent out.
+- `docs/ROUTES.md` shows the route to every agent and skill, and a test fails when one has none.
+- Flag `specialists` is on by the owner's decision, before a comparison (every other flag starts off). `off` leaves the call after two tries and changes nothing else.
+
+**Alternatives.** Let Claude choose: it chose none. Let perfctl start the agent itself: that runs a session without the user's permission prompts (D-028). Refuse `check` until the agent answered: the owner wants the open version to remind, not to force. Load the skills into the main conversation: it is read again at every step.
+
+**Trade-off.** Each call costs the agent's own prompt, its skills and what it reads. The words of a part can point to the wrong guide. Success: on the kinds of problem where the light route failed, sessions with the call solve more than those without it, within twice the tokens of plain Claude Code. Not tried with a model yet.
+
 ## D-031 A gain must survive the obvious doubts, and a version holds only Claude's work (accepted, 2026-12-26)
 
 **Problem.** An audit of how AIPERF can fail found gains that were none: work moved out of the timed part, a result stored by the first run and read by the next, an answer written into the code, a side file no longer written, and a machine that became faster between two measurements. Dropping a version also dropped what the user had edited meanwhile. On the team route a cheap fix to a small part could come before the largest one, and three small gains on small parts could end a mission.

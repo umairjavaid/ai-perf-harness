@@ -1036,24 +1036,17 @@ def failed_tries(m: Mission) -> dict:
 
 
 def stuck_on(m: Mission) -> str | None:
-    """After two tries at one part that gained nothing: the guide, or the one specialist that the guide names. None once it was asked."""
+    """After two tries at one part that gained nothing and without a guide: the guide."""
     count = failed_tries(m)
     part = max(count, key=count.get, default=None)
     if part is None or count[part] < FAILED_TRIES:
         return None
     from . import scenarios
     read = [g for g in guided(m, ever=True, shown=False) if g != scenarios.GENERAL]
-    says = f"{count[part]} tries at {part} gained nothing. "
-    if not read:
-        return says + ("Before another try, read the guide that fits what you measured: `perfctl scenario <id>` (without an id it lists them). It says how "
-                       "to tell the causes apart, and names one specialist")
-    agent = scenarios.stuck_agent(read[-1])
-    fits = {s["agent"] for s in specialists(m)}
-    agent = agent if f"aiperf:{agent}" in fits else "research-scout"
-    if any(str(d.get("subagent_type") or "").split(":")[-1] == agent for d in m.delegations()):
-        return None
-    return says + (f"The guide {read[-1]} names one specialist for this: ask the agent aiperf:{agent} once, with the file, the measured time and what you "
-                   "tried. It advises; you change and check")
+    if read:
+        return None  # the specialist comes from specialist.py
+    return (f"{count[part]} tries at {part} gained nothing. Before another try, read the guide that fits what you measured: `perfctl scenario <id>` (without an id it lists them). It says how "
+            "to tell the causes apart, and names one specialist")
 
 
 TIMER = re.compile(r"perf_counter|monotonic|time\.time\(|clock_gettime|steady_clock|\bprint\(")  # a copy with timers has these of its own
@@ -1290,7 +1283,8 @@ def advise(m: Mission) -> dict:
                                           "or `perfctl use best` to drop the change"}
     led = m.ledger()
     todo = unfinished(m)
-    stuck = stuck_on(m)
+    from . import specialist
+    stuck = specialist.call(m) or stuck_on(m)
     stuck = stuck + ". " if stuck else ""
     ask = asks(m)
     if not todo and not ask:
@@ -1317,8 +1311,7 @@ def advise(m: Mission) -> dict:
     return {"action": "change", "why": back + (ask or next_part(m, not stuck) or todo)}
 
 
-# No agent is part of the route. When the main agent is stuck, one specialist may help: the one named by the scenario that was measured.
+# The whole list, for `perfctl stuck`. `next` names the one that fits by itself (specialist.py).
 def specialists(m: Mission) -> list[dict]:
-    from . import roster, scenarios
-    ok = {a["id"] for a in roster.applicable(m)["applicable"]}
-    return [{"agent": f"aiperf:{k}", "call_when": v} for k, v in scenarios.specialists().items() if k in ok]
+    from . import scenarios, specialist
+    return [{"agent": f"aiperf:{k}", "call_when": v} for k, v in scenarios.specialists().items() if specialist.fits(m, k)]

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import attended, ending, light, nudge, snapshot, stoprules
+from . import attended, delegation, ending, light, nudge, snapshot, stoprules
 from .state import Mission, read_json, read_jsonl
 
 
@@ -114,6 +114,10 @@ def _versions(m: Mission, unit: str) -> list:
         L += ["## Each part, version by version", "", "Seconds of the best version at that time, as perfctl timed them. Empty: not timed then.", "",
               "| Part | " + " | ".join("original" if v == 0 else f"version {v}" for v in cols) + " |", "| --- |" + " --- |" * len(cols)]
         L += [f"| {k} | " + " | ".join(_fmt(x[v]) if v in x else "" for v in cols) + " |" for k, x in seen.items()] + [""]
+    asked = [r for r in m.delegations() if delegation.valid(r)]
+    if asked:
+        L += ["## Specialists asked", "", "Advice, not measured. What came of it is in the versions above.", ""]
+        L += [f"- `{str(r.get('agent_type')).split(':')[-1]}`, {r.get('at')}: {' '.join(str(r.get('excerpt') or '').split())}" for r in asked] + [""]
     tried = light.attempts(m, also_unanswered=True)
     if tried:
         L += ["## Attempts in a scratch copy", "", "Their answers were not compared with the original's, so none of them is a result. What was kept is listed above.", ""]

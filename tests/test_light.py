@@ -1078,7 +1078,7 @@ class LightMissionTest(unittest.TestCase):
             s.write("app.py", app(0.7, 0.3) + f"# {n}\n")
             res = s.run(f'check "try {n}" --part load --less none')
             self.assertEqual((res["verdict"], "tries at load gained nothing" in res["next"]), ("not kept", n == 2))
-        self.assertIn("perfctl scenario <id>", res["next"])
+        self.assertIn("by the guide ordinary-program", res["next"])  # the one `start` printed; another may fit better
         self.assertIn("still open is score", res["next"])  # and the work goes on
         s.run("scenario ordinary-program")
         from aiperf import scenarios

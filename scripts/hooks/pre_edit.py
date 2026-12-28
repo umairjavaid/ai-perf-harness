@@ -5,7 +5,7 @@ from pathlib import Path
 
 from _common import at_least, block, disabled, mission_for, read_input, rel_to_perf, stop_first_edit
 
-from aiperf import contract, light, redact, shellwrite, snapshot
+from aiperf import contract, delegation, light, redact, roster, shellwrite, snapshot
 
 
 def new_text(path: Path, ti: dict) -> str:
@@ -63,6 +63,8 @@ def check(data: dict, m, path, ti: dict) -> None:
             if v.exists():
                 block(f"aiperf: contract {n} already has a verdict; contracts are fixed once judged. Open a new iteration.")
         return
+    if m.exists() and light.on(m) and delegation.role_of(data.get("agent_type") or "", roster.agent_ids()) and shellwrite.is_project_code(Path(path), m):
+        block(f"aiperf: you are asked as an adviser, so {path} stays as it is: name the change in your answer. The main session makes it and `perfctl check` measures it.")
     stop_first_edit(data, m, lambda: shellwrite.is_project_code(Path(path), m))
     if not at_least("standard") or not m.exists():
         return

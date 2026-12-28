@@ -1193,6 +1193,23 @@ def cmd_route(a, m: Mission):
     out(route.advise(m), True)
 
 
+def cmd_brief(a, m: Mission):
+    """What a specialist needs to answer for a light mission, printed for the agent itself."""
+    from aiperf import roster, specialist
+    _light_only(m)
+    name = a.agent.split(":")[-1]
+    if name not in roster.agent_ids():
+        sys.exit(f"perfctl: there is no agent {name!r}. `perfctl stuck` lists those that fit")
+    print(specialist.brief(m, name))
+    append_jsonl(m.root / "briefs.jsonl", {"agent": name, "at": now_iso()})
+
+
+def cmd_routes(a, m: Mission):
+    """Which problem leads to each agent and skill."""
+    from aiperf import specialist
+    print(specialist.markdown()) if a.markdown else out(specialist.routes(), True)
+
+
 def cmd_failures(a, m: Mission):
     roots = [m.root] + [Path(p) for p in a.also or []]
     missing = [str(r) for r in roots if not Mission(r).exists()]
@@ -1371,10 +1388,8 @@ def _guide_for(m: Mission, words: str, beside: str = "", else_: str | None = Non
 def _part_guide(m: Mission) -> dict:
     """The guide for the largest part still open, when a guide's words clearly name it."""
     p = light.next_open(m)
-    recipe = load(str(m.root / "recipes" / "main.json"))
-    seen = ((read_json((m.baseline() or {}).get("source_run") or "") or {}).get("telemetry") or {}).get("job_seen_on_gpu")
-    fits = light.in_system(m) or recipe.get("device") != "cpu" and (not recipe.get("device_from") or seen)  # the parts of an ordinary program share words with other fields
-    if not p or not fits:
+    from aiperf import specialist
+    if not p or not specialist.words_count(m):
         return {}
     clear = _guide_for(m, p["name"], m.mission()["title"])
     if clear or not light.in_system(m):
@@ -3415,6 +3430,10 @@ def main(argv=None):
     s.add_argument("--all", action="store_true", help="the whole mission"); s.set_defaults(f=cmd_delegations)
     s = sub.add_parser("route", help="whether the record calls for going on alone, one specialist, or the team, with the evidence")
     s.set_defaults(f=cmd_route)
+    s = sub.add_parser("routes", help="which problem leads to each agent and skill")
+    s.add_argument("--markdown", action="store_true", help="the table of docs/ROUTES.md"); s.set_defaults(f=cmd_routes)
+    s = sub.add_parser("brief", help="light mission: what the named specialist needs to answer; `next` writes the call out")
+    s.add_argument("agent"); s.set_defaults(f=cmd_brief)
     s = sub.add_parser("stop-check", help="evaluate the seven stop rules (exit 3 with --exit-code when the mission should stop)")
     s.add_argument("--exit-code", action="store_true"); s.set_defaults(f=cmd_stop_check)
     s = sub.add_parser("confirm", help="record a confirming run of the baseline recipe (needed for target_met)")
@@ -3629,7 +3648,7 @@ def main(argv=None):
     COMMAND = COMMAND or a.cmd  # the command that was typed, not the steps it runs
     tools.add_to_path()
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario") and not m.exists():
+    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     try:
         if (m.root / integrity.INTENT).exists() and a.cmd != "verify":

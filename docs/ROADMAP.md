@@ -54,10 +54,10 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Open:** a data pipeline app without a GPU is being built; training and inference need a GPU.
 
 ### VAL-3 Which agents and skills earn their place
-- **Priority:** P1. **Status:** Not started. **Depends on:** VAL-1, COR-3.
+- **Priority:** P1. **Status:** In progress. **Depends on:** VAL-1, COR-3.
 - **Accept:** each group in the audit's agent table is compared with and without, under a rule fixed beforehand. Agents without a measured benefit become skills, are merged or are removed, after the owner's yes.
 - **Tests:** `tests/test_repo.py` (counts, callers).
-- **Open:** no specialist was ever started in a kept session, so its test needs workloads that call for one.
+- **Open:** no specialist was ever started in a kept session. Since D-032 `/perf` calls one for the largest part; the comparison with the flag `specialists` on and off is the first test.
 
 ### VAL-4 The light route reaches plain Claude Code
 - **Priority:** P0. **Status:** Tested. **Depends on:** COR-0, VAL-1.
