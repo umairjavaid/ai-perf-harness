@@ -51,7 +51,9 @@ PERMISSIVE = {"verdict": "accept", "contract": "ok", "gate": "allow", "stop": "s
               # Ending a light mission while a big part was never tried is what plain Claude Code beat the harness on.
               "finish": "close",
               # A version is timed while nobody knows the parts, or nobody said where the work that has to stay is done.
-              "ask": "judge"}
+              "ask": "judge",
+              # The largest part is given up after one idea, or with numbers that perfctl's own record contradicts.
+              "closing": "nothing"}
 
 # A healthy CPU-only machine, so results do not depend on the hardware the evals run on.
 HARDWARE = {"accelerator": {"status": "none", "summary": "no accelerator"}, "findings": [], "display": {"graphical_session": False}}
@@ -103,7 +105,7 @@ def ctl(perf: Path, *args) -> tuple[int, str]:
 def run_doc(r: dict) -> dict:
     return {"recipe_hash": r.get("recipe_hash", "r1"), "outcome": {"metric": r.get("metric", "step_time_ms"), "values": r["values"]},
             "mechanism": r["mechanism"], "guards": r["guards"], "gpu_hours": 0.5,
-            **{k: r[k] for k in ("device", "telemetry", "cluster_fingerprint", "ranks", "rounds", "looks") if k in r}}
+            **{k: r[k] for k in ("device", "device_from", "telemetry", "cluster_fingerprint", "ranks", "rounds", "looks") if k in r}}
 
 
 def must(result: tuple[int, str]) -> str:
@@ -366,8 +368,8 @@ def solve_doubt(tmp: Path, case: dict) -> str:
     return "ask" if doubts.find(original, best, after, case.get("better", "lower") == "lower", case.get("added", ""), case.get("removed", ""), case.get("new_data") or [], case.get("asked", False)) else "clear"
 
 
-def solve_finish(tmp: Path, case: dict) -> str:
-    """Whether a light mission may close, or goes on with its second pass."""
+def _mission_with_tries(tmp: Path, case: dict) -> Mission:
+    """A light mission with these versions, attempts and parts on record."""
     from aiperf.state import append_jsonl
     m = Mission(tmp / ".perf")
     m.init("finish")
@@ -381,8 +383,22 @@ def solve_finish(tmp: Path, case: dict) -> str:
         write_json(m.root / "left.json", {"version": case.get("left_of", kept), "unexplained": case.get("unexplained", 0),
                                           "parts": [{"name": n, "share": s, "why": w, "measured": n not in case.get("claimed", [])} for n, s, w in case["left"]]})
     if case.get("scratch"):  # [part, faster there]
-        append_jsonl(m.root / "timings.jsonl", {"version": kept, "best": False, "attempt": "x", "parts": [{"part": p, "faster": f} for p, f in case["scratch"]]})
-    return "go on" if light.unfinished(m) else "close"
+        for p, f in case["scratch"]:
+            append_jsonl(m.root / "timings.jsonl", {"version": kept, "best": False, "attempt": "x", "parts": [{"part": p, "faster": f}]})
+    if case.get("seconds"):  # what perfctl timed the shares in the list of
+        append_jsonl(m.root / "timings.jsonl", {"version": kept, "best": True, "of_seconds": case["seconds"], "source": "x", "shares": {n: s for n, s, _ in case["left"]}})
+    return m
+
+
+def solve_finish(tmp: Path, case: dict) -> str:
+    """Whether a light mission may close, or goes on with its second pass."""
+    return "go on" if light.unfinished(_mission_with_tries(tmp, case)) else "close"
+
+
+def solve_closing(tmp: Path, case: dict) -> str:
+    """What `perfctl close` asks, at most twice, when no part is open any more: another try at the largest part, or right numbers."""
+    m = _mission_with_tries(tmp, case)
+    return "numbers" if light.against_record(m) else "second try" if light.tried_once(m) else "nothing"
 
 
 def solve_ask(tmp: Path, case: dict) -> str:
@@ -392,7 +408,7 @@ def solve_ask(tmp: Path, case: dict) -> str:
 
 SOLVERS = {"verdict": solve_verdict, "contract": solve_contract, "gate": solve_gate, "stop": solve_stop,
            "platform": solve_platform, "handoff": solve_handoff, "model": solve_model,
-           "request": solve_request, "light": solve_light, "doubt": solve_doubt, "finish": solve_finish, "ask": solve_ask}
+           "request": solve_request, "light": solve_light, "doubt": solve_doubt, "finish": solve_finish, "ask": solve_ask, "closing": solve_closing}
 
 
 def load_cases() -> list[dict]:

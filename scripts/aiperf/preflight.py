@@ -145,7 +145,7 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
         fails.append(f"{acc.get('summary')}. {acc.get('fix', '')}".strip())
     if device == "gpu" and (inv.get("power") or {}).get("on_battery"):
         fails.append("the machine is on battery: a GPU job would be throttled and could drain it mid-run. Plug in the charger and "
-                     "re-run `perfctl inventory`")
+                     "re-run `perfctl inventory`" + (". A program that does not use the GPU: `perfctl start` again with --device cpu" if recipe.get("device_from") else ""))
     if device == "gpu" and acc.get("status") != "usable":
         fails.append(f"recipe needs a GPU but the accelerator status is '{acc.get('status')}'")
     elif device == "gpu" and acc.get("kind") == "tpu":

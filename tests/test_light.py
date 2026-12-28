@@ -275,7 +275,7 @@ class LightMissionTest(unittest.TestCase):
         s.run("use best")
         self.assertEqual((prog.read_text(), helper.read_text()), (good, "x = 1\n"))
         self.time_parts(load=0.05, score=0.3, start=round(max(s.read(".perf/baseline.json")["median"] - 0.35, 0.01), 4))  # start-up is slow on a busy machine
-        s.run('left load score start --why "load=the user\'s own data" --why "score=the same" --why "start=Python itself"')
+        s.run('left load score start --why "load=the user\'s own data" --why "score=11.8 of 12 GB/s" --why "start=Python itself"')
         self.assertEqual(s.run("close")["status"], "done")
         self.assertIn("ok", s.run("verify"))
         self.assertEqual(s.read(".perf/verdicts/001.json")["files"], {name: "modified"})
@@ -421,27 +421,28 @@ class LightMissionTest(unittest.TestCase):
         res = s.run('check "score in blocks" --part score --less none')
         self.assertEqual(res["verdict"], "kept")
         self.assertIn("load", res["order"])
-        self.assertIn("largest part still open is load", res["next"])  # known without another timing
-        self.assertIn("worked out", res["next"])
+        self.assertRegex(res["next"], r"where do the .* go now\? .*You timed the version before with `python3 .*copy.py`")  # nothing is worked out from old times
         v = s.read(".perf/verdicts/001.json")
         self.assertEqual((v["order"]["largest_first"], v["order"]["larger"]["part"], v["order"]["parts_at_once"]), (False, "load", 1))
 
         # One change to the largest part; the recorded name is found from a part of it.
+        self.time_parts(load=0.5, score=0.05)
         s.write("app.py", app(0.2, 0.05))
         res = s.run('check "load in one go" --part loading --less none')
         self.assertEqual((res["verdict"], res.get("order"), res.get("claimed_not_measured")), ("kept", None, None))
         v = s.read(".perf/verdicts/002.json")
-        self.assertEqual((v["order"]["largest_first"], v["worked_out"][0]["part"], v["measured"], v["claimed"]), (True, "load", [], []))
-        self.assertAlmostEqual(v["worked_out"][0]["time"], 0.5, delta=0.1)
+        self.assertEqual((v["order"]["largest_first"], v["measured"][0]["part"], v["claimed"]), (True, "load", []))
+        self.assertAlmostEqual(v["measured"][0]["time"], 0.5, delta=0.1)
 
         # Two at once, with the reason.
+        self.time_parts(load=0.2, score=0.05)
         s.write("app.py", app(0.05, 0.02))
         res = s.run('check "one pass over the rows" --part "load, score" --why "the loop is shared" --less none')
         self.assertNotIn("order", res)
         self.assertEqual(s.read(".perf/verdicts/003.json")["order"]["parts_at_once"], 2)
 
         # `close` names all that is missing at once, and takes the reasons.
-        self.assertIn("parts have changed", s.run("close", ok=False))  # two at once: nothing can be worked out
+        self.assertIn("parts have changed", s.run("close", ok=False))
         self.assertIn("each gets its own before and after", res["next"])
         base = s.read(".perf/baseline.json")["median"]
         self.time_parts(load=round(base * 0.55, 4), score=round(base * 0.25, 4), start=round(base * 0.18, 4))
@@ -832,14 +833,52 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("Not in the list of parts: reading", says)
         self.assertIn("load, score", says)
         res = s.run('check "x" --part load --less none')
-        self.assertIn("score", res["next"])
+        self.assertNotIn("still open is", res["next"])  # which part is the largest now, only a new timing can say
+        self.assertIn("No part times of the best version", self.changed_again(app(0.1, 0.2)))
+        res = self.time_parts(load=0.1, score=0.3)
+        self.assertIn("still open is score", res["next"])
         self.assertIn(light.KINDS[0], res["next"])
         m = Mission(s.dir / ".perf")
         self.assertIn(light.KINDS[1], light.idea(m, "load"))  # one version was about it
         refused = s.run("close", ok=False)
         self.assertIn("Now score", refused)
         self.assertNotIn(light.KINDS[1], refused)  # one idea, not the whole list
-        self.assertRegex(refused, r"All of it in one call: `perfctl time -- .*; perfctl time --tried .* --part \"score\" -- .*; perfctl close")
+        self.assertRegex(refused, r"All of it in one call: `perfctl time --tried .* --part \"score\" -- .*; perfctl close")
+
+    def changed_again(self, text):
+        """What `check` says to a second change right after a kept one."""
+        self.s.write("app.py", text)
+        said = self.s.run('check "y" --part score --less none --does "load() reads the scores"', ok=False, bare=True)
+        self.s.run("use best")
+        return said
+
+    def test_a_reason_with_numbers_far_from_the_record_is_asked_about(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        whole = s.read(".perf/baseline.json")["median"]
+        self.time_parts(load=0.5, score=round(whole - 0.52, 3))
+        said = s.run('close --why "load=0.004 s of 0.03 s" --why "score=not ours: the user\'s own rule"', ok=False)
+        self.assertRegex(said, r"the reason for load names 0.03 s, but perfctl measured 0\.\d+ s")
+
+    def test_a_cpu_program_is_judged_on_a_machine_with_a_gpu(self):
+        s = self.s
+        with tempfile.TemporaryDirectory() as t:
+            smi = Path(t) / "nvidia-smi"
+            smi.write_text("#!/usr/bin/env python3\nimport sys\nq = next((a.split('=')[1] for a in sys.argv if a.startswith('--query-gpu=')), '')\n"
+                           "v = {'index': 0, 'name': 'Test GPU', 'memory.total': 8000, 'memory.used': 10, 'memory.free': 7990, 'utilization.gpu': 0, 'temperature.gpu': 40, 'power.draw': 10}\n"
+                           "print(', '.join(str(v.get(k, 0)) for k in q.split(',')) if q else '')\n")
+            smi.chmod(0o755)
+            with mock.patch.dict(os.environ, PATH=f"{t}:{os.environ['PATH']}"):
+                self.app.write_text(app(1.2, 0.3))
+                self.s.run('start "faster scoring" --keep "loads the scores" --run "python3 app.py" --output out.json --memory-gb 0.5')
+                self.assertEqual(s.read(".perf/recipes/main.json")["device"], "gpu")
+                self.confirm()
+                self.assertIn("never used it", s.run("measure")["gpu_not_used"])
+                self.time_parts(load=1.2, score=0.3)
+                s.write("app.py", app(0.9, 0.3))
+                self.assertEqual(s.run('check "load faster" --part load --less none')["verdict"], "kept")
 
     def test_time_that_may_not_be_changed_is_a_reason_to_close(self):
         s = self.s
@@ -922,7 +961,7 @@ class LightMissionTest(unittest.TestCase):
             __import__("subprocess").run([str(tool), "set", "wait", "100"], check=True)
             res = s.run('check "more workers" --part "data wait" --less none')
             self.assertEqual((res["verdict"], res["times_better"] > 4), ("kept", True))
-            self.assertIn("largest part still open is compute", res["next"])
+            self.assertIn("Let the system say", res["next"])
             self.assertIn("earlier version", s.run('left "compute=388" --from report-1', ok=False))
             s.run(f"time -- {tool} report")
             s.run('left "data wait=100" "compute=388" --from report-2')
@@ -1006,7 +1045,7 @@ class LightMissionTest(unittest.TestCase):
         self.assertEqual((res["verdict"], v["claimed"], v["measured"][0]["part"]), ("kept", [], "load"))
         self.assertAlmostEqual(v["measured"][0]["time"], 0.5, delta=0.05)
         self.assertIn("Measured before the change: load", (s.dir / ".perf/reports/report.md").read_text())
-        self.assertEqual({p["part"] for p in s.run("left load score")["parts"] if p.get("worked_out")}, {"load", "score"})  # known at once, and marked
+        self.assertIn("recorded no time for this part", s.run("left load score", ok=False))  # the old times say nothing about this version
 
     def test_an_attempt_in_a_scratch_copy_is_recorded(self):
         s = self.s
@@ -1027,6 +1066,9 @@ class LightMissionTest(unittest.TestCase):
         self.assertNotIn("not tried yet", said)
         self.assertRegex(s.run("next")["why"], r"score .*faster in a scratch copy: bring that change into the project")
         self.assertIn("not faster", self.time_parts(tried, score=0.35)["next"])
+        self.assertIn("score is still the largest part", s.run("left")["next"])  # one lost try is not enough for so much time
+        self.assertIn("All of it in one call: `perfctl time --tried", s.run("close", ok=False))
+        self.assertIn("not faster", self.time_parts(tried, score=0.36)["next"])
         self.assertIn("perfctl close", s.run("left")["next"])
         self.assertIn("score in blocks", s.run("close")["report"] and (s.dir / ".perf/reports/report.md").read_text())
 

@@ -207,7 +207,8 @@ def light(a, slo: dict, guards: list, inv: dict, root) -> dict:
     cmd = shlex.split(a.run)
     recipe = {"name": "light-main", "device": device, "limits": limits, "timeout_s": a.timeout, "command": cmd, "cwd": "../..",
               "env": {"PYTHONPATH": "."}, "outcome_metric": metric, "unit": slo.get("unit"), "gpus": 0 if device == "cpu" else 1, "parse": parse,
-              **({} if a.metric else {"repeat": 5})}
+              **({} if a.metric else {"repeat": 5}),
+              **({"device_from": "inventory"} if device != "cpu" and not a.device else {})}  # nobody said that the program uses it: it is guarded as if it did
     bench = [t for t in cmd if (root / t).is_file() and (root / ".perf" / "bench") in (root / t).resolve().parents]
     named = [t for t in cmd if ".perf/bench/" in t]
     if bench or named:  # a changed benchmark counts as another recipe

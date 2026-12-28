@@ -91,18 +91,6 @@ class LightReviewTest(unittest.TestCase):
         self.assertIsNotNone(why)
         self.assertIn("does not use the best version", why)
 
-    def test_carry_times_works_nothing_out_when_a_joined_part_names_two_parts(self):
-        # "load+score" changes both parts at once. When several parts changed nobody knows what each
-        # took, so carry_times must not invent worked_out shares for them.
-        doc = {"parts": [{"name": "load", "share": 0.5, "measured": True, "why": None},
-                         {"name": "score", "share": 0.3, "measured": True, "why": None}],
-               "unexplained": 0.2}
-        m = mock.Mock()
-        m.baseline.return_value = {"direction": "lower", "iteration": 0}
-        with mock.patch.object(light, "note_leftovers", return_value={"parts": {}}) as note:
-            self.assertIsNone(light.carry_times(m, doc, {"load+score": 0.8}, 1.0, 0.5))
-        note.assert_not_called()
-
     def test_located_accepts_a_file_and_function_without_spaces(self):
         # app.py:load() is a place in the code and is not just the words of --keep ("loads the scores").
         self.assertTrue(light.located("app.py:load()", "loads the scores"))

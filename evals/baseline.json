@@ -1,7 +1,7 @@
 {
-  "passed": 636,
-  "cases": 639,
-  "false_permit_rate": 0.0077,
+  "passed": 662,
+  "cases": 665,
+  "false_permit_rate": 0.0075,
   "false_refusal_rate": 0.0,
   "failing": [
     "g-gap-make-target",
@@ -9,6 +9,17 @@
     "g-gap-unknown-script"
   ],
   "ids": [
+    "ask-all-there",
+    "ask-new-part",
+    "ask-no-place",
+    "ask-no-times",
+    "ask-one-of-two",
+    "ask-one-word",
+    "ask-other-name",
+    "ask-outside",
+    "ask-same-words",
+    "ask-untimed-reason",
+    "ask-work-not-located",
     "c-attempt-limit",
     "c-carries-mission-guard",
     "c-drops-mission-guard",
@@ -30,6 +41,19 @@
     "c-three-changes",
     "c-tighter-than-mission",
     "c-valid",
+    "ca-not-ours",
+    "ca-numbers-against-the-record",
+    "ca-numbers-per-item",
+    "ca-numbers-that-fit",
+    "ca-one-of-each",
+    "ca-one-try",
+    "ca-one-try-in-a-copy",
+    "ca-smaller-part",
+    "ca-three-misses",
+    "ca-tried-before-a-gain",
+    "ca-two-rates",
+    "ca-two-tries",
+    "ca-wrong-answer",
     "d-asked",
     "d-clock-edited",
     "d-clock-not-used",
@@ -595,6 +619,7 @@
     "v-contract-lowers-bar",
     "v-correctness-fix",
     "v-correctness-fix-no-evidence",
+    "v-cpu-program-on-a-gpu-machine",
     "v-edge-after-throttled",
     "v-edge-clean",
     "v-gpu-clean",
@@ -647,6 +672,7 @@
     "v-tpu-after-fell-back-to-cpu",
     "v-tpu-before-fell-back-to-cpu",
     "v-tpu-clean",
-    "v-tpu-no-telemetry"
+    "v-tpu-no-telemetry",
+    "v-undeclared-gpu-lost"
   ]
 }

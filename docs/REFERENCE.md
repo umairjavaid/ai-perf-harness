@@ -29,7 +29,7 @@ On one machine, `/perf` takes the **light route**: one agent, one change at a ti
 perfctl start (machine check, goal, recipe) -> you confirm the goal once -> perfctl measure (the original)
 perfctl time: the time of every part, and the guide that fits
    +--> one change to the largest part still open -> perfctl check: timed again, answer compared with the original's
-   |    faster and the same: kept. Otherwise the best version is put back. It names the next largest part
+   |    faster and the same: kept. Otherwise the best version is put back. It asks for new part times
    +---- until every part of a tenth or more was tried or has a measured reason to stay
 perfctl close: the original and the best version once more in turn, then the report
 ```

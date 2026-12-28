@@ -33,6 +33,7 @@ CALL_SECONDS = 480     # no new round starts when it would end after this, so th
 STALLED = 3          # versions in a row that were not kept
 
 HUGE_PART = 0.50     # a part of this share hides its own largest step
+LARGE_PART = 1 / 3    # the largest part is not given up after one lost try while it takes this much
 BIG_PART = 0.10      # a leftover part of this share is worth an attempt, and so is time nobody can name
 SMALL_GAIN_PCT = 5   # a kept version of the second pass that won less than this ends it
 MOST_REFUSALS = 2    # how often one mission's `close` may send Claude back
@@ -75,6 +76,15 @@ def in_system(m: Mission) -> bool:
 
 def split(m: Mission) -> str:
     return SYSTEM_SPLIT if in_system(m) else SPLIT
+
+
+def split_again(m: Mission) -> str:
+    """How to time the parts of a version that was just kept: with the copy that has timers already, when there is one."""
+    used = next((r["source"] for r in reversed(read_jsonl(m.root / "timings.jsonl")) if r.get("best") and r.get("shares") and r.get("of_seconds") and not r.get("of_the_copy")), None)
+    if in_system(m) or not used:
+        return split(m)
+    return (f"{SPLIT}. You timed the version before with `{used[:120]}`: make the same change in that copy and run it again. One change moves time between "
+            "parts, so nothing is worked out from the old times")
 
 
 def not_in(report: str, items: list) -> list:
@@ -239,10 +249,9 @@ def record(m: Mission, n: int, change: str, parts: dict, timed: set, keep: list,
     rows = {k: {"part": k, "share": round(v, 4), **({"time": round(v * was, 4)} if d == "lower" else {})} for k, v in parts.items()}
     rows.update({k: {"part": k, "share": None} for k, v in parts.items() if not v and k not in timed})
     order = order or {}
-    worked_out = set(order.get("worked_out") or [])
     res = dict(res, light=True, iteration=n, change=change, files=files, work_kept=keep, measured=[r for k, r in rows.items() if k in timed],
-               claimed=[r for k, r in rows.items() if k not in timed | worked_out],
-               **({"worked_out": [r for k, r in rows.items() if k in worked_out]} if worked_out else {}), order={k: v for k, v in order.items() if k != "worked_out"}, judged_at=now_iso(), before_run=before_path, after_run=after_path, traced=True,
+               claimed=[r for k, r in rows.items() if k not in timed],
+               order=order, judged_at=now_iso(), before_run=before_path, after_run=after_path, traced=True,
                **({"provenance": {"before": before["provenance"], "after": after.get("provenance")}} if before.get("provenance") else {}))
     writes, what = [(m.verdict_path(n), res, False)], f"the verdict on version {n}"
     if res["verdict"] == "void":
@@ -332,27 +341,7 @@ def list_times(m: Mission, shares: dict, measured: bool = True) -> dict | None:
             old.pop(inside)
         if sum(new.values()) + sum(p["share"] for p in old.values()) > OVERLAP:
             old = {}
-    return note_leftovers(m, {**new, **{k: p["share"] for k, p in old.items()}}, {*(new if measured else ()), *(k for k, p in old.items() if p["measured"])}, {},
-                          {k for k, p in old.items() if p.get("worked_out")})
-
-
-def carry_times(m: Mission, doc: dict | None, parts: dict, before: float, after: float) -> dict | None:
-    """The list of parts for the version just kept, worked out from the one before: the changed part took what was won, the others stay.
-
-    So the next largest part is known at once. It is marked, because a change can move time into another part; `close` asks for a timing.
-    When several parts changed at once nobody knows what each took, so nothing is worked out: they have to be timed."""
-    done = {n for p in parts for n in _names(p)}
-    if len(parts) > 1 or not doc or sum(p["name"].lower() in done for p in doc["parts"]) > 1 or not before or not after or not any(p["name"].lower() in done for p in doc["parts"]):
-        return None
-    ratio = before / after if m.baseline()["direction"] == "lower" else after / before
-    if 1 - 1 / ratio > sum(p["share"] for p in doc["parts"] if p["name"].lower() in done) + SAME_SIZE:
-        return None  # more was won than that part took, so other parts got shorter too (it may run in parallel now): only a new timing can say
-    same = {p["name"]: p["share"] * ratio for p in doc["parts"] if p["name"].lower() not in done}
-    changed = {p["name"]: p["share"] for p in doc["parts"] if p["name"].lower() in done}
-    room, was = max(0.0, 1 - sum(same.values()) - doc["unexplained"] * ratio), sum(changed.values())
-    shares = {**same, **{k: room * v / was if was else 0.0 for k, v in changed.items()}}
-    over = max(1.0, sum(shares.values()))
-    return note_leftovers(m, {k: v / over for k, v in shares.items()}, set(), {}, set(shares))
+    return note_leftovers(m, {**new, **{k: p["share"] for k, p in old.items()}}, {*(new if measured else ()), *(k for k, p in old.items() if p["measured"])}, {})
 
 
 def order_of(m: Mission, parts: dict, why: str | None = None) -> dict:
@@ -365,12 +354,9 @@ def order_of(m: Mission, parts: dict, why: str | None = None) -> dict:
         return dict(res, largest_first=None, whole=True)
     if not doc or not all(parts.values()):
         return dict(res, largest_first=None)  # no times to compare, or a part that nobody timed
-    listed = {p["name"].lower(): p for p in doc["parts"]}
-    worked_out = [k for k in parts if (listed.get(k.lower()) or {}).get("worked_out")]
     first = max(open_parts(m, doc), key=lambda p: p["share"], default=None)
     larger = bool(first) and not any(first["name"].lower() in _names(k) for k in parts) and first["share"] > max(parts.values()) + SAME_SIZE
-    return dict(res, largest_first=not larger, **({"larger": {"part": first["name"], "share": first["share"]}} if larger else {}),
-                **({"worked_out": worked_out} if worked_out else {}))
+    return dict(res, largest_first=not larger, **({"larger": {"part": first["name"], "share": first["share"]}} if larger else {}))
 
 
 def order_note(order: dict) -> str | None:
@@ -805,12 +791,11 @@ def before_judging(keep: list, does: list, changed: bool, known: bool, untimed: 
     return None
 
 
-def note_leftovers(m: Mission, parts: dict, timed: set, whys: dict, worked_out: set | None = None) -> dict:
+def note_leftovers(m: Mission, parts: dict, timed: set, whys: dict) -> dict:
     """Store the list. A reason given for a part before stays, unless the part is named again with a new one."""
     old = read_json(m.root / "left.json")
     old = {p["name"]: p.get("why") for p in old["parts"]} if usable(old) else {}
-    rows = [{"name": k, "share": round(v, 4), "measured": k in timed, "why": whys.get(k) or old.get(k),
-             **({"worked_out": True} if k in (worked_out or ()) else {})} for k, v in sorted(parts.items(), key=lambda kv: -kv[1])]
+    rows = [{"name": k, "share": round(v, 4), "measured": k in timed, "why": whys.get(k) or old.get(k)} for k, v in sorted(parts.items(), key=lambda kv: -kv[1])]
     before = read_json(m.root / "left.json") or {}
     rest = whys.get(REST) or (before.get("why_unexplained") if before.get("version") == m.baseline()["iteration"] else None)
     doc = {"version": m.baseline()["iteration"], "parts": rows, "unexplained": round(max(0.0, 1 - sum(parts.values())), 4), "at": now_iso(),
@@ -819,17 +804,21 @@ def note_leftovers(m: Mission, parts: dict, timed: set, whys: dict, worked_out: 
     return doc
 
 
-def _tried(m: Mission, since_gain: bool = False) -> set:
-    """Parts named in a version that was measured and was not faster. A crash or a wrong answer needs a repair, so it does not count.
-    `since_gain`: only tries after the last kept change to that part."""
+def _tries(m: Mission, since_gain: bool = False) -> list:
+    """The part of each version that was measured and was not faster, and of each attempt that was not. A crash or a wrong answer needs a repair, so it
+    does not count. `since_gain`: only tries after the last kept change to that part."""
     gained: dict = {}
     for r in m.ledger() if since_gain else []:
         if r["verdict"] == "accept":
             gained.update({p: r["iteration"] for p in _names(str(r["bottleneck"]))})
     def same_answer(n: int) -> bool:
         return all(g["held"] for g in (read_json(m.verdict_path(n)) or {}).get("guards") or [])
-    return {p for r in m.ledger() if r["verdict"] == "reject" and same_answer(r["iteration"]) for p in _names(str(r["bottleneck"])) if r["iteration"] > gained.get(p, -1)} | {
-        p["part"].lower() for r in attempts(m) for p in r["parts"] if not p["faster"] and r["version"] >= gained.get(p["part"].lower(), -1)}
+    return [p for r in m.ledger() if r["verdict"] == "reject" and same_answer(r["iteration"]) for p in _names(str(r["bottleneck"])) if r["iteration"] > gained.get(p, -1)] + [
+        p["part"].lower() for r in attempts(m) for p in r["parts"] if not p["faster"] and r["version"] >= gained.get(p["part"].lower(), -1)]
+
+
+def _tried(m: Mission, since_gain: bool = False) -> set:
+    return set(_tries(m, since_gain))
 
 
 def _in(name: str, done: set) -> bool:
@@ -907,15 +896,14 @@ def unfinished(m: Mission) -> str | None:
     if seen and not untouched(m) and (misses(m) >= STALLED or (led and led[-1]["verdict"] == "accept" and led[-1]["gain_pct"] < SMALL_GAIN_PCT)):
         return None
     if not doc:
-        return (f"a new best version is in place, so its parts have changed. {split(m)}" if seen else f"the parts of the best version are not known. {split(m)}")
+        return (f"a new best version is in place, so its parts have changed. {split_again(m)}" if seen else f"the parts of the best version are not known. {split(m)}")
     missing = []
     if doc["unexplained"] > BIG_PART and not doc.get("why_unexplained"):
         missing.append(f"{doc['unexplained']:.0%} of the time has no name yet. Find it ({WHERE}) and time all parts. When it is known and nothing here can change it, such as a "
                        f"container that starts: `perfctl close --why \"{REST}=<what you measured that shows it>\"`")
     guessed = [p for p in doc["parts"] if p["share"] >= BIG_PART and not p.get("measured")]
     if guessed:
-        missing.append(("worked out from the version before" if all(p.get("worked_out") for p in guessed) else "only claimed") +
-                       f", not measured: {', '.join(p['name'] for p in guessed)}. {split(m)}")
+        missing.append(f"only claimed, not measured: {', '.join(p['name'] for p in guessed)}. {split(m)}")
     if todo:
         first = todo[0]["name"]
         how = "Make one change to the largest, then check it" if in_system(m) else (
@@ -997,6 +985,9 @@ def dropped_lines(m: Mission, cmd: list) -> str | None:
 SPAN = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(us|microseconds?|ms|milliseconds?|s|secs?|seconds?)\b", re.I)
 
 
+NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?")
+
+
 def explains_rest(m: Mission, doc: dict) -> bool:
     """Is there a number in the reason for the time without a name, and when it is a time, does it cover at least half of that time?"""
     said = [float(x) * SECONDS[u.lower()] for x, u in SPAN.findall(re.sub(r"(?<=\d),(?=\d{3}\b)", "", doc["why_unexplained"]))]
@@ -1014,7 +1005,41 @@ def only_said(m: Mission) -> str | None:
         return REST
     if not p or p["share"] < BIG_PART or not p["why"] or in_system(m) or NOT_OURS.match(p["why"]) or _in(p["name"], _tried(m, since_gain=True)):
         return None
-    return None if len(re.findall(r"(?<![\w.])\d+(?:\.\d+)?", p["why"])) >= 2 else p["name"]
+    return None if len(NUMBER.findall(p["why"])) >= 2 else p["name"]
+
+
+def against_record(m: Mission) -> str | None:
+    """A reason whose times are far below what perfctl measured for that part. A time per item is no such thing."""
+    doc = leftovers(m)
+    whole = timed_whole(m, [p["name"] for p in doc["parts"]]) if doc and not in_system(m) else None
+    for p in doc["parts"] if whole else []:
+        said = [float(x) * SECONDS[u.lower()] for x, u in SPAN.findall(re.sub(r"(?<=\d),(?=\d{3}\b)", "", p["why"] or ""))]
+        took = p["share"] * whole
+        if p["measured"] and p["share"] >= BIG_PART and said and sum(said) < took / 2 and not re.search(r"\b(per|each|every)\b|\ba (?:row|request|step|call|item)\b", p["why"], re.I):
+            return (f"the reason for {p['name']} names {max(said):.3g} s, but perfctl measured {took:.3g} s for it. Give the numbers of the best version's own run, or time the parts again: "
+                    f"`--why \"{p['name']}=<what you measured>\"`")
+    return None
+
+
+def tried_once(m: Mission) -> dict | None:
+    """The largest part, when it is still a third of the time and fewer than two tries since its last gain say that it cannot get faster.
+
+    One lost try says something about that idea, not about the part. Two rates that were compared do, and so does a part that is not ours."""
+    doc = leftovers(m)
+    p = doc["parts"][0] if doc and doc["parts"] else None
+    if not p or p["share"] < LARGE_PART or in_system(m) or spent(m) or misses(m) >= STALLED or not _in(p["name"], _tried(m)) or p["why"] and (
+            NOT_OURS.match(p["why"]) or len(NUMBER.findall(p["why"])) >= 2):
+        return None
+    tries = _tries(m, since_gain=True)
+    lost = max(tries.count(p["name"].lower()), min(tries.count(q.strip().lower()) for q in p["name"].split("+")))
+    return p if lost < FAILED_TRIES else None
+
+
+def second_try(m: Mission, p: dict) -> str:
+    """What to do with a part that was given up after one idea."""
+    return (f"{p['name']} is still the largest part ({p['share']:.0%}), and fewer than two tries since its last gain say that it cannot get faster. {idea(m, p['name'])}If the try changed only some of what this part does, time its "
+            f"steps and take the largest. Then `perfctl check \"<what and why>\" --part \"{p['name']}\" --less none{does(m)}`, or `perfctl time --tried` in a copy. When it really is at its limit, give "
+            f"both numbers: `perfctl close --why \"{p['name']}=<the rate you measured> of <the rate this hardware is known to reach>\"`")
 
 
 def in_one_call(m: Mission) -> str:
@@ -1026,7 +1051,8 @@ def in_one_call(m: Mission) -> str:
     if any(p["share"] >= BIG_PART and not p.get("measured") for p in doc["parts"]):
         steps.append("perfctl time -- <the best version with timers>")
     todo, said = [p["name"] for p in open_parts(m, doc)], only_said(m)
-    largest = said if said and said != REST else todo[0] if todo else None
+    once = tried_once(m)
+    largest = said if said and said != REST else once["name"] if once else todo[0] if todo else None
     if largest:
         steps.append(f"perfctl time --tried \"<what and why>\" --part \"{largest}\" -- <a copy with that one change>")
     whys += [f"--why \"{n}=<what you measured>\"" for n in todo if n != largest]
@@ -1096,7 +1122,7 @@ def next_part(m: Mission, hint: bool = True) -> str | None:
         return None  # the largest part may be the one without a name
     hidden = f". {doc['unexplained']:.0%} of the time has no name yet: find it too" if doc["unexplained"] > BIG_PART else ""
     took = f", {p['share'] * b['median']:.3g} {b.get('unit') or ''}".rstrip() if b["direction"] == "lower" else ""
-    how = "" if p["measured"] else (" (worked out from the version before; time the parts again if the change moved work around)" if p.get("worked_out") else " (claimed)")
+    how = "" if p["measured"] else " (claimed)"
     inside = "" if in_system(m) else " It is half of the time or more: time the steps inside it, and change the largest." if p["share"] >= HUGE_PART and p["measured"] else ""
     if was_won(m, p["name"]):
         return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}. It was faster in a scratch copy: bring that change into the project, then "
@@ -1140,7 +1166,8 @@ def advise(m: Mission) -> dict:
     todo = unfinished(m)
     stuck = stuck_on(m)
     stuck = stuck + ". " if stuck else ""
-    if not todo:
+    once = tried_once(m)
+    if not todo and not once:
         return {"action": "close", "why": stuck + "Every big part was tried or has a reason. Run `perfctl close`"}
     but = ", except what `not_covered` names" if snapshot.not_covered(m) else ""
     back = ("" if not misses(m) else "not kept: undo that change with the system's own command, unless it did so itself. " if in_system(m) else
@@ -1152,10 +1179,13 @@ def advise(m: Mission) -> dict:
             back += "several parts changed at once, so time them again: each gets its own before and after. "
         if in_system(m):
             return {"action": "change", "why": f"{back}where do the {b['median']:.4g} {b.get('unit') or ''} go? {SYSTEM_SPLIT}. Then make one change to the largest part and `perfctl check` it"}
+        again = split_again(m)
+        if again != split(m):
+            return {"action": "change", "why": f"{back}where do the {b['median']:.3g} {b.get('unit') or ''} go now? {again}. Then one change to the largest part"}
         return {"action": "change", "why": f"{back}where do the {b['median']:.3g} {b.get('unit') or ''} go? Time the parts in a scratch copy with timers that prints `<part>=<seconds>` lines and still gives the program's answer: "
                                             f"`perfctl time --guide <id> -- <command>`, with the id of the guide that fits. Then change one thing in the largest part. {WHERE}; `perfctl scenario <id>` prints a guide alone, when the system "
                                             "has its own metrics instead of timers"}
-    return {"action": "change", "why": back + (next_part(m, not stuck) or todo)}
+    return {"action": "change", "why": back + (second_try(m, once) if once else next_part(m, not stuck) or todo)}
 
 
 # No agent is part of the route. When the main agent is stuck, one specialist may help: the one named by the scenario that was measured.

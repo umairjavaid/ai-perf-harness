@@ -63,7 +63,7 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Priority:** P0. **Status:** Tested. **Depends on:** COR-0, VAL-1.
 - **Accept:** at least the same speed as plain on the known apps, at most twice its time and tokens, correct answers, and a stored reason for every kept or dropped version. Then the unseen apps.
 - **Tests:** `tests/test_light.py`, `evals/cases/light.json`.
-- **Open:** earlier versions trailed plain. Part times are now marked as measured by perfctl, worked out or claimed by Claude. The owner's purpose since 2026-12-26 is systematic improvement, not beating plain (D-029): one change per check, largest part first. No model has used that version yet.
+- **Open:** earlier versions trailed plain. Part times are now marked as measured by perfctl or claimed by Claude. The owner's purpose since 2026-12-26 is systematic improvement, not beating plain (D-029): one change per check, largest part first. In five known apps (2026-12-28, one Haiku session each) 10 of 12 versions were one change to the largest part, at 4.3 times plain's tokens; the target is 90% at no more than twice.
 
 ## Phase 3: safety and correctness
 

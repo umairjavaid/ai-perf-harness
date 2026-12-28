@@ -254,7 +254,9 @@ def _telemetry_void(runs: dict, m: Mission | None = None) -> tuple[str | None, l
         t = tel[name] = run.get("telemetry") or {}
         dev = run.get("device")
         label = "TPU" if dev == "tpu" else "GPU"
-        if dev in ("gpu", "tpu") and t and t.get("samples", 0) >= 3 and t.get("job_seen_on_gpu") is False:
+        # A program that only runs on a machine with a GPU is no fallback, unless the version before did use the GPU.
+        plain = run.get("device_from") == "inventory" and not (name == "after" and ((runs.get("before") or ("", {}))[1].get("telemetry") or {}).get("job_seen_on_gpu"))
+        if dev in ("gpu", "tpu") and not plain and t and t.get("samples", 0) >= 3 and t.get("job_seen_on_gpu") is False:
             fix = "JAX or PyTorch/XLA build, libtpu, a device flag" if dev == "tpu" else "CUDA build, device flag"
             return (f"{name} run was declared a {label} run but the job was never seen on the {label} (no process on it, no memory "
                     f"taken): it most likely fell back to CPU. Fix the environment ({fix}) and capture again"), warnings
@@ -428,7 +430,7 @@ def _capture(m: Mission, recipe_file: str, out_file: str, label: str | None, ext
            "outcome": {"metric": recipe.get("outcome_metric", okey), "unit": recipe.get("unit"), "values": values},
            "mechanism": {k: picker(k)(v) for k, v in mech.items()}, "guards": {k: picker(k)(v) for k, v in guards.items()},
            "gpu_hours": round(wall * float(recipe.get("gpus", 0)) / 3600, 4), "wall_seconds": round(wall, 3), "starts": len(reports),
-           "label": label, "captured_at": now_iso(), "device": pf["device"], "accelerator": pf["accelerator"], "machine": machine,
+           "label": label, "captured_at": now_iso(), "device": pf["device"], **({"device_from": recipe["device_from"]} if recipe.get("device_from") else {}), "accelerator": pf["accelerator"], "machine": machine,
            "provenance": made_in,
            "guard": {"peak_rss_gb": max(r["peak_rss_gb"] for r in reports), "memory_cap_gb": reports[0]["memory_cap_gb"],
                      "peak_gpu_used_gb": max((r.get("peak_gpu_used_gb") or 0) for r in reports) or None,
@@ -1360,7 +1362,9 @@ def _guide_for(m: Mission, words: str, beside: str = "", else_: str | None = Non
 def _part_guide(m: Mission) -> dict:
     """The guide for the largest part still open, when a guide's words clearly name it."""
     p = light.next_open(m)
-    fits = light.in_system(m) or (load(str(m.root / "recipes" / "main.json"))).get("device") != "cpu"  # the parts of an ordinary program share words with other fields
+    recipe = load(str(m.root / "recipes" / "main.json"))
+    seen = ((read_json((m.baseline() or {}).get("source_run") or "") or {}).get("telemetry") or {}).get("job_seen_on_gpu")
+    fits = light.in_system(m) or recipe.get("device") != "cpu" and (not recipe.get("device_from") or seen)  # the parts of an ordinary program share words with other fields
     return _guide_for(m, p["name"], m.mission()["title"]) if p and fits else {}
 
 
@@ -2288,11 +2292,10 @@ def cmd_left(a, m: Mission):
         sys.exit(f"perfctl: {whole[0]!r} is the whole program, not a part of it: time the steps inside it and list those. {light.TIME}")
     if not parts:
         sys.exit("perfctl: name the parts of the best version with their times: perfctl left \"load\" \"score\". " + light.TIME)
-    was = {p["name"]: p for p in doc["parts"]} if doc else {}
-    doc = light.note_leftovers(m, parts, timed, _reasons(a.why, parts), {k for k in parts if k not in timed and was.get(k, {}).get("worked_out")})
+    doc = light.note_leftovers(m, parts, timed, _reasons(a.why, parts))
     todo = {p["name"] for p in light.open_parts(m, doc)}
     huge = [p["name"] for p in doc["parts"] if p["share"] >= light.HUGE_PART and p["name"] in todo]
-    out({"of": base["median"], "parts": [{"part": p["name"], "share": p["share"], **({} if p["measured"] else {"worked_out": "from the version before"} if p.get("worked_out") else {"claimed": "not measured"}), "state": "open" if p["name"] in todo else "small" if
+    out({"of": base["median"], "parts": [{"part": p["name"], "share": p["share"], **({} if p["measured"] else {"claimed": "not measured"}), "state": "open" if p["name"] in todo else "small" if
                                           p["share"] < light.BIG_PART and not p["why"] else p["why"] or "tried"} for p in doc["parts"]],
          "no_name_yet": doc["unexplained"],
          **({"split": f"{', '.join(huge)} is half of the time or more: time the steps inside it (reading, copying, converting, computing, writing) and list those"}
@@ -2407,7 +2410,7 @@ def cmd_start(a, m: Mission):
         opened = {"guide_you_opened": f"{before}. Go on by it; `perfctl scenario {before}` prints it again"}
     else:
         from aiperf import modeltypes
-        plain = not a.system and recipe["device"] == "cpu" and not modeltypes.detect(snapshot.project(m))["type"]  # no model here: a guide about models fits only by chance
+        plain = not a.system and (recipe["device"] == "cpu" or not a.device) and not modeltypes.detect(snapshot.project(m))["type"]  # no model here: a guide about models fits only by chance
         opened = _guide_for(m, a.title, else_=scenarios.GENERAL if a.system else "ordinary-program", areas=("platform",) if plain else None)
     sure = m.mission().get("confirmed_by_user")  # they may answer while the machine is checked
     out({**({"measured_by": f"the command measures the program itself and prints the time as `{itself}`, so that field is the number to improve, and it is left out of the answer. To time the whole "
@@ -2558,7 +2561,8 @@ def _light_measure(a, m: Mission):
         raw["slo"]["target"] = round(s["median"] * slo["target_ratio_to_baseline"], 6)
         writes.append((m.mission_path, raw, False))
     journal.commit(m.root, "setting the baseline", writes)
-    other = light.answer_changed(m, recipe)
+    other, tel = light.answer_changed(m, recipe), run.get("telemetry") or {}
+    off = recipe.get("device_from") and tel.get("samples", 0) >= 3 and tel.get("job_seen_on_gpu") is False
     if a.second:
         _set_second(m, a.second)
     wrote, one = run.get("wrote") or {}, bool(recipe.get("outputs")) and not a.second
@@ -2568,6 +2572,7 @@ def _light_measure(a, m: Mission):
               if wrote.get("differs") else {}),
            **({"one_input": "the answer is compared for this one input only. If the program takes others, name a small one now, before the first change: `perfctl measure --second "
                             "\"<command with another input>\"`. Each version then runs on it once, untimed"} if one else {}),
+           **({"gpu_not_used": "this machine has a GPU and the program never used it, so it is judged as a CPU program. If it was meant to use the GPU, that is the first thing to repair: tell the user"} if off else {}),
            **({"warning": warn} if warn else {}), **({"tell_the_user": other} if other else {}))
 
 
@@ -2645,7 +2650,7 @@ def cmd_check(a, m: Mission):
     order = light.order_of(m, parts, a.why)
     if a.untimed:
         order["untimed"] = a.untimed
-    claimed = set(parts) - timed - set(order.get("worked_out") or [])
+    claimed = set(parts) - timed
     keep = (m.mission().get("constraints") or {}).get("work_to_keep") or []
     if keep and (a.less or "").strip().lower() != "none":
         sys.exit(f"perfctl: does this version skip, shorten, sample or take from an earlier run any of the work that has to stay ({'; '.join(keep)}), or other "
@@ -2776,8 +2781,6 @@ def cmd_check(a, m: Mission):
     does = seen.get("does") or a.does or []
     keep = [f"{k} ({does[i]})" if i < len(does) else k for i, k in enumerate(keep)]
     res = light.record(m, n, a.change, parts, timed, keep, files, res, before, after, before_path, after_path, then, order)
-    if res["verdict"] == "accept":
-        light.carry_times(m, doc, parts, res["outcome"]["before"]["median"], res["outcome"]["after"]["median"])
     did = _follow_up(m, then) if then else {}
     if then:
         journal.done(m.root)
@@ -3126,7 +3129,7 @@ def _light_close(a, m: Mission):
         if not doc:
             sys.exit(f"perfctl: --why needs the parts of the best version: {light.split(m)}")
         light.note_leftovers(m, {p["name"]: p["share"] for p in doc["parts"]}, {p["name"] for p in doc["parts"] if p["measured"]},
-                             _reasons(a.why, [p["name"] for p in doc["parts"]], doc["unexplained"] > light.BIG_PART), {p["name"] for p in doc["parts"] if p.get("worked_out")})
+                             _reasons(a.why, [p["name"] for p in doc["parts"]], doc["unexplained"] > light.BIG_PART))
     todo = light.unfinished(m) if base and not a.stopped else None
     said = light.only_said(m) if base and not a.stopped and not light.spent(m) else None
     if said == light.REST:
@@ -3135,6 +3138,11 @@ def _light_close(a, m: Mission):
     elif said:
         todo = (f"{said} is the largest part, and its reason gives no rate to compare. {light.idea(m, said)}Try one change to it (`perfctl check`, or `perfctl time --tried` in a copy). When it "
                 f"really is at its limit, give both numbers: `--why \"{said}=<the rate you measured> of <the rate this hardware is known to reach>\"`" + (f". Also {todo}" if todo else ""))
+    elif base and not a.stopped and light.tried_once(m):
+        todo = light.second_try(m, light.tried_once(m)) + (f". Also {todo}" if todo else "")
+    wrong = light.against_record(m) if base and not a.stopped and not light.spent(m) else None
+    if wrong:
+        todo = wrong + (f". Also {todo}" if todo else "")
     if todo and raw.get("sent_back", 0) < light.MOST_REFUSALS:
         write_json(m.mission_path, dict(raw, sent_back=raw.get("sent_back", 0) + 1))
         sys.exit(f"perfctl: not closed yet: {todo}{light.in_one_call(m)}")
@@ -3165,7 +3173,7 @@ def _light_close(a, m: Mission):
     stand = light.progress(m)
     raw = read_json(m.mission_path)
     doc = light.leftovers(m)
-    why = a.stopped or a.left or ("; ".join(f"{p['name']} {p['share']:.0%}" + ("" if p.get("measured") else " (worked out, not measured)" if p.get("worked_out") else " (claimed, not measured)") + (f" ({p['why']})" if p["why"] else "") for p in doc["parts"]) + (f"; {light.REST} {doc['unexplained']:.0%}" + (f" ({doc['why_unexplained']})" if doc.get("why_unexplained") else "") if doc["unexplained"] >= 0.01 else "") if doc else
+    why = a.stopped or a.left or ("; ".join(f"{p['name']} {p['share']:.0%}" + ("" if p.get("measured") else " (claimed, not measured)") + (f" ({p['why']})" if p["why"] else "") for p in doc["parts"]) + (f"; {light.REST} {doc['unexplained']:.0%}" + (f" ({doc['why_unexplained']})" if doc.get("why_unexplained") else "") if doc["unexplained"] >= 0.01 else "") if doc else
                                   "not listed")
     never = light.untouched(m) if base else None  # also when the user or the budget ended it: the report names the part
     how = "was faster in a scratch copy, and that change was never brought in" if never and light.was_won(m, never["name"]) else "was never tried"

@@ -9,6 +9,9 @@
 - `check --data FILE` says that a data file is the change itself. `use best --all` also takes out edits that no call of Claude's was seen to write.
 
 ### Changed
+- After a kept version the parts have to be timed again; perfctl no longer works the new shares out from the old ones. `next` names the timing command that was used before.
+- A part that still takes a third of the time is not given up after one lost try: `next` and `close` ask for a second, different one, or for two rates. `close` also asks when a reason names far less time than perfctl measured for that part.
+- **A plain CPU program is judged on a machine with a GPU.** `start` without `--device` took it for a GPU job, and every version ended as "not judged". The run stays guarded as a GPU job, and `measure` says when the GPU was never used. A program that did use the GPU and stops doing so is still not judged.
 - **A gain on the light route needs at least one round in turn** (D-031), also a clear one: a machine that got faster meanwhile no longer counts as a gain. Versions that cannot be swapped keep the 20% bar, and the answer says that they were not run in turn.
 - **Dropping a version leaves the user's own edits** (D-031). A changed file that no call of Claude's wrote stays as it is and is named.
 - **The team route goes by the measured share** (D-031): `perfctl rank` sorts by it and uses effort only to break ties, and three small gains end a mission only when they were on the largest part still open.
