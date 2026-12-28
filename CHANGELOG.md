@@ -14,6 +14,7 @@
 - The report says what the answer check was: a comparison by perfctl, or only a field that the measuring command prints. It also says when the record was changed outside perfctl.
 
 ### Changed
+- The unit of the goal's number is read from what the command prints or from the metric's name (`p95_ms`). An undo counts only when the best version's number is back, not when it is better.
 - `perfctl where` downloads nothing by itself any more: without py-spy it stops and names `perfctl tools --install`.
 - For a system, `start` asks for one short look at every layer before a guide narrows the work, and the list of parts names the nearest guide for the largest one.
 - A system that prints its numbers in plain words (`p95 latency: 41 ms`) can be measured without a script.

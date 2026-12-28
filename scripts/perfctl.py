@@ -2907,15 +2907,15 @@ def _undid(m: Mission, how: list) -> None:
     now = stats.median(load(str(path))["outcome"]["values"])
     room = max(float(m.mission()["thresholds"]["min_effect_pct"]), 2 * float(base.get("noise_pct") or 0))
     off = lambda x: -stats.gain_pct(base["median"], x, base["direction"])  # noqa: E731
-    back = off(now) <= room
-    rows = [{"iteration": x["version"], "change": x["change"], "by": redact.clean(h)[:300], "back": back, "measured": now, "best": base["median"], "shown": back and off(x["after"]) > room, "at": now_iso()}
+    back = abs(off(now)) <= room  # a rejected change may have been the faster one
+    rows = [{"iteration": x["version"], "change": x["change"], "by": redact.clean(h)[:300], "back": back, "measured": now, "best": base["median"], "shown": back and abs(off(x["after"])) > room, "at": now_iso()}
             for x, h in zip(left[-len(how):], how)]
     for r in rows:
         append_jsonl(m.root / light.UNDONE, r)
     _step(m, "report")
     said = {"undone": [r["change"] for r in rows], "measured_now": now, "best_version": base["median"]}
     if not back:
-        out(dict(said, not_back=f"{off(now):.1f}% worse than the best version, more than the {room:.1f}% that runs differ by"), True)
+        out(dict(said, not_back=f"{abs(off(now)):.1f}% {'worse' if off(now) > 0 else 'better'} than the best version, more than the {room:.1f}% that runs differ by"), True)
         sys.exit("perfctl: the best version's number is not back, so the change still counts as active. See what else the change left behind, undo that and run this again")
     if not all(r["shown"] for r in rows):
         said["not_shown"] = "the number was about the same with the change, so it cannot show that the change is gone: the record keeps your word for it"

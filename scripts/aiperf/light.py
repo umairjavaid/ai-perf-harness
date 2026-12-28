@@ -23,6 +23,7 @@ from pathlib import Path
 
 from . import hwprobe, journal, snapshot, stats
 from . import verdict as V
+from .redact import likely
 from .state import Mission, append_jsonl, now_iso, read_json, read_jsonl, write_json
 
 UNDONE = "undone.jsonl"  # changes in a system that were taken back, and the measurement after it
@@ -652,7 +653,10 @@ def unit_of(metric: str, rows: list | None = None) -> str | None:
 
 def _in_unit(text: str, unit: str | None) -> float:
     """A time in the unit of the goal's number. A unit that is written counts: 103.7 s are not 103.7 ms."""
-    number, own = re.fullmatch(r"([\d.]+(?:e[+-]?\d+)?)\s*([a-z]*)", text.strip(), re.I).groups() if re.match(r"[\d.]", text.strip()) else (text, "")
+    found = re.fullmatch(r"(\d*\.?\d+(?:e[+-]?\d+)?|\d+\.)\s*([a-z]*)", re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text.strip()), re.I)
+    if not found:
+        raise ValueError(text)
+    number, own = found.groups()
     if own and own.lower() not in SECONDS:
         raise ValueError(own)
     if own and (unit or "").lower() not in SECONDS:
@@ -863,7 +867,10 @@ def applied(m: Mission) -> list:
     from . import nudge
     times = [str((read_json(p) or {}).get("judged_at") or "") for p in (m.root / "verdicts").glob("[0-9]*.json")]
     since = max([str((m.baseline() or {}).get("set_at") or ""), *times])
-    back = {r["by"] for r in read_jsonl(m.root / UNDONE)}
+    plain = lambda t: " ".join(likely(t).replace("`", "'").split())[:300]  # noqa: E731  as the hook writes it down
+    tries = read_jsonl(m.root / UNDONE)
+    done = {r["iteration"] for r in tries if r["back"]}  # an undo that did not bring the number back is a change like any other
+    back = {plain(r["by"]) for r in tries if r["iteration"] in done}
     rows = [re.match(r"- (\S+) `([^`]*)`", x) for x in nudge.rows(m)]
     return [r.group(2) for r in rows if r and r.group(1) > since and nudge.same_start(r.group(2), named) and r.group(2) not in back]
 

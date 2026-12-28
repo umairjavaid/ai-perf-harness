@@ -19,7 +19,7 @@ class ClaimsTest(unittest.TestCase):
         for text, want in (("It is 6.7x faster now", 6.7), ("a 6.7 times speedup", 6.7), ("Speedup: 6.7×", 6.7), ("from 3.35 s to 0.5 s", 6.7), ("**3350 ms** → **500 ms**", 6.7),
                            ("35% faster", 1.35)):
             self.assertAlmostEqual(ending.claims(text)[0][0], want, 2, text)
-        for text in ("ran 5 times", "2x4 cores", "3 of 5 versions", "uses 40% of the memory", "from 0.5 s to 3 s", "4 times in a row, no faster version"):
+        for text in ("it is not 2x faster", "ran 5 times", "2x4 cores", "3 of 5 versions", "uses 40% of the memory", "from 0.5 s to 3 s", "4 times in a row, no faster version"):
             self.assertEqual(ending.claims(text), [], text)
 
 

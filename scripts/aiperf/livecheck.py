@@ -297,14 +297,42 @@ def stores_text(cmd: str) -> bool:
     return all(stores(s["tokens"]) for s in segments(cmd))
 
 
-def _said(s: dict) -> str:
+def _only_read(others: list[dict]) -> bool:
+    """Is what this command says at most read by the rest of the line? A pipe or a file can carry the text to a shell."""
+    def reads(s: dict) -> bool:
+        i = program(s["tokens"])
+        return not s["nested"] and i is not None and s["tokens"][i].rsplit("/", 1)[-1] in READERS | {"cd"} and not _runs_text(s["tokens"])
+    return all(reads(s) for s in others)
+
+
+def _joined(segs: list[dict], k: int) -> bool:
+    """`2>&1` is taken apart at its &, so what follows belongs to the command before it."""
+    return 0 < k < len(segs) and segs[k].get("sep") == "&" and segs[k]["tokens"][0] in ("1", "2") and segs[k - 1]["tokens"][-1].endswith(">")
+
+
+def _after(segs: list[dict], k: int) -> list[dict]:
+    """The commands that this one's output is piped to."""
+    out = []
+    for i, s in enumerate(segs[k + 1:], k + 1):
+        if _joined(segs, i):
+            continue
+        if set(s.get("sep") or "") != {"|"} and s.get("sep") != "|&":
+            break
+        out.append(s)
+    return out
+
+
+def _said(s: dict, segs: list[dict] | None = None) -> str:
     """The command without its JSON arguments: a report that names a command is data, unless the program runs text that it is given.
     The same for the words that perfctl only writes down."""
     toks, i = s["tokens"], program(s["tokens"])
+    segs = segs or [s]
+    here = next(k for k, x in enumerate(segs) if x is s)
     words = _noted(s, toks, i)
-    if words:
+    if words and _only_read(_after(segs, here)):
         return " ".join("words" if k in words else t for k, t in enumerate(toks))
-    if s["nested"] or i is None or UNKNOWN.search(toks[i]) or _runs_text(toks) or not any(map(_json, toks)):
+    if s["nested"] or i is None or UNKNOWN.search(toks[i]) or _runs_text(toks) or not any(map(_json, toks)) or not _only_read([x for k, x in enumerate(segs) if k != here and not _joined(segs, k)]) or any(
+            ">" in t and not _json(t) and not re.search(r">/dev/null$", t) for t in (toks[:-1] if _joined(segs, here + 1) else toks)):
         return s["text"]
     return " ".join(t for t in toks if not _json(t))
 
@@ -322,7 +350,7 @@ def _noted(s: dict, toks: list, i: int | None) -> set:
     if i >= len(toks) - 1 or not toks[i].startswith("/") or Path(toks[i]).resolve() != PERFCTL:
         return set()
     end = toks.index("--") if "--" in toks else len(toks)
-    return {k for k in range(i + 2, end) if toks[k - 1] in NOTES or k == i + 2 and toks[i + 1] in ("check", "start") and not toks[k].startswith("-")}
+    return {k for k in range(i + 2, end) if toks[k - 1] in NOTES or toks[k].partition("=")[0] in NOTES and "=" in toks[k] or k == i + 2 and toks[i + 1] in ("check", "start") and not toks[k].startswith("-")}
 
 
 def _json(token: str) -> bool:
@@ -342,7 +370,7 @@ def _live_segments(cmd: str, cwd=None) -> tuple[list[dict], list[dict]]:
     live, dry, segs = [], [], segments(cmd)
     here = Path(cwd or Path.cwd())
     for s, worse in zip(segs, destructive.hits(segs, here, perf_dir(here).parent)):
-        hits = _hits(_said(s)) + _acting_hits(s) + _human_hits(s) + worse
+        hits = _hits(_said(s, segs)) + _acting_hits(s) + _human_hits(s) + worse
         if in_container(s) or _packages_stay_inside(s):
             hits = [h for h in hits if h["what"] != PACKAGES]
         if _asks_for_help(s) or _only_writes_data(s):

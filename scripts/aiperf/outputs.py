@@ -242,8 +242,17 @@ def _agrees(answer: str, printed: str) -> bool:
     """The measured command goes through a script of its own, which may add or leave out fields and rows. Those that both print must agree, be at least half of the
     answer, and one of them must be a result."""
     want, have = _rows(answer), _rows(printed)
+    if _rows_agree(want, have, []):
+        return True
+    keys = {k for w in want for k in w}
+    aside = [r for r in have if r.keys() - keys and not any(w.keys() <= r.keys() for w in want)]  # it may be a line of its own, such as a timer that names its row
+    return bool(aside) and _rows_agree(want, [r for r in have if not any(r is x for x in aside)], aside)
+
+
+def _rows_agree(want: list[dict], have: list[dict], aside: list[dict]) -> bool:
+    """`aside`: rows that are matched with nothing. A field in one still counts against the answer when nothing else gave that field."""
     seen: list = [set() for _ in want]  # the fields of each row that were printed with the right value: a row may come in pieces
-    odd, at = [], 0
+    odd, at = list(aside), 0
     for r in have:
         fits = next((i for i in range(at, len(want)) if (k := r.keys() & want[i].keys()) - seen[i] and all(_same(want[i][x], r[x], 0.0, 0.0) for x in k)), None)
         if fits is None:
@@ -251,6 +260,13 @@ def _agrees(answer: str, printed: str) -> bool:
         else:
             seen[fits] |= r.keys() & want[fits].keys()
             at = fits
+            for k in r.keys() - want[fits].keys():  # a field of another row of the answer has to agree with that one
+                rows = [i for i, w in enumerate(want) if k in w]
+                same = [i for i in rows if _same(want[i][k], r[k], 0.0, 0.0)]
+                if rows and not same:
+                    return False
+                if same:
+                    seen[same[0]].add(k)
     if any((r.keys() & w.keys()) - s for r in odd for w, s in zip(want, seen)):
         return False  # it holds a field that nothing gave with the right value. Beside a complete answer it is a line of its own, such as a timer
     both = [(k, w[k]) for w, s in zip(want, seen) for k in s]

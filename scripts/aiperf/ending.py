@@ -13,8 +13,9 @@ FROM = 2  # commands that perfctl did not see, before a session without a missio
 ROOM = 1.05  # a claim this much above the record is only rounded
 NUMBER = r"(\d+(?:[.,]\d+)?)"
 BETTER = r"(?:faster|quicker|speed-?ups?|improve\w*|better|cheaper|gain\w*|higher|throughput|shorter|less|lower)"
-FACTORS = (re.compile(NUMBER + r"\s*(?:x|×|times)(?![\w])[^.,;\n|]{0,25}?\b" + BETTER, re.I), re.compile(BETTER + r"\b[^.,;\n|\d]{0,25}" + NUMBER + r"\s*(?:x|×|times)(?!\w)", re.I))
-PERCENT = re.compile(NUMBER + r"\s*%\s*" + BETTER, re.I)
+FACTORS = (re.compile(NUMBER + r"\s*(?:x|×|times)(?![\w])[^.,;\n|]{0,25}?\b" + BETTER, re.I), re.compile(r"\b" + BETTER + r"\b[^.,;\n|\d]{0,25}" + NUMBER + r"\s*(?:x|×|times)(?!\w)", re.I))
+PERCENT = (re.compile(NUMBER + r"\s*(?:%|percent)\s*" + BETTER, re.I), re.compile(r"\b" + BETTER + r"\s+(?:by|of)\s+(?:about\s+|over\s+)?" + NUMBER + r"\s*(?:%|percent)", re.I))
+DENIED = re.compile(r"(?:\bnot|n't|\bnever)\s+(?:\w+\s+){0,2}(?=\d)[^.;\n]{0,40}", re.I)
 FROM_TO = re.compile(NUMBER + r"\s*(ms|s|sec|seconds|min)\b[*`]*\s*(?:to|→|->|down to)\s*[*`~]*" + NUMBER + r"\s*(ms|s|sec|seconds|min)\b", re.I)
 SECONDS = {"ms": 0.001, "s": 1.0, "sec": 1.0, "seconds": 1.0, "min": 60.0}
 
@@ -22,8 +23,9 @@ SECONDS = {"ms": 0.001, "s": 1.0, "sec": 1.0, "seconds": 1.0, "min": 60.0}
 def claims(text: str) -> list[tuple[float, ...]]:
     """How many times faster this text says something is. A percentage has two readings, the smaller one first."""
     n = lambda s: float(s.replace(",", "."))  # noqa: E731
+    text = DENIED.sub(" ", text)
     out: list = [(n(x),) for p in FACTORS for x in p.findall(text)]
-    for x in map(n, PERCENT.findall(text)):
+    for x in [n(x) for p in PERCENT for x in p.findall(text)]:
         out.append((1 + x / 100, 100 / (100 - x)) if x < 100 else (1 + x / 100,))
     out += [(n(a) * SECONDS[u.lower()] / (n(b) * SECONDS[v.lower()]),) for a, u, b, v in FROM_TO.findall(text) if n(b)]
     return [c for c in out if c[0] > 1]
@@ -62,12 +64,13 @@ def tell(m: Mission, session: str | None, text: str) -> str | None:
     if status in (None, "done", "stopped") and not seen.get("had_one"):
         if seen["alone"] < FROM:
             return None
-        line = (f"AIPERF: no record. No mission was opened, so nothing here was measured or compared by perfctl, and any gain named above is Claude's own number. "
+        line = (f"AIPERF: this session added nothing to the record. The last mission here is closed; its report is {m.root / 'reports' / 'report.md'}. Any gain named above that is not in it is Claude's own number." if status else
+                f"AIPERF: no record. No mission was opened, so nothing here was measured or compared by perfctl, and any gain named above is Claude's own number. "
                 f"The commands are listed in .perf/{nudge.LOG}.")
     elif not m.exists() or not light.on(m) or not m.mission().get("confirmed_by_user"):
         return None
     elif not m.baseline():
-        line = "AIPERF: the record is open, and nothing is measured yet."
+        line = "AIPERF: the mission was closed before anything was measured." if status in ("done", "stopped") else "AIPERF: the record is open, and nothing is measured yet."
     else:
         kept, led, real = sum(r["verdict"] == "accept" for r in m.ledger()), m.ledger(), recorded(m)
         gain = f"{real:.3g} times better than the original" if real and kept else "no version was kept"
