@@ -7,7 +7,7 @@ About fifteen minutes from nothing to a first report. AIPERF is in Early Access:
 Follow [INSTALL.md](INSTALL.md). In short, on Linux with `python3` 3.9 or later:
 
 ```bash
-claude plugin marketplace add umairjavaid/ai-perf-harness#v0.3.0-beta.1
+claude plugin marketplace add umairjavaid/ai-perf-harness
 claude plugin install aiperf@aiperf
 ```
 

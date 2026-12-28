@@ -13,7 +13,7 @@ As a plugin, the commands carry its name: `/aiperf:perf`, `/aiperf:perf-status` 
 | Slash commands | 11 commands | `commands/` |
 | Hooks | 9 hook scripts on 7 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules | 8 rule files; only `always.md` is loaded in every session, the team routes read the others | `rules/aiperf/` |
-| Quick-win checklist | 32 items | `spec/checklist.json` |
+| Quick-win checklist | 36 items | `spec/checklist.json` |
 | Scenario cards | 56 scenarios and a general method | `spec/scenarios.json` |
 | State engine | `perfctl` | `scripts/perfctl.py`, `scripts/aiperf/` |
 | Hand-off and recipe schemas | 8 | `schemas/` |
@@ -67,6 +67,8 @@ In the team routes the main session starts every agent, so each delegation is lo
 - `perfctl roster --applicable` filters the team by the hardware inventory and the task. A multi-GPU specialist is not called on a one-GPU machine; the hook blocks it.
 
 ## What is enforced, not just suggested
+
+The rules about contracts, separate agents, profiles behind each share, retries and the seven stop rules hold on the team routes only. The [README](../README.md#what-is-enforced-not-just-suggested) says for each rule whether it also holds on the light route of `/perf`.
 
 | Rule from the design | Enforced by |
 | --- | --- |
