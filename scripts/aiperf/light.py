@@ -839,6 +839,19 @@ def earlier(m: Mission, most: int = 8) -> list[str]:
     return rows[:most]
 
 
+def remembered(m: Mission, part: str, most: int = 2) -> str:
+    """What earlier missions on this program found for this part, until it has a try of its own here."""
+    from . import memory
+    if _in(part, _tried(m)) or _in(part, _attempted(m)):
+        return ""
+    try:
+        rows = [e for e in memory.same_program(m) if any(same_part(x, [part]) == part for x in _names(str(e.get("bottleneck") or "")))]
+        said = "; ".join(memory.line(e) for e in rows[:most])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""  # the store is a help, not a condition
+    return f" An earlier mission on this program tried here: {said}. Do not repeat what was not kept unless something changed." if said else ""
+
+
 REST = "time without a name"
 
 
@@ -1246,7 +1259,7 @@ def next_part(m: Mission, hint: bool = True) -> str | None:
     if was_won(m, p["name"]):
         return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}. It was faster in a scratch copy: bring that change into the project, then "
                 f"`perfctl check \"<what and why>\" --part \"{p['name']}\" --less none{does(m)}`{hidden}")
-    return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}.{inside} {'' if in_system(m) or not m.ledger() else idea(m, p['name'])}Make one change to it, then `perfctl check \"<what and why>\" "
+    return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}.{inside}{remembered(m, p['name'])} {'' if in_system(m) or not m.ledger() else idea(m, p['name'])}Make one change to it, then `perfctl check \"<what and why>\" "
             f"--part \"{p['name']}\" --less none{does(m)}`{'' if guided(m) or not hint else '. Its guide: ' + GUIDE}{hidden}")
 
 

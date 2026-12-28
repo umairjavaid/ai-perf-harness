@@ -1084,6 +1084,27 @@ class LightMissionTest(unittest.TestCase):
         from aiperf import scenarios
         self.assertIn(f"aiperf:{scenarios.stuck_agent('ordinary-program')}", s.run("next")["why"])
 
+    def test_a_second_mission_learns_from_the_first(self):
+        s = self.s
+        original = self.app.read_text()
+        self.start()
+        self.confirm()
+        s.run("measure")
+        self.time_parts(load=0.5, score=0.3)
+        s.write("app.py", app(0.7, 0.3))
+        s.run('check "a slower loader" --part load --less none')
+        s.run('close --stopped "enough"')
+        shutil.rmtree(s.dir / ".perf")  # the same program with none of its own records, as in a fresh copy
+        s.write("app.py", original)
+        self.assertIn("a slower loader", " ".join(self.start()["tried_here_before"]))
+        self.confirm()
+        s.run("measure")
+        res = self.time_parts(load=0.5, score=0.3)
+        self.assertRegex(res["next"], r"An earlier mission on this program tried here: not kept \(-\d+%, load\): a slower loader")
+        s.write("app.py", app(0.05, 0.3))
+        s.run('check "load once" --part load --less none')
+        self.assertNotIn("An earlier mission", s.run("next")["why"])
+
     def test_steps_inside_a_part_replace_it_in_the_list(self):
         s = self.s
         self.start()

@@ -2428,7 +2428,7 @@ def cmd_start(a, m: Mission):
     if raw.get("started_with") and raw["started_with"] != begun:  # the user said yes to another program or another check of its answer
         _switch(m, slo_confirmed=None)
     raw = {k: v for k, v in raw.items() if k not in ("in_system", "changes_with", "sent_back", "number_in_goal")}
-    raw.update(title=a.title, mode="light", **({"in_system": True} if a.system else {}), **({"number_in_goal": named} if named else {}), **({"changes_with": a.changes_with} if a.changes_with else {}), started_with=begun, slo=slo, guards=guards, constraints=dict(raw.get("constraints") or {}, work_to_keep=a.keep), budget=dict(raw.get("budget") or {}, max_iterations=30))
+    raw.update(title=a.title, mode="light", **({"in_system": True} if a.system else {}), **({"number_in_goal": named} if named else {}), **({"changes_with": a.changes_with} if a.changes_with else {}), started_with=begun, program=memory.print_of(a.run, snapshot.project(m)), slo=slo, guards=guards, constraints=dict(raw.get("constraints") or {}, work_to_keep=a.keep), budget=dict(raw.get("budget") or {}, max_iterations=30))
     write_json(m.mission_path, raw)
     if not m.inventory():
         write_json(m.inventory_path, {"workload": a.title, "nodes": 1})
@@ -2445,7 +2445,7 @@ def cmd_start(a, m: Mission):
         r = slo["target_ratio_to_baseline"]
         goal = f"the best {slo['outcome_metric']} with the same answer, at least {(1 / r if a.better == 'lower' else r):.3g} times better than now"
     same = [f"{'what it prints' if a.output == outputs.PRINTED else a.output} stays the same" + (f", apart from `{a.metric}`, which is measured" if (recipe.get("outputs") or {}).get("leave_out") else "")] if a.output else []
-    past, cpus = light.earlier(m), light.cpu_limit(recipe, snapshot.project(m), inv)
+    past, cpus = light.earlier(m) or [memory.line(e) for e in memory.same_program(m)[:3]], light.cpu_limit(recipe, snapshot.project(m), inv)
     own = None if a.metric or whole else light.own_time(recipe, snapshot.project(m))
     own = None if own == "wall_seconds" else own  # the whole command's time, which is measured already
     before = nudge.guide_before(m)

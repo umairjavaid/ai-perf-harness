@@ -167,11 +167,13 @@ def brief(m: Mission, name: str) -> str:
     done += [f"- in a copy, {'faster' if any(x['faster'] for x in r['parts']) else 'not faster'} ({', '.join(x['part'] for x in r['parts'])}): {r['attempt']}" for r in light.attempts(m)[-5:]]
     L += ["Tried in this mission (do not propose a rejected one again):", *done] if done else ["Nothing was tried yet."]
     try:
-        past = [h for h in memory.search(f"{part} {mi.get('title')}", limit=8) if h["mission"] != mi.get("title")]
+        mine = memory.same_program(m)[:3]
+        past = [] if mine else [h for h in memory.search(f"{part} {mi.get('title')}", limit=8) if h["mission"] != mi.get("title")]
     except (OSError, ValueError, KeyError):
-        past = []
+        mine = past = []
     past = [h for h in past if len(h["why"]["words"]) > 1][:3]
-    L += ["Earlier missions, a hint only, because the conditions may differ:", *(f"- {h['result']} ({h['gain_pct']:+.0f}%, {h['bottleneck']}): {h['change']}" for h in past)] if past else []
+    L += ["Earlier missions on this program:", *(f"- {memory.line(e)}" for e in mine)] if mine else []
+    L += ["Missions on other programs, a hint only, because the conditions may differ:", *(f"- {h['result']} ({h['gain_pct']:+.0f}%, {h['bottleneck']}): {h['change']}" for h in past)] if past else []
     if key:
         L += ["", "The guide that fits:", *(x for x in scenarios.answer(key).splitlines() if not x.startswith(("Read if needed:", "Tested:")))]
     agent = _agents().get(name) or {}

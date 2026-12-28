@@ -15,6 +15,7 @@
 - The report says what the answer check was: a comparison by perfctl, or only a field that the measuring command prints. It also says when the record was changed outside perfctl.
 
 ### Changed
+- A mission learns from earlier ones on the same program (the same folder, or the same command with the same files): `start` names what was tried, and `next` says it for the part at hand, kept or not, with the number.
 - For a system reached only through commands, the hardware of this machine no longer rules a specialist out.
 - The unit of the goal's number is read from what the command prints or from the metric's name (`p95_ms`). An undo counts only when the best version's number is back, not when it is better.
 - `perfctl where` downloads nothing by itself any more: without py-spy it stops and names `perfctl tools --install`.
