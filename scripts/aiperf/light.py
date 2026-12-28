@@ -622,7 +622,7 @@ def one_run(m: Mission, whole: float, wall: float, found: dict, recipe: dict, or
         known = known if known > 1 else None
     if not known or known == 1:
         return whole, known
-    parts = sum(found.values())
+    parts = min(sum(found.values()), wall)  # parts that ran at the same time add up to more than the run
     if parts * known > whole * MANY:
         return whole, None  # that many runs do not fit into the measured time
     return max(whole / known, parts), known

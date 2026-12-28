@@ -659,6 +659,12 @@ class LightMissionTest(unittest.TestCase):
         self.assertNotIn("claimed_not_measured", res)
         self.assertGreater(light.timings(Mission(s.dir / ".perf"))["fetch"], 0.6)  # not a fifth of that
 
+    def test_parts_that_ran_side_by_side_in_one_of_several_runs(self):
+        with mock.patch.object(light, "read_jsonl", return_value=[]):
+            whole, runs = light.one_run(mock.Mock(root=Path("/nowhere")), 50.0, 10.0, {"read": 10.0, "score": 20.0}, {}, {}, 5)
+        self.assertEqual((whole, runs), (10.0, 5))
+        self.assertEqual({k: round(v, 3) for k, v in light.side_by_side({"read": 10.0, "score": 20.0}, whole).items()}, {"read": 3.333, "score": 6.667})
+
     def test_much_longer_than_the_timed_copy_and_nothing_says_why(self):
         s = self.s
         s.write("app.py", "import time\ntime.sleep(1.5)\nprint('mean 12.345678')\n")
