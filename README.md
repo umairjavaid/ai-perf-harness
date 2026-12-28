@@ -35,24 +35,102 @@ claude plugin install aiperf@aiperf
 
 Then start a new Claude Code session. [INSTALL.md](docs/INSTALL.md) has updating, uninstalling and an install without the plugin system.
 
-## Start here
+## How to use it
 
-Use a project that is committed to git:
+You need a program that one command runs. It should take seconds rather than milliseconds, give the same result each time, and write or print that result. If you have none at hand, start with the [practice run](#practice-run).
 
-```
+**1. Commit your project.** You can then always compare and go back. Add `/.perf/` to `.gitignore`: AIPERF keeps its record there.
+
+**2. Open Claude Code in the project folder, with permission prompts on:**
+
+```bash
 claude --permission-mode default
-> /aiperf:perf "generate.py is slow, make it faster, the text it prints must stay the same"
 ```
 
 The option matters: Claude Code now starts in auto mode, which runs commands without asking you, and AIPERF refuses to run a mission that way. In an open session, press Shift+Tab until it says manual mode.
 
-1. Claude reads the program and proposes a goal: what gets timed and what must stay the same.
-2. You confirm the goal by running the one command it shows you. Claude cannot confirm it for you. On `/perf` it does not wait: until you confirm, the goal is provisional and the report says so.
-3. Claude measures, changes code and measures again. A version that is not faster, or gives another answer, is undone.
-4. You get a report in `.perf/reports/report.md`. AIPERF commits and pushes nothing.
-5. To go back, during the mission or after it, ask Claude for the version you want: `perfctl use N`, `use best` or `use original`.
+**3. Say what is too slow, and what must stay the same:**
 
-No project at hand? Try [the sample program](examples/first_run/README.md), which needs only Python, or [a small PyTorch text generator](examples/pytorch_text/README.md), which runs on the CPU. [GETTING_STARTED.md](docs/GETTING_STARTED.md) has a checklist for your own project.
+```
+/aiperf:perf "python3 generate.py is slow, make it faster, the text it prints must stay the same"
+```
+
+| You have | Say for example |
+| --- | --- |
+| a script or data job | `"python3 report.py takes 40 s, make it faster, report.json must stay the same"` |
+| a number the program prints | `"raise tokens_per_s of python3 bench.py, the text in out.txt must stay the same"` |
+| a program that should stay on the CPU, on a machine with an NVIDIA GPU | add `"this is a CPU program, start with --device cpu"` |
+| training or a model server on one GPU (experimental) | `"python3 train.py --steps 200 is slow, losses.json must stay within 1%"` |
+
+**4. Confirm the goal.** Claude shows what it will time, what must stay the same, and one command that starts with `! python3` and ends with `confirm-slo --by <name>`. If the goal is right, type that line with your name. Claude cannot confirm it for you. It does not wait: until you confirm, the goal is provisional and the report says so. `confirm-slo --revoke` stops it.
+
+**5. Let it work, and approve commands as they come.** Claude times the original, finds the largest part, changes it and has the new version checked. A version that is not faster, or gives another answer, is undone. Leave the project's files alone meanwhile, and run nothing else that is heavy.
+
+**6. Read the result.** The report is `.perf/reports/report.md`: every version, before and after, and what is left. Then read `git diff`, run the final version once on other input, and commit what you agree with. AIPERF commits and pushes nothing.
+
+**Stop, go on, go back.** Press Esc to stop. `/aiperf:perf-status` shows where the mission stands, also in a later session, and `/aiperf:perf` goes on with it. To go back, ask Claude for the version you want: `perfctl use N`, `use best` or `use original`.
+
+If something is refused or looks wrong, [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) lists the messages and what to do. [GETTING_STARTED.md](docs/GETTING_STARTED.md) has a checklist for your own project.
+
+### Practice run
+
+This makes a small project with a slow program in it. It needs only Python and git:
+
+```bash
+mkdir aiperf-practice && cd aiperf-practice && git init
+cat > slow.py <<'EOF'
+import json
+
+words = [f"w{(i * 7919) % 6000}" for i in range(60000)]
+
+unique = []
+for w in words:
+    if w not in unique:
+        unique.append(w)
+
+counts = {w: 0 for w in unique}
+for w in words:
+    counts[w] += 1
+
+json.dump(counts, open("out.json", "w"))
+EOF
+printf '/.perf/\nout.json\n' > .gitignore
+git add -A && git commit -m "Before AIPERF"
+claude --permission-mode default
+```
+
+Then type `/aiperf:perf "python3 slow.py is slow, make it faster, out.json must stay the same"` and go on from step 4.
+
+There is also [a sample that needs no model](examples/first_run/README.md), and [a small PyTorch text generator](examples/pytorch_text/README.md) that runs on the CPU.
+
+### Test your own changes, without Claude
+
+`perfctl` also works by itself. You make the changes; it times them, checks the answer and keeps the record. In the practice project:
+
+```bash
+git clone https://github.com/umairjavaid/ai-perf-harness ~/ai-perf-harness
+perfctl() { python3 ~/ai-perf-harness/scripts/perfctl.py "$@"; }
+
+perfctl start "make it faster" --run "python3 slow.py" --output out.json --keep "counts every word"
+perfctl confirm-slo --by "$USER"      # you agree with the goal it printed
+perfctl measure                       # times the original
+```
+
+Now change the program. In `slow.py`, replace the four lines that build `unique` with `unique = list(dict.fromkeys(words))`. Then:
+
+```bash
+perfctl check "find the words with dict.fromkeys" --part "find unique=90%" --less none \
+  --does "slow.py: the last loop still counts every word" --untimed "one loop takes nearly all of it"
+```
+
+It answers `kept` or `not kept`, with the times and the reason. A version that is not kept is taken out of your files again. `--part` names what you sped up and your estimate of its share; `--less none` says that the program still does all its work, `--does` where, and `--untimed` why you did not time the parts first. Repeat with the next change, and finish with:
+
+```bash
+perfctl close --stopped "good enough"
+perfctl report --print
+```
+
+`perfctl <command> --help` shows the options, such as `--output -` for a result that is printed, `--compare json --rtol 0.01` for numbers that may differ a little, and `--metric` for a number that the program prints itself.
 
 ## How a mission runs
 
