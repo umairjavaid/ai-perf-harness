@@ -132,7 +132,7 @@ def _versions(m: Mission, unit: str) -> list:
 def build(m: Mission) -> str:
     mi = m.mission()
     slo = mi.get("slo") or {}
-    unit = slo.get("unit") or ""
+    unit = slo.get("unit") or (m.baseline() or {}).get("unit") or ""
     hist = read_jsonl(m.baselines_history_path)
     first = hist[0] if hist else None
     base = m.baseline()

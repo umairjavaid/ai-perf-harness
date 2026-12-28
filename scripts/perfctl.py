@@ -427,7 +427,7 @@ def _capture(m: Mission, recipe_file: str, out_file: str, label: str | None, ext
         how = agg.get(name, agg.get("default", "median")) if isinstance(agg, dict) else agg
         return (lambda xs: xs[-1]) if how == "last" else st.median
     run = {"recipe_hash": rh, "recipe_file": str(recipe_path),
-           "outcome": {"metric": recipe.get("outcome_metric", okey), "unit": recipe.get("unit"), "values": values},
+           "outcome": {"metric": recipe.get("outcome_metric", okey), "unit": recipe.get("unit") or light.unit_of(str(okey), [r for r in allrows if isinstance(r, dict) and _dig(r, okey) is not None]), "values": values},
            "mechanism": {k: picker(k)(v) for k, v in mech.items()}, "guards": {k: picker(k)(v) for k, v in guards.items()},
            "gpu_hours": round(wall * float(recipe.get("gpus", 0)) / 3600, 4), "wall_seconds": round(wall, 3), "starts": len(reports),
            "label": label, "captured_at": now_iso(), "device": pf["device"], **({"device_from": recipe["device_from"]} if recipe.get("device_from") else {}), "accelerator": pf["accelerator"], "machine": machine,
@@ -2298,7 +2298,7 @@ def cmd_left(a, m: Mission):
         try:
             shares = light.parse_parts(a.parts, base, {})[0]
             if sum(shares.values()) < 0.02 and any(re.search(r"\d\s*$", p) for p in a.parts):
-                raise ValueError(f"these numbers add up to {sum(shares.values()):.1%} of the {base['median']:.4g} {base.get('unit') or ''} of the goal, so they seem to be in another unit. Write the unit too, such as \"<part>=103.7 s\"")
+                raise ValueError(f"these numbers add up to {sum(shares.values()):.1%} of the {base['median']:.4g} {base.get('unit') or ''} of the goal, so they seem to be in another unit. " + ("Write the unit too, such as \"<part>=103.7 s\"" if (base.get("unit") or "").lower() in light.SECONDS else "Give shares of the time: \"<part>=<percent>%\""))
             light.note_times(m, shares, a.report)
         except ValueError as e:
             sys.exit(f"perfctl: {e}")
@@ -2584,7 +2584,7 @@ def _light_measure(a, m: Mission):
     if len(run["outcome"]["values"]) < light.MIN_TRIALS or missing:
         sys.exit(f"perfctl: refused: the benchmark " + (f"does not print {', '.join(missing)}" if missing else f"gave fewer than {light.MIN_TRIALS} timings"))
     slo, s = m.mission()["slo"], stats.summarize(run["outcome"]["values"])
-    base = {"metric": run["outcome"]["metric"], "direction": slo.get("direction", "lower"), "unit": slo.get("unit"), "values": run["outcome"]["values"],
+    base = {"metric": run["outcome"]["metric"], "direction": slo.get("direction", "lower"), "unit": slo.get("unit") or run["outcome"].get("unit"), "values": run["outcome"]["values"],
             "median": s["median"], "noise_pct": s["noise_pct"], "recipe_hash": run["recipe_hash"], "guards": run["guards"], "source_run": path,
             "iteration": 0, "boot_id": hwprobe.boot_id(), "set_at": now_iso(), "reason": "original program",
             "peak": {"rss_gb": run["guard"]["peak_rss_gb"], "cap_gb": run["guard"]["memory_cap_gb"], "gpu_gb": run["guard"]["peak_gpu_used_gb"]}}

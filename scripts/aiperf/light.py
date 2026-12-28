@@ -592,6 +592,10 @@ def recorded(name: str, seen: dict) -> float | None:
     return None if None in each else sum(each)
 
 
+class NoUnit(ValueError):
+    """A time with a unit, and a goal whose number has none."""
+
+
 def parse_parts(items: list, base: dict, seen: dict, claimed: dict | None = None, untimed: bool = False) -> tuple[dict, set]:
     """({part: share of the best version's time}, the parts perfctl saw timed itself) from "score", "score=1.1" or "score=40%".
 
@@ -621,6 +625,8 @@ def parse_parts(items: list, base: dict, seen: dict, claimed: dict | None = None
                              f"<part>=<time in {unit}>, or <part>=<percent>%, and the record says claimed, not measured")
         try:
             share = float(t[:-1]) / 100 if t.endswith("%") else _in_unit(t, base.get("unit")) / base["median"]
+        except NoUnit:
+            raise
         except ValueError:
             share = -1.0
         if not name or share < 0:
@@ -638,12 +644,20 @@ def parse_parts(items: list, base: dict, seen: dict, claimed: dict | None = None
 SECONDS = {"min": 60.0, "s": 1.0, "sec": 1.0, "secs": 1.0, "second": 1.0, "seconds": 1.0, "ms": 1e-3, "millisecond": 1e-3, "milliseconds": 1e-3, "us": 1e-6, "microsecond": 1e-6, "microseconds": 1e-6}
 
 
+def unit_of(metric: str, rows: list | None = None) -> str | None:
+    """The unit of a number that nobody named one for: what is printed beside it, or what its name says (`p95_ms`)."""
+    said = next((r["unit"] for r in rows or [] if isinstance(r.get("unit"), str) and 0 < len(r["unit"]) <= 20), None)
+    return said or (None if RATE.search(metric) else next((w for w in re.split(r"[^a-z]+", metric.lower()) if w in SECONDS), None))
+
+
 def _in_unit(text: str, unit: str | None) -> float:
     """A time in the unit of the goal's number. A unit that is written counts: 103.7 s are not 103.7 ms."""
     number, own = re.fullmatch(r"([\d.]+(?:e[+-]?\d+)?)\s*([a-z]*)", text.strip(), re.I).groups() if re.match(r"[\d.]", text.strip()) else (text, "")
     if own and own.lower() not in SECONDS:
         raise ValueError(own)
-    return float(number) * (SECONDS[own.lower()] / SECONDS[unit.lower()] if own and (unit or "").lower() in SECONDS else 1.0)
+    if own and (unit or "").lower() not in SECONDS:
+        raise NoUnit(f"the goal's number has {f'the unit {unit}' if unit else 'no unit on record'}, so {text.strip()} cannot be compared with it. Give the part as a share of the time: <part>=<percent>%")
+    return float(number) * (SECONDS[own.lower()] / SECONDS[unit.lower()] if own else 1.0)
 
 
 LONGER = 1.1  # a part this many times longer than the goal's time is not inside it
@@ -656,7 +670,7 @@ def whole_seconds(base: dict, wall: float, found: dict) -> float:
     It is used only when the goal is not a time, or no part fits into the goal's time."""
     if base["metric"] == "wall_seconds":
         return base["median"]
-    unit = SECONDS.get(str(base.get("unit") or re.split(r"[^A-Za-z]+", base["metric"])[-1]).lower())
+    unit = SECONDS.get(str(base.get("unit") or unit_of(base["metric"])).lower())
     if unit is None or base["direction"] != "lower" or base["median"] <= 0:
         return wall
     whole = base["median"] * unit
