@@ -216,6 +216,41 @@ def _agrees(answer: str, printed: str) -> bool:
     return 2 * len(both) >= max(1, len(a)) and any(_result(k, a[k]) for k in both) and all(_same(a[k], b[k], 0.0, 0.0) for k in both)
 
 
+def once(text: str) -> tuple[str, int]:
+    """What one run of the program printed, and how many runs the text holds: a measuring command may run it several times and print the same each time."""
+    lines = [x.rstrip() for x in text.splitlines() if x.strip()]
+    for size in range(1, len(lines) // 2 + 1):
+        if len(lines) % size == 0 and lines == lines[:size] * (len(lines) // size):
+            return "\n".join(lines[:size]) + "\n", len(lines) // size
+    return text, 1
+
+
+DIGEST = re.compile(r"(?<![0-9A-Za-z])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{16,128}(?![0-9A-Za-z])")
+
+
+def _digests(text: str, is_timer) -> set:
+    """The digests in what a program printed, and those of what it printed: a measuring script often shows only a digest of the answer."""
+    lines = [x for x in text.splitlines() if x.strip() and not is_timer(x)]
+    whole = "\n".join(lines)
+    made = {getattr(hashlib, kind)(x.encode()).hexdigest() for x in {whole, whole + "\n", *lines, *(x + "\n" for x in lines)} for kind in ("sha256", "sha1", "md5")} if lines else set()
+    return made | set(DIGEST.findall(text))
+
+
+def _same_digest(answer: str, printed: str, is_timer) -> bool:
+    """At least half of the digests in the answer are digests of what the other command printed, or stand in it. A digest may be cut short."""
+    want, have = set(DIGEST.findall(answer)), _digests(printed, is_timer)
+    return bool(want) and 2 * sum(any(h.startswith(w) or len(h) >= 16 and w.startswith(h) for h in have) for w in want) >= len(want)
+
+
+def comparable(root: Path, original: dict, printed: str) -> bool:
+    """Does what a command printed share a field with the recorded answer? If not, nobody can say that its answer is another one."""
+    kept = original.get("outputs") or {}
+    copy = root / str(kept.get("copy"))
+    if (kept.get("rule") or {}).get("file") != PRINTED or not copy.is_file():
+        return True
+    return bool(_printed_fields(copy.read_text(errors="replace")).keys() & _printed_fields(printed).keys())
+
+
 def gave_answer(root: Path, original: dict, cmd: list, printed: str, was: dict, is_timer, scripted: bool = False) -> bool | None:
     """Did the command that timed the parts also give the original program's answer? None: this mission compares no output.
 
@@ -228,13 +263,16 @@ def gave_answer(root: Path, original: dict, cmd: list, printed: str, was: dict, 
     rule = kept["rule"]
     if rule["file"] == PRINTED:
         lines = lambda text: [x.rstrip() for x in text.splitlines() if x.strip()]  # noqa: E731
+        answer = once(copy.read_text(errors="replace"))[0]
         have = iter(lines(printed))
-        if all(x in have for x in lines(copy.read_text(errors="replace"))):  # in this order
+        if all(x in have for x in lines(answer)):  # in this order
+            return True
+        if _same_digest(answer, printed, is_timer):
             return True
         with tempfile.TemporaryDirectory() as t:
             said = Path(t) / "said"
             said.write_text("".join(x + "\n" for x in printed.splitlines() if not is_timer(x)))
-            return compare(rule, copy, said)[0] or scripted and _agrees(copy.read_text(errors="replace"), printed)
+            return compare(rule, copy, said)[0] or scripted and _agrees(answer, printed)
     return any(p.is_file() and stamp(p) != before and compare(rule, copy, p)[0] for p, before in was.items())
 
 

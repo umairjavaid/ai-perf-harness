@@ -468,7 +468,7 @@ def unjudged(m: Mission) -> list[dict]:
     return [r for r in read_jsonl(m.root / "timings.jsonl") if r.get("unjudged")]
 
 
-def note_times(m: Mission, shares: dict, source: str, whole: float | None = None, answered: bool | None = None) -> bool:
+def note_times(m: Mission, shares: dict, source: str, whole: float | None = None, answered: bool | None = None, runs: int | None = None) -> bool:
     """Store part times that perfctl saw itself. True when they are about the best version, False when the project was already edited.
 
     `whole`: the seconds that the shares are of. `answered` is False when the timed copy did not give the program's answer: such times are
@@ -476,7 +476,7 @@ def note_times(m: Mission, shares: dict, source: str, whole: float | None = None
     copied = bool(edits(m)) and answered is not False and snapshot.copy_folder(m, m.next_iteration()).is_dir()  # `check` gave Claude the best version in a folder to time
     best = copied or not edits(m)
     append_jsonl(m.root / "timings.jsonl", {"version": m.baseline()["iteration"], "best": best, "shares": {k: round(v, 4) for k, v in shares.items()},
-                                            **({"of_seconds": whole} if whole else {}), "source": source, "at": now_iso(),
+                                            **({"of_seconds": whole} if whole else {}), **({"runs": runs} if runs else {}), "source": source, "at": now_iso(),
                                             **({"answer": False} if answered is False else {}), **({"of_the_copy": True} if copied else {})})
     return best
 
@@ -596,6 +596,41 @@ def whole_seconds(base: dict, wall: float, found: dict) -> float:
         return wall
     whole = base["median"] * unit
     return whole if any(0 < v <= whole * LONGER for v in found.values()) else wall
+
+
+RUNS = re.compile(r"--(?:trials|runs|repeats?|rounds|reps|repetitions)[\s=\"',]+(\d{1,4})\b")
+MANY = 1.5  # the measured command takes this many times longer than the timed one: it may run the program several times
+
+
+def runs_inside(recipe: dict, root, answer: str) -> int:
+    """How often the measured command runs the program: by the same answer printed again and again, or by an option such as --trials 5."""
+    from . import outputs
+    said = {int(x) for x in RUNS.findall(_command_texts(recipe, root)[0][0])} or {int(x) for t in _command_texts(recipe, root)[0][1:] for x in RUNS.findall(t)}
+    return max(outputs.once(answer)[1], *(said if len(said) == 1 else ()), 1)
+
+
+def one_run(m: Mission, whole: float, wall: float, found: dict, recipe: dict, original: dict, said: int | None = None) -> tuple[float, int | None]:
+    """(the seconds of one run of the program, how many runs the measured time holds). None: the measured command took much longer than the timed
+    one and nothing says why. It may run the program again and again, or do other work such as a build."""
+    if whole <= wall * MANY:
+        return whole, 1  # the timed command did as much as the measured one
+    known = said or next((r["runs"] for r in reversed(read_jsonl(m.root / "timings.jsonl")) if r.get("runs")), None)
+    if known is None:
+        copy = m.root / str((original.get("outputs") or {}).get("copy"))
+        rule = (original.get("outputs") or {}).get("rule") or {}
+        known = runs_inside(recipe, snapshot.project(m), copy.read_text(errors="replace") if rule.get("file") == "-" and copy.is_file() else "")
+        known = known if known > 1 else None
+    if not known or known == 1:
+        return whole, known
+    parts = sum(found.values())
+    if parts * known > whole * MANY:
+        return whole, None  # that many runs do not fit into the measured time
+    return max(whole / known, parts), known
+
+
+def ask_runs(whole: float, wall: float) -> str:
+    return (f"the measured command takes {whole:.3g} s and this one took {wall:.3g} s. If the measured command runs the program several times, these shares are too small: repeat this as "
+            "`perfctl time --runs <how many times> -- <command>`. If it runs it once, the rest is other work, such as a build: add `--runs 1`")
 
 
 ELSEWHERE = re.compile(r"\b(docker|podman|nerdctl|kubectl)\b")

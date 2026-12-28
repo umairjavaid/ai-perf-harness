@@ -624,6 +624,57 @@ class LightMissionTest(unittest.TestCase):
             self.assertFalse(told('load=0.3\n{"mean": 2.5}\n', True))  # one of four
             self.assertTrue(told('load=0.3\n{"mean": 2.5, "top": "a1b2c3d4e5"}\n', True))
 
+    def test_an_answer_shown_only_as_a_digest_and_printed_once_per_run(self):
+        import hashlib
+        answer = hashlib.sha256(b"the result").hexdigest()
+        line = json.dumps({"ok": True, "returncode": 0, "output_sha": hashlib.sha256(answer.encode()).hexdigest()[:16], "stderr": "", "output_matches": 1})
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "a.txt").write_text((line + "\n") * 5)
+            original = {"outputs": {"copy": "a.txt", "rule": {"file": "-", "compare": "exact"}}}
+            told = lambda text: outputs.gave_answer(Path(t), original, ["python3", "x.py"], text, {}, light.is_time)  # noqa: E731
+            self.assertTrue(told(f"setup=0.1\nfetch=9.7\n{answer}\n"))
+            self.assertTrue(told(f"fetch=9.7\n{line}\n"))  # one run instead of five
+            wrong = answer[:-1] + ("0" if answer[-1] != "0" else "1")
+            self.assertFalse(told(f"fetch=9.7\n{wrong}\n"))
+            self.assertFalse(told("fetch=9.7\n"))
+            self.assertFalse(outputs.comparable(Path(t), original, f"fetch=9.7\n{wrong}\n"))
+            self.assertTrue(outputs.comparable(Path(t), original, line.replace("true", "false")))
+            (Path(t) / "a.txt").write_text(f"True {answer} 1\n")  # a digest among other words
+            self.assertTrue(told(f"fetch=9.7\n{answer}\n"))
+            self.assertFalse(told(f"fetch=9.7\n{wrong}\n"))
+        self.assertEqual(outputs.once("a\nb\na\nb\n"), ("a\nb\n", 2))
+        self.assertEqual(outputs.once("a\nb\na\n")[1], 1)
+
+    def test_parts_of_one_run_are_no_shares_of_a_command_that_runs_the_program_five_times(self):
+        s = self.s
+        s.write("measure.py", "import subprocess, sys\nfor _ in range(int(sys.argv[2])):\n    print(subprocess.run([sys.executable, 'app.py'], capture_output=True, text=True).stdout.strip())\n")
+        s.write("app.py", "import time\ntime.sleep(0.4)\nprint('mean 12.345678')\n")
+        self.start(run="python3 measure.py --trials 5", more="--output -")
+        self.confirm()
+        s.run("measure")
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "copy.py").write_text(timers(fetch=0.4) + "print('mean 12.345678')\n")
+            res = s.run(f"time -- python3 {t}/copy.py")
+        self.assertIn("5 times", res["about_the_runs"])
+        self.assertNotIn("claimed_not_measured", res)
+        self.assertGreater(light.timings(Mission(s.dir / ".perf"))["fetch"], 0.6)  # not a fifth of that
+
+    def test_much_longer_than_the_timed_copy_and_nothing_says_why(self):
+        s = self.s
+        s.write("app.py", "import time\ntime.sleep(1.5)\nprint('mean 12.345678')\n")
+        self.start(more="--output -")
+        self.confirm()
+        s.run("measure")
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "copy.py").write_text(timers(fetch=0.3) + "print('mean 12.345678')\n")
+            res = s.run(f"time -- python3 {t}/copy.py")
+            self.assertIn("--runs", res["several_runs?"])
+            self.assertLess(light.timings(Mission(s.dir / ".perf"))["fetch"], 0.3)
+            res = s.run(f"time --runs 3 -- python3 {t}/copy.py")
+            self.assertGreater(light.timings(Mission(s.dir / ".perf"))["fetch"], 0.4)
+            self.assertNotIn("several_runs?", s.run(f"time -- python3 {t}/copy.py"))  # asked once
+            self.assertIn("several_runs?", s.run(f"time --runs 50 -- python3 {t}/copy.py"))  # does not fit into the measured time
+
     def test_a_failed_idea_is_followed_by_another_kind_and_names_come_from_the_list(self):
         s = self.s
         self.start()

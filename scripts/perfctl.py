@@ -1829,11 +1829,13 @@ def _times_seen(m: Mission, cmd: list, g: dict, kept: dict) -> None:
         print("perfctl guard: these part times are not on record, because the original was not measured yet. Run `perfctl measure`, then the same command as "
               "`perfctl time -- <command>`, before you change the program", file=sys.stderr)
         return
-    away = light.other_place(load(str(m.root / "recipes" / "main.json")), cmd, snapshot.project(m))
+    recipe = load(str(m.root / "recipes" / "main.json"))
+    away = light.other_place(recipe, cmd, snapshot.project(m))
     away = away or light.dropped_lines(m, cmd)
-    answered = False if away else outputs.gave_answer(m.root, kept["original"], cmd, g["stdout"] or "", kept["places"], light.is_time,
-                                                                light.scripted(load(str(m.root / "recipes" / "main.json"))))
+    answered = False if away else outputs.gave_answer(m.root, kept["original"], cmd, g["stdout"] or "", kept["places"], light.is_time, light.scripted(recipe))
     whole = light.whole_seconds(base, wall, found)
+    full = whole
+    whole, runs = light.one_run(m, whole, wall, found, recipe, kept["original"])
     if base["metric"] == "wall_seconds":
         found = light.side_by_side(found, whole)
     if not found or sum(found.values()) > light.OVERLAP * whole:
@@ -1841,13 +1843,14 @@ def _times_seen(m: Mission, cmd: list, g: dict, kept: dict) -> None:
               "each other", file=sys.stderr)
         return
     shares = {k: v / whole for k, v in found.items()}
-    if not light.note_times(m, shares, " ".join(cmd)[:300], whole, answered):
+    if not light.note_times(m, shares, " ".join(cmd)[:300], whole, answered, runs if whole < full else None):
         print("perfctl guard: these part times are not on record for the best version, because the project has changes that were not checked yet", file=sys.stderr)
         return
     if answered is not False:
         light.list_times(m, shares)
     print("perfctl guard: recorded as part times of the best version: " + ", ".join(f"{k} {v:.0%}" for k, v in sorted(shares.items(), key=lambda kv: -kv[1]))
-          + (f". Claimed only: {away or 'the command did not give the program' + chr(39) + 's answer'}" if answered is False else "") + f". {light.advise(m)['why']}", file=sys.stderr)
+          + (f". Claimed only: {away or 'the command did not give the program' + chr(39) + 's answer'}" if answered is False else "") + (f". Shares of one run of {whole:.3g} s: the measured command runs the program {runs} times" if whole < full else
+             "" if runs else f". Attention: {light.ask_runs(full, wall)}") + f". {light.advise(m)['why']}", file=sys.stderr)
 
 
 def cmd_guard(a, m):
@@ -2999,7 +3002,10 @@ def cmd_time(a, m: Mission):
     answered = outputs.gave_answer(m.root, original, cmd, g["stdout"], places, light.is_time, light.scripted(main_recipe))
     away = None if light.in_system(m) else light.other_place(main_recipe, cmd, snapshot.project(m)) or (None if a.tried else light.dropped_lines(m, cmd))
     answered = False if away else answered
-    unseen = away or ("the command did not give the program's answer, so nothing shows that these are times of its work. Let the timed copy do the whole job and "
+    full = whole
+    whole, runs = light.one_run(m, whole, wall, found, main_recipe, original, a.runs)
+    unseen = away or ("what the command printed cannot be compared with the recorded answer: they have nothing in common. That does not mean that the answer is wrong. Let the timed copy print the "
+                      "same fields as the measured command, or a digest of its answer that the measured command prints too" if not outputs.comparable(m.root, original, g["stdout"]) else "the command did not give the program's answer, so nothing shows that these are times of its work. Let the timed copy do the whole job and "
               + ("print the answer" if ((original.get("outputs") or {}).get("rule") or {}).get("file") == outputs.PRINTED else "write the result file into its own folder")
               + " like the original")
     if a.guide:
@@ -3025,11 +3031,13 @@ def cmd_time(a, m: Mission):
     scaled = summed > sum(found.values()) + 1e-9
     outside = {} if base["metric"] == "wall_seconds" else {k: round(v, 4) for k, v in found.items() if v > whole * light.LONGER}
     found = {k: v for k, v in found.items() if k not in outside}
-    best = light.note_times(m, {k: v / whole for k, v in found.items()}, " ".join(cmd)[:300], whole, answered)
+    best = light.note_times(m, {k: v / whole for k, v in found.items()}, " ".join(cmd)[:300], whole, answered, runs if whole < full or a.runs else None)
     total = sum(found.values())
     doc = light.list_times(m, {k: v / whole for k, v in found.items()}, answered is not False) if best and found else None
     moved, slower = light.since_before(m) if best and answered is not False else ({}, [])
     out({"recorded" if best else "timed_but_not_counted": {k: round(v, 4) for k, v in sorted(found.items(), key=lambda kv: -kv[1])}, "best_version_takes": base["median"],
+         **({"one_run_takes": round(whole, 4), "about_the_runs": f"the measured command runs the program {runs} times, so these are shares of one run"} if whole < full else
+            {"several_runs?": light.ask_runs(full, wall)} if runs is None else {}),
          "shares": {k: f"{v / whole:.0%}" for k, v in sorted(found.items(), key=lambda kv: -kv[1])},
          **({"not_in_the_goal": outside, "about_them": f"longer than the {base['metric']} of the best version, so they are not part of it and were not recorded. Parts that ran at the same time as others: run it again with --parallel"} if outside else {}),
          **({"ran_side_by_side": f"the parts add up to {summed:.3g} s in a run of {whole:.3g} s, so each is counted with its share of that sum"} if scaled else {}),
@@ -3410,6 +3418,7 @@ def main(argv=None):
     s = sub.add_parser("time", help="light mission: run a command that prints <part>=<seconds> lines and record these times: perfctl time -- <command>")
     s.add_argument("--guide", metavar="ID", help="also print the scenario card that fits what you see; `perfctl scenario` lists them")
     s.add_argument("--parallel", action="store_true", help="the parts ran at the same time, so they add up to more than the run")
+    s.add_argument("--runs", type=int, choices=range(1, 10001), metavar="N", help="how often the measured command runs the program, when it takes much longer than this one")
     s.add_argument("--tried", metavar="WHAT AND WHY", help="the command runs an attempt in a scratch copy: compare --part with the best version and record it")
     s.add_argument("--part", action="append", help="with --tried: the part the attempt is about; several with commas, or repeat --part"); s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_time)
     s = sub.add_parser("left", help="light mission: the parts of the best version with their times, and which are worth an attempt")

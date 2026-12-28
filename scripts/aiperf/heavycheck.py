@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 
 from .livecheck import segments
@@ -130,6 +131,23 @@ def _strip_file_heredocs(cmd: str) -> str:
     return HEREDOC_TO_FILE.sub(keep_head, cmd)
 
 
+def _guarded_line(heavy: list, perf_dir) -> str:
+    """The refused command as it may run, when it is the mission's own and stands alone: Claude wanted to see what it prints."""
+    if len(heavy) != 1 or heavy[0][1] != ["recipe workload"] or heavy[0][0].get("nested"):
+        return ""
+    try:
+        r = json.loads((Path(perf_dir) / "recipes" / "main.json").read_text())
+        limits, device = r["limits"], r["device"]
+        gb = float(limits["memory_gb"])
+        vram = f" --vram-gb {float(limits['vram_gb']):g}" if limits.get("vram_gb") else ""
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    tokens = heavy[0][0]["tokens"]
+    tokens = tokens[1:] if tokens[0] == "time" else tokens
+    tokens = tokens[:next((i for i, t in enumerate(tokens) if re.match(r"\d*[<>]", t)), len(tokens))]
+    return f"This is the mission's own program. To see what it prints, run: `perfctl guard --memory-gb {gb:g} --device {device}{vram} -- {shlex.join(tokens)}`. "
+
+
 def decide(cmd: str, perf_dir=None) -> dict:
     if os.environ.get("AIPERF_HEAVY_GATE", "on").strip().lower() in ("off", "0", "false", "no"):
         return {"allow": True, "what": None, "reason": "heavy gate disabled"}
@@ -164,7 +182,7 @@ def decide(cmd: str, perf_dir=None) -> dict:
     if all(_guarded(s["tokens"]) for s, _ in heavy) and not re.search(r"&\s*$|\bnohup\b|\bsetsid\b|\bdisown\b", cmd):
         return {"allow": True, "what": ", ".join(hits), "reason": "runs under the resource guard"}
     return {"allow": False, "what": ", ".join(hits),
-            "reason": "Heavy jobs run only under the resource guard so they cannot exhaust RAM or starve the desktop: "
+            "reason": _guarded_line(heavy, perf_dir) + "Heavy jobs run only under the resource guard so they cannot exhaust RAM or starve the desktop: "
                       "`perfctl inventory` first, then `perfctl capture --recipe ...` (preflight + guard) or "
                       "`perfctl guard --memory-gb <peak RAM GB> --device gpu|cpu [--vram-gb <peak GPU GB>] -- <command>`. "
                       "Do not background it (&, nohup)."}
