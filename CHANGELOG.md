@@ -33,10 +33,13 @@
 - Part times of one run are shares of one run, also when the measured command runs the program several times (`--trials 5`, or the same answer printed five times). When nothing says so, `time` asks (`--runs N`). An answer that the measured command shows only as a digest is recognised in a timed copy that prints the answer itself. When the two outputs have nothing in common, `time` says that they cannot be compared, not that the answer is wrong.
 - Fewer calls at the end of a mission: a refused `close` ends with the one line that supplies everything it still misses, and a closed one prints before and after, also for one run, and says that no further timing is needed.
 - A number for the time without a name has to cover at least half of it. "Got slower" leaves out parts that hardly count. A refused `--does` says which one is too vague. `status` shows no invented goal.
-- Part times taken while the project holds an unchecked change count as measured only when the command uses the copy of the best version that `check` made. Before, a run in the image of the changed Dockerfile was recorded for the best version.
+- Part times taken while the project holds an unchecked change count only when the command uses the copy of the best version that `check` made. Before, a run in the image of the changed Dockerfile was recorded for the best version.
 - When the measured command is a script that runs the program and prints its time in a JSON field, `start` takes that field as the number to improve; `--metric wall_seconds` times the whole command. The measured field is left out when printed answers are compared (`outputs.leave_out`), so no answer script is needed for it.
 - A part whose time was added up over several workers is counted with its share of the sum, not dropped. `time` names every number that it leaves out.
 - `start` prints no guide about models for a CPU program without a model.
+- When the program is changed before any part was timed, a hook says so once and names a copy of the best version to time. `check` repeats why the last timing did not count.
+- A goal that the program reports itself is taken as one run and not divided by `--trials`. A command that took much less time than that number is only claimed.
+- `close --why "<any name>=..."` may name the time that had none.
 - A refused direct run of the mission's own program names the line that may run instead.
 - `start` replaces a mission in which nothing was measured yet. A changed goal has to be confirmed again.
 - After a mission is closed the reminder stays quiet until /perf is called again. The report's "What is left" shows the time without a name and its reason.

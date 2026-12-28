@@ -1840,6 +1840,8 @@ def _times_seen(m: Mission, cmd: list, g: dict, kept: dict) -> None:
     whole = light.whole_seconds(base, wall, found)
     full = whole
     whole, runs = light.one_run(m, whole, wall, found, recipe, kept["original"])
+    quick = light.too_quick(m, whole, wall, runs)
+    away, answered = quick or away, False if quick else answered
     if alone or base["metric"] == "wall_seconds":
         found = light.side_by_side(found, whole, alone)
     if not found or sum(found.values()) > light.OVERLAP * whole:
@@ -1847,14 +1849,14 @@ def _times_seen(m: Mission, cmd: list, g: dict, kept: dict) -> None:
               "each other", file=sys.stderr)
         return
     shares = {k: v / whole for k, v in found.items()}
-    if not light.note_times(m, shares, " ".join(cmd)[:300], whole, answered, runs if whole < full else None, beside):
-        print("perfctl guard: these part times are not on record for the best version, because the project has changes that were not checked yet", file=sys.stderr)
+    if not light.note_times(m, shares, " ".join(cmd)[:300], whole, answered, runs if whole < full else None, beside, away):
+        print("perfctl guard: these part times are not on record for the best version, because the project has changes that were not checked yet. " + light.copy_hint(m), file=sys.stderr)
         return
     if answered is not False:
         light.list_times(m, shares)
     print("perfctl guard: recorded as part times of the best version: " + ", ".join(f"{k} {v:.0%}" for k, v in sorted(shares.items(), key=lambda kv: -kv[1]))
           + (f". Claimed only: {away or 'the command did not give the program' + chr(39) + 's answer'}" if answered is False else "") + (f". Shares of one run of {whole:.3g} s: the measured command runs the program {runs} times" if whole < full else
-             "" if runs else f". Attention: {light.ask_runs(full, wall)}") + f". {light.advise(m)['why']}", file=sys.stderr)
+             "" if runs or quick else f". Attention: {light.ask_runs(full, wall)}") + f". {light.advise(m)['why']}", file=sys.stderr)
 
 
 def cmd_guard(a, m):
@@ -2296,7 +2298,7 @@ def cmd_left(a, m: Mission):
          "next": light.advise(m)["why"], **_part_guide(m)}, True)
 
 
-def _reasons(items: list | None, parts) -> dict:
+def _reasons(items: list | None, parts, unnamed: bool = False) -> dict:
     """{part: what was measured} from --why "<part>=<what you measured>"."""
     whys = {}
     for w in items or []:
@@ -2305,6 +2307,9 @@ def _reasons(items: list | None, parts) -> dict:
             whys[light.REST] = why.strip()
             continue
         name = light.same_part(name.strip(), parts)
+        if name not in parts and why.strip() and unnamed and light.REST not in whys and not any(w.split("=")[0].strip().lower() == light.REST for w in items):
+            whys[light.REST] = f"{name}: {why.strip()}"  # a name for the time that had none
+            continue
         if name not in parts or not why.strip():
             sys.exit(f"perfctl: --why {w!r}: write \"<part>=<what you measured>\" for one of: {', '.join([*parts, light.REST])}")
         whys[name] = why.strip()
@@ -2677,8 +2682,7 @@ def cmd_check(a, m: Mission):
                  f"it belongs to: {', '.join(p['name'] for p in doc['parts'])}. A change to the build, the image or the interpreter: --part \"{light.EVERYTHING}\". A part that is really new: --untimed \"<why it is not in the list>\"")
     if asks == "times":
         sys.exit(f"perfctl: not timed yet, and your files are as you left them. No part times of the best version are on record, so nothing would show that this change went to the largest "
-                 f"part. The best version without your change is in {snapshot.best_copy(m, n)}: put timers around its parts there, let it print a line `<part>=<seconds>` for each and "
-                 f"still give the answer, run it the way the original runs with `perfctl time -- <command>`, then the same check. When that cannot be done: --untimed \"<why>\"")
+                 f"part.{light.not_counted(m)} {light.copy_hint(m)}. Then the same check. When that cannot be done: --untimed \"<why>\"")
     if asks == "work":
         gone = [x.strip()[:140] for x in doubts.lines_changed(m, n, files)[1].splitlines() if len(x.strip()) > 3]
         sys.exit("perfctl: not timed yet, and your files are as you left them. This work has to stay, and the answer check cannot see when it is left out:\n  - " + "\n  - ".join(
@@ -3023,6 +3027,8 @@ def cmd_time(a, m: Mission):
     away, answered = beside or away, False if beside else answered
     full = whole
     whole, runs = light.one_run(m, whole, wall, found, main_recipe, original, a.runs)
+    quick = None if a.tried or light.in_system(m) else light.too_quick(m, whole, wall, runs)
+    away, answered = quick or away, False if quick else answered
     unseen = away or ("what the command printed cannot be compared with the recorded answer: they have nothing in common. That does not mean that the answer is wrong. Let the timed copy print the "
                       "same fields as the measured command, or a digest of its answer that the measured command prints too" if not outputs.comparable(m.root, original, g["stdout"]) else "the command did not give the program's answer, so nothing shows that these are times of its work. Let the timed copy do the whole job and "
               + ("print the answer" if ((original.get("outputs") or {}).get("rule") or {}).get("file") == outputs.PRINTED else "write the result file into its own folder")
@@ -3050,20 +3056,20 @@ def cmd_time(a, m: Mission):
     scaled = summed > sum(found.values()) + 1e-9
     outside = {} if base["metric"] == "wall_seconds" else {k: round(v, 4) for k, v in found.items() if v > whole * light.LONGER}
     found = {k: v for k, v in found.items() if k not in outside}
-    best = light.note_times(m, {k: v / whole for k, v in found.items()}, " ".join(cmd)[:300], whole, answered, runs if whole < full or a.runs else None, beside)
+    best = light.note_times(m, {k: v / whole for k, v in found.items()}, " ".join(cmd)[:300], whole, answered, runs if whole < full or a.runs else None, beside, unseen if answered is False else None)
     total = sum(found.values())
     doc = light.list_times(m, {k: v / whole for k, v in found.items()}, answered is not False) if best and found else None
     moved, slower = light.since_before(m) if best and answered is not False else ({}, [])
     out({"recorded" if best else "timed_but_not_counted": {k: round(v, 4) for k, v in sorted(found.items(), key=lambda kv: -kv[1])}, "best_version_takes": base["median"],
          **({"one_run_takes": round(whole, 4), "about_the_runs": f"the measured command runs the program {runs} times, so these are shares of one run"} if whole < full else
-            {"several_runs?": light.ask_runs(full, wall)} if runs is None else {}),
+            {"several_runs?": light.ask_runs(full, wall)} if runs is None and not quick else {}),
          "shares": {k: f"{v / whole:.0%}" for k, v in sorted(found.items(), key=lambda kv: -kv[1])},
          **({"not_in_the_goal": outside, "about_them": f"longer than the {base['metric']} of the best version, so they are not part of it and were not recorded. Parts that ran at the same time as others: run it again with --parallel"} if outside else {}),
          **({"ran_side_by_side": f"the parts add up to {summed:.3g} s in a run of {whole:.3g} s, so each is counted with its share of that sum"} if scaled else {}),
          **({"not_recorded": f"{', '.join(f'{k}={v:.4g}' for k, v in long.items())}: more than the {wall:.3g} s that the command took, on all its processors together. If these are times, let the script print seconds"} if long else {}),
-         **({} if best else {"not_the_best_version": "the project has changes that were not checked yet, so these times count for no `--part`. "
-                             "Time the parts before you change the project, or after `check`"}),
-         **({"claimed_not_measured": unseen} if answered is False else {}),
+         **({} if best else {"not_the_best_version": "the project has changes that were not checked yet, and nothing shows that this command ran the best version, so these times count for no `--part`. "
+                             + light.copy_hint(m)}),
+         **({"claimed_not_measured": unseen} if answered is False and best else {}),
          **({"before_and_now": {k: v[:2] for k, v in moved.items()}} if moved else {}),
          **({"got_slower": f"{', '.join(slower)}: a change since version {min(moved[k][2] for k in slower)} costs that. Take that one out, or repair it, and check"} if slower else {}),
          **({"no_name_yet": doc["unexplained"]} if doc else {"overlap": "the parts add up to more than the run: name parts that do not contain each other, or add --parallel when they ran at the same time"} if
@@ -3111,7 +3117,7 @@ def _light_close(a, m: Mission):
         if not doc:
             sys.exit(f"perfctl: --why needs the parts of the best version: {light.split(m)}")
         light.note_leftovers(m, {p["name"]: p["share"] for p in doc["parts"]}, {p["name"] for p in doc["parts"] if p["measured"]},
-                             _reasons(a.why, [p["name"] for p in doc["parts"]]), {p["name"] for p in doc["parts"] if p.get("worked_out")})
+                             _reasons(a.why, [p["name"] for p in doc["parts"]], doc["unexplained"] > light.BIG_PART), {p["name"] for p in doc["parts"] if p.get("worked_out")})
     todo = light.unfinished(m) if base and not a.stopped else None
     said = light.only_said(m) if base and not a.stopped and not light.spent(m) else None
     if said == light.REST:

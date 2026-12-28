@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PostToolUse(Write|Edit|MultiEdit): validate hand-off documents written under .perf/."""
+"""PostToolUse(Write|Edit|MultiEdit): validate hand-off documents written under .perf/. In every profile: say once when the program is changed before its parts were timed."""
 import json
 import sys
 from pathlib import Path
@@ -7,15 +7,28 @@ from pathlib import Path
 from _common import at_least, block, disabled, mission_for, read_input, rel_to_perf
 
 from aiperf import contract as C
-from aiperf import snapshot, stoprules
+from aiperf import light, snapshot, stoprules
 from aiperf.preflight import inventory_path
 from aiperf.state import goal_problems, read_json, workload_problems
 
 
+def early(data: dict) -> None:
+    try:
+        m = mission_for(data)
+        say = light.edited_early(m) if m.exists() else None
+        if say:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": say}}))
+    except Exception:  # noqa: BLE001  a reminder that fails must not disturb the work
+        pass
+
+
 def main():
-    if disabled() or not at_least("standard"):
+    if disabled():
         return
     data = read_input()
+    early(data)
+    if not at_least("standard"):
+        return
     ti = data.get("tool_input") or {}
     path = ti.get("file_path") or ti.get("path") or ""
     m = mission_for(data)

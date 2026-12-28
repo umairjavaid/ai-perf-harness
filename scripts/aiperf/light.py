@@ -480,22 +480,23 @@ def unjudged(m: Mission) -> list[dict]:
     return [r for r in read_jsonl(m.root / "timings.jsonl") if r.get("unjudged")]
 
 
-def note_times(m: Mission, shares: dict, source: str, whole: float | None = None, answered: bool | None = None, runs: int | None = None, beside: str | None = None) -> bool:
+def note_times(m: Mission, shares: dict, source: str, whole: float | None = None, answered: bool | None = None, runs: int | None = None, beside: str | None = None, why: str | None = None) -> bool:
     """Store part times that perfctl saw itself. True when they are about the best version, False when the project was already edited.
 
     `whole`: the seconds that the shares are of. `answered` is False when the timed copy did not give the program's answer: such times are
     kept as claimed, because nothing shows that they are the program's."""
     changed = bool(edits(m))
     copied = changed and not beside and answered is not False and snapshot.copy_folder(m, m.next_iteration()).is_dir()  # `check` gave Claude the best version in a folder to time
-    best = copied or bool(beside) or not changed
+    best = copied or not changed
     append_jsonl(m.root / "timings.jsonl", {"version": m.baseline()["iteration"], "best": best, "shares": {k: round(v, 4) for k, v in shares.items()},
                                             **({"of_seconds": whole} if whole else {}), **({"runs": runs} if runs else {}), "source": source, "at": now_iso(),
-                                            **({"answer": False} if answered is False else {}), **({"of_the_copy": True} if copied else {})})
+                                            **({"answer": False} if answered is False else {}), **({"of_the_copy": True} if copied else {}),
+                                            **({"why": why or "the project held a change that was not checked yet"} if not best or answered is False else {})})
     return best
 
 
 def beside_copy(m: Mission, cmd: list) -> str | None:
-    """Why these times are only claimed for the best version: the project holds a change that was not checked, `check` has put the best version into a
+    """Why these times do not count for the best version: the project holds a change that was not checked, `check` has put the best version into a
     folder, and this command does not use that folder. It may run the changed files, or the image that they name."""
     folder = snapshot.copy_folder(m, m.next_iteration())
     if not folder.is_dir() or not edits(m) or any(str(folder) in t or folder.name in t for t in _command_texts({"command": cmd}, snapshot.project(m))[0]):
@@ -642,6 +643,8 @@ def one_run(m: Mission, whole: float, wall: float, found: dict, recipe: dict, or
     if whole <= wall * MANY:
         return whole, 1  # the timed command did as much as the measured one
     known = said or known_runs(m) or None
+    if known is None and m.baseline()["metric"] != "wall_seconds":
+        return whole, None  # the program's own number is that of one run already, as far as anybody can tell
     if known is None:
         copy = m.root / str((original.get("outputs") or {}).get("copy"))
         rule = (original.get("outputs") or {}).get("rule") or {}
@@ -653,6 +656,34 @@ def one_run(m: Mission, whole: float, wall: float, found: dict, recipe: dict, or
     if parts * known > whole * MANY:
         return whole, None  # that many runs do not fit into the measured time
     return max(whole / known, parts), known
+
+
+def too_quick(m: Mission, whole: float, wall: float, runs: int | None) -> str | None:
+    """Why this command cannot have done the work of the best version: all of it took much less time than the program itself reports for one run."""
+    b = m.baseline()
+    if runs or b["metric"] == "wall_seconds" or whole <= wall * MANY:
+        return None
+    return (f"the whole command took {wall:.3g} s, and the best version's own {b['metric']} is {whole:.3g} s. So this was another version, or it did less work. If that number holds several runs, "
+            "repeat this with --runs <how many>")
+
+
+def copy_hint(m: Mission) -> str:
+    """Where the best version is when the project already holds a change, and how to time it."""
+    return (f"The best version without your change is in {snapshot.best_copy(m, m.next_iteration())}: put timers around its parts there, let it print a line `<part>=<seconds>` for each and still "
+            "give the answer, and run it from that folder the way the original runs, with `perfctl time -- <command>`. Your change stays in the project meanwhile")
+
+
+def edited_early(m: Mission) -> str | None:
+    """Said once, when the program was changed before any part time is on record: afterwards the times are of another version."""
+    if not on(m) or in_system(m) or m.status() != "active" or not m.baseline() or m.ledger() or timings(m) or leftovers(m) or snapshot.copy_folder(m, m.next_iteration()).is_dir() or not edits(m):
+        return None
+    return f"aiperf: the program was changed before any part time is on record, and `perfctl check` will ask for them. {copy_hint(m)}"
+
+
+def not_counted(m: Mission) -> str:
+    """Why the last part times for this version are not on record as measured, for a `check` that misses them."""
+    row = next((r for r in reversed(read_jsonl(m.root / "timings.jsonl")) if r.get("shares")), None)
+    return f" The last timing ({', '.join(row['shares'])}) did not count: {row['why']}." if row and row.get("why") and row["version"] == m.baseline()["iteration"] else ""
 
 
 def ask_runs(whole: float, wall: float) -> str:

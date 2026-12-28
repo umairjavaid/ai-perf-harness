@@ -615,7 +615,8 @@ class LightMissionTest(unittest.TestCase):
         folder = Path(re.search(r"\S*/aiperf-best-\w+-\d+", says).group(0).rstrip(":"))
         self.addCleanup(shutil.rmtree, folder, True)
         res = self.time_parts(load=0.5, score=0.2)  # some other folder: it may hold the changed files
-        self.assertIn(str(folder), res["claimed_not_measured"])
+        self.assertIn(str(folder), res["not_the_best_version"])
+        self.assertNotIn("claimed_not_measured", res)
         self.assertEqual(light.timings(Mission(s.dir / ".perf")), {})
         gives = f"open(r'{folder}/out.json', 'w').write({(s.dir / 'out.json').read_text()!r})\n"
         (folder / "timed.py").write_text(timers(load=0.5, score=0.2) + gives)
@@ -657,6 +658,48 @@ class LightMissionTest(unittest.TestCase):
     def test_an_ordinary_program_gets_no_guide_about_models(self):
         res = self.s.run('start "faster token decoding feature" --run "python3 app.py" --output - --keep "all of it" --device cpu --memory-gb 0.5')
         self.assertIn("[ordinary-program]", res["guide"][0])
+
+    def test_a_program_changed_before_its_parts_were_timed(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        self.app.write_text(app(0.1, 0.3))
+        hook = lambda: s._hook("post_write", tool_name="Edit", tool_input={"file_path": str(s.dir / "app.py")}).stdout  # noqa: E731
+        said = hook()
+        folder = Path(re.search(r"/\S*aiperf-best-\w+-\d+", said).group(0))
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.assertIn("before any part time", said)
+        self.assertIn("load", (folder / "app.py").read_text())
+        self.assertEqual(hook(), "")  # once
+        (folder / "app.py").write_text("# with timers\n")
+        says = s.run('check "x" --part load --less none --does "app.py:load() loads them"', ok=False, bare=True)
+        self.assertIn(str(folder), says)
+        self.assertEqual((folder / "app.py").read_text(), "# with timers\n")
+        self.time_parts(answer=False, load=0.1, score=0.3)
+        self.assertRegex(s.run("status --json") and (s.dir / ".perf/timings.jsonl").read_text(), '"why"')
+
+    def test_check_says_why_the_last_timing_did_not_count(self):
+        row = {"version": 0, "best": False, "shares": {"load": 0.5}, "why": "the project held a change that was not checked yet"}
+        with mock.patch.object(light, "read_jsonl", return_value=[row]):
+            self.assertIn("The last timing (load) did not count: the project held", light.not_counted(mock.Mock(baseline=lambda: {"iteration": 0}, root=Path("/x"))))
+            self.assertEqual(light.not_counted(mock.Mock(baseline=lambda: {"iteration": 1}, root=Path("/x"))), "")
+
+    def test_a_number_that_is_of_one_run_already_is_not_divided(self):
+        m = lambda metric: mock.Mock(root=Path("/nowhere"), baseline=lambda: {"metric": metric})  # noqa: E731
+        five = {"command": ["python3", "measure.py", "--trials", "5"]}
+        with mock.patch.object(light, "read_jsonl", return_value=[]), mock.patch.object(light.snapshot, "project", return_value=Path("/nowhere")):
+            self.assertEqual(light.one_run(m("seconds"), 10.0, 1.0, {"fetch": 0.9}, five, {}), (10.0, None))
+            self.assertEqual(light.one_run(m("wall_seconds"), 50.0, 10.0, {"fetch": 9.7}, five, {}), (10.0, 5))
+        self.assertIn("another version", light.too_quick(m("seconds"), 10.0, 1.0, None))
+        self.assertIsNone(light.too_quick(m("seconds"), 10.0, 9.0, 1))
+        self.assertIsNone(light.too_quick(m("wall_seconds"), 10.0, 1.0, None))
+
+    def test_the_time_without_a_name_may_get_one(self):
+        import perfctl as engine
+        self.assertEqual(engine._reasons(["container start=0.4 s with an empty script"], ["load"], True), {light.REST: "container start: 0.4 s with an empty script"})
+        with self.assertRaises(SystemExit):
+            engine._reasons(["container start=0.4 s"], ["load"], False)
 
     def test_a_number_for_the_time_without_a_name_has_to_cover_half_of_it(self):
         doc = {"unexplained": 0.4, "parts": [{"name": "score"}]}
