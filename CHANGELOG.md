@@ -23,6 +23,7 @@
 ### Changed
 - A mission learns from earlier ones on the same program (the same folder, or the same command with the same files): `start` names what was tried, and `next` says it for the part at hand, kept or not, with the number.
 - The safety check reads `$'...'` with its escapes filled in, as bash does. A part that takes nearly all of the time is no longer taken for the total.
+- Fifteen findings of a sixth independent review (`tests/test_review_sixth.py`). The gate judges a word that `$(echo ...)` prints, and refuses a perfctl command that is only known when it runs. The record no longer opens from help text, from a command that sets something, or on another field than the one the user's words name. Reading a statistic called `load` is no load, and the user may say later that a system is live. A target of 0 and a rate get an answer from `next`; `measure --time` also runs when the original was measured before.
 - One shared word no longer names a guide: Claude chooses from three when none is clear. `shared-gpu` leads to `gpu-driver-runtime`, `many-small-operations` to `pytorch-hygiene`, and five guides about missing hardware reach their agent.
 - For a system reached only through commands, the hardware of this machine no longer rules a specialist out.
 - The unit of the goal's number is read from what the command prints or from the metric's name (`p95_ms`). An undo counts only when the best version's number is back, not when it is better.

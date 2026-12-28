@@ -122,6 +122,7 @@ def after(m: Mission, session: str | None, cmd: str, result=None) -> str | None:
 
 
 SPEED = re.compile(r"latency|time|throughput|_m?s$|per_s|second|speed|rate|p\d\d", re.I)
+FASTER = re.compile(r"\b(?:fast\w*|slow\w*|speed\w*|quick\w*|latenc\w*|time|seconds?|throughput)\b", re.I)
 MUST_NOT_RISE = re.compile(r"error|fail|drop|timeout|reject|violation", re.I)
 MUST_NOT_FALL = re.compile(r"complet|success|accura|quality|recall|correct|served|samples|processed", re.I)
 
@@ -134,9 +135,13 @@ def _numbers(result) -> dict:
 
 def _metric(goal: str, fields: dict) -> str | None:
     """The one field that the user's words name; the only one there is; None when it is a guess."""
+    goal = re.sub(r"\b(\w*(?:error|fail|drop|timeout|reject|success|completion)\w*)\s+rates?\b", r"\1", goal, flags=re.I)  # not the field `rate`
     asked = [k for k in fields if not MUST_NOT_RISE.search(k) and not MUST_NOT_FALL.search(k)]
     words = set(re.findall(r"[a-z]+\d*", goal.lower()))
     score = {k: len(words & set(re.findall(r"[a-z]+\d*", k.lower().replace("_", " ")))) for k in asked}
+    singular = {w.rstrip("s") for w in words}
+    if not any(score.values()) and not FASTER.search(goal) and any(singular & {w.rstrip("s") for w in re.findall(r"[a-z]+", k.lower().replace("_", " "))} for k in fields if k not in asked):
+        return None  # the words name a field such as `errors`, so none of the others is what the user means
     best = [k for k in asked if score[k] == max(score.values()) > 0]
     return best[0] if len(best) == 1 else asked[0] if len(asked) == 1 and SPEED.search(asked[0]) else None
 
@@ -273,12 +278,30 @@ def guide_before(m: Mission) -> str | None:
     return doc.get("guide") if time.time() - float(doc.get("at") or 0) < 3600 else None
 
 
+CHANGES = re.compile(r"^(?:set|unset|apply|scale|update|patch|edit|create|delete|remove|add|enable|disable|restart|start|stop|deploy|rollout|rollback|tune|configure|change|move|resize|undo|reset|revert|assign|pin|cordon|drain)(?:$|[-_])", re.I)
+
+
+def _only_tells_or_changes(cmd: str) -> bool:
+    """Help, a version or printed text measures nothing, and a command that sets something is no measurement to repeat."""
+    try:
+        toks = shlex.split(cmd)
+    except ValueError:
+        return True
+    i = livecheck.program(toks)
+    if i is None:
+        return True
+    name, rest = toks[i].rsplit("/", 1)[-1], toks[i + 1:]
+    words = [t for t in rest if not t.startswith("-")][:2]
+    return bool({"--help", "--version", "--usage"} & set(rest) or rest == ["-h"] or len(rest) == 2 and rest[1] == "-h" or "help" in words[:1]
+                or re.match(r"(python|pypy|node|perl|ruby)[\d.]*$", name) and {"-c", "-e"} & set(rest) or any(CHANGES.match(w) for w in words) or "--set" in rest)
+
+
 def _measures(cmd: str, result) -> tuple[str, list]:
     """The command that just ran and the numbers it printed, when it is one plain command: then it may be the one to measure with."""
     text = str(result.get("stdout") or "") if isinstance(result, dict) else str(result or "")  # perfctl reads the number there
     fields = [k for line in text.splitlines() for k, v in light._fields(line).items() if isinstance(v, (int, float)) and not isinstance(v, bool)]
     fields = fields or [k for k, v in light.said_numbers(text).items() if len(v) == 1]  # in plain words, each once
-    if len(cmd) > 500 or not cmd.strip() or livecheck.classify(cmd)["hits"]:
+    if len(cmd) > 500 or _only_tells_or_changes(cmd) or not cmd.strip() or livecheck.classify(cmd)["hits"]:
         return "", []  # what perfctl would refuse to run
     if any(re.search(r"\.(?:py|sh|js|ts|rb|pl|R|jl)$", t) and not t.startswith("/") for t in cmd.split()):
         return "", []  # a program of this folder: both ways are open

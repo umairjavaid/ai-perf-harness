@@ -2189,10 +2189,10 @@ def cmd_measure(a, m: Mission):
     if light.on(m):
         if a.time:
             _refuse_live(m, a.time, "--time")
-        began, had = time.time(), bool(m.baseline())
+        began = time.time()
         _light_measure(a, m)
-        if a.time and not had:
-            _time_too(a, m, began, "The part times of the original:", "the program is measured")
+        if a.time:
+            _time_too(a, m, began, "The part times of the best version:" if m.ledger() else "The part times of the original:", "the program is measured")
         return
     recipe = _main_recipe(a, m)
     _refuse_if_tampered(m, "measure")
