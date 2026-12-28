@@ -4,7 +4,8 @@ import json
 
 from _common import disabled, mission_for, read_input
 
-from aiperf import nudge
+from aiperf import nudge, trace
+from aiperf.state import now_iso
 
 
 def main():
@@ -20,8 +21,11 @@ def main():
         return
     m = mission_for(data)
     nudge.note(m, data.get("session_id"), ti["command"], data.get("tool_response"))
+    if m.exists() and "perfctl" in ti["command"] or nudge.watched(data.get("session_id")) is not None:
+        trace.session(m, data, now_iso())  # also without a mission: work that nothing measured must not look like no work
     say = nudge.after(m, data.get("session_id"), ti["command"], data.get("tool_response"))
     if say:
+        trace.reminder(m, say, now_iso())
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": say}}))
 
 

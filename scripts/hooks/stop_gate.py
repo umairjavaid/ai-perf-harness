@@ -4,12 +4,13 @@ the goal and before any change was judged (standard and strict profiles; minimal
 
 After /perf, in every profile: Claude is sent back once when its message names a higher gain than the record, and the user gets one line from the record itself: the
 gain, or that there is no record or that it is still open (aiperf/ending.py)."""
+import contextlib
 import json
 import sys
 
 from _common import at_least, block, disabled, mission_for, read_input
 
-from aiperf import ending, light, snapshot
+from aiperf import ending, light, snapshot, story
 from aiperf.state import read_json
 
 
@@ -41,6 +42,8 @@ def main():
     if waiting(data):
         return
     m = mission_for(data)
+    with contextlib.suppress(Exception):  # counting tokens must never keep a turn from ending
+        story.after_turn(m)
     if not data.get("stop_hook_active"):
         gates(m)
     record(m, data)

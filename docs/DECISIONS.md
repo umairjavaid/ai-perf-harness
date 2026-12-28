@@ -2,6 +2,18 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-032 AIPERF's own work is logged beside the record and told as a story (accepted, 2026-12-28)
+
+**Problem.** The owner asked for monitoring of the harness itself, for the engineer and for teams. The record says what was decided and measured. It did not say which session and model worked on it, what a step cost, which skills were opened, or how often Claude was sent back. A session that never opened a mission looked like no work at all; in one test round that was 7 of 8 sessions on systems reached only through commands. The owner had rejected a dashboard and wants plain reports that tell the story step by step.
+
+**Class.** Open source core for one mission; the table over folders is a shared interface. There is no list of projects, no server and no account, so nothing here coordinates teams. A shared, protected or hosted history stays outside this repository.
+
+**Decision.** `perfctl` writes a row per command, and the hooks a row per reminder and session, to `.perf/trace.jsonl`. At the end of a turn the Stop hook counts the tokens from the client's session file into `.perf/usage.json`. `perfctl story` joins both with the ledger and verdicts. The log decides nothing: no verdict, gate or stop rule reads it, a fault in it changes no command, and what is missing is named. Claude's context gets nothing new.
+
+**Alternatives.** Claude Code's OpenTelemetry export (DP-5) is documented, but it has no file target, so every user would run a receiver. A hook on every tool call costs time on each call and still has no tokens. Token counts written by Claude would cost tokens and could be wrong. Putting the log into the integrity chain would rewrite a hash per command for something that proves nothing.
+
+**Trade-off.** The session file's form is not documented (D-030 refused to judge from it for that reason), so a new client can make the tokens unknown until `trace.py` is adapted. Time spent at a permission prompt counts as work. Success: for a recorded session the counts equal the client's own total, and a reader can say after one page what was done, why and what it cost.
+
 ## D-031 A gain must survive the obvious doubts, and a version holds only Claude's work (accepted, 2026-12-26)
 
 **Problem.** An audit of how AIPERF can fail found gains that were none: work moved out of the timed part, a result stored by the first run and read by the next, an answer written into the code, a side file no longer written, and a machine that became faster between two measurements. Dropping a version also dropped what the user had edited meanwhile. On the team route a cheap fix to a small part could come before the largest one, and three small gains on small parts could end a mission.

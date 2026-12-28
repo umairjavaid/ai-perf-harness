@@ -190,10 +190,10 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Open:** a merge is blocked only once the owner makes the checks `audit / contracts` and `audit / mutants` required for `main`. Behaviour with a real model and real hardware is not in it.
 
 ### OBS-1 Mission trace with tokens and cost (F15)
-- **Priority:** P2. **Status:** Not started. **Depends on:** SAFE-5. **Design:** DP-5.
-- **Accept:** one timeline of commands, agents, tool calls, tokens and cost per iteration. No server.
-- **Tests:** a recorded session whose totals match the client's own.
-- **Open:** Claude Code documents no file target for its telemetry.
+- **Priority:** P2. **Status:** Tested (D-032). **Depends on:** SAFE-5. **Design:** DP-5.
+- **Accept:** one timeline of commands, agents, skills and tokens per iteration. No server.
+- **Tests:** `tests/test_story.py`, with a recorded session whose totals match the client's own; `tests/client/record_story.py` records it again with a newer client.
+- **Open:** single tool calls and prices are left out. The client's session file has no documented form, so a new version can make the tokens unknown. No real mission has been told with it yet.
 
 ## Phase 5: real workloads
 

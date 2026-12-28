@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **Watching AIPERF itself** (`aiperf/trace.py`, `aiperf/story.py`, D-032). `perfctl story` tells a mission step by step: what was measured, decided and why, which agents, skills and guides were used, what was refused, and the time and tokens of each step. `perfctl missions [folders]` puts many missions in one table and names those left open, never measured or changed, and work that never got a mission. Local only; `AIPERF_TRACE=off` switches the log off.
 - Book details that only the agents' files named are now in the skills (GPU process checkpoints, tensor memory, DP4A, decode kernels, compiler stages, SimpleFSDP and others). A test keeps it so. They were written from the book, not tried on hardware.
 - **Doubts about a gain** (`aiperf/doubts.py`, D-031). `check` compares more than the program's answer: files that every run of the original wrote, a first run much longer than the later ones, new stored data, code that keeps results outside the project, and a printed time that improves while the whole run does not (looked at again when only the runs in turn show the gain). Such a version is judged only with `--because "<why>"`, and the record, the report and the user get both.
 - `perfctl measure --second "<command>"` names a second input. The program's answer to it is compared too, untimed, so a version that returns a stored answer is dropped.

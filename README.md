@@ -149,7 +149,7 @@ These rules are code in `perfctl` and the hooks, not advice in a prompt. "Team" 
 | Around agents | `post_agent`, `subagent` | record who was asked and what came back |
 | Claude wants to stop | `stop_gate` | sends Claude back when a contract still waits for its verdict; reminds once when a version was not measured; after `/perf`, shows you the recorded gain and sends Claude back once when it names a higher one |
 
-`AIPERF_HOOK_PROFILE=minimal` keeps only the safety gates and the protection of results. `AIPERF_HOOKS=off` switches all hooks off. Every refusal in a mission is logged in `.perf/audit.jsonl`.
+`AIPERF_HOOK_PROFILE=minimal` keeps only the safety gates and the protection of results. `AIPERF_HOOKS=off` switches all hooks off. Every refusal in a mission is logged in `.perf/audit.jsonl`. Afterwards `perfctl story` tells the mission step by step, with what AIPERF used and the time and tokens of each step.
 
 ## Commands
 

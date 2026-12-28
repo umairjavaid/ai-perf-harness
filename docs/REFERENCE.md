@@ -111,6 +111,16 @@ Set `AIPERF_HOOK_PROFILE`:
 
 Every refusal is logged to `.perf/audit.jsonl`, without what looks like a password or key. A gate that crashes or cannot read a mission file refuses the call and says how to repair the file. Ledgers, verdicts, the baseline, approvals and the inventory are tamper-evident: `perfctl verify` compares them with what perfctl last wrote, and verdicts are refused after an outside change until a human runs `perfctl verify --accept --by NAME --reason "..."`. This is evidence, not a lock: run untrusted agents as another user or in a container for a hard boundary.
 
+## Watching AIPERF itself
+
+`perfctl story` tells one mission from start to end, and `perfctl missions ~/work` lists many. `perfctl close` writes the story by itself, next to the report. Both print Markdown, or JSON with `perfctl --json` (schemas `aiperf.story/1` and `aiperf.missions/1`).
+
+- **Where it comes from.** Decisions and measurements are read from the ledger, the verdicts and the baseline. What AIPERF did beside them comes from `.perf/trace.jsonl` (one row per `perfctl` command, reminder and session) and `.perf/usage.json` (tokens per model call, and the skills that were opened). Code writes both; Claude spends no tokens on it.
+- **Tokens** are read from the session file that Claude Code keeps on your machine. Only counts, times, model names, skill names and the short task of each agent are copied, nothing else of the conversation. "Tokens read" counts the whole conversation again for every model call, as Claude Code does. Prices are not worked out.
+- **What it cannot see.** Its time includes the time a permission prompt waits for you. Everything a session does between two steps is counted, also other work. A command that is killed leaves no row. An agent's own skills are listed as loaded with it; whether it used them is not known. When Claude Code changes its file, the tokens are reported as not known, and nothing else changes: no verdict and no gate reads them.
+- **Private.** Nothing is sent anywhere. Both log files are kept out of git. `reports/story.md` and `story.json` can be committed so that a team sees the cost too; they name goals, changes, file names and reasons, and never the text of a refused command.
+- **Off switch:** `AIPERF_TRACE=off`. Without hooks, tokens, agents and skills are missing and the story says so.
+
 `AIPERF_HOOKS=off` disables all hooks. The live-change gate is active only in projects with a `.perf/` mission unless `AIPERF_LIVE_GATE=always`.
 
 ## Commands
@@ -149,6 +159,8 @@ Single stages (inventory, baseline, profile, diagnose, plan, verify, one kernel)
 | `perfctl roster --applicable` | the agents that fit this machine and task |
 | `perfctl contract check`, `sweep`, `verdict [--before baseline --check-run F]`, `stop-check` | the experiment: one change, an optional one-parameter sweep, the verdict, the stop rules |
 | `perfctl regress --recipe F` | baseline recipe against the stored baseline; exit 3 on a regression (CI-friendly) |
+| `perfctl story` | the mission step by step, also while it runs: what was measured, decided and why, which agents, skills and guides were used, what was refused, and the time and tokens of each step (`reports/story.md`; `--json` for programs) |
+| `perfctl missions [folders]` | every mission below these folders in one table, how AIPERF was used in them, work that never got a mission, and which missions need a look; reads only |
 | `perfctl report`, `metrics`, `memory`, `failures` | the report, the harness scorecard, experience across missions |
 | `perfctl approve [--last]`, `approve-fallback`, `sandbox`, `pause`, `resume` | human only |
 

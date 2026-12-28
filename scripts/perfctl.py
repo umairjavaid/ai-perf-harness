@@ -1403,7 +1403,24 @@ def cmd_report(a, m: Mission):
     path.parent.mkdir(parents=True, exist_ok=True)
     text = redact.clean(text)
     path.write_text(text)
+    with contextlib.suppress(Exception):  # the story is told from the same record; a fault in telling it must not stop a mission from closing
+        from aiperf import story
+        story.save(m)
     print(text if a.print else f"written: {path}")
+
+
+def cmd_story(a, m: Mission):
+    """The mission step by step: what was measured, decided and why, what AIPERF used and was refused, and what each step cost."""
+    from aiperf import story
+    doc = story.save(m) if m.exists() else story.without(m)
+    out(doc if a.json else story.markdown(doc) if m.exists() else story.no_mission(doc), a.json)
+
+
+def cmd_missions(a, m: Mission):
+    """All missions below some folders, read from their own records."""
+    from aiperf import story
+    doc = story.across([Path(f) for f in a.folders] or [m.root.parent])
+    out(doc if a.json else story.table(doc), a.json)
 
 
 def cmd_sweep(a, m: Mission):
@@ -3458,6 +3475,10 @@ def main(argv=None):
     s.set_defaults(f=cmd_scenario)
     s = sub.add_parser("report", help="write .perf/reports/report.md from the ledger, verdicts and baseline")
     s.add_argument("--out"); s.add_argument("--print", action="store_true"); s.set_defaults(f=cmd_report)
+    s = sub.add_parser("story", help="the mission step by step, also while it runs: what was measured, decided and why, what AIPERF used, and the time and tokens of each step; writes .perf/reports/story.md")
+    s.set_defaults(f=cmd_story)
+    s = sub.add_parser("missions", help="every mission below these folders in one table, and which ones need a look: left open, never measured, a changed record")
+    s.add_argument("folders", nargs="*", help="default: this project, with its earlier missions"); s.set_defaults(f=cmd_missions)
     s = sub.add_parser("sweep", help="try the values of a contract's change.sweep (one parameter, at most six values) and name the best")
     s.add_argument("--contract", required=True); s.add_argument("--recipe"); s.add_argument("--trials", type=int, default=2)
     s.set_defaults(f=cmd_sweep)
@@ -3629,7 +3650,7 @@ def main(argv=None):
     COMMAND = COMMAND or a.cmd  # the command that was typed, not the steps it runs
     tools.add_to_path()
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario") and not m.exists():
+    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "missions", "story") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     try:
         if (m.root / integrity.INTENT).exists() and a.cmd != "verify":
@@ -3649,5 +3670,21 @@ def main(argv=None):
                  "any other file is the user's to repair: restore it, for example from git, or remove the damaged line, then run `perfctl verify`")
 
 
+def _logged() -> None:
+    """The command that was typed, with one row in .perf/trace.jsonl when it has ended (aiperf/trace.py)."""
+    from aiperf import trace
+    began, code = time.time(), 0
+    try:
+        main()
+    except SystemExit as e:
+        code = e.code
+        raise
+    except BaseException as e:
+        code = f"ended by {type(e).__name__}: {e}"
+        raise
+    finally:
+        trace.command(sys.argv[1:], began, time.time(), code)
+
+
 if __name__ == "__main__":
-    main()
+    _logged()
