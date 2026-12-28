@@ -14,8 +14,8 @@ Copy only the two programs, so that Claude does not see the prepared answers in 
 
 ```bash
 mkdir ~/pytorch-text && cd ~/pytorch-text
-curl -O https://raw.githubusercontent.com/umairjavaid/ai-perf-harness/v0.3.0-beta.1/examples/pytorch_text/train.py
-curl -O https://raw.githubusercontent.com/umairjavaid/ai-perf-harness/v0.3.0-beta.1/examples/pytorch_text/generate.py
+curl -O https://raw.githubusercontent.com/umairjavaid/ai-perf-harness/main/examples/pytorch_text/train.py
+curl -O https://raw.githubusercontent.com/umairjavaid/ai-perf-harness/main/examples/pytorch_text/generate.py
 python3 train.py
 git init -q && git add train.py generate.py && git commit -qm "original"
 claude --permission-mode default
@@ -27,7 +27,7 @@ Confirm the goal when Claude asks. At the end, read `.perf/reports/report.md` an
 ## Without Claude: see how a mission works
 
 ```bash
-git clone --branch v0.3.0-beta.1 https://github.com/umairjavaid/ai-perf-harness
+git clone https://github.com/umairjavaid/ai-perf-harness
 python3 ai-perf-harness/examples/pytorch_text/demo.py
 ```
 
