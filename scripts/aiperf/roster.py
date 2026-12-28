@@ -16,6 +16,19 @@ from .state import Mission, count, read_json
 ROSTER = Path(__file__).resolve().parent.parent.parent / "spec" / "roster.json"
 
 
+def installed_parts() -> str:
+    """"light" for a manual install made with --parts light (no agents), else "all". A plugin always has every agent."""
+    rec = read_json(ROSTER.parent.parent / "installed.json") or {}
+    return "light" if rec.get("parts") == "light" else "all"
+
+
+def team_missing() -> str | None:
+    if installed_parts() == "all":
+        return None
+    return ("the team route needs the agents, and this install has only the light route's parts. Install everything with "
+            "`python3 scripts/install.py --parts all` (from the aiperf checkout), then run this again")
+
+
 def load() -> dict:
     return json.loads(ROSTER.read_text())
 

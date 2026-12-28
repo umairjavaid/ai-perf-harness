@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import __version__  # noqa: E402
 from aiperf import contract as C  # noqa: E402
-from aiperf import failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, outputs, preflight, provenance, redact, snapshot, stats, stoprules, tools, window  # noqa: E402
+from aiperf import failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, outputs, preflight, provenance, redact, roster, snapshot, stats, stoprules, tools, window  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, keep_out_of_git, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, stable_hash, write_json  # noqa: E402
 
@@ -96,7 +96,9 @@ def cmd_init(a, m: Mission):
         if inv is None:  # study the machine first: fast and observe-only
             inv = hwprobe.probe()
             write_json(preflight.inventory_path(m), inv)
-        mode = "light" if doctor.small(inv) else "full"
+        mode = "light" if doctor.small(inv) or roster.team_missing() else "full"
+    elif mode in ("quick", "full") and roster.team_missing():
+        sys.exit(f"perfctl: refused: {roster.team_missing()}")
     route = doctor.route_line(read_json(preflight.inventory_path(m)) or {}, mode) if a.mode == "auto" else ""
     if fresh:
         raw = read_json(m.mission_path)
@@ -1451,12 +1453,21 @@ def cmd_search(a, m: Mission):
     cwd = (Path(recipe_file).parent / recipe.get("cwd", ".")).resolve() if not os.path.isabs(recipe.get("cwd", ".")) else Path(recipe["cwd"])
     base_env = jobenv.build(recipe, _budget_env(pf))
 
+    trees = {}
+    if flags.on("search_worktrees") and (rs.get("fingerprint") or rs.get("check")):
+        from aiperf import worktrees
+        try:
+            trees = worktrees.make(cwd, [search.config_fingerprint(c) for c in cands])
+        except worktrees.NoGit as e:
+            sys.exit(f"perfctl: search_worktrees: {e}")
+
     def shell(cmd, cand, device):
         cmd = cmd if isinstance(cmd, list) else shlex.split(cmd)
         env = dict(base_env, **{k: str(v) for k, v in cand["env"].items()})
         if device is not None:
             env["CUDA_VISIBLE_DEVICES"] = env["HIP_VISIBLE_DEVICES"] = str(device)
-        g = plat.run(cmd, budget, cwd=cwd, env=env, timeout=rs.get("timeout_s", 600))
+        where = trees.get(search.config_fingerprint(cand), cwd)  # builds and checks in the candidate's own copy; timing stays in cwd
+        g = plat.run(cmd, budget, cwd=where, env=env, timeout=rs.get("timeout_s", 600))
         if g["guard"]["killed"]:
             raise RuntimeError(f"guard stopped it: {g['guard']['reason']}")
         return g
@@ -1483,9 +1494,16 @@ def cmd_search(a, m: Mission):
             env["CUDA_VISIBLE_DEVICES"] = env["HIP_VISIBLE_DEVICES"] = ref
         return do_capture(m, recipe_file, str(m.root / "runs" / f"{n:03d}-search-{i:03d}.json"), label=label, extra_env=env, repeat=1)
 
-    summary = search.run_round(state, cands, direction=c["outcome_metric"]["direction"], build=build, check=check, time_one=time_one,
-                               jobs=jobs, devices=devices, screen_trials=a.trials, confirm_trials=a.confirm_trials,
-                               confirm_rounds=a.confirm_rounds, need_check=need_check)
+    try:
+        summary = search.run_round(state, cands, direction=c["outcome_metric"]["direction"], build=build, check=check, time_one=time_one,
+                                   jobs=jobs, devices=devices, screen_trials=a.trials, confirm_trials=a.confirm_trials,
+                                   confirm_rounds=a.confirm_rounds, need_check=need_check)
+    finally:
+        if trees:
+            from aiperf import worktrees
+            worktrees.remove(cwd, trees)
+    if trees:
+        summary = dict(summary, worktrees=len(trees))
     write_json(spath, state)
     best = state["candidates"].get(summary["best"]) if summary["best"] else None
     out(dict(summary, layer=layer, jobs=jobs, file=str(spath), best_env=best["env"] if best else None,
@@ -1531,6 +1549,24 @@ def cmd_cost(a, m: Mission):
         sys.exit("perfctl: no cost record in this mission. Turn on the flag cost_log (AIPERF_FLAG_COST_LOG=on) so the Stop hook writes one, "
                  "or pass --transcript with a session's transcript file (~/.claude/projects/<project>/<session>.jsonl)")
     out(dict(cost.mission_total(m), note="read from Claude Code's session transcripts, whose format is not documented: an estimate, check the bill"), True)
+
+
+def cmd_review(a, m: Mission):
+    """A second reviewer's opinion on iteration N (flag second_review). Advisory: it never changes a verdict."""
+    from aiperf import flags, review
+    if a.action == "add":
+        if not flags.on("second_review"):
+            sys.exit("perfctl: second reviews are an experiment behind a flag (AIPERF_FLAG_SECOND_REVIEW=on); they are advisory only")
+        if a.iteration is None or not a.model or not a.verdict:
+            sys.exit("perfctl: review add needs --iteration, --model (the reviewer's model, not the one that wrote the change) and --verdict ok|concern")
+        try:
+            row = review.add(m, a.iteration, a.model, a.verdict, a.note or "", a.reviewer)
+        except ValueError as e:
+            sys.exit(f"perfctl: {e}")
+        out(dict(row, summary=review.summary(m, a.iteration)), True)
+        return
+    n = a.iteration if a.iteration is not None else max([r.get("iteration") or 0 for r in review.of(m)] or [0])
+    out(review.summary(m, n), True)
 
 
 def cmd_rules(a, m: Mission):
@@ -2766,6 +2802,8 @@ def cmd_stuck(a, m: Mission):
 def cmd_mode(a, m: Mission):
     """Hand a light mission over to the team (quick or full). The user's confirmation stands: the team's rules are stricter."""
     _light_only(m)
+    if roster.team_missing():
+        sys.exit(f"perfctl: refused: {roster.team_missing()}")
     if light.edits(m):
         sys.exit("perfctl: refused: there are unmeasured changes. Run `perfctl check` or `perfctl use best` first")
     raw = read_json(m.mission_path)
@@ -3010,6 +3048,9 @@ def main(argv=None):
     s = sub.add_parser("ncu-label", help="name a kernel's regime from an Nsight Compute CSV export, citing the counters")
     s.add_argument("file"); s.add_argument("--kernel", help="regex for the kernel name"); s.set_defaults(f=cmd_ncu_label)
     s = sub.add_parser("flags", help="experimental engine flags and their current values"); s.set_defaults(f=cmd_flags)
+    s = sub.add_parser("review", help="advisory second review on another model, for what timing cannot show (flag second_review)")
+    s.add_argument("action", nargs="?", choices=["add", "show"], default="show"); s.add_argument("--iteration", type=int); s.add_argument("--model")
+    s.add_argument("--verdict", choices=["ok", "concern"]); s.add_argument("--note"); s.add_argument("--reviewer"); s.set_defaults(f=cmd_review)
     s = sub.add_parser("rules", help="learned rules: propose from repeated refusals and failures, or list the approved ones"); s.add_argument("action", nargs="?", choices=["propose", "list"], default="list"); s.set_defaults(f=cmd_rules)
     s = sub.add_parser("rule-approve", help="human only: approve a proposed learned rule (or --remove one)"); s.add_argument("id"); s.add_argument("--by", required=True); s.add_argument("--remove", action="store_true"); s.set_defaults(f=cmd_rule_approve)
     s = sub.add_parser("cost", help="estimated model tokens and dollars: this mission's sessions, or one transcript"); s.add_argument("--transcript"); s.set_defaults(f=cmd_cost)

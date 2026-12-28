@@ -43,7 +43,7 @@ def _profile(bd: dict) -> str:
 
 def _footer(m: Mission, more: str) -> list:
     return ["## Where the numbers come from", "", "Every number above is read from `.perf/ledger.jsonl`, `.perf/verdicts/` and `.perf/baseline.json`, "
-            f"which only `perfctl` writes. {more} `perfctl reproduce N` shows what experiment N ran on and how to run it again.", "", *_cost(m)]
+            f"which only `perfctl` writes. {more} `perfctl reproduce N` shows what experiment N ran on and how to run it again.", "", *_cost(m), *_reviews(m)]
 
 
 def _cost(m: Mission) -> list:
@@ -55,6 +55,20 @@ def _cost(m: Mission) -> list:
     tok = sum(t["tokens"].values())
     return [f"Model cost, estimated from {t['sessions']} session transcript(s), not from the bill: ${t['usd']:.2f} for {tok:,} tokens"
             + (f" (no price for {', '.join(t['unpriced'])})" if t["unpriced"] else "") + ".", ""]
+
+
+def _reviews(m: Mission) -> list:
+    """Advisory second reviews (flag second_review): shown, never counted in a verdict."""
+    from . import review
+    rows = review.of(m)
+    if not rows:
+        return []
+    out = ["## Second reviews (advisory)", "", "These opinions played no part in any verdict above.", ""]
+    for n in sorted({r.get("iteration") for r in rows}):
+        sm = review.summary(m, n)
+        out.append(f"- Iteration {n}: {sm['reviews']} review(s) by {', '.join(sm['models'])}"
+                   + (f"; concerns: {'; '.join(sm['concerns'])}" if sm["concerns"] else "; no concern"))
+    return out + [""]
 
 
 def _versions(m: Mission, unit: str) -> list:

@@ -2,6 +2,16 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-031 Take ecc's strengths without touching the measured verdict (proposed, 2026-12-28)
+
+**Problem.** The owner asked on 2026-12-28 to build every strength of the ecc harness (affaan-m/ecc 2.2.3) that AIPERF lacked, without breaking the harness. A read of both codebases that day found fourteen.
+
+**Decision.** Build them in the open-source core ([ECC_LESSONS.md](ECC_LESSONS.md)), none in perfctl's timing or verdict path. Two are advisory text and are on: the prompt-injection rule in every agent (and one line for the main session) and the route said up front. Everything that can change what a session does is behind a flag that is off: cost and tool records, the desktop alert, check protection, facts before the first edit, learned rules, worktrees for search candidates, the second review. The dashboard across sessions (ecc2) is the commercial platform's, so it is not built here. Reliability scores (pass@k, pass^k) go in aiperf-bench. Reading Claude Code's transcript for cost reverses the D-030 reason against it for this one use: the figure is labelled an estimate and decides nothing.
+
+**Not taken.** ecc's learned "instincts" (unmeasured lessons fed into later sessions), a model's score as a pass line, agents picked by description with nothing checking the pick, and long background jobs.
+
+**Open.** Whether a contract may ever change the test that checks the answer. `protect_checks` refuses it even under a contract; the owner decides whether that stays.
+
 ## D-030 Work counts from its evidence, and an audit guards the gates (proposed, 2026-12-26)
 
 **Problem.** The owner's brief of 2026-12-26 asked that agents, skills, hooks, prioritisation and verification be checked by code on every change. Checked on main at 1419c4f: the verdict counted a request for an agent as its work (F10); a breakdown could reuse the profile of a version that no longer exists; a contract's `bottleneck.share` was never compared with the measured share, although the predicted gain and the ledger use it; a smaller share could go first with no reason; the route was chosen once from the number of GPUs; and nothing in CI failed when a gate was weakened while its tests still passed.

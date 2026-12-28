@@ -35,6 +35,10 @@ FLAGS = {
     "protect_checks": ("off", "on"),
     "edit_facts": ("off", "on"),
     "learned_rules": ("off", "on"),
+    # Hybrid search: each candidate's builds and reference checks run in its own git worktree (ecc's worktree per worker); timing does not.
+    "search_worktrees": ("off", "on"),
+    # An advisory second review on another model, recorded and shown in the report; never part of a verdict (ecc's Santa loop).
+    "second_review": ("off", "on"),
 }
 
 CONFIG = Path(__file__).resolve().parents[2] / "config" / "flags.json"

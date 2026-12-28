@@ -224,6 +224,8 @@ def main():
     ap.add_argument("--project-dir", default=".")
     ap.add_argument("--profile", choices=["minimal", "standard", "strict"], default="standard")
     ap.add_argument("--no-hooks", action="store_true")
+    ap.add_argument("--parts", choices=["all", "light"], default="all",
+                    help="light: no agents (the light route needs none); the team route then refuses until you install all")
     ap.add_argument("--force", action="store_true", help="overwrite files that differ")
     ap.add_argument("--uninstall", action="store_true")
     a = ap.parse_args()
@@ -244,7 +246,10 @@ def main():
     old = read_record(runtime)
     before, files = old.get("files") or {}, {}
     made_settings = old.get("made_settings", not settings_path.exists())
-    copy_tree(ROOT / "agents", cdir / "agents", a.force, report, runtime, before=before, written=files)
+    if a.parts == "all":
+        copy_tree(ROOT / "agents", cdir / "agents", a.force, report, runtime, before=before, written=files)
+    else:
+        report.append("parts: light, so no agents were installed; the team route (/perf-team, /perf-mission) needs --parts all")
     copy_tree(ROOT / "skills", cdir / "skills", a.force, report, runtime, before=before, written=files)
     copy_tree(ROOT / "commands", cdir / "commands", a.force, report, runtime, before=before, written=files)
     copy_tree(ROOT / "rules", cdir / "rules", a.force, report, runtime,
@@ -274,7 +279,7 @@ def main():
             p.unlink()  # installed by an earlier version, not part of this one
         else:
             files[name] = sha  # changed by the user: --uninstall keeps and names it
-    (runtime / RECORD).write_text(json.dumps({"version": __version__, "made_settings": made_settings, "files": files}, indent=1) + "\n")
+    (runtime / RECORD).write_text(json.dumps({"version": __version__, "made_settings": made_settings, "parts": a.parts, "files": files}, indent=1) + "\n")
 
     shim = SHIM
     try:
