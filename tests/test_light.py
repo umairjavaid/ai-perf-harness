@@ -622,6 +622,8 @@ class LightMissionTest(unittest.TestCase):
         (folder / "timed.py").write_text(timers(load=0.5, score=0.2) + gives)
         self.assertNotIn("claimed_not_measured", s.run(f"time -- python3 {folder}/timed.py"))
         self.assertEqual(set(light.timings(Mission(s.dir / ".perf"))), {"load", "score"})
+        self.time_parts(load=0.01, score=0.3)  # the changed program, after a right timing: that one stays in force
+        self.assertGreater(light.timings(Mission(s.dir / ".perf"))["load"], 0.3)
 
     def test_a_script_that_measures_the_program_gives_the_number_and_the_rest_is_the_answer(self):
         s = self.s
@@ -700,6 +702,23 @@ class LightMissionTest(unittest.TestCase):
         self.assertEqual(engine._reasons(["container start=0.4 s with an empty script"], ["load"], True), {light.REST: "container start: 0.4 s with an empty script"})
         with self.assertRaises(SystemExit):
             engine._reasons(["container start=0.4 s"], ["load"], False)
+
+    def test_the_next_idea_is_of_a_kind_that_was_not_taken(self):
+        def says(*changes):
+            m = mock.Mock(root=Path("/nowhere"), ledger=lambda: [{"iteration": i, "bottleneck": "score", "change": c, "verdict": v} for i, (c, v) in enumerate(changes, 1)])
+            with mock.patch.object(light, "read_jsonl", return_value=[]):
+                return light.idea(m, "score")
+        self.assertIn(light.KINDS[0], says())
+        self.assertIn(light.KINDS[0], says(("score in batches", "accept")))  # that kind is taken, the first is not
+        self.assertNotIn(light.KINDS[2], says(("keep the sum once", "accept"), ("score in batches", "accept")))
+        self.assertIn(light.KINDS[1], says(("something else", "accept")))
+        self.assertIn("a clearly different value", says(("blocks of 64", "reject")))
+        self.assertNotIn("a clearly different value", says(("blocks of 64", "reject"), ("blocks of 1024", "reject")))  # once
+        self.assertNotIn("a clearly different value", says(("blocks of 64", "accept")))
+
+    def test_the_work_of_the_measured_container_is_not_another_programs(self):
+        self.assertTrue(light.elsewhere({"command": ["docker", "run", "x", "python3", "app.py"]}, "/nowhere"))
+        self.assertFalse(light.elsewhere({"command": ["python3", "app.py"]}, "/nowhere"))
 
     def test_a_number_for_the_time_without_a_name_has_to_cover_half_of_it(self):
         doc = {"unexplained": 0.4, "parts": [{"name": "score"}]}

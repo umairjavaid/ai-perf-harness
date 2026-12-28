@@ -414,6 +414,8 @@ def _capture(m: Mission, recipe_file: str, out_file: str, label: str | None, ext
         if each and each(values):
             break
     wall, busy = time.time() - t0, window.others(before)
+    if light.elsewhere({"command": cmd}, snapshot.project(m)):  # the work of its container is no child of this process, so it would count as another program's
+        busy = None
     machine = dict(alone, **({} if busy is None else {"other_cpus": busy}))
     if window.crowded(machine):
         print(f"perfctl: warning: {window.crowded(machine)}", file=sys.stderr)
@@ -2361,6 +2363,8 @@ def cmd_start(a, m: Mission):
         sys.exit("perfctl: this machine failed the check, so nothing may run. Show the user the FAIL lines and their fixes")
     itself = None if a.metric or a.system or a.guard or a.target is not None or a.output != outputs.PRINTED else light.measures_itself(shlex.split(a.run), snapshot.project(m))
     if itself:
+        itself = None if itself == "wall_seconds" else itself
+    if itself:
         a.metric, a.unit = itself, a.unit or ("ms" if itself.endswith("ms") else "s")
     whole = a.metric == "wall_seconds"
     a.metric = None if whole else a.metric
@@ -2368,7 +2372,11 @@ def cmd_start(a, m: Mission):
     m.init(a.title)
     write_json(preflight.inventory_path(m), inv)
     raw = read_json(m.mission_path)
-    raw.update(title=a.title, mode="light", **({"in_system": True} if a.system else {}), **({"changes_with": a.changes_with} if a.changes_with else {}), started_with={"command": a.run, "outputs": a.output}, slo=slo, guards=guards, constraints=dict(raw.get("constraints") or {}, work_to_keep=a.keep), budget=dict(raw.get("budget") or {}, max_iterations=30))
+    begun = {"command": a.run, "outputs": a.output}
+    if raw.get("started_with") and raw["started_with"] != begun:  # the user said yes to another program or another check of its answer
+        _switch(m, slo_confirmed=None)
+    raw = {k: v for k, v in raw.items() if k not in ("in_system", "changes_with", "sent_back")}
+    raw.update(title=a.title, mode="light", **({"in_system": True} if a.system else {}), **({"changes_with": a.changes_with} if a.changes_with else {}), started_with=begun, slo=slo, guards=guards, constraints=dict(raw.get("constraints") or {}, work_to_keep=a.keep), budget=dict(raw.get("budget") or {}, max_iterations=30))
     bad = goal_problems(raw)
     if bad:
         sys.exit("perfctl: " + "; ".join(bad))
@@ -3056,7 +3064,8 @@ def cmd_time(a, m: Mission):
     scaled = summed > sum(found.values()) + 1e-9
     outside = {} if base["metric"] == "wall_seconds" else {k: round(v, 4) for k, v in found.items() if v > whole * light.LONGER}
     found = {k: v for k, v in found.items() if k not in outside}
-    best = light.note_times(m, {k: v / whole for k, v in found.items()}, " ".join(cmd)[:300], whole, answered, runs if whole < full or a.runs else None, beside, unseen if answered is False else None)
+    overlap = sum(v for k, v in found.items() if not light._whole(k, v / whole, len(found))) > light.OVERLAP * whole  # the run's own time beside its parts is none
+    best = not overlap and light.note_times(m, {k: v / whole for k, v in found.items()}, " ".join(cmd)[:300], whole, answered, runs if whole < full or a.runs else None, beside, unseen if answered is False else None)
     total = sum(found.values())
     doc = light.list_times(m, {k: v / whole for k, v in found.items()}, answered is not False) if best and found else None
     moved, slower = light.since_before(m) if best and answered is not False else ({}, [])
@@ -3067,7 +3076,7 @@ def cmd_time(a, m: Mission):
          **({"not_in_the_goal": outside, "about_them": f"longer than the {base['metric']} of the best version, so they are not part of it and were not recorded. Parts that ran at the same time as others: run it again with --parallel"} if outside else {}),
          **({"ran_side_by_side": f"the parts add up to {summed:.3g} s in a run of {whole:.3g} s, so each is counted with its share of that sum"} if scaled else {}),
          **({"not_recorded": f"{', '.join(f'{k}={v:.4g}' for k, v in long.items())}: more than the {wall:.3g} s that the command took, on all its processors together. If these are times, let the script print seconds"} if long else {}),
-         **({} if best else {"not_the_best_version": "the project has changes that were not checked yet, and nothing shows that this command ran the best version, so these times count for no `--part`. "
+         **({} if best or overlap else {"not_the_best_version": "the project has changes that were not checked yet, and nothing shows that this command ran the best version, so these times count for no `--part`. "
                              + light.copy_hint(m)}),
          **({"claimed_not_measured": unseen} if answered is False and best else {}),
          **({"before_and_now": {k: v[:2] for k, v in moved.items()}} if moved else {}),
@@ -3176,10 +3185,11 @@ def _light_close(a, m: Mission):
         res["original_and_best_in_turn"] = final
         runs = light.known_runs(m)
         each = f" for {runs} runs of the program, so {final['original'] / runs:.4g} and {final['best'] / runs:.4g} for one" if runs > 1 else ""
-        res["claim"] = (f"tell the user this result: {final['times_better']} times better, from {final['original']:.4g} to {final['best']:.4g} {base.get('unit') or base['metric']}{each}. Both ran in turn just now, so no further timing is needed, also "
+        res["claim"] = (f"tell the user this result, not one from your own timings: {final['times_better']} times better, from {final['original']:.4g} to {final['best']:.4g} {base.get('unit') or base['metric']}{each}. Both ran in turn just now, so no further timing is needed, also "
                         "not for a result file: timings of your own, made minutes apart, are not comparable")
         if final["times_better"] and stand["times_better"] and final["times_better"] < 1 + (stand["times_better"] - 1) / 2:
             res["warning"] = "the closing comparison shows much less than the runs before it: tell the user this lower number"
+        res = {"claim": res.pop("claim"), **res}  # first, because the end of a long answer is often cut off
     out(res, True)
 
 

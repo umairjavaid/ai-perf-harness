@@ -56,6 +56,11 @@ TRY = ("An attempt that ends in an error was not measured: repair it. One run ca
        "decides")
 KINDS = ("work done twice, or not needed for the answer", "another method for the same step: how its data is moved, copied, laid out or ordered",
          "many at once: in batches, or beside another part", "another place: the device, library or build it runs with")  # ideas for one part, one at a time
+# how a change is told apart, by the words Claude gave it; the first that fits. Without one it counts as the next kind in line
+KIND_WORDS = (re.compile(r"\b(once|twice|cach\w*|reus\w*|duplicat\w*|redundan\w*|memoi\w*)\b", re.I),
+              re.compile(r"\b(copy|copies|copied|layout|order\w*|sort\w*|index\w*|lay out|laid out)\b", re.I),
+              re.compile(r"\b(batch\w*|parallel\w*|concurren\w*|thread\w*|worker\w*|processes|chunk\w*|side by side)\b", re.I),
+              re.compile(r"\b(librar\w*|build|built|compil\w*|flags?|gpu|device|image)\b", re.I))
 
 ANSWER_SCRIPT = ("write `.perf/bench/answer.sh` with `set -eo pipefail`, the program's own command, and a last line that prints the answer without that "
                  "value (such as `python3 app.py | grep -v '^took '`, or a line that prints the result file without one field). In .perf/recipes/main.json set "
@@ -84,7 +89,8 @@ def not_in(report: str, items: list) -> list:
 
 
 def empty(answer) -> bool:
-    return not answer.read_bytes().strip()
+    """Is there nothing to compare? A line from which every field was left out says nothing either."""
+    return not re.sub(rb"(?m)^\{\}$", b"", answer.read_bytes()).strip()
 
 
 def watch_scripts(recipe: dict, project) -> bool:
@@ -336,7 +342,7 @@ def carry_times(m: Mission, doc: dict | None, parts: dict, before: float, after:
     So the next largest part is known at once. It is marked, because a change can move time into another part; `close` asks for a timing.
     When several parts changed at once nobody knows what each took, so nothing is worked out: they have to be timed."""
     done = {n for p in parts for n in _names(p)}
-    if len(parts) > 1 or not doc or not before or not after or not any(p["name"].lower() in done for p in doc["parts"]):
+    if len(parts) > 1 or not doc or sum(p["name"].lower() in done for p in doc["parts"]) > 1 or not before or not after or not any(p["name"].lower() in done for p in doc["parts"]):
         return None
     ratio = before / after if m.baseline()["direction"] == "lower" else after / before
     if 1 - 1 / ratio > sum(p["share"] for p in doc["parts"] if p["name"].lower() in done) + SAME_SIZE:
@@ -418,9 +424,9 @@ def longer_than_the_run(text: str, wall: float, found: dict, answer: str = "") -
 
     A part timed in every worker and added up is longer than the run. Dropping it without a word would call a small part the largest."""
     import os
-    known = {x.strip() for x in answer.splitlines()}  # a number of the answer is no time, and one in a JSON line may be anything
+    known = {x.strip() for x in _with_quoted(answer)}  # a number of the answer is no time, and one in a JSON line may be anything
     lines = "\n".join(x for x in _with_quoted(text) if LINE.match(x) and x.strip() not in known)
-    more = {k: v for k, v in read_times(lines, float("inf")).items() if v > wall and k not in found}
+    more = {k: v for k, v in read_times(lines, float("inf")).items() if wall < v < float("inf") and k not in found}
     timed = {k: v for k, v in more.items() if v <= wall * (os.cpu_count() or 1) and v != int(v)}  # a count is a whole number
     return {**found, **timed}, bool(timed), {k: v for k, v in more.items() if k not in timed and v != int(v)}
 
@@ -499,7 +505,7 @@ def beside_copy(m: Mission, cmd: list) -> str | None:
     """Why these times do not count for the best version: the project holds a change that was not checked, `check` has put the best version into a
     folder, and this command does not use that folder. It may run the changed files, or the image that they name."""
     folder = snapshot.copy_folder(m, m.next_iteration())
-    if not folder.is_dir() or not edits(m) or any(str(folder) in t or folder.name in t for t in _command_texts({"command": cmd}, snapshot.project(m))[0]):
+    if not folder.is_dir() or not edits(m) or any(re.search(re.escape(str(folder)) + r"(?![\w.-])", t) for t in _command_texts({"command": cmd}, snapshot.project(m))[0]):
         return None
     return f"the project has changes that were not checked yet, and this command does not use the best version in {folder}, so nothing shows which version it timed"
 
@@ -603,7 +609,7 @@ def parse_parts(items: list, base: dict, seen: dict, claimed: dict | None = None
     return out, timed
 
 
-SECONDS = {"s": 1.0, "sec": 1.0, "secs": 1.0, "second": 1.0, "seconds": 1.0, "ms": 1e-3, "millisecond": 1e-3, "milliseconds": 1e-3, "us": 1e-6}
+SECONDS = {"s": 1.0, "sec": 1.0, "secs": 1.0, "second": 1.0, "seconds": 1.0, "ms": 1e-3, "millisecond": 1e-3, "milliseconds": 1e-3, "us": 1e-6, "microsecond": 1e-6, "microseconds": 1e-6}
 LONGER = 1.1  # a part this many times longer than the goal's time is not inside it
 
 
@@ -640,7 +646,7 @@ def known_runs(m: Mission) -> int:
 def one_run(m: Mission, whole: float, wall: float, found: dict, recipe: dict, original: dict, said: int | None = None) -> tuple[float, int | None]:
     """(the seconds of one run of the program, how many runs the measured time holds). None: the measured command took much longer than the timed
     one and nothing says why. It may run the program again and again, or do other work such as a build."""
-    if whole <= wall * MANY:
+    if whole <= wall * MANY and not said:
         return whole, 1  # the timed command did as much as the measured one
     known = said or known_runs(m) or None
     if known is None and m.baseline()["metric"] != "wall_seconds":
@@ -692,6 +698,11 @@ def ask_runs(whole: float, wall: float) -> str:
 
 
 ELSEWHERE = re.compile(r"\b(docker|podman|nerdctl|kubectl)\b")
+
+
+def elsewhere(recipe: dict, root) -> bool:
+    """Does this command do its work in a container?"""
+    return any(ELSEWHERE.search(t) for t in _command_texts(recipe, root)[0])
 
 
 def other_place(recipe: dict, cmd: list, root) -> str | None:
@@ -778,7 +789,7 @@ REST = "time without a name"
 def located(does: str, keep: str) -> bool:
     """Does it name a place in the code, and is it more than the words of `--keep` again?"""
     words = lambda t: set(re.findall(r"\w+", t.lower()))  # noqa: E731
-    return len(does.split()) >= 2 and any(words(place) - words(keep) for place in re.findall(r"[\w./:-]*\w(?:\(|\.\w|/\w|_\w|:\d)[\w./:-]*", does))
+    return (len(does.split()) >= 2 or bool(re.search(r"\w:+[A-Za-z_]", does))) and any(words(place) - words(keep) for place in re.findall(r"[\w./:-]*\w(?:\(|\.\w|/\w|_\w|:\d)[\w./:-]*", does))
 
 
 def before_judging(keep: list, does: list, changed: bool, known: bool, untimed: str | None, listed: bool = True) -> str | None:
@@ -808,12 +819,17 @@ def note_leftovers(m: Mission, parts: dict, timed: set, whys: dict, worked_out: 
     return doc
 
 
-def _tried(m: Mission) -> set:
-    """Parts named in a version that was measured and was not faster. A crash or a wrong answer needs a repair, so it does not count."""
+def _tried(m: Mission, since_gain: bool = False) -> set:
+    """Parts named in a version that was measured and was not faster. A crash or a wrong answer needs a repair, so it does not count.
+    `since_gain`: only tries after the last kept change to that part."""
+    gained: dict = {}
+    for r in m.ledger() if since_gain else []:
+        if r["verdict"] == "accept":
+            gained.update({p: r["iteration"] for p in _names(str(r["bottleneck"]))})
     def same_answer(n: int) -> bool:
         return all(g["held"] for g in (read_json(m.verdict_path(n)) or {}).get("guards") or [])
-    return {p for r in m.ledger() if r["verdict"] == "reject" and same_answer(r["iteration"]) for p in _names(str(r["bottleneck"]))} | {
-        p["part"].lower() for r in attempts(m) for p in r["parts"] if not p["faster"]}
+    return {p for r in m.ledger() if r["verdict"] == "reject" and same_answer(r["iteration"]) for p in _names(str(r["bottleneck"])) if r["iteration"] > gained.get(p, -1)} | {
+        p["part"].lower() for r in attempts(m) for p in r["parts"] if not p["faster"] and r["version"] >= gained.get(p["part"].lower(), -1)}
 
 
 def _in(name: str, done: set) -> bool:
@@ -978,12 +994,12 @@ def dropped_lines(m: Mission, cmd: list) -> str | None:
     return None
 
 
-SPAN = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?)\b", re.I)
+SPAN = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(us|microseconds?|ms|milliseconds?|s|secs?|seconds?)\b", re.I)
 
 
 def explains_rest(m: Mission, doc: dict) -> bool:
     """Is there a number in the reason for the time without a name, and when it is a time, does it cover at least half of that time?"""
-    said = [float(x) * SECONDS[u.lower()] for x, u in SPAN.findall(doc["why_unexplained"])]
+    said = [float(x) * SECONDS[u.lower()] for x, u in SPAN.findall(re.sub(r"(?<=\d),(?=\d{3}\b)", "", doc["why_unexplained"]))]
     whole = timed_whole(m, [p["name"] for p in doc["parts"]])
     if not said or not whole:
         return bool(re.search(r"\d", doc["why_unexplained"]))
@@ -996,7 +1012,7 @@ def only_said(m: Mission) -> str | None:
     p = doc["parts"][0] if doc and doc["parts"] else None
     if p and doc["unexplained"] > BIG_PART and doc.get("why_unexplained") and not in_system(m) and not explains_rest(m, doc):
         return REST
-    if not p or p["share"] < BIG_PART or not p["why"] or in_system(m) or NOT_OURS.match(p["why"]) or _in(p["name"], _tried(m)):
+    if not p or p["share"] < BIG_PART or not p["why"] or in_system(m) or NOT_OURS.match(p["why"]) or _in(p["name"], _tried(m, since_gain=True)):
         return None
     return None if len(re.findall(r"(?<![\w.])\d+(?:\.\d+)?", p["why"])) >= 2 else p["name"]
 
@@ -1010,8 +1026,8 @@ def in_one_call(m: Mission) -> str:
     if any(p["share"] >= BIG_PART and not p.get("measured") for p in doc["parts"]):
         steps.append("perfctl time -- <the best version with timers>")
     todo, said = [p["name"] for p in open_parts(m, doc)], only_said(m)
-    largest = doc["parts"][0]["name"]
-    if largest in todo or said == largest:
+    largest = said if said and said != REST else todo[0] if todo else None
+    if largest:
         steps.append(f"perfctl time --tried \"<what and why>\" --part \"{largest}\" -- <a copy with that one change>")
     whys += [f"--why \"{n}=<what you measured>\"" for n in todo if n != largest]
     if said == REST or doc["unexplained"] > BIG_PART and not doc.get("why_unexplained"):
@@ -1057,8 +1073,16 @@ def measures_itself(cmd: list, root) -> str | None:
 def idea(m: Mission, name: str) -> str:
     """One kind of idea for this part, another one after each version or attempt that was about it."""
     parts = _names(name)
-    tries = sum(bool(parts & _names(str(r["bottleneck"]))) for r in m.ledger()) + sum(p["part"].lower() in parts for r in attempts(m) for p in r["parts"])
-    return f"An idea not taken yet: {KINDS[tries]}. " if tries < len(KINDS) else ""
+    about = [(str(r.get("change") or ""), r["verdict"] != "accept") for r in m.ledger() if parts & _names(str(r["bottleneck"]))]
+    about += [(str(r["attempt"]), not p["faster"]) for r in attempts(m) for p in r["parts"] if p["part"].lower() in parts]
+    again = ""
+    if about and about[-1][1] and re.search(r"\d", about[-1][0]) and sum(bool(lost and re.search(r"\d", said)) for said, lost in about) == 1:
+        again = "That try used one setting: a clearly different value may do better. "  # said once for a part
+    if len(about) >= len(KINDS):
+        return again
+    kinds = [next((i for i, words in enumerate(KIND_WORDS) if words.search(said)), None) for said, _ in about]
+    left = [i for i in range(len(KINDS)) if i not in kinds]
+    return f"{again}An idea not taken yet: {KINDS[left[min(kinds.count(None), len(left) - 1)]]}. " if left else again
 
 
 def next_part(m: Mission, hint: bool = True) -> str | None:

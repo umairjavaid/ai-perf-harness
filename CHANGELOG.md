@@ -40,6 +40,9 @@
 - When the program is changed before any part was timed, a hook says so once and names a copy of the best version to time. `check` repeats why the last timing did not count.
 - A goal that the program reports itself is taken as one run and not divided by `--trials`. A command that took much less time than that number is only claimed.
 - `close --why "<any name>=..."` may name the time that had none.
+- From an independent review of these changes (15 faults, `tests/test_review_faults.py`): a command that only prints the known answer and typed times counts as no measurement; every JSON row of an answer is compared, not only the last; another command or answer check needs the user's yes again; parts that contain each other are not recorded as measured; a joined part (`load+score`) gets no worked-out shares.
+- `next` names a kind of idea that was not taken yet, by the words of the changes so far, and after one lost try with a number in it says once that another value may do better.
+- The work of the measured command's own container no longer counts as another program that kept the machine busy.
 - A refused direct run of the mission's own program names the line that may run instead.
 - `start` replaces a mission in which nothing was measured yet. A changed goal has to be confirmed again.
 - After a mission is closed the reminder stays quiet until /perf is called again. The report's "What is left" shows the time without a name and its reason.

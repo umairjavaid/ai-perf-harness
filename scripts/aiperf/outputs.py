@@ -216,13 +216,18 @@ def places(rule: dict, cmd: list, cwd: Path) -> dict:
 
 
 def _printed_fields(text: str) -> dict:
+    """The fields of the JSON lines. A field that several lines hold is kept once for each: every row of an answer counts."""
     out: dict = {}
+    seen: dict = {}
     for line in text.splitlines():
         try:
             doc = json.loads(line) if line.lstrip().startswith("{") else None
         except ValueError:
             continue
-        out.update({k: v for k, v in _leaves(doc) if not k.endswith("{}")} if isinstance(doc, dict) else {})  # the number of fields may differ
+        for k, v in _leaves(doc) if isinstance(doc, dict) else ():
+            if not k.endswith("{}"):  # the number of fields may differ
+                seen[k] = seen.get(k, 0) + 1
+                out[k if seen[k] == 1 else f"{seen[k]}:{k}"] = v
     return out
 
 
@@ -231,7 +236,7 @@ SAYS_LITTLE = re.compile(r"(?:^|[._\]])(?:n|num\w*|\w*count|rows|items|size|name
 
 def _result(key, value) -> bool:
     """Is this field worked out by the program, by its looks? A count, a name or a yes is printed by a program that did nothing too."""
-    if isinstance(value, bool) or SAYS_LITTLE.search(str(key)):
+    if isinstance(value, bool) or isinstance(value, float) and not math.isfinite(value) or SAYS_LITTLE.search(str(key)):
         return False
     return len(value) >= 8 if isinstance(value, str) else isinstance(value, float) and value != int(value) or isinstance(value, int) and abs(value) >= 10_000
 
@@ -293,8 +298,10 @@ def gave_answer(root: Path, original: dict, cmd: list, printed: str, was: dict, 
     `is_timer` tells which lines are times."""
     kept = original.get("outputs")
     copy = root / str((kept or {}).get("copy"))
+    if only_says(cmd):
+        return False  # typed, the answer too
     if not kept or not copy.is_file():
-        return False if only_says(cmd) else None
+        return None
     rule = kept["rule"]
     if rule["file"] == PRINTED:
         printed = without(printed, rule)

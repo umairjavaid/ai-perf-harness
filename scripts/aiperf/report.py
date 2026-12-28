@@ -159,7 +159,7 @@ def build(m: Mission) -> str:
                  + (f"; also the files {', '.join(sorted(wrote['same'])[:10])}" if wrote.get("same") else "")
                  + (f". Not compared, because the original writes them differently each time: {', '.join(wrote['differs'][:10])}" if wrote.get("differs") else "") + ".")
     if mi.get("mode") == "light" and mi.get("stopped_because"):
-        L.append(f"- **What is left**: {mi['stopped_because']}")
+        L.append(f"- **What is left**: {mi['stopped_because']}" + (". The reasons in brackets, and the limits named in them, are Claude's own words: perfctl did not check them" if " (" in mi["stopped_because"].replace(" (worked out", "").replace(" (claimed", "") else ""))
     loose = snapshot.not_covered(m).get("not_covered") if mi.get("mode") == "light" else None
     if mi.get("in_place") and mi["in_place"] != "best":
         L.append(f"- **In the project now**: {'the original program' if mi['in_place'] == 'original' else 'version ' + mi['in_place']}{', except what the next line names' if loose else ''}, chosen after the mission ended. "
