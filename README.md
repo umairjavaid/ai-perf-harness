@@ -103,7 +103,7 @@ These rules are code in `perfctl` and the hooks, not advice in a prompt. "Team" 
 | Rule | `/perf` | Team | Enforced by |
 | --- | --- | --- | --- |
 | **You stay in charge** | | | |
-| No project change before you confirm the goal; changing the goal later withdraws your yes | yes | yes | `pre_edit` and `pre_bash` hooks |
+| No project change before you confirm the goal; changing the goal, guards or budget later withdraws your yes, with [one gap](docs/EARLY_ACCESS.md#known-problems): the target in seconds of a relative goal | yes | yes | `pre_edit` and `pre_bash` hooks |
 | Claude cannot confirm the goal or approve a live change | yes | yes | `pre_bash` and `pre_edit` hooks |
 | No `git push` and no change to a cluster, cloud, service or running container without your approval, in a project with a mission | yes | yes | `pre_bash` hook |
 | `sudo`, drivers, packages and reboots stay with you, also without a mission | yes | yes | `pre_bash` hook |
@@ -202,7 +202,7 @@ A real run of the sample program on a 4-core cloud machine. Its waste was plante
 | Cut the hour out of the time stamp | 1.99 s | 0.52 s | kept: same report |
 | Read the file in one go | 0.55 s | 0.58 s | dropped: not shown to be faster |
 
-Timed again without AIPERF, 8 runs each in turn: 5.66 s before, 0.51 s after, with identical output. [Full report](examples/first_run/RESULT.md).
+On another machine the times differ, and so can the reason a version is dropped. Timed again without AIPERF, 8 runs each in turn: 5.66 s before, 0.51 s after, with identical output. [Full report](examples/first_run/RESULT.md).
 
 **How improvements are measured.** The same command runs several times before and after, under a memory limit. When the gain is small, both versions run in turn, up to 12 rounds, until it is clear whether the gain is real. The original and the best version are timed once more at the end. Two missions on one machine take turns, but other programs can still disturb a result.
 
