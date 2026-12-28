@@ -103,6 +103,16 @@ The rules about contracts, separate agents, profiles behind each share, retries 
 | GPU recipes do not run on battery | `preflight` refuses; `perfctl doctor` reports battery and power-saver mode |
 | sudo, drivers, kernel modules, packages, reboots stay with the human | `pre_bash` blocks them in every mode, mission or not |
 
+## When a version also changes its own check
+
+A faster version that passes a weaker test was not shown to be right. So `perfctl check` asks for a reason (`--because`), and `perfctl verdict` warns, when a version also changed or removed a test, changed the settings of tests and lint (of `pyproject.toml`, `setup.cfg` and `package.json` only that part), or touched lines that name the number the user confirmed as the check of the answer. A new test is fine. perfctl compares the files, so the command that changed them makes no difference.
+
+With `AIPERF_FLAG_PROTECT_CHECKS=on` such a version is not judged at all until the check is as it was. When a test itself is wrong, you decide: `perfctl pause`, change it, `perfctl resume`. `resume` names the checks that changed meanwhile, and they count as your change from then on.
+
+## Other coding agents (experimental)
+
+`python3 scripts/export_adapter.py --agent codex|opencode|gemini|cursor --project <folder>` writes the steps of the light route to `.aiperf/perf.md` and three lines that point there into the file which that agent reads. `--remove` takes both out. perfctl measures, compares the answer and keeps the record as usual. The hooks do not come along, so nothing stops a wrong step before perfctl sees it. `.aiperf/perf.md` holds the place of AIPERF on your machine, so do not commit it. It has not been tried in any of these agents.
+
 ## Hook profiles
 
 Set `AIPERF_HOOK_PROFILE`:
@@ -118,7 +128,10 @@ Every refusal is logged to `.perf/audit.jsonl`, without what looks like a passwo
 `perfctl story` tells one mission from start to end, and `perfctl missions ~/work` lists many. `perfctl close` writes the story by itself, next to the report. Both print Markdown, or JSON with `perfctl --json` (schemas `aiperf.story/1` and `aiperf.missions/1`).
 
 - **Where it comes from.** Decisions and measurements are read from the ledger, the verdicts and the baseline. What AIPERF did beside them comes from `.perf/trace.jsonl` (one row per `perfctl` command, reminder and session) and `.perf/usage.json` (tokens per model call, and the skills that were opened). Code writes both; Claude spends no tokens on it.
-- **Tokens** are read from the session file that Claude Code keeps on your machine. Only counts, times, model names, skill names and the short task of each agent are copied, nothing else of the conversation. "Tokens read" counts the whole conversation again for every model call, as Claude Code does. Prices are not worked out.
+- **Tokens** are read from the session file that Claude Code keeps on your machine. Only counts, times, model names, skill names and the short task of each agent are copied, nothing else of the conversation. "Tokens read" counts the whole conversation again for every model call, as Claude Code does.
+- **Dollars** are an estimate at Anthropic's API list prices, and the story names the day of the list. A subscription is not billed that way. A model that is not in the list makes the sum "not known", never too low. Your own prices, for a partner platform or a newer model: `AIPERF_PRICES=/path/prices.json` with `{"claude-opus-5-6": {"input": 4, "output": 20, "cache_read": 0.2}}`, in dollars per million tokens.
+- **What sent Claude back most often** is a list at the end of `perfctl missions`: a step that is hard to get right costs a model call each time. `/perf-improve` can start from it.
+- **An alert when a long run needs you** comes from Claude Code itself, not from AIPERF. Ghostty and Kitty show one without setup, and iTerm2 after its alerts are switched on; elsewhere set `"preferredNotifChannel": "terminal_bell"` in `~/.claude/settings.json` ([Claude Code's page](https://code.claude.com/docs/en/terminal-config)).
 - **What it cannot see.** Its time includes the time a permission prompt waits for you. Everything a session does between two steps is counted, also other work. A command that is killed leaves no row. When `next` named a specialist, the story says whether Claude called it. An agent's own skills are listed as loaded with it; whether it used them is not known. When Claude Code changes its file, the tokens are reported as not known, and nothing else changes: no verdict and no gate reads them.
 - **Private.** Nothing is sent anywhere. Both log files are kept out of git. `reports/story.md` and `story.json` can be committed so that a team sees the cost too; they name goals, changes, file names and reasons, and never the text of a refused command.
 - **Off switch:** `AIPERF_TRACE=off`. Without hooks, tokens, agents and skills are missing and the story says so.

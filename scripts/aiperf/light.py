@@ -1324,7 +1324,8 @@ def advise(m: Mission) -> dict:
     stuck = stuck + ". " if stuck else ""
     ask = asks(m)
     if not todo and not ask:
-        return {"action": "close", "why": stuck + "Every big part was tried or has a reason. Run `perfctl close`"}
+        last = specialist.review_call(m)
+        return {"action": "close", "why": stuck + "Every big part was tried or has a reason. " + (f"{last}. Then run `perfctl close`" if last else "Run `perfctl close`")}
     if (read_json(m.mission_path, {}) or {}).get("sent_back", 0) >= MOST_REFUSALS:
         return {"action": "close", "why": f"{stuck}`close` has asked twice and will not ask again: the report names what is open. Open now: {todo}. Go on with that if you have an idea left, otherwise run `perfctl close`"}
     but = ", except what `not_covered` names" if snapshot.not_covered(m) else ""

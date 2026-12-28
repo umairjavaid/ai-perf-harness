@@ -52,7 +52,8 @@
         "test_perfctl.TestLoop.test_suspicious_then_rerun",
         "test_perfctl.TestLoop.test_recipe_mismatch_voids",
         "test_perfctl.TestLoop.test_mechanism_only_is_reject_shifted",
-        "test_perfctl.TestHardening.test_short_runs_void"
+        "test_perfctl.TestHardening.test_short_runs_void",
+    "test_checks.TeamTest"
       ]
     },
     "ROLLBACK": {
@@ -91,6 +92,8 @@
       "what": "the light route keeps a version only when it is faster in turn with the same answer, asks about dropped, stored or moved work, puts files back without touching the user's, and names the largest open part",
       "tests": [
         "test_false_gains.FalseGainsTest",
+    "test_checks.LightTest",
+    "test_checks.AnswerNumberTest",
         "test_ownership.OwnershipTest",
         "test_light.LightMissionTest.test_from_the_goal_to_the_report",
         "test_light.LightMissionTest.test_one_change_at_a_time_from_the_largest_part_down"

@@ -167,6 +167,18 @@ def _listing(root: Path, extra: list[str], more: dict | None = None) -> list[str
     return sorted(found | set(more["files"] if more else []))
 
 
+def text(m: Mission, sha: str | None) -> list[str]:
+    """The lines of a file as a copy holds it."""
+    p = m.root / "snapshots" / "objects" / str(sha)
+    return p.read_text(errors="replace").splitlines() if sha and p.is_file() else []
+
+
+def shas(m: Mission, wanted) -> dict:
+    """{path: hash} of the project's files that `wanted` picks by name, as they are now."""
+    root = project(m)
+    return {f: _current(root / f, root) for f in _listing(root, [], also(m)) if wanted(f) and (root / f).is_file()}
+
+
 def scan(m: Mission, n: int, keep: bool = True, deadline_s: float | None = None) -> dict:
     """{path: {sha, size, mode, stamp}} for the project now; with keep, contents go into the store."""
     root, objects = project(m), store(m) / "objects"

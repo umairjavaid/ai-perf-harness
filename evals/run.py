@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import perfctl  # noqa: E402
-from aiperf import doubts, heavycheck, hwprobe, intent, light, shellwrite  # noqa: E402
+from aiperf import checks, doubts, heavycheck, hwprobe, intent, light, shellwrite  # noqa: E402
 from aiperf.state import Mission, append_jsonl, read_json, recipe_hash, write_json  # noqa: E402
 
 CASES = ROOT / "evals" / "cases"
@@ -366,6 +366,9 @@ def solve_doubt(tmp: Path, case: dict) -> str:
                 "wall_seconds": d.get("whole", sum(d["values"])), "wrote": {"same": d.get("wrote") or {}, "differs": d.get("differs") or [], "new_names": d.get("new_names") or []}}
     original, after = run(case["original"]), run(case["after"])
     best = run(case["best"]) if case.get("best") else original
+    weaker = checks.weakened(case.get("changed") or {}, lambda f: (case.get("texts") or {}).get(f, ("", "")))  # what the version did to the program's tests
+    if checks.says(weaker, case.get("answer_names") or [], case.get("added", ""), case.get("removed", "")):
+        return "ask"
     return "ask" if doubts.find(original, best, after, case.get("better", "lower") == "lower", case.get("added", ""), case.get("removed", ""), case.get("new_data") or [], case.get("asked", False)) else "clear"
 
 

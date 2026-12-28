@@ -11,7 +11,7 @@ import re
 import time
 from pathlib import Path
 
-from . import delegation, ending, integrity, light, nudge, redact, trace
+from . import delegation, ending, integrity, light, nudge, prices, redact, trace
 from .report import _answer, _fmt, _undone
 from .state import Mission, read_json, read_jsonl, write_json
 
@@ -19,6 +19,7 @@ SCHEMA = "aiperf.story/1"
 OPEN_TOO_LONG = 24 * 3600  # an open mission without any activity for this long was left, not paused
 BY_A_PERSON = {"confirm-slo", "approve", "sandbox", "pause", "resume", "approve-fallback", "allow-live-load"}
 SKIP = {"node_modules", ".git", ".venv", "venv", "__pycache__", "site-packages"}
+OFTEN = 5  # reasons that `missions` lists
 DEPTH = 5  # how many folders below the named one `missions` looks
 WORDS = {"accept": "kept", "reject": "dropped", "void": "could not be judged"}
 ROOT = Path(__file__).resolve().parents[2]
@@ -124,8 +125,14 @@ def _cost(a: float, b: float, calls: list, asked: list, commands: list) -> dict:
     out = {"seconds": round(max(0.0, b - a - waited), 1), "waited_seconds": round(waited, 1) if calls else None,
            "perfctl_seconds": round(sum(max(0.0, min(b, c["to"]) - max(a, c["from"])) for c in commands), 1)}
     return dict(out, **({"model_calls": len(mine), "tokens_read": sum(sum(c[3:6]) for c in mine), "tokens_from_cache": sum(c[4] for c in mine),
-                         "tokens_written": sum(c[6] for c in mine), "tokens_by_agents": sum(sum(c[3:7]) for c in mine if c[1])} if calls else
-                        dict.fromkeys(("model_calls", "tokens_read", "tokens_from_cache", "tokens_written", "tokens_by_agents"))))
+                         "tokens_written": sum(c[6] for c in mine), "tokens_by_agents": sum(sum(c[3:7]) for c in mine if c[1]), "usd": prices.total(mine, prices.table()[0])[0]} if calls else
+                        dict.fromkeys(("model_calls", "tokens_read", "tokens_from_cache", "tokens_written", "tokens_by_agents", "usd"))))
+
+
+def _priced(calls: list) -> dict:
+    """What the dollars rest on, for the reader."""
+    table, source = prices.table()
+    return {"estimate": True, "from": source, "page": prices.SOURCE, "without_a_price": prices.total(calls, table)[1]}
 
 
 def _parts(m: Mission, n: int, until: float, timed: list) -> str | None:
@@ -221,6 +228,25 @@ def _refusal(r: dict) -> str:
         return HOOKED.get(r.get("event"), "refused something")
     gate = re.match(r"aiperf ([a-z-]+(?: [a-z-]+)? gate)", str(r.get("reason") or ""))
     return f"blocked a call of {r.get('tool') or 'a tool'}" + (f" ({gate[1]})" if gate else "")
+
+
+def _whys(commands: list, refused: list) -> dict:
+    """{what stopped Claude: how often}, without the numbers and names of the one case, so that the same reason counts together across missions."""
+    out: dict = {}
+    for what in [f"perfctl {c['command']}: {_first(c['said'])}" for c in commands if c["said"]] + [f"a hook {r['what']}" for r in refused]:
+        what = re.sub(r"\d[\d.,]*%?|'[^']*'|\"[^\"]*\"|`[^`]*`|(?<=[\s(])[\w.-]*/[\w./-]+", "..", what)
+        out[what] = out.get(what, 0) + 1
+    return out
+
+
+def _most_often(rows: list) -> list[str]:
+    """What sent Claude back in more than one place, or again and again in one: a step that is hard to get right costs tokens in every mission."""
+    n, where = {}, {}
+    for r in rows:
+        for what, k in (r["held_up"].get("why") or {}).items():
+            n[what], where[what] = n.get(what, 0) + k, where.get(what, 0) + 1
+    top = sorted((w for w in n if n[w] > 1), key=lambda w: (-where[w], -n[w], w))[:OFTEN]
+    return [f"- {_n(n[w], 'time')} in {_n(where[w], 'mission')}: {w}." for w in top]
 
 
 def _concerns(m: Mission, mi: dict, doc: dict, verdicts: list, last: float, now: float) -> list[str]:
@@ -323,24 +349,24 @@ def build(m: Mission, now: float | None = None, write: bool = True) -> dict:
     for s in steps:
         s["lines"] += _helped(s, commands, named, guides, agents, skills, refused, reminders)
         s["cost"] = _cost(s["from"], s["to"], calls, asked, commands)
-    total = {k: None if any(s["cost"][k] is None for s in steps) else round(sum(s["cost"][k] for s in steps), 1) for k in steps[0]["cost"]}
+    total = {k: None if any(s["cost"][k] is None for s in steps) else round(sum(s["cost"][k] for s in steps), 6 if k == "usd" else 1) for k in steps[0]["cost"]}
     real = ending.recorded(m) if light.on(m) else light.times(first["median"], base["median"], slo.get("direction", "lower")) if first and base else None
     kept = sum(v.get("verdict") == "accept" for v in verdicts)
     doc = {"schema": SCHEMA, "title": mi.get("title"), "project": str(_project(m)), "status": mi.get("status"), "mode": mi.get("mode"), "created": mi.get("created"),
            "last_activity": trace.iso(last), "metric": slo.get("outcome_metric") or (base or {}).get("metric"), "unit": unit, "before": first and first["median"], "after": base and base["median"],
            "times_better": real if kept else None, "compared_at_the_end": bool(mi.get("final_check")),
            "versions": {"checked": len(verdicts), "kept": kept, "dropped": sum(v.get("verdict") == "reject" for v in verdicts)},
-           "models": sorted({c[2] for c in calls if began - 0.001 < c[0] <= end and c[2]}), "sessions": len(usage) or None, "cost": total,
+           "models": sorted({c[2] for c in calls if began - 0.001 < c[0] <= end and c[2]}), "sessions": len(usage) or None, "cost": total, "priced": _priced([c for c in calls if began - 0.001 < c[0] <= end]),
            "used": {"guides": sorted({g["guide"] for g in inside(guides)}), "agents": [{k: v for k, v in a.items() if k != "id"} for a in inside(agents)],
                     "skills": sorted({s["skill"] for s in inside(skills)}) if calls else None,
                     "named": [{k: x[k] for k in ("agent", "because", "called")} for x in inside(named)]},
            "held_up": {"sent_back_by_perfctl": sum(bool(c["said"]) for c in commands), "blocked_by_hooks": sum(r["event"] == "PreToolUse" for r in refused),
-                       "sent_back_by_hooks": sum(r["event"] != "PreToolUse" for r in refused), "reminders": len(reminders)},
+                       "sent_back_by_hooks": sum(r["event"] != "PreToolUse" for r in refused), "reminders": len(reminders), "why": _whys(commands, refused)},
            "steps": steps}
     if total["model_calls"] is None:  # a clone holds the record and the saved story, not the log
         old = _saved(m)
         if old.get("created") == doc["created"] and (old.get("cost") or {}).get("model_calls") is not None:
-            doc.update({k: old[k] for k in ("cost", "models", "sessions", "used", "held_up") if k in old}, cost_from="the saved story")
+            doc.update({k: old[k] for k in ("cost", "priced", "models", "sessions", "used", "held_up") if k in old}, cost_from="the saved story")
     doc["concerns"] = _concerns(m, mi, doc, verdicts, last, now)
     for s in steps:
         s.update({"from": trace.iso(s["from"]), "to": trace.iso(s["to"])})
@@ -361,7 +387,7 @@ def without(m: Mission, write: bool = True) -> dict | None:
     began = min([c[0] for c in calls] + asked, default=0) - 0.001
     known = {p.name for p in (ROOT / "skills").glob("*") if p.is_dir()}
     return {"schema": SCHEMA, "status": "no mission", "title": None, "project": str(_project(m)), "commands_outside": n, "printed": nudge.readings(m), "last_activity": trace.iso(calls[-1][0]) if calls else None,
-            "models": sorted({c[2] for c in calls if c[2]}), "cost": _cost(began, calls[-1][0] if calls else began, calls, asked, []),
+            "models": sorted({c[2] for c in calls if c[2]}), "cost": _cost(began, calls[-1][0] if calls else began, calls, asked, []), "priced": _priced(calls),
             "used": {"agents": [{"agent": a["type"].split(":")[-1], "task": a["task"]} for s in usage.values() for a in s["agents"].values()],
                      "skills": sorted({x[2] for s in usage.values() for x in s["skills"]} & known)}}
 
@@ -376,7 +402,7 @@ def no_mission(doc: dict | None) -> str:
          + (f" What the system printed itself: {doc['printed']}." if doc["printed"] else ""),
          f"- **Commands:** {_n(doc['commands_outside'], 'command')} ran after /perf. When, what and the end of what they said: .perf/{nudge.LOG}."]
     if doc["models"]:
-        L += [f"- **Cost:** {_span(c['seconds'])} of work; {_n(c['model_calls'], 'model call')}, {_count(c['tokens_read'])} tokens read, {_count(c['tokens_written'])} written. Model: {', '.join(doc['models'])}.",
+        L += [f"- **Cost:** {_span(c['seconds'])} of work; {_n(c['model_calls'], 'model call')}, {_count(c['tokens_read'])} tokens read, {_count(c['tokens_written'])} written. Model: {', '.join(doc['models'])}.", *_money(doc),
               f"- **What AIPERF used:** agents: {', '.join(dict.fromkeys(a['agent'] for a in u['agents'])) or 'none'}; skills opened: {', '.join(u['skills']) or 'none'}."]
     else:
         L.append("- **Cost:** not known: no session file of the client was found.")
@@ -420,7 +446,17 @@ def _paid(c: dict) -> str:
     wait = f", and {_span(c['waited_seconds'])} waiting for you" if c["waited_seconds"] >= 1 else ""
     part = f" ({c['tokens_from_cache'] / c['tokens_read']:.0%} from the cache)" if c["tokens_read"] and c["tokens_from_cache"] else ""
     return (f"{_span(c['seconds'])} of work, {_span(c['perfctl_seconds'])} of it in perfctl{wait}; {_n(c['model_calls'], 'model call')}, "
-            f"{_count(c['tokens_read'])} tokens read{part}, {_count(c['tokens_written'])} written")
+            f"{_count(c['tokens_read'])} tokens read{part}, {_count(c['tokens_written'])} written" + (f", about {prices.shown(c['usd'])}" if c.get("usd") is not None else ""))
+
+
+def _money(doc: dict) -> list[str]:
+    """One line on the dollars: an estimate with the day of its prices, or why there is none."""
+    p, x = doc.get("priced") or {}, doc["cost"].get("usd")
+    if doc["cost"]["model_calls"] is None or not p:
+        return []
+    if x is None:
+        return [f"- **In dollars:** not known: no price for {', '.join(p['without_a_price'])}. AIPERF_PRICES can name a file with it."]
+    return [f"- **In dollars:** about {prices.shown(x)}, an estimate at {p['from']}. A subscription is not billed by the token."]
 
 
 def markdown(doc: dict) -> str:
@@ -428,7 +464,7 @@ def markdown(doc: dict) -> str:
     asked = [f"{a['agent']}" for a in used["agents"]]
     L = [f"# The story of: {doc['title']}", "", f"- **Result:** {result(doc)}.",
          f"- **Versions:** {v['checked']} checked, {v['kept']} kept, {v['dropped']} dropped.",
-         f"- **Cost:** {_paid(doc['cost'])}." + (f" Model: {', '.join(doc['models'])}." if doc["models"] else ""),
+         f"- **Cost:** {_paid(doc['cost'])}." + (f" Model: {', '.join(doc['models'])}." if doc["models"] else ""), *_money(doc),
          f"- **What AIPERF used:** agents: {', '.join(dict.fromkeys(asked)) or 'none'}; skills opened: "
          + ("not known" if used["skills"] is None else ", ".join(used["skills"]) or "none") + f"; guides: {', '.join(used['guides']) or 'none'}.",
          f"- **Where it held Claude up:** perfctl sent it back {_n(held['sent_back_by_perfctl'], 'time')}, hooks blocked {_n(held['blocked_by_hooks'], 'call')} "
@@ -437,10 +473,10 @@ def markdown(doc: dict) -> str:
         L += ["## Know this first", ""] + [f"- {c}" for c in doc["concerns"]] + [""]
     for i, s in enumerate(doc["steps"], 1):
         L += [f"## {i}. {s['name']}", ""] + [f"- {x}" for x in s["lines"]] + [f"- Cost: {_paid(s['cost'])}.", ""]
-    L += ["## Where the time and the tokens went", "", "| Step | Work | In perfctl | Model calls | Tokens read | Tokens written |", "| --- | --- | --- | --- | --- | --- |"]
+    L += ["## Where the time and the tokens went", "", "| Step | Work | In perfctl | Model calls | Tokens read | Tokens written | Dollars, about |", "| --- | --- | --- | --- | --- | --- | --- |"]
     for i, s in enumerate(doc["steps"], 1):
         c, name = s["cost"], s["name"].split(":")[0]
-        L.append(f"| {i}. {name} | {_span(c['seconds'])} | {_span(c['perfctl_seconds'])} | {'?' if c['model_calls'] is None else c['model_calls']} | {_count(c['tokens_read'])} | {_count(c['tokens_written'])} |")
+        L.append(f"| {i}. {name} | {_span(c['seconds'])} | {_span(c['perfctl_seconds'])} | {'?' if c['model_calls'] is None else c['model_calls']} | {_count(c['tokens_read'])} | {_count(c['tokens_written'])} | {prices.shown(c.get('usd'))} |")
     L += ["", "Decisions and measurements are read from the record that only perfctl writes. Times, tokens, agents and skills are read from the log beside it "
           f"(`.perf/{trace.LOG}`, `.perf/{trace.USAGE}`) and from Claude Code's own session file; everything the session did between two steps counts, also work on something else. "
           "\"Tokens read\" counts the whole conversation again for every model call. AIPERF sends none of this anywhere.", ""]
@@ -518,12 +554,13 @@ def table(doc: dict) -> str:
         ended = sum(r["status"] in integrity.ENDED for r in rows)
         better = sum(bool(r["times_better"]) for r in rows)
         L = ["# Missions", "", f"{_n(len(rows), 'mission')}: {ended} closed, {len(rows) - ended} open; {better} with a version that was kept.", "",
-             "| Started | Project | Goal | Result | Versions kept | State | Work | Tokens read | Tokens written |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+             "| Started | Project | Goal | Result | Versions kept | State | Work | Tokens read | Tokens written | Dollars, about |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
         for r in rows:
             v, c = r["versions"], r["cost"]
             got = f"{r['times_better']:.3g} times better ({_fmt(r['before'], r['unit'])} to {_fmt(r['after'], r['unit'])})" if r["times_better"] else "not measured" if r["before"] is None else "no gain kept"
             L.append(f"| {_clock(trace.epoch(r['created']))} | {cell(Path(r['where'].split(' (earlier')[0]).name)}{' (earlier)' if '(earlier' in r['where'] else ''} | {cell(r['title'])} | {got} | {v['kept']} of {v['checked']} | {r['status']} | "
-                     f"{_span(c['seconds'])} | {_count(c['tokens_read'])} | {_count(c['tokens_written'])} |")
+                     f"{_span(c['seconds'])} | {_count(c['tokens_read'])} | {_count(c['tokens_written'])} | {prices.shown(c.get('usd'))} |")
+        L += ["", f"Dollars are estimates at {prices.table()[1]}; a subscription is not billed by the token."] if any(r["cost"].get("usd") is not None for r in rows) else []
         n = len(rows)
         named = [x for r in rows for x in r["used"].get("named") or []]
         known = [r for r in rows if r["used"]["skills"] is not None]
@@ -532,6 +569,8 @@ def table(doc: dict) -> str:
               f"- A skill was opened in {sum(bool(r['used']['skills']) for r in known)} of {len(known)} where this is known: {_tally(s for r in known for s in r['used']['skills'])}.",
               f"- A guide was read or printed in {sum(bool(r['used']['guides']) for r in rows)} of {n}: {_tally(g for r in rows for g in r['used']['guides'])}.",
               f"- perfctl sent Claude back {_n(sum(r['held_up']['sent_back_by_perfctl'] for r in rows), 'time')}; hooks blocked {_n(sum(r['held_up']['blocked_by_hooks'] for r in rows), 'call')}."]
+        often = _most_often(rows)
+        L += ["", "## What sent Claude back most often", "", *often, "", "Each time costs a model call that reads the whole conversation again. `/perf-improve` can start from this list."] if often else []
     else:
         L = ["No mission was found below these folders."]
     if doc["without_a_mission"]:

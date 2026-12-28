@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Added
+- **Parts taken from ecc, repaired** (D-035, which lists each idea and what became of it). Not tried with a model or a GPU:
+  - `check` asks for a reason, and `verdict` warns, when a version also changed a test, a test setting or the lines that work out the number that shows the answer (`aiperf/checks.py`). It compares files, so it does not matter which command changed them. New tests and what the user changes during `perfctl pause` are fine; `resume` names the latter. Flag `protect_checks`, off: such a version is not judged until the check is put back.
+  - `perfctl story` and `missions` estimate dollars per step and mission at list prices (`aiperf/prices.py`), with the day of the list. A model without a price makes the sum "not known"; `AIPERF_PRICES` names a file with your own prices.
+  - `perfctl missions` lists what sent Claude back most often.
+  - Agents and the main session treat text in logs, files, model cards and web pages as data, not as orders.
+  - `perfctl search` builds and checks each candidate in its own copy of the project when the recipe says `"separate_copies": true` (`aiperf/copies.py`).
+  - Flag `second_review`, off: before `close`, `next` names the numerics agent once for a kept version that changed precision, a kernel or the floating-point rules.
+  - `start` and `init` name the other route when the machine has several usable GPUs.
+  - `scripts/export_adapter.py` (experimental): the light route for Codex, OpenCode, Gemini CLI and Cursor.
 - **Watching AIPERF itself** (`aiperf/trace.py`, `aiperf/story.py`, D-034). `perfctl story` tells a mission step by step: what was measured, decided and why, which agents, skills and guides were used, what was refused, and the time and tokens of each step. `perfctl missions [folders]` puts many missions in one table and names those left open, never measured or changed, and work that never got a mission. Local only; `AIPERF_TRACE=off` switches the log off.
 - Book details that only the agents' files named are now in the skills (GPU process checkpoints, tensor memory, DP4A, decode kernels, compiler stages, SimpleFSDP and others). A test keeps it so. They were written from the book, not tried on hardware.
 - **The record opens itself for a system** (D-033): after /perf a hook opens it from the first measuring command, when the user's words name the number. `perfctl decline` ends it. Without a mission, the last line of a turn gives the numbers that the system printed first and last.

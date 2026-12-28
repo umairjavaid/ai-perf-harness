@@ -21,6 +21,10 @@ FLAGS = {
     "parallel_search": ("off", "on"),
     # Numerics-changing inference work must carry a token-distribution guard against the stock model.
     "distribution_guard": ("off", "warn", "block"),
+    # A version that also changed a test, its settings or the like is not judged until that is put back (D-035). Off: `check` asks for a reason and `verdict` warns.
+    "protect_checks": ("off", "on"),
+    # One call of the numerics agent before `close`, when a kept version touched kernels, precision or the compiler's rules for floating point (D-035).
+    "second_review": ("off", "on"),
     # Act on the detected model type (agents, next step, accuracy check). A type declared in workload.json is always used.
     "model_types": ("off", "on"),
     # After a performance request, refuse the first project edit made without a mission, once per request.

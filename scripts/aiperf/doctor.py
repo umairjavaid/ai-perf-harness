@@ -125,10 +125,14 @@ def run(inv: dict | None = None, python: str | None = None, cwd: Path | None = N
             "mode": "light" if small(inv) else "full"}
 
 
+def usable_gpus(inv: dict) -> int:
+    acc = inv.get("accelerator") or {}
+    return int(acc.get("count") or 0) if acc.get("status") == "usable" else 0
+
+
 def small(inv: dict) -> bool:
     """One GPU or none on one machine: the light route is enough."""
-    acc = inv.get("accelerator") or {}
-    return int(acc.get("count") or 0) <= 1 or acc.get("status") != "usable"
+    return usable_gpus(inv) <= 1
 
 
 def render(res: dict) -> str:

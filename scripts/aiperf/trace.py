@@ -94,8 +94,10 @@ def command(argv: list[str], began: float, ended: float, code) -> None:
 
 def _named(m: Mission) -> dict:
     """The specialist that this command's next step asked Claude to call, so that a call that never came shows."""
-    from . import specialist
-    d = specialist.due(m)
+    from . import light, specialist
+    d = specialist.due(m) or specialist.review(m)
+    if d and "version" in d and light.advise(m)["action"] != "close":  # a review is only named before `close`
+        d = None
     return {"named": d["agent"], "because": redact.clean(d["why"])[:200]} if d and d.get("agent") else {}  # without a name Claude picks a guide first, and no call is due
 
 
@@ -151,7 +153,8 @@ def _read(path: Path, agent: str) -> tuple[list, list, list]:
             if row.get("type") == "assistant":
                 u = msg.get("usage")
                 if msg.get("id") and isinstance(u, dict) and msg.get("model") != "<synthetic>":
-                    calls[msg["id"]] = [round(t, 3), agent, msg.get("model") or "", *(int(u.get(k) or 0) for k in COUNTS)]
+                    hour = u["cache_creation"].get("ephemeral_1h_input_tokens") if isinstance(u.get("cache_creation"), dict) else None  # costs more than a short one
+                    calls[msg["id"]] = [round(t, 3), agent, f"{msg.get('model') or ''}{' (fast)' if u.get('speed') == 'fast' else ''}", *(int(u.get(k) or 0) for k in COUNTS), hour]
                 for b in msg.get("content") if isinstance(msg.get("content"), list) else []:
                     if isinstance(b, dict) and b.get("type") == "tool_use":
                         for s in _skills(b):

@@ -193,7 +193,7 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Priority:** P2. **Status:** Tested (D-034). **Depends on:** SAFE-5. **Design:** DP-5.
 - **Accept:** one timeline of commands, agents, skills and tokens per iteration. No server.
 - **Tests:** `tests/test_story.py`, with a recorded session whose totals match the client's own; `tests/client/record_story.py` records it again with a newer client.
-- **Open:** single tool calls and prices are left out. The client's session file has no documented form, so a new version can make the tokens unknown. No real mission has been told with it yet.
+- **Open:** single tool calls are left out. Dollars are estimates at list prices (D-035), not compared with a bill. The client's session file has no documented form, so a new version can make the tokens unknown. No real mission has been told with it yet.
 
 ## Phase 5: real workloads
 

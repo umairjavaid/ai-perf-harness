@@ -10,10 +10,11 @@ gained nothing. MOST calls at most. It advises: nothing here refuses a step. Fla
 """
 from __future__ import annotations
 
+import re
 import shlex
 from pathlib import Path
 
-from . import delegation, flags, light, memory, roster, scenarios
+from . import delegation, doubts, flags, light, memory, roster, scenarios, snapshot
 from .preflight import inventory_path
 from .state import Mission, read_json, read_jsonl
 
@@ -22,6 +23,11 @@ WORTH = 0.20        # a smaller part is not worth a second reading
 UNEXPLAINED = 0.33  # from here the time without a name is the question, not a part
 ALONE = {"ordinary-program", scenarios.GENERAL}  # one Claude solved these in real sessions
 NEXT = ("diagnosis", "research-scout")  # when the field's own agent did not help
+REVIEWER = "correctness-numerics"
+KERNELS = {".cu", ".cuh", ".cl", ".metal", ".ptx"}
+# What a version writes when it changes precision, a kernel or the compiler's rules for floating point.
+NUMBERS = re.compile(r"-Ofast\b|-ffast-math\b|-funsafe-math\S*|-fp-model\b|\buse_fast_math\b|\bfastmath\b|\b(?:float16|bfloat16|float8\w*|fp16|bf16|fp8|fp4|int8|int4|nf4)\b|\.half\(|\bautocast\b"
+                     r"|\bload_in_[48]bit\b|\b(?:GPTQ|AWQ|GGUF)\b|\b[Qq]uanti[sz]\w*|\bset_float32_matmul_precision\b|\ballow_tf32\b|\btriton\.jit\b|\b(?:load_inline|cpp_extension)\b")
 HARNESS = Path(__file__).resolve().parent.parent.parent
 
 
@@ -44,8 +50,8 @@ def fits(m: Mission, name: str, key: str | None = None) -> bool:
 
 
 def may_be_asked(m: Mission, name: str) -> bool:
-    """For the hook: an agent that fits, or that a guide read here names."""
-    return fits(m, name) or any(fits(m, name, g) for g in light.guided(m, ever=True))
+    """For the hook: an agent that fits, that a guide read here names, or that `next` names as the reviewer."""
+    return fits(m, name) or (review(m) or {}).get("agent") == name or any(fits(m, name, g) for g in light.guided(m, ever=True))
 
 
 def words_count(m: Mission) -> bool:
@@ -129,6 +135,36 @@ def due(m: Mission) -> dict | None:
     return field()
 
 
+def review(m: Mission) -> dict | None:
+    """{agent, card, part, why, version} when a kept version changed how numbers are worked out and nobody looked at that yet, in the shape of `due`. The timings and the compared answer
+    say nothing about inputs that never ran. Behind the flag `second_review`. Asked once for each such version, before `close`, on top of the MOST calls; it advises, `close` does not wait for it."""
+    if not flags.on("second_review") or not m.exists() or not light.on(m) or not m.baseline() or m.mission().get("status") != "active":
+        return None
+    for r in reversed([r for r in m.ledger() if r["verdict"] == "accept"]):
+        n = int(r["iteration"])
+        files = {} if light.in_system(m) else snapshot.changed(m, n)
+        new = "\n".join([str(r.get("change") or ""), *([doubts.lines_changed(m, n, files)[0]] if files else [])])
+        hit = NUMBERS.search(new)
+        kernel = next((f for f in files if Path(f).suffix.lower() in KERNELS), None)
+        if hit or kernel:
+            asked = any(c["agent"] == REVIEWER and c["at"] >= str(r.get("at") or "") for c in calls(m))
+            return None if asked or not fits(m, REVIEWER) else {
+                "agent": REVIEWER, "card": "wrong-after-speedup", "part": r["bottleneck"], "version": n, "why": f"version {n} is kept and changes how numbers are worked out ({hit.group(0) if hit else kernel})"}
+    return None
+
+
+def _written_out(m: Mission, name: str) -> str:
+    run = f"python3 {shlex.quote(str(HARNESS / 'scripts' / 'perfctl.py'))} --perf-dir {shlex.quote(str(m.root.resolve()))} brief {name}"
+    return f"call the Agent tool once with subagent_type \"aiperf:{name}\" and prompt \"Run `{run}` and answer as it says.\""
+
+
+def review_call(m: Mission) -> str | None:
+    """The review in one sentence, for the step before `close`."""
+    d = review(m)
+    return d and (f"{d['why'][0].upper() + d['why'][1:]}: before `perfctl close`, {_written_out(m, d['agent'])} It looks for inputs on which the answer would now be wrong. Its answer decides nothing: run the check it "
+                  "names, and tell the user what it found")
+
+
 def call(m: Mission) -> str | None:
     """The step in one sentence, with the whole call written out."""
     d = due(m)
@@ -138,9 +174,13 @@ def call(m: Mission) -> str | None:
         return (f"{d['why'][0].upper() + d['why'][1:]}. Which guide fits what you measured there (what it waits for or computes, on which device)? " + ("; ".join(f"{c['id']} ({c['title'][0].lower() + c['title'][1:]})" for c in d["choose"])
                 + ". Read that one, or another of the list: `perfctl scenario <id>`." if d["choose"] else "No name is near: `perfctl scenario` lists them, then `perfctl scenario <id>`.") + " After it `next` names its specialist")
     other = f" (by the guide {d['card']}; if another guide fits better, read that one first and `next` names its agent)" if d["card"] else ""
-    run = f"python3 {shlex.quote(str(HARNESS / 'scripts' / 'perfctl.py'))} --perf-dir {shlex.quote(str(m.root.resolve()))} brief {d['agent']}"
-    return (f"{d['why'][0].upper() + d['why'][1:]}{other}: before the next change call the Agent tool once with subagent_type \"aiperf:{d['agent']}\" and prompt \"Run `{run}` and answer as it says.\" "
+    return (f"{d['why'][0].upper() + d['why'][1:]}{other}: before the next change {_written_out(m, d['agent'])} "
             "It reads in its own context and answers in a few lines with the cause, the proof and the change to try. You make that change and check it, or say what you measured against it")
+
+
+def _where_to_read(m: Mission, n: int) -> str:
+    files = snapshot.changed(m, n)
+    return (f"Read the change in {', '.join(list(files)[:8])}; the version before it: `perfctl snapshot diff --iteration {n}`." if files else "The change was made outside this folder.")
 
 
 def _machine(m: Mission) -> str:
@@ -159,7 +199,9 @@ def _machine(m: Mission) -> str:
 
 def brief(m: Mission, name: str) -> str:
     """What the specialist needs, from the record: measured parts, the place, what was tried, its guide and the form of its answer."""
-    d = due(m)
+    d, look = due(m), review(m)
+    look = look if look and look["agent"] == name and (d or {}).get("agent") != name else None
+    d = look or d
     p = light.next_open(m)
     part = d["part"] if d and d.get("agent") == name else p["name"] if p else ""
     tries = light.failed_tries(m)
@@ -185,7 +227,9 @@ def brief(m: Mission, name: str) -> str:
               + f"; without a name {doc['unexplained']:.0%}."]
     reports = sorted((m.root / "outputs").glob("report-*.txt"), key=lambda f: f.stat().st_mtime)[-3:]
     L += ["What the system printed: " + ", ".join(str(f.resolve()) for f in reports) + "."] if reports else []
-    L += [f"Your question: why does {part or 'the largest part'} take this long, and which one change is likely to cut it most?"]
+    L += ([f"Your question: version {look['version']} is kept and changes how numbers are worked out: {next(r['change'] for r in m.ledger() if int(r['iteration']) == look['version'])}. The answer was "
+           f"compared on the measured input only. On which other inputs (shapes, lengths, ranges, rare tokens, empty or very large ones) could the answer now be wrong? {_where_to_read(m, look['version'])}"] if look else
+          [f"Your question: why does {part or 'the largest part'} take this long, and which one change is likely to cut it most?"])
     old = [r["change"][:80] for r in m.ledger()[:-8] if r["verdict"] != "accept"] + [r["attempt"][:80] for r in light.attempts(m)[:-5]]
     done = [f"- earlier, not kept: {'; '.join(old)}"] if old else []
     done += [f"- {'kept' if r['verdict'] == 'accept' else 'not kept'} ({r['gain_pct']:+.0f}%, {r['bottleneck']}): {r['change']}" for r in m.ledger()[-8:]]
@@ -205,6 +249,9 @@ def brief(m: Mission, name: str) -> str:
     more = [s for s in (next((c["more"] for c in scenarios.load()["scenarios"] if c["id"] == key), []) if key else []) if s not in agent.get("harness_skills", [])]
     if more:
         L += ["Not loaded with you, read it if the guide points there: " + ", ".join(str(HARNESS / "skills" / s / "SKILL.md") for s in more) + "."]
+    if look:
+        return "\n".join([*L, "", "End with exactly these lines, 150 words at most in all, and nothing after them:", "Finding: <safe as far as you can see, or what can go wrong>", "Proof: <the line or number that shows it, and where "
+                          "you read it>", "Check: <the one command or input that would show it, with what it has to give>", "Say so when you could not tell. The measured verdict stands either way."])
     L += ["", "End with exactly these lines, 150 words at most in all, and nothing after them:", "Cause: <what limits it>", "Proof: <the number or line that shows it, and where you read it>",
           "Change: <the one change to make, with the exact file and lines, setting or command>", "Expect: <which part falls, and roughly how far>", "If not: <what the result would mean, and what to look at next>",
           "When nothing you read shows the cause, say so in Cause and name the one measurement that would show it in Change."]

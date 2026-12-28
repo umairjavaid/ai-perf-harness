@@ -2,6 +2,34 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-035 What AIPERF takes from ecc, part by part (proposed, 2026-12-28)
+
+**Problem.** Four draft PRs (57 to 60) brought ideas from the ecc project, the harness that AIPERF's structure came from. Some parts were good, some doubled what the versions of D-032 to D-034 do, and some worked against them. The owner asked for everything in them that makes the harness better.
+
+**Class.** Open source core: each part serves one mission, its safety or its correctness, on the user's own machine.
+
+**Decision.** Every part was judged by whom it helps and what it costs in tokens and complexity.
+
+| Idea | Decision | Why |
+| --- | --- | --- |
+| Text that is read is data, not orders | Taken, repaired: rule 16 for agents, one line for the main session | A log or model card can hold orders. The first wording covered all tool results, so an agent could have refused perfctl or its own brief; those are excepted now |
+| Say the route up front | Taken, repaired: `start` and `init` say it only when the machine has several usable GPUs, or perfctl chose the mode | With one GPU there is nothing to choose, and text in `/perf` is paid for in every mission |
+| Cost in dollars | Taken, repaired: `perfctl story` and `missions` work it out from the counts of D-034 (`aiperf/prices.py`) | A second reader of the session file is not needed. The price table had one wrong price and no long prompts, hour-long cache writes or fast mode. The day of the list is shown, and a model without a price makes the sum "not known" |
+| Rules learned from refusals | Repaired into a list: `perfctl missions` shows what sent Claude back most often | A rule made from refusals can only refuse again what is refused already; tried on examples, it proposed to refuse `perfctl check`. The list shows which step costs calls in every mission, and `/perf-improve` can start there |
+| Protect the tests | Taken, redesigned (`aiperf/checks.py`): the files of a version are compared, not the commands that changed them. `check` asks for a reason and `verdict` warns when a test, a test setting or the lines behind the confirmed answer number changed. With the flag `protect_checks` such a version is not judged until that is put back | The first form read commands: `git apply` and `patch` went past it, and a harmless `git commit` with a later `-n` was refused. A new test is welcome, and what the user changes during `perfctl pause` is the user's |
+| Refuse to skip git hooks | Dropped | It refused harmless commands, and no verdict depends on a git hook |
+| Ask before the first edit of a file | Dropped | `check` asks for part times and `--part` already; each refused call reads the whole conversation again |
+| Separate worktrees for parallel builds | Taken, repaired (`aiperf/copies.py`): `"search": {"separate_copies": true}` in the recipe | Builds in one folder do overwrite each other (a test shows it). Plain copies need no git, hold new files too, and leave nothing in the repository. No flag of its own: `parallel_search` is one |
+| A second reviewer | Taken, repaired: flag `second_review` | Two other models and a voting record became one call of `correctness-numerics`, named by `next` before `close`, only when a kept version touched precision, a kernel or the floating-point rules. It advises, and it does not use up one of the three specialist calls |
+| Light install without agents | Dropped | It saves about 1,300 tokens a request and removes the agents that `next` names (D-032) |
+| A log of every tool call | Dropped | The log of D-034, the audit log and the client's own session file hold it; a hook on every call costs about 40 ms each |
+| Desktop alert | Dropped as code, documented as a setting | Claude Code sends its own notification; one setting switches it on in other terminals (REFERENCE.md) |
+| Other coding agents | Taken, repaired and marked experimental (`scripts/export_adapter.py`) | The steps go into their own file and three lines into the file that the agent reads in every request. Not tried in any of those agents |
+
+**Alternatives.** Merging the four PRs as they were: they undo parts of D-032 and count the same tokens twice. Leaving them out as a whole: that loses the parts above.
+
+**Trade-off.** Rule 16 is about 110 tokens in every agent's prompt, and the line for the main session about 50 in every request. Names decide what counts as a test, so an unusual test file is missed, and a changed line that only prints the accuracy differently is asked about. The table of prices goes stale. `protect_checks` and `second_review` stay off until a comparison shows that they help. Nothing here was tried with a model or a GPU.
+
 ## D-034 AIPERF's own work is logged beside the record and told as a story (accepted, 2026-12-28)
 
 **Problem.** The owner asked for monitoring of the harness itself, for the engineer and for teams. The record says what was decided and measured. It did not say which session and model worked on it, what a step cost, which skills were opened, or how often Claude was sent back. A session that never opened a mission looked like no work at all; in one test round that was 7 of 8 sessions on systems reached only through commands. The owner had rejected a dashboard and wants plain reports that tell the story step by step.

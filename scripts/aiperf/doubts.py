@@ -85,15 +85,10 @@ def lines_changed(m, n: int, files: dict) -> tuple[str, str]:
     for f in files:
         if snapshot.data_files({f: "added"}):
             continue
-        old, new = (_text(m, (x["files"].get(f) or {}).get("sha")) if x else [] for x in (b, a))
+        old, new = (snapshot.text(m, (x["files"].get(f) or {}).get("sha")) if x else [] for x in (b, a))
         added += [x for x in new if x not in set(old)]
         removed += [x for x in old if x not in set(new)]
     return "\n".join(added), "\n".join(removed)
-
-
-def _text(m, sha: str | None) -> list[str]:
-    p = m.root / "snapshots" / "objects" / str(sha)
-    return p.read_text(errors="replace").splitlines() if sha and p.is_file() else []
 
 
 def _starts(run: dict) -> int:

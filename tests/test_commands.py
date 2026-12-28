@@ -194,8 +194,25 @@ class QuickModeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             perf = Path(d) / ".perf"
             write(perf / "inventory/hardware.json", dict(hwprobe.probe(), accelerator={"status": "usable", "kind": "nvidia", "count": 8}))
-            perfctl(perf, "init", "--title", "t")
+            said = perfctl(perf, "init", "--title", "t").stdout
             self.assertEqual(json.loads((perf / "mission.json").read_text())["mode"], "full")
+            self.assertIn("8 usable GPUs here; for the other route: `init --mode light`", said)
+
+    def test_start_names_the_other_route_only_where_there_is_a_choice(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import contextlib
+        import io
+        import tempfile
+        import perfctl as engine
+        real = hwprobe.probe()
+        for count, device, want in ((2, "gpu", True), (2, "cpu", False), (1, "gpu", False)):
+            inv = dict(real, **dict(LAPTOP, accelerator=dict(LAPTOP["accelerator"], count=count), nvidia={"usable": True, "gpus": LAPTOP["nvidia"]["gpus"] * count}))
+            with self.subTest(count=count, device=device), tempfile.TemporaryDirectory() as d, mock.patch.object(engine.hwprobe, "probe", return_value=inv), \
+                    mock.patch("aiperf.doctor.run", return_value={"ok": True, "checks": []}), contextlib.redirect_stdout(io.StringIO()) as said:
+                Path(d, "app.py").write_text("print(1)\n")
+                engine.main(["--perf-dir", str(Path(d) / ".perf"), "start", "faster", "--keep", "all of it", "--run", "python3 app.py", "--output", "-", "--device", device, "--memory-gb", "0.5",
+                             *(["--vram-gb", "1"] if device == "gpu" else [])])
+            self.assertEqual("several_gpus" in said.getvalue(), want, said.getvalue())
 
     def test_solo_tier_until_a_fix_is_rejected(self):
         th = {"effort_high_ceiling_pct": 30.0, "effort_low_ceiling_pct": 10.0}

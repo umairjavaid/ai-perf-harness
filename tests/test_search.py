@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -119,7 +120,7 @@ sys.exit(1 if os.environ["VARIANT"] == "fast_wrong" else 0)
 """
 
 
-class TestSearchCommand(unittest.TestCase):
+class SearchProject(unittest.TestCase):
     def setUp(self):
         self.p = Project()
         self.addCleanup(self.p.cleanup)
@@ -142,6 +143,8 @@ class TestSearchCommand(unittest.TestCase):
         with mock.patch.dict(os.environ, env):
             return perfctl(self.p.perf, "search", "--contract", str(self.contract()), *extra, check=False)
 
+
+class TestSearchCommand(SearchProject):
     def test_off_without_the_flag(self):
         r = self.run_search()
         self.assertNotEqual(r.returncode, 0)
@@ -171,6 +174,52 @@ class TestSearchCommand(unittest.TestCase):
         self.hash = json.loads(perfctl(self.p.perf, "recipe-hash", str(self.recipe)).stdout)["recipe_hash"]
         r = self.run_search(parallel_search="on")
         self.assertIn("needs recipe.search.check", r.stderr)
+
+
+# Every build writes the same file, waits until the others have written theirs too, and then reads it back.
+SHARED = r"""
+import os, pathlib, sys, time
+if sys.argv[1] == "build":
+    pathlib.Path("kernel.bin").write_text(os.environ["VARIANT"])
+    time.sleep(1)
+    print(pathlib.Path("kernel.bin").read_text())
+else:
+    sys.exit(0 if pathlib.Path("kernel.bin").read_text() == os.environ["VARIANT"] else 1)
+"""
+
+
+class TestSeparateCopies(SearchProject):
+    """recipe.search.separate_copies: builds side by side, each in a copy of the project."""
+    def setUp(self):
+        super().setUp()
+        (self.p.dir / "shared.py").write_text(SHARED)
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.temp = Path(t.name)
+
+    def with_copies(self, on, script="shared.py"):
+        doc = json.loads(self.recipe.read_text())
+        doc["search"] = {"fingerprint": [sys.executable, script, "build"], "check": [sys.executable, script, "check"], **({"separate_copies": True} if on else {})}
+        write(self.recipe, doc)
+        self.hash = json.loads(perfctl(self.p.perf, "recipe-hash", str(self.recipe)).stdout)["recipe_hash"]
+        with mock.patch.dict(os.environ, {"AIPERF_FLAG_PARALLEL_SEARCH": "on", "TMPDIR": str(self.temp)}):
+            return perfctl(self.p.perf, "search", "--contract", str(self.contract(ids=("bk64", "bk128", "bk256"))), "--jobs", "3", "--trials", "1", "--confirm-trials", "1",
+                           "--confirm-rounds", "1", check=False)
+
+    def test_in_one_folder_the_builds_overwrite_each_other(self):
+        res = json.loads(self.with_copies(False).stdout)
+        self.assertGreater(res["counts"]["duplicates"] + res["counts"]["incorrect"], 0)
+
+    def test_in_copies_each_keeps_its_own_and_nothing_stays_behind(self):
+        r = self.with_copies(True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        res = json.loads(r.stdout)
+        self.assertEqual((res["counts"]["duplicates"], res["counts"]["incorrect"], res["best"]), (0, 0, "bk256"))
+        self.assertFalse((self.p.dir / "kernel.bin").exists())
+        self.assertEqual(list(self.temp.glob("aiperf-copies-*")), [])
+
+    def test_a_command_that_names_the_project_is_refused(self):
+        self.assertIn("full path", self.with_copies(True, str(self.p.dir.resolve() / "shared.py")).stderr)
 
 
 class TestSimulatedAB(unittest.TestCase):

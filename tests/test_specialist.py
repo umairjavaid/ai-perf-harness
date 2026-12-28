@@ -11,7 +11,7 @@ from unittest import mock
 from helpers import PERFCTL, ROOT, hook
 
 sys.path.insert(0, str(ROOT / "scripts"))
-from aiperf import light, roster, scenarios, specialist  # noqa: E402
+from aiperf import light, roster, scenarios, specialist, trace  # noqa: E402
 from aiperf.state import Mission, confirmed_hash, write_json  # noqa: E402
 
 
@@ -163,6 +163,65 @@ class SpecialistTest(unittest.TestCase):
         data = {"tool_name": "Write", "tool_input": {"file_path": str(self.perf.parent / "app.py"), "content": "x = 2\n"}, "cwd": str(self.perf.parent), "session_id": "s"}
         self.assertEqual(hook("pre_edit.py", dict(data, agent_type="aiperf:data-pipeline", agent_id="a1")).returncode, 2)
         self.assertEqual(hook("pre_edit.py", data).returncode, 0)
+
+
+class ReviewTest(unittest.TestCase):
+    """Flag second_review: one more reading of a kept version that changes how numbers are worked out."""
+    setUp, mission, parts, row = SpecialistTest.setUp, SpecialistTest.mission, SpecialistTest.parts, SpecialistTest.row
+
+    def kept(self, change, n=1, at="2026-01-01T00:01:00+00:00"):
+        self.row("ledger.jsonl", iteration=n, bottleneck="matmul", share=0.6, change=change, before=1000.0, after=500.0, gain_pct=50.0, verdict="accept", at=at)
+        write_json(self.perf / "left.json", {"version": 0, "unexplained": 0.05, "parts": [{"name": "matmul", "share": 0.95, "measured": True, "why": "a limit of the device"}]})
+
+    def on(self, name="on"):
+        p = mock.patch.dict(os.environ, {"AIPERF_FLAG_SECOND_REVIEW": name})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_off_nothing_is_asked(self):
+        self.kept("build with -ffast-math")
+        self.assertIsNone(specialist.review(self.m))
+        self.assertNotIn("correctness-numerics", light.advise(self.m)["why"])
+
+    def test_a_risky_version_is_read_once_before_close(self):
+        self.on()
+        self.kept("build with -ffast-math")
+        d = specialist.review(self.m)
+        self.assertEqual((d["agent"], d["version"]), ("correctness-numerics", 1))
+        self.assertTrue(specialist.may_be_asked(self.m, "correctness-numerics"))
+        text = specialist.brief(self.m, "correctness-numerics")
+        for want in ("build with -ffast-math", "On which other inputs", "Finding:", "Check:"):
+            self.assertIn(want, text)
+        self.assertNotIn("which one change is likely", text)
+        self.row("delegations.jsonl", phase="requested", subagent_type="aiperf:correctness-numerics", at="2026-01-01T00:02:00+00:00")
+        self.assertIsNone(specialist.review(self.m))
+
+    def test_next_names_it_only_when_nothing_is_open(self):
+        self.on()
+        self.kept("weights in int8")
+        with mock.patch.object(light, "unfinished", return_value=None), mock.patch.object(light, "asks", return_value=None):
+            step = light.advise(self.m)
+            self.assertEqual(step["action"], "close")
+            self.assertIn('"aiperf:correctness-numerics"', step["why"])
+            self.assertIn("Then run `perfctl close`", step["why"])
+            self.assertEqual(trace._named(self.m)["named"], "correctness-numerics")
+        with mock.patch.object(light, "unfinished", return_value="a part is open"):
+            self.assertEqual(trace._named(self.m).get("named"), (specialist.due(self.m) or {}).get("agent"))
+
+    def test_three_specialists_do_not_use_it_up(self):
+        self.on()
+        for i in range(specialist.MOST):
+            self.row("delegations.jsonl", phase="requested", subagent_type="aiperf:data-pipeline", at=f"2026-01-01T00:00:0{i}+00:00")
+        self.kept("quantized weights")
+        self.assertIsNone(specialist.due(self.m))
+        self.assertIsNotNone(specialist.review(self.m))
+
+    def test_an_ordinary_version_needs_none(self):
+        self.on()
+        for change in ("read the rows in one query", "a point8 format", "half the workers", "paint8 brushes"):
+            (self.perf / "ledger.jsonl").unlink(missing_ok=True)
+            self.kept(change)
+            self.assertIsNone(specialist.review(self.m), change)
 
 
 class RoutesTest(unittest.TestCase):

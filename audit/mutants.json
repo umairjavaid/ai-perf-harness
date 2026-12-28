@@ -403,6 +403,83 @@
    "tests": [
     "test_audit_delegation.DelegationEvidenceTest.test_an_answer_to_another_question_is_not_the_answer"
    ]
+  },
+  {
+   "id": "checks-not-asked",
+   "invariant": "LIGHT",
+   "what": "a version that weakened its own test is kept without a word",
+   "file": "scripts/perfctl.py",
+   "find": ") + checks.says(checks.changed(m, n, files), checks.answer_names(m), *text)",
+   "replace": ")",
+   "tests": [
+    "test_checks.LightTest.test_a_weaker_test_is_asked_about_and_the_reason_goes_on_record"
+   ]
+  },
+  {
+   "id": "checks-flag-ignored-check",
+   "invariant": "LIGHT",
+   "what": "with protect_checks on, check judges a version that weakened its own test",
+   "file": "scripts/perfctl.py",
+   "find": "    if copied and not going and flags.on(\"protect_checks\"):",
+   "replace": "    if False:",
+   "tests": [
+    "test_checks.LightTest.test_with_the_flag_nothing_is_timed_until_it_is_back"
+   ]
+  },
+  {
+   "id": "checks-flag-ignored-verdict",
+   "invariant": "VERIFY",
+   "what": "with protect_checks on, verdict accepts a version that weakened its own test",
+   "file": "scripts/perfctl.py",
+   "find": "    if weaker and res[\"verdict\"] in (\"accept\", \"suspicious\") and flags.on(\"protect_checks\"):",
+   "replace": "    if False:",
+   "tests": [
+    "test_checks.TeamTest.test_with_the_flag_it_is_void"
+   ]
+  },
+  {
+   "id": "checks-verdict-silent",
+   "invariant": "VERIFY",
+   "what": "verdict does not warn about a weakened test",
+   "file": "scripts/perfctl.py",
+   "find": "    warnings += checks.says(weaker,",
+   "replace": "    [] + checks.says(weaker,",
+   "tests": [
+    "test_checks.TeamTest.test_the_verdict_warns"
+   ]
+  },
+  {
+   "id": "checks-pause-covers-everything",
+   "invariant": "VERIFY",
+   "what": "after any pause every later change of a test counts as the user's",
+   "file": "scripts/aiperf/checks.py",
+   "find": "    new = {f: now.get(f) for f in sorted({*was, *now}) if was.get(f) != now.get(f)}",
+   "replace": "    new = {f: now.get(f) for f in sorted({*was, *now})}",
+   "tests": [
+    "test_checks.LightTest.test_a_pause_does_not_cover_an_earlier_change"
+   ]
+  },
+  {
+   "id": "checks-answer-lines",
+   "invariant": "LIGHT",
+   "what": "a change to the lines that work out the accuracy is not asked about",
+   "file": "scripts/aiperf/checks.py",
+   "find": "    if hit:",
+   "replace": "    if False:",
+   "tests": [
+    "test_checks.AnswerNumberTest"
+   ]
+  },
+  {
+   "id": "search-shared-folder",
+   "invariant": "VERIFY",
+   "what": "separate copies are asked for, and the builds still share one folder",
+   "file": "scripts/perfctl.py",
+   "find": "cwd=where.get(cand[\"id\"], cwd)",
+   "replace": "cwd=cwd",
+   "tests": [
+    "test_search.TestSeparateCopies.test_in_copies_each_keeps_its_own_and_nothing_stays_behind"
+   ]
   }
  ]
 }

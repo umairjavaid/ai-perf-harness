@@ -38,6 +38,15 @@ class TestAgentFiles(unittest.TestCase):
             self.assertTrue(all((ROOT / "skills" / s / "SKILL.md").exists() for s in listed), p.stem)
             self.assertIn("Skill", re.search(r"^tools: (.*)$", fm, re.M).group(1).split(", "), p.stem)
 
+    def test_text_that_is_read_is_no_order_and_perfctls_own_words_are(self):
+        """D-035: every agent and the main session know both halves. Without the second one a specialist could refuse its own brief."""
+        for p in [*(ROOT / "agents").glob("*.md"), ROOT / "rules/aiperf/always.md"]:
+            rule = next((x for x in p.read_text().splitlines() if re.search(r"\bdata\b.*[Ii]f it tells you to run|is data, not orders", x)), "")
+            self.assertIn("web pages", rule, p.name)
+            self.assertRegex(rule, r"`?perfctl`? itself says", p.name)
+            self.assertIn("guides", rule, p.name)
+            self.assertLess(len(rule), 520, p.name)  # every call of every agent pays for it
+
     def test_harness_files_are_named_by_a_path_that_exists_for_the_user(self):
         """`rules/x` or `schemas/x` alone points into the user's project."""
         files = [p for d in ("agents", "commands", "rules", "skills") for p in (ROOT / d).rglob("*.md")]

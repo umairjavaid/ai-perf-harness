@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import __version__  # noqa: E402
 from aiperf import contract as C  # noqa: E402
-from aiperf import attended, doubts, failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, nudge, outputs, preflight, provenance, redact, snapshot, stats, stoprules, tools, window  # noqa: E402
+from aiperf import attended, checks, doubts, failures, flags, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, nudge, outputs, preflight, provenance, redact, snapshot, stats, stoprules, tools, window  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, keep_out_of_git, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, stable_hash, write_json  # noqa: E402
 
@@ -90,13 +90,14 @@ def cmd_init(a, m: Mission):
     past = m.archive()
     fresh = not m.exists()
     m.init(a.title)
-    mode = a.mode
+    mode, picked = a.mode, ""
     if mode == "auto":
         inv = read_json(preflight.inventory_path(m))
         if inv is None:  # study the machine first: fast and observe-only
             inv = hwprobe.probe()
             write_json(preflight.inventory_path(m), inv)
         mode = "light" if doctor.small(inv) else "full"
+        picked = f" ({doctor.usable_gpus(inv)} usable GPU{'' if doctor.usable_gpus(inv) == 1 else 's'} here; for the other route: `init --mode {'full' if mode == 'light' else 'light'}`)"
     if fresh:
         raw = read_json(m.mission_path)
         raw["mode"] = mode
@@ -108,7 +109,7 @@ def cmd_init(a, m: Mission):
         mi = m.mission()
         out(f"{m.root} already holds a mission, {mi.get('title')!r} (status: {mi.get('status')}): nothing was changed. Run `perfctl next` to continue it.", a.json)
         return
-    out(f"{kept}initialized {m.root} (mission status: draft, mode: {mode}). "
+    out(f"{kept}initialized {m.root} (mission status: draft, mode: {mode}{picked}). "
         + ("Quick mode: one GPU or none on one machine, so `diagnosis` profiles, confirms and proposes in one call; the planner and "
            "verification stay separate. Quick mode still profiles: no verdict without a measured profile. " if mode == "quick" else
            "Light mode: work freely; perfctl times each version, compares its answer and keeps the best. `perfctl start` sets the goal and recipe in one command. "
@@ -1041,6 +1042,11 @@ def cmd_verdict(a, m: Mission):
     answer = outputs.checked_by(m, bool(match))
     if res["verdict"] in ("accept", "suspicious") and not answer:  # void, not reject: the same runs can be judged once a check or a waiver is there
         res = {"verdict": "void", "reason": f"faster, but {outputs.NO_CHECK}", "measured_gain_pct": res["outcome"]["gain_pct"]}
+    diff = snapshot.changed(m, int(c["iteration"]))
+    weaker = checks.changed(m, int(c["iteration"]), diff)
+    if weaker and res["verdict"] in ("accept", "suspicious") and flags.on("protect_checks"):
+        res = {"verdict": "void", "reason": checks.refusal(weaker), "measured_gain_pct": res["outcome"]["gain_pct"]}
+    warnings += checks.says(weaker, checks.answer_names(m), *doubts.lines_changed(m, int(c["iteration"]), diff))
     if answer and not void:
         res["answer"] = answer
         if answer["by"] == "nobody":
@@ -1163,7 +1169,6 @@ def cmd_memory(a, m: Mission):
             sys.exit("perfctl: memory forget needs --mission ID (promote prints it)")
         res = memory.forget(a.mission)
     elif a.action == "dead-ends":
-        from aiperf import flags
         env = memory.environment(m) if m.exists() else {}
         res = {"environment": env, "dead_ends": memory.dead_ends(env) if env else [], "flag": flags.get("dead_ends"),
                "note": "changes rejected in earlier missions in this same environment. With the dead_ends flag on, "
@@ -1281,8 +1286,12 @@ def cmd_sandbox(a, m: Mission):
 
 def cmd_pause(a, m: Mission):
     on = a.cmd == "pause"
+    if on and not m.switches().get("paused"):
+        checks.at_pause(m)
+    yours = [] if on else checks.at_resume(m)
     _switch(m, paused=on, paused_by=a.by, paused_at=now_iso())
-    out("mission paused: the contract gate on edits is off until `perfctl resume`." if on else "mission resumed.", a.json)
+    out("mission paused: the contract gate on edits is off until `perfctl resume`." if on else "mission resumed." + (
+        f" Changed during the pause, and from now on your change and not Claude's: {', '.join(yours)}. Have a look at them (git diff): they check the answer." if yours else ""), a.json)
 
 
 def cmd_allow_live_load(a, m: Mission):
@@ -1496,7 +1505,7 @@ def cmd_search(a, m: Mission):
     import os
     import shlex
     import hashlib
-    from aiperf import flags, search
+    from aiperf import copies, search
     if not flags.on("parallel_search"):
         sys.exit("perfctl: search is off. It is an experimental mode behind a flag (AIPERF_FLAG_PARALLEL_SEARCH=on); "
                  "use `perfctl sweep` or one change per contract")
@@ -1528,6 +1537,9 @@ def cmd_search(a, m: Mission):
     for key in ("fingerprint", "check"):
         if rs.get(key):
             _refuse_live(m, rs[key], f"recipe.search.{key}")
+    apart = rs.get("separate_copies", False)
+    if not isinstance(apart, bool):
+        sys.exit("perfctl: recipe.search.separate_copies is true or false")
     n = int(c["iteration"])
     spath = m.root / "searches" / f"{n:03d}.json"
     state = read_json(spath) or {"iteration": n, "layer": layer, "beam": sr.get("beam", 3), "change_key": c["change"]["key"]}
@@ -1560,13 +1572,18 @@ def cmd_search(a, m: Mission):
     budget["memory_cap_gb"] = round(float(budget["memory_cap_gb"]) / max(1, jobs), 3)  # parallel jobs share the safe budget
     cwd = (Path(recipe_file).parent / recipe.get("cwd", ".")).resolve() if not os.path.isabs(recipe.get("cwd", ".")) else Path(recipe["cwd"])
     base_env = jobenv.build(recipe, _budget_env(pf))
+    if apart:
+        bad = copies.problems(m.root.resolve().parent, cwd, [rs.get("fingerprint"), rs.get("check")])
+        if bad:
+            sys.exit("perfctl: recipe.search.separate_copies cannot keep the candidates apart: " + "; ".join(bad))
+    where: dict = {}  # each candidate's own copy of the project, when the recipe asks for them
 
     def shell(cmd, cand, device):
         cmd = cmd if isinstance(cmd, list) else shlex.split(cmd)
         env = dict(base_env, **{k: str(v) for k, v in cand["env"].items()})
         if device is not None:
             env["CUDA_VISIBLE_DEVICES"] = env["HIP_VISIBLE_DEVICES"] = str(device)
-        g = plat.run(cmd, budget, cwd=cwd, env=env, timeout=rs.get("timeout_s", 600))
+        g = plat.run(cmd, budget, cwd=where.get(cand["id"], cwd), env=env, timeout=rs.get("timeout_s", 600))
         if g["guard"]["killed"]:
             raise RuntimeError(f"guard stopped it: {g['guard']['reason']}")
         return g
@@ -1593,9 +1610,14 @@ def cmd_search(a, m: Mission):
             env["CUDA_VISIBLE_DEVICES"] = env["HIP_VISIBLE_DEVICES"] = ref
         return do_capture(m, recipe_file, str(m.root / "runs" / f"{n:03d}-search-{i:03d}.json"), label=label, extra_env=env, repeat=1)
 
-    summary = search.run_round(state, cands, direction=c["outcome_metric"]["direction"], build=build, check=check, time_one=time_one,
-                               jobs=jobs, devices=devices, screen_trials=a.trials, confirm_trials=a.confirm_trials,
-                               confirm_rounds=a.confirm_rounds, need_check=need_check)
+    try:
+        with copies.of(m.root.parent, cwd, [x["id"] for x in cands]) if apart else contextlib.nullcontext({}) as made:
+            where.update(made)
+            summary = search.run_round(state, cands, direction=c["outcome_metric"]["direction"], build=build, check=check, time_one=time_one,
+                                       jobs=jobs, devices=devices, screen_trials=a.trials, confirm_trials=a.confirm_trials,
+                                       confirm_rounds=a.confirm_rounds, need_check=need_check)
+    except snapshot.Incomplete as e:
+        sys.exit(f"perfctl: no separate copies for the candidates: {e}")
     write_json(spath, state)
     best = state["candidates"].get(summary["best"]) if summary["best"] else None
     out(dict(summary, layer=layer, jobs=jobs, file=str(spath), best_env=best["env"] if best else None,
@@ -1624,7 +1646,6 @@ def cmd_distmatch(a, m: Mission):
 
 
 def cmd_flags(a, m: Mission):
-    from aiperf import flags
     out({"flags": flags.listing(), "how": "set AIPERF_FLAG_<NAME>=value, or write config/flags.json at the plugin root. "
                                           "Every flag starts off until an evaluation shows it helps."}, True)
 
@@ -2503,6 +2524,7 @@ def cmd_start(a, m: Mission):
         from aiperf import modeltypes
         plain = not a.system and (recipe["device"] == "cpu" or not a.device) and not modeltypes.detect(snapshot.project(m))["type"]  # no model here: a guide about models fits only by chance
         opened = _guide_for(m, a.title, else_=scenarios.GENERAL if a.system else "ordinary-program", areas=("platform",) if plain else None)
+    many = 0 if a.system or recipe["device"] == "cpu" else doctor.usable_gpus(inv)
     sure = m.mission().get("confirmed_by_user")  # they may answer while the machine is checked
     out({**({"no_target_yet": f"your goal says \"{named}\", and no target was given. If that is about the measured number, run the same `start` again with --target <that number in {slo.get('unit') or 'the unit of the metric'}> (a factor: "
              "--ratio, 0.5 for half the time)"} if named else {}), **({"measured_by": f"the command measures the program itself and prints the time as `{itself}`, so that field is the number to improve, and it is left out of the answer. To time the whole "
@@ -2510,6 +2532,7 @@ def cmd_start(a, m: Mission):
          **({"its_own_time": f"the command's script seems to print a field `{own}`. If that is the time of the program's own work, run `start` again with --metric {own} (and --unit) before anything else: now the whole "
              "command is timed, with the start of a container or an interpreter in it"} if own else {}),
          "mission": str(m.root), "goal": goal, **({"more_is_better": f"taken from the name {a.metric}. If less is better: `start` again with --better lower"} if by_name else {}), **({"tried_here_before": past} if past else {}), **({"cpu_limit": cpus} if cpus else {}), "must_hold": same + [f"it still does this work: {k}" for k in a.keep] + [f"{g['name']} {g['kind']} {g['limit']:g}" for g in guards], "recipe": str(path),
+         **({"several_gpus": f"{many} usable GPUs here. This route fits a program on one of them; for work that is spread over several, `/perf-mission` calls the agents for the traffic between them"} if many > 1 else {}),
          "limits": dict(recipe["limits"], device=recipe["device"]), **({"not_given_to_the_program": f"{', '.join(unseen)}: set in this shell and named in the project's code. If the program needs one, "
              "add its name to pass_env in the recipe before `perfctl measure`; the value is not stored"} if unseen else {}), **({"fix_before_measuring": pf["failures"]} if pf["failures"] else {}),
          **({"confirmed": "the user has confirmed this goal", "next": "`perfctl measure`"} if sure else {
@@ -2827,6 +2850,11 @@ def _check(a, m: Mission):
                  + ("\nThis version takes these lines out:\n    " + "\n    ".join(gone[:12]) + (f"\n    and {len(gone) - 12} more" if len(gone) > 12 else "") if gone else "")
                  + "\nRun the same check with one --does \"<file and function, and what it still reads, copies, computes or writes there>\" for each. Work that the removed lines did and the "
                  "new ones do not is left out, also when the answer is the same: put it back. The report shows your words")
+    if copied and not going and flags.on("protect_checks"):  # before anything is timed: the check goes back first
+        snapshot.mark_others(m, n)
+        weaker = checks.changed(m, n, files)
+        if weaker:
+            sys.exit(f"perfctl: not timed yet, and your files are as you left them: {checks.refusal(weaker)}. Then the same check")
     if a.build and not going:
         _build(m, a.build, str(recipe_file))
     try:
@@ -2858,7 +2886,8 @@ def _check(a, m: Mission):
     res = {"verdict": "turns"} if going else alone
     if not going and res["verdict"] in ("accept", "turns"):
         text = doubts.lines_changed(m, n, files)
-        seen = {"doubts": doubts.find(original, best, after, d == "lower", *text, new_data, light.in_system(m)), "because": a.because, "beside": {k: after[k] for k in ("wrote", "left_by_earlier_runs") if k in after}}
+        found = doubts.find(original, best, after, d == "lower", *text, new_data, light.in_system(m)) + checks.says(checks.changed(m, n, files), checks.answer_names(m), *text)
+        seen = {"doubts": found, "because": a.because, "beside": {k: after[k] for k in ("wrote", "left_by_earlier_runs") if k in after}}
         if seen["doubts"] and not (a.because or "").strip():
             sys.exit(_ask_about(seen["doubts"]))
         if base.get("second") and files and not a.outside:
