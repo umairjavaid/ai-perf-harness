@@ -40,6 +40,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | Stop rules (target met, speed of light, diminishing returns, budget, ideas exhausted, guard conflict, void loop) | `aiperf/stoprules.py: evaluate` | Implemented |
 | Next step and effort tier | `aiperf/nextstep.py` | Implemented |
 | One-parameter sweep | `perfctl sweep` | Implemented, one parameter, up to six values |
+| Records that only watch, from ecc: token and dollar estimate per session from its transcript, every tool call, desktop alert at the end of a turn | `aiperf/cost.py`, `scripts/hooks/observe.py`, `perfctl cost` (flags `cost_log`, `tool_log`, `notify`) | Implemented, off by default; tested on synthetic transcripts, not on a recorded Claude Code session |
 | Experimental flags, all off by default until an evaluation shows a gain | `aiperf/flags.py`, `perfctl flags`, `config/flags.json` | Implemented |
 | Hybrid candidate search: dedup by compiled artifact, reference check before timing, serial screening on one device, interleaved confirmation, beam across rounds; cheap layers only | `aiperf/search.py`, `perfctl search` (flag `parallel_search`) | Implemented, off by default; simulated A/B in `evals/ab_search.py`; not validated on a GPU |
 | Token-distribution check against the stock model (KL over top-k, bootstrap bound, top-1 agreement) | `aiperf/distmatch.py`, `perfctl distmatch` (contract check under flag `distribution_guard`) | Implemented, off by default; simulated A/B in `evals/ab_distmatch.py`; not validated on a real model |

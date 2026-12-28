@@ -1519,6 +1519,20 @@ def cmd_flags(a, m: Mission):
                                           "Every flag starts off until an evaluation shows it helps."}, True)
 
 
+def cmd_cost(a, m: Mission):
+    """Model tokens and dollars: of one session transcript (--transcript), else of this mission from .perf/cost.jsonl. An estimate."""
+    from aiperf import cost
+    if a.transcript:
+        if not Path(a.transcript).is_file():
+            sys.exit(f"perfctl: no transcript at {a.transcript}")
+        out(cost.estimate(Path(a.transcript)), True)
+        return
+    if not (m.root / "cost.jsonl").exists():
+        sys.exit("perfctl: no cost record in this mission. Turn on the flag cost_log (AIPERF_FLAG_COST_LOG=on) so the Stop hook writes one, "
+                 "or pass --transcript with a session's transcript file (~/.claude/projects/<project>/<session>.jsonl)")
+    out(dict(cost.mission_total(m), note="read from Claude Code's session transcripts, whose format is not documented: an estimate, check the bill"), True)
+
+
 def cmd_regress(a, m: Mission):
     """Capture the baseline recipe and compare with the stored baseline. Exit 3 when it is worse beyond noise."""
     base = m.baseline()
@@ -2967,6 +2981,7 @@ def main(argv=None):
     s = sub.add_parser("ncu-label", help="name a kernel's regime from an Nsight Compute CSV export, citing the counters")
     s.add_argument("file"); s.add_argument("--kernel", help="regex for the kernel name"); s.set_defaults(f=cmd_ncu_label)
     s = sub.add_parser("flags", help="experimental engine flags and their current values"); s.set_defaults(f=cmd_flags)
+    s = sub.add_parser("cost", help="estimated model tokens and dollars: this mission's sessions, or one transcript"); s.add_argument("--transcript"); s.set_defaults(f=cmd_cost)
     s = sub.add_parser("distmatch", help="compare token log probabilities of a changed build with the stock model's (JSONL per prompt)")
     s.add_argument("--ref", required=True, help="stock model's per-position log probabilities"); s.add_argument("--cand", required=True)
     s.add_argument("--max-kl", type=float, default=0.005); s.add_argument("--min-top1", type=float, default=0.99)
@@ -3107,7 +3122,7 @@ def main(argv=None):
     COMMAND = COMMAND or a.cmd  # the command that was typed, not the steps it runs
     tools.add_to_path()
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario") and not m.exists():
+    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "cost") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     try:
         if (m.root / integrity.INTENT).exists() and a.cmd != "verify":

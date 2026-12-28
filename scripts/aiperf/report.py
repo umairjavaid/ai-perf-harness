@@ -43,7 +43,18 @@ def _profile(bd: dict) -> str:
 
 def _footer(m: Mission, more: str) -> list:
     return ["## Where the numbers come from", "", "Every number above is read from `.perf/ledger.jsonl`, `.perf/verdicts/` and `.perf/baseline.json`, "
-            f"which only `perfctl` writes. {more} `perfctl reproduce N` shows what experiment N ran on and how to run it again.", ""]
+            f"which only `perfctl` writes. {more} `perfctl reproduce N` shows what experiment N ran on and how to run it again.", "", *_cost(m)]
+
+
+def _cost(m: Mission) -> list:
+    """One line from .perf/cost.jsonl (flag cost_log), labelled an estimate: it plays no part in any verdict."""
+    if not (m.root / "cost.jsonl").exists():
+        return []
+    from . import cost
+    t = cost.mission_total(m)
+    tok = sum(t["tokens"].values())
+    return [f"Model cost, estimated from {t['sessions']} session transcript(s), not from the bill: ${t['usd']:.2f} for {tok:,} tokens"
+            + (f" (no price for {', '.join(t['unpriced'])})" if t["unpriced"] else "") + ".", ""]
 
 
 def _versions(m: Mission, unit: str) -> list:

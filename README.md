@@ -91,7 +91,7 @@ There are two ways to work. Both use the same `perfctl`, hooks and record.
 | Scenario guides | 56, and a method for any other problem | `spec/scenarios.json` |
 | Quick-win checklist | 36 items | `spec/checklist.json` |
 | Slash commands | 11 | `commands/` |
-| Hooks | 9 scripts on 7 events | `hooks/hooks.json`, `scripts/hooks/` |
+| Hooks | 10 scripts on 7 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules | 8 files | `rules/aiperf/` |
 | Engine | `perfctl`, Python standard library only | `scripts/perfctl.py`, `scripts/aiperf/` |
 
@@ -144,6 +144,7 @@ These rules are code in `perfctl` and the hooks, not advice in a prompt. "Team" 
 | After an edit | `post_write` | checks contracts, profiles and hand-offs as they are written |
 | Around agents | `post_agent`, `subagent` | record who was asked and what came back |
 | Claude wants to stop | `stop_gate` | sends Claude back when a contract still waits for its verdict; reminds once when a version was not measured |
+| After any tool, and at the end of a turn | `observe` | only watches, each part behind a flag that is off: a token and dollar estimate per session (`cost_log`), every tool call (`tool_log`), a desktop alert (`notify`) |
 
 `AIPERF_HOOK_PROFILE=minimal` keeps only the safety gates and the protection of results. `AIPERF_HOOKS=off` switches all hooks off. Every refusal in a mission is logged in `.perf/audit.jsonl`.
 

@@ -25,6 +25,11 @@ FLAGS = {
     "model_types": ("off", "on"),
     # After a performance request, refuse the first project edit made without a mission, once per request.
     "mission_gate": ("off", "once"),
+    # Ideas from ecc (docs/ECC_LESSONS.md). Records that only watch: a token and dollar estimate per session from its transcript,
+    # every tool call, a desktop alert when a turn ends.
+    "cost_log": ("off", "on"),
+    "tool_log": ("off", "on"),
+    "notify": ("off", "on"),
 }
 
 CONFIG = Path(__file__).resolve().parents[2] / "config" / "flags.json"

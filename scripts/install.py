@@ -86,12 +86,13 @@ def hook_entries(runtime: Path, profile: str) -> dict:
                        {"matcher": "Write|Edit|MultiEdit|NotebookEdit", "hooks": [cmd("pre_edit.py")]},
                        {"matcher": "Agent|Task", "hooks": [cmd("pre_agent.py")]}],
         "PostToolUse": [{"matcher": "Write|Edit|MultiEdit", "hooks": [cmd("post_write.py")]},
-                        {"matcher": "Agent|Task", "hooks": [cmd("post_agent.py")]}],
+                        {"matcher": "Agent|Task", "hooks": [cmd("post_agent.py")]},
+                        {"matcher": "*", "hooks": [cmd("observe.py")]}],  # records behind flags, off by default
         "SubagentStart": [{"hooks": [cmd("subagent.py")]}],
         "SubagentStop": [{"hooks": [cmd("subagent.py")]}],
         "UserPromptSubmit": [{"hooks": [cmd("prompt_submit.py")]}],
         "SessionStart": [{"hooks": [cmd("session_start.py")]}],
-        "Stop": [{"hooks": [cmd("stop_gate.py")]}],
+        "Stop": [{"hooks": [cmd("stop_gate.py"), cmd("observe.py")]}],
     }
 
 
