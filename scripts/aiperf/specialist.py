@@ -116,7 +116,7 @@ def due(m: Mission) -> dict | None:
     if part and tries[part] and _missed_since(m, max((r["at"] for r in asked), default="")):
         shares = {x["name"].lower(): x["share"] for x in (doc or {}).get("parts") or []}
         share = shares.get(part, 1.0)  # not in the list any more: it was worth a try
-        ahead = field() if p and p["share"] > share else None
+        ahead = field() if p and p["share"] >= share and p["name"].lower() != part else None
         if ahead:
             return ahead
         key, n = card(m, part), tries[part]

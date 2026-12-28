@@ -17,7 +17,10 @@ LIVE = re.compile(r"\b(?:serv(?:es?|ing)|handl(?:es?|ing)|carr(?:y|ies|ying)|tak
                   r"|\b(?:is|runs?|running)\s+(?:live|in\s+production)\b|\bproduction\s+(?:system|service|server|cluster|endpoint|deployment)\b", re.I)
 NOT_LIVE = re.compile(r"\b(?:no|not|n't|without|never|copy\s+of|replica\s+of|clone\s+of|mirror(?:s|ed)?|staging|sandbox|simulat\w*|before\s+(?:it|this)\s+goes)\b", re.I)
 TOOLS = {"wrk", "wrk2", "hey", "ab", "locust", "k6", "vegeta", "siege", "artillery", "jmeter", "gatling", "oha", "bombardier", "ghz", "drill", "tsung", "fortio", "genai-perf", "guidellm", "aiperf-load"}
-WORDS = re.compile(r"^(?:\w+[-_])?(?:load[-_]?(?:test|gen|generate|run)\w*|load|bench(?:mark)?|stress(?:[-_]?test)?|soak|flood|hammer)$", re.I)
+WORDS = re.compile(r"^(?:\w+[-_])?(?:load[-_]?(?:test|gen|generate|run)\w*|bench(?:mark)?|stress(?:[-_]?test)?|soak|flood|hammer)$|^(?:(?:run|gen\w*|apply|start|put|send|add)[-_])?load$", re.I)  # `cpu-load` is a statistic
+READING = {"metrics", "metric", "stats", "stat", "show", "get", "status", "list", "ls", "describe", "logs", "log", "top", "history", "report", "query", "info", "view", "inspect", "help"}
+OF_A_STATISTIC = re.compile(r"^--?(?:metrics?|fields?|names?|stats?|panels?|query|series|columns?|sort(?:-by)?|filter)$", re.I)
+LAUNCHERS = {"npx", "uvx", "uv", "bunx", "pipx", "poetry"}
 OPTIONS = re.compile(r"^--?(?:rps|qps|request-rate|rate|concurrency|max-concurrency|users|num-prompts|arrival-rate|connections)(?:=|$)", re.I)
 YES = "live-load.json"
 
@@ -31,6 +34,24 @@ def says_live(text: str) -> str | None:
     return None
 
 
+def _starts_a_tool(toks: list[str], i: int) -> bool:
+    """Is one of the load generators what this command runs, itself or through another program? A file with such a name is not."""
+    name = toks[i].rsplit("/", 1)[-1]
+    if name in TOOLS:
+        return True
+    python = re.match(r"(python|pypy)[\d.]*$", name)
+    through = name in LAUNCHERS or name in livecheck.RUNNERS
+    return any(t.rsplit("/", 1)[-1] in TOOLS and (toks[k - 1] == "-m" if python else through or {"--", "exec", "run"} & set(toks[i + 1:k])) for k, t in enumerate(toks) if k > i)
+
+
+def _asks_for_load(rest: list[str]) -> bool:
+    """A word or an option after the program that says load, unless the command reads a statistic."""
+    words = [t for t in rest if not t.startswith("-")][:2]
+    if any(w.lower() in READING for w in words) and not {"run", "exec", "start"} & set(words):
+        return False
+    return any(OPTIONS.match(t) or WORDS.match(t) and not (k and OF_A_STATISTIC.match(rest[k - 1])) for k, t in enumerate(rest))
+
+
 def puts_load(cmd: str) -> str | None:
     """The command in this line that puts load on something, or None."""
     for s in livecheck.segments(cmd):
@@ -40,9 +61,8 @@ def puts_load(cmd: str) -> str | None:
         rest = toks[i + 1:]
         if "--help" in rest or "-h" in rest and len(rest) < 3 or livecheck.DRY_RUN.search(s["text"]):
             continue
-        name = toks[i].rsplit("/", 1)[-1]
         inner = next((t for t in toks if re.search(r"\s", t) and t != toks[i] and puts_load(t)), None) if livecheck._runs_text(toks) or "perfctl" in s["text"] else None
-        if name in TOOLS or any(t.rsplit("/", 1)[-1] in TOOLS for t in toks) or inner or any(WORDS.match(t) or OPTIONS.match(t) for t in rest):
+        if _starts_a_tool(toks, i) or inner or _asks_for_load(rest):
             return (inner or s["text"])[:200]
     return None
 
