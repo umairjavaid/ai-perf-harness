@@ -30,6 +30,11 @@ FLAGS = {
     "cost_log": ("off", "on"),
     "tool_log": ("off", "on"),
     "notify": ("off", "on"),
+    # Gates from ecc: the project's tests and check settings stay as they are while a mission is open, and git hooks are not skipped;
+    # the first edit of each file on the light route names the measured part it targets; approved learned rules refuse a command.
+    "protect_checks": ("off", "on"),
+    "edit_facts": ("off", "on"),
+    "learned_rules": ("off", "on"),
 }
 
 CONFIG = Path(__file__).resolve().parents[2] / "config" / "flags.json"

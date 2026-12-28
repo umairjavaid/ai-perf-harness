@@ -11,9 +11,9 @@ Rules for every item: nothing goes into perfctl's timing or verdict path. Adviso
 | 3 | Reliability scores (pass@k, pass^k) | in umairjavaid/aiperf-bench | | planned |
 | 4 | A git worktree per parallel worker | see the stack below | | planned |
 | 5 | A second reviewer on another model | see the stack below | | planned |
-| 6 | Facts before the first edit (GateGuard) | see the stack below | | planned |
-| 7 | A repeated mistake becomes a hook rule (/hookify) | see the stack below | | planned |
-| 8 | Protecting the checks themselves | see the stack below | | planned |
+| 6 | Facts before the first edit (GateGuard) | on the light route, the edit hook stops the first edit of each project file once and asks which measured part it targets and its share (`aiperf/checks.py: first_edit`) | off (flag `edit_facts`) | implemented; whether it helps or only costs a turn is not measured |
+| 7 | A repeated mistake becomes a hook rule (/hookify) | `perfctl rules propose` finds a command start refused or failed 3 times or more (`.perf/audit.jsonl`, and `.perf/tools.jsonl` with `tool_log`) and writes a proposal with its evidence; `perfctl rule-approve ID --by NAME` is human-only; `pre_bash` then refuses matching commands (`aiperf/learned.py`) | off (flag `learned_rules`); proposing is always allowed and refuses nothing | implemented |
+| 8 | Protecting the checks themselves | while a mission is open, the edit and shell hooks refuse changes to the project's tests, test and lint settings and the scripts a recipe checks answers with, and git's skip-the-hooks flags; the way out is the user's `perfctl pause` (`aiperf/checks.py`) | off (flag `protect_checks`) | implemented; refuses even under a contract, which needs the owner's decision |
 | 9 | A record of every tool call, opt-in | the `observe` hook appends each call to `.perf/tools.jsonl`: tool, its command or path cleaned of what looks like a secret, error or not, size of the answer | off (flag `tool_log`) | implemented |
 | 10 | Installing only the parts you need | see the stack below | | planned |
 | 11 | Running on other coding agents | see the stack below | | planned |

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from _common import at_least, block, disabled, mission_for, read_input, rel_to_perf, stop_first_edit
 
-from aiperf import contract, light, redact, shellwrite, snapshot
+from aiperf import checks, contract, flags, light, redact, shellwrite, snapshot
 
 
 def new_text(path: Path, ti: dict) -> str:
@@ -67,6 +67,10 @@ def main():
     if shellwrite.judges_the_mission(Path(path), m):
         block(f"aiperf: {path} is part of the harness that judges this mission, so it cannot change while the mission is active, "
               "even under a contract. Improve the harness separately with /perf-improve.")
+    if flags.on("protect_checks"):
+        why = checks.refusal(Path(path), m)
+        if why:
+            block(why + ".")
     if mi["status"] == "draft":
         if shellwrite.is_project_code(Path(path), m):
             block(shellwrite.unconfirmed(path, mi))
@@ -75,6 +79,10 @@ def main():
         why = light.closed(m)
         if why and shellwrite.is_project_code(Path(path), m):
             block(f"aiperf: {why}.")
+        if flags.on("edit_facts") and shellwrite.is_project_code(Path(path), m):
+            why = checks.first_edit(Path(path), m)
+            if why:
+                block(why + ".")
         keep_a_copy(m, Path(path), new_text(Path(path), ti))
         return
     ready, bad = contract.usable(m)

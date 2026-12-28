@@ -236,6 +236,11 @@ def solve_gate(tmp: Path, case: dict) -> str:
     if case.get("recipe"):
         write_json(perf / "recipes/main.json", case["recipe"])
     if case.get("edit"):  # the Edit or Write tool on one file, through the real hook
+        for name, text in (case.get("project") or {}).items():
+            (perf.parent / name).parent.mkdir(parents=True, exist_ok=True)
+            (perf.parent / name).write_text(text)
+        if case.get("open_contract") is not None:
+            write_json(perf / "contracts/001.json", override(CONTRACT, case["open_contract"]))
         ti = dict(case["edit"], file_path=str(perf.parent / case["edit"]["file"]))
         r = subprocess.run([sys.executable, str(ROOT / "scripts/hooks/pre_edit.py")], input=json.dumps({"cwd": str(perf.parent), "tool_input": ti}),
                            capture_output=True, text=True)

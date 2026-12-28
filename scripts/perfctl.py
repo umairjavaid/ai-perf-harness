@@ -1533,6 +1533,35 @@ def cmd_cost(a, m: Mission):
     out(dict(cost.mission_total(m), note="read from Claude Code's session transcripts, whose format is not documented: an estimate, check the bill"), True)
 
 
+def cmd_rules(a, m: Mission):
+    """Learned rules (flag learned_rules): propose from repeated refusals and failures, or list what a person approved."""
+    from aiperf import flags, learned
+    if a.action == "propose":
+        rules = learned.write_proposals(m)
+        out({"proposed": rules, "file": str(learned.proposals_path(m)),
+             "next": ("only the user approves a rule: `perfctl rule-approve ID --by NAME`. It then refuses matching commands while the flag "
+                      "learned_rules is on" if rules else f"nothing repeated {learned.MIN_REPEATS} times or more")}, True)
+        return
+    out({"approved": learned.approved(m), "flag": flags.get("learned_rules")}, True)
+
+
+def cmd_rule_approve(a, m: Mission):
+    """Human-only: approve a proposed learned rule, or remove an approved one."""
+    from aiperf import learned
+    if a.remove:
+        if not learned.remove(m, a.id):
+            sys.exit(f"perfctl: no approved rule {a.id}")
+        out({"removed": a.id, "by": a.by}, True)
+        return
+    try:
+        rule = learned.approve(m, a.id, a.by)
+    except KeyError:
+        sys.exit(f"perfctl: no proposed rule {a.id}; run `perfctl rules propose` first")
+    except ValueError as e:
+        sys.exit(f"perfctl: refused: {e}")
+    out({"approved": rule["id"], "refuses": rule["says"], "because": rule["reason"], "by": a.by}, True)
+
+
 def cmd_regress(a, m: Mission):
     """Capture the baseline recipe and compare with the stored baseline. Exit 3 when it is worse beyond noise."""
     base = m.baseline()
@@ -2981,6 +3010,8 @@ def main(argv=None):
     s = sub.add_parser("ncu-label", help="name a kernel's regime from an Nsight Compute CSV export, citing the counters")
     s.add_argument("file"); s.add_argument("--kernel", help="regex for the kernel name"); s.set_defaults(f=cmd_ncu_label)
     s = sub.add_parser("flags", help="experimental engine flags and their current values"); s.set_defaults(f=cmd_flags)
+    s = sub.add_parser("rules", help="learned rules: propose from repeated refusals and failures, or list the approved ones"); s.add_argument("action", nargs="?", choices=["propose", "list"], default="list"); s.set_defaults(f=cmd_rules)
+    s = sub.add_parser("rule-approve", help="human only: approve a proposed learned rule (or --remove one)"); s.add_argument("id"); s.add_argument("--by", required=True); s.add_argument("--remove", action="store_true"); s.set_defaults(f=cmd_rule_approve)
     s = sub.add_parser("cost", help="estimated model tokens and dollars: this mission's sessions, or one transcript"); s.add_argument("--transcript"); s.set_defaults(f=cmd_cost)
     s = sub.add_parser("distmatch", help="compare token log probabilities of a changed build with the stock model's (JSONL per prompt)")
     s.add_argument("--ref", required=True, help="stock model's per-position log probabilities"); s.add_argument("--cand", required=True)

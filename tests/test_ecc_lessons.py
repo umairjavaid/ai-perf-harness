@@ -14,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import ROOT, Project, hook, perfctl, write  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "scripts"))
-from aiperf import cost, doctor, flags  # noqa: E402
+from aiperf import checks, cost, doctor, flags, learned  # noqa: E402
+from aiperf.state import Mission, append_jsonl  # noqa: E402
 
 
 def transcript(path, rows):
@@ -201,6 +202,129 @@ class TestObserveHook(unittest.TestCase):
     def test_the_new_flags_start_off(self):
         for n in ("cost_log", "tool_log", "notify"):
             self.assertEqual(flags.FLAGS[n][0], "off")
+
+
+class TestProtectTheChecks(unittest.TestCase):
+    """ecc blocks edits to lint and format settings made to pass a check, and git's skip-the-hooks flags."""
+
+    def setUp(self):
+        self.p = Project()
+        self.m = Mission(self.p.perf)
+
+    def tearDown(self):
+        self.p.tmp.cleanup()
+
+    def test_what_counts_as_a_check(self):
+        d = self.p.dir
+        for f in ("tests/test_app.py", "test_app.py", "pkg/app_test.go", "web/a.spec.ts", "conftest.py", "ruff.toml", ".eslintrc.json",
+                  ".pre-commit-config.yaml", "tests/data/golden.json"):
+            self.assertTrue(checks.why(d / f, self.m), f)
+        for f in ("app.py", "testing_notes.md", "src/contest.py", "latest.py", "README.md"):
+            self.assertIsNone(checks.why(d / f, self.m), f)
+        self.assertIsNone(checks.why(Path("/elsewhere/tests/test_x.py"), self.m))
+
+    def test_a_script_the_recipe_checks_the_answer_with(self):
+        (self.p.dir / "verify_answer.py").write_text("print('ok')\n")
+        write(self.p.perf / "recipes" / "main.json", {"cwd": "../..", "search": {"check": "python3 verify_answer.py --ref out.txt"}})
+        self.assertEqual(checks.why(self.p.dir / "verify_answer.py", self.m), "the recipe uses it to check the answer")
+
+    def test_skipping_git_hooks(self):
+        for c in ("git commit --no-verify -m x", "git commit -n -m x", "git push --no-verify", "git -c core.hooksPath=/dev/null commit -m x",
+                  "git config core.hooksPath .nohooks", "HUSKY=0 git commit -m x"):
+            self.assertTrue(checks.skips_hooks(c), c)
+        for c in ("git commit -m 'no-verify in the message is fine'", "git log -n 5", "git status"):
+            self.assertIsNone(checks.skips_hooks(c), c)
+
+    def edit(self, rel, **env):
+        f = self.p.dir / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("assert 1 == 1\n")
+        return hook("pre_edit.py", {"cwd": str(self.p.dir), "tool_input": {"file_path": str(f), "old_string": "1 == 1", "new_string": "True"}}, env)
+
+    def test_the_edit_hook_refuses_a_test_edit_only_with_the_flag(self):
+        self.p.profile(1)
+        self.p.contract(1)
+        on = self.edit("tests/test_app.py", AIPERF_FLAG_PROTECT_CHECKS="on")
+        self.assertEqual(on.returncode, 2)
+        self.assertIn("checks the project", on.stderr)
+        self.assertNotIn("checks the project", self.edit("tests/test_app.py").stderr)
+
+    def test_the_shell_hook_refuses_a_redirect_into_a_test(self):
+        self.p.profile(1)
+        self.p.contract(1)
+        r = hook("pre_bash.py", {"cwd": str(self.p.dir), "tool_input": {"command": "echo 'def test(): pass' > tests/test_app.py"}},
+                 {"AIPERF_FLAG_PROTECT_CHECKS": "on"})
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("checks the project", r.stderr)
+
+    def test_a_paused_mission_lets_the_user_fix_a_test(self):
+        perfctl(self.p.perf, "pause", "--by", "test", check=False)
+        if json.loads((self.p.perf / "mission.json").read_text()).get("status") == "paused":
+            self.assertEqual(self.edit("tests/test_app.py", AIPERF_FLAG_PROTECT_CHECKS="on").returncode, 0)
+
+
+class TestFactsBeforeTheFirstEdit(unittest.TestCase):
+    """ecc's GateGuard asks for facts at the first edit of a file, not "are you sure"."""
+
+    def test_asks_once_per_file(self):
+        p = Project()
+        try:
+            m = Mission(p.perf)
+            first = checks.first_edit(p.dir / "app.py", m)
+            self.assertIn("which measured part", first)
+            self.assertIsNone(checks.first_edit(p.dir / "app.py", m))
+            self.assertIsNotNone(checks.first_edit(p.dir / "other.py", m))
+        finally:
+            p.tmp.cleanup()
+
+    def test_only_on_the_light_route_and_with_the_flag(self):
+        text = (ROOT / "scripts" / "hooks" / "pre_edit.py").read_text()
+        light_part = text.split("if light.on(m):", 1)[1].split("ready, bad", 1)[0]
+        self.assertIn('flags.on("edit_facts")', light_part)
+        self.assertEqual(text.count("checks.first_edit"), 1)
+
+
+class TestLearnedRules(unittest.TestCase):
+    """ecc's /hookify turns a behaviour that keeps going wrong into a rule a hook enforces; here a person approves it first."""
+
+    def setUp(self):
+        self.p = Project()
+        self.m = Mission(self.p.perf)
+        for i in range(3):
+            append_jsonl(self.p.perf / "audit.jsonl", {"at": f"t{i}", "hook": "pre_bash", "input": f"pip install --upgrade torch=={i}",
+                                                       "reason": "aiperf system gate: installing packages changes the machine"})
+        append_jsonl(self.p.perf / "audit.jsonl", {"at": "t9", "hook": "pre_bash", "input": "ls -la", "reason": "x"})
+
+    def tearDown(self):
+        self.p.tmp.cleanup()
+
+    def test_three_repeats_make_one_proposal_with_its_evidence(self):
+        rules = json.loads(perfctl(self.p.perf, "rules", "propose").stdout)["proposed"]
+        self.assertEqual([r["says"] for r in rules], ["pip install"])
+        self.assertEqual(len(rules[0]["evidence"]), 3)
+        self.assertEqual(learned.approved(self.m), [])
+
+    def test_a_proposal_refuses_nothing_until_a_person_approves_it(self):
+        rid = json.loads(perfctl(self.p.perf, "rules", "propose").stdout)["proposed"][0]["id"]
+        env = {"AIPERF_FLAG_LEARNED_RULES": "on"}
+        cmd = {"cwd": str(self.p.dir), "tool_input": {"command": "pip install numpy"}}
+        self.assertNotIn("learned rule", hook("pre_bash.py", cmd, env).stderr)
+        claude = hook("pre_bash.py", {"cwd": str(self.p.dir), "tool_input": {"command": f"python3 {ROOT}/scripts/perfctl.py rule-approve {rid} --by me"}})
+        self.assertEqual(claude.returncode, 2)  # human-only, like confirm-slo
+        perfctl(self.p.perf, "rule-approve", rid, "--by", "human")
+        r = hook("pre_bash.py", cmd, env)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn(f"learned rule {rid}", r.stderr)
+        self.assertNotIn("learned rule", hook("pre_bash.py", cmd).stderr)  # flag off: no rule applies
+        self.assertNotIn("learned rule", hook("pre_bash.py", {"cwd": str(self.p.dir), "tool_input": {"command": "pip list"}}, env).stderr)
+        perfctl(self.p.perf, "rule-approve", rid, "--remove", "--by", "human")
+        self.assertNotIn("learned rule", hook("pre_bash.py", cmd, env).stderr)
+
+    def test_too_broad_heads_are_never_proposed(self):
+        self.assertIsNone(learned._head("python3"))
+        self.assertIsNone(learned._head("ls"))
+        self.assertEqual(learned._head("FOO=1 nvidia-smi -r -i 0"), ["nvidia-smi", "0"])
+        self.assertEqual(learned._head("python3 -m pip install x"), ["pip", "install"])
 
 
 if __name__ == "__main__":

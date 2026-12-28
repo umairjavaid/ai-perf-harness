@@ -38,7 +38,7 @@ LIVE_PATTERNS = [
     (r"\b(ubuntu-drivers|nvidia-installer|dkms)\b\s+(install|autoinstall|remove|uninstall|add|build)", "system", "GPU driver install"),
     (r"\b(apt|apt-get|dnf|yum|zypper|pacman|snap)\b(?:\s+-\S+(?:\s+[\w:.-]+=\S+)?)*\s+(install|reinstall|autoremove|remove|purge|upgrade|dist-upgrade|-S|refresh)", "system", PACKAGES),
     (r"\bupdate-initramfs\b|\bgrub-(install|mkconfig)\b|\bupdate-grub\b", "system", "boot configuration change"),
-    (r"\bperfctl(\.py)?\b.*\s(approve(-fallback)?|confirm-slo|sandbox|pause|resume)\b", "approval", HUMAN_ONLY),
+    (r"\bperfctl(\.py)?\b.*\s(approve(-fallback)?|confirm-slo|sandbox|pause|resume|rule-approve)\b", "approval", HUMAN_ONLY),
     (r"\bperfctl(\.py)?\b.*\sverify\b.*\s--accept\b", "approval", "accepting protected files changed outside perfctl is decided by a human only"),
 ]
 
@@ -63,7 +63,7 @@ ACTING_PATTERNS = [
     (r"\bgit\b(?:\s+(?:-[cC]|--(?:git-dir|work-tree|namespace|exec-path))\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+push\b", "cluster", "publishing commits to a shared repository"),
 ]
 READERS = {"grep", "egrep", "fgrep", "rg", "cat", "echo", "printf", "less", "head", "tail", "man", "jq", "wc", "ls", "which"}
-HUMAN_COMMANDS = {"approve", "approve-fallback", "confirm-slo", "sandbox", "pause", "resume"}
+HUMAN_COMMANDS = {"approve", "approve-fallback", "confirm-slo", "sandbox", "pause", "resume", "rule-approve"}
 UNKNOWN = re.compile(r"[$`*?\[]")  # part of a word the shell fills in later
 
 DRY_RUN = re.compile(r"--dry-run(=(client|server|true))?(?=\s|$)|\bhelm\b.*\b(template|lint|diff)\b|\bterraform\b\s+plan\b")
@@ -187,7 +187,7 @@ def _human_hits(s: dict) -> list[dict]:
         return []
     words = set(toks[i + 1:])
     hidden = any(UNKNOWN.search(t) for t in toks[i:i + 3])
-    inline = re.search(r"\b(confirm-slo|approve-fallback)\b|\b(cmd_(approve|confirm_slo|sandbox|pause|resume)|slo_confirmed|_switch)\b", s["text"])
+    inline = re.search(r"\b(confirm-slo|approve-fallback)\b|\b(cmd_(approve|confirm_slo|sandbox|pause|resume|rule_approve)|slo_confirmed|_switch)\b", s["text"])
     if inline or (hidden and words & HUMAN_COMMANDS):
         return [{"scope": "approval", "what": HUMAN_ONLY}]
     return []
