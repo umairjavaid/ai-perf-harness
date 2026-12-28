@@ -101,6 +101,36 @@ class SpecialistTest(unittest.TestCase):
             self.dropped("load", f"2026-01-01T00:0{n}:00+00:00", n)
             self.assertEqual((specialist.due(self.m) or {}).get("agent"), None if n == 1 else "code-intelligence")
 
+    def test_a_guess_lets_claude_choose_the_guide(self):
+        self.parts(("phase two", 0.6), ("other", 0.3))
+        d = specialist.due(self.m)
+        self.assertEqual((d["part"], len(d["choose"])), ("phase two", 3))
+        self.assertIn("`perfctl scenario <id>`", light.advise(self.m)["why"])
+        light.note_guide(self.m, "slow-storage")
+        self.assertEqual(specialist.due(self.m)["agent"], "data-pipeline")
+
+    def test_one_shared_word_does_not_name_a_guide(self):
+        for text, want in (("copy files", None), ("read csv", None), ("schema compile", None), ("prefill", "slow-first-token"), ("memory copies between host and gpu", "host-device-copies")):
+            self.assertEqual(scenarios.sure(text), want, text)
+
+    def test_a_guide_about_missing_hardware_still_reaches_its_agent(self):
+        self.mission(system=False)
+        with mock.patch.object(roster, "facts", return_value={"gpus": 0, "nodes": 1, "has": [], "task": None, "inventory": True, "model_type": None}):
+            self.assertFalse(specialist.may_be_asked(self.m, "gpu-driver-runtime"))
+            light.note_guide(self.m, "gpu-not-used")
+            self.assertTrue(specialist.may_be_asked(self.m, "gpu-driver-runtime"))
+
+    def test_a_target_is_compared_with_what_can_be_reached(self):
+        self.assertIn("asks for 10 times, and with waiting for storage reads gone altogether it would be 2.5 times", light.reach(self.m))
+        write_json(self.perf / "left.json", {"version": 0, "unexplained": 0.1, "parts": [{"name": "a", "share": 0.6, "measured": True, "why": None}, {"name": "b", "share": 0.3, "measured": True, "why": "not ours: the user's network"}]})
+        self.assertIn("it cannot be reached", light.reach(self.m))
+        self.dropped("a", "2026-01-01T00:02:00+00:00")
+        self.assertEqual(light.reach(self.m), "")  # said before the first change only
+
+    def test_one_part_may_be_nearly_all_of_the_time(self):
+        self.assertEqual([p["name"] for p in light.list_times(self.m, {"a": 0.99, "b": 0.01})["parts"]], ["a", "b"])
+        self.assertEqual([p["name"] for p in light.list_times(self.m, {"everything": 0.99, "a": 0.6, "b": 0.3})["parts"]], ["a", "b"])
+
     def test_the_switch_turns_only_the_calls_off(self):
         with mock.patch.dict(os.environ, {"AIPERF_FLAG_SPECIALISTS": "off"}):
             self.assertIsNone(specialist.due(self.m))

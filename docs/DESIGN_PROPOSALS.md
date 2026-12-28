@@ -134,7 +134,7 @@ perfctl writes the settings from the mission: only the project and the client's 
 
 ## DP-5 Traces and cost (OBS-1)
 
-Built with one change, see D-033: tokens are read from the client's session file instead of its OpenTelemetry export, which needs a receiver.
+Built with one change, see D-034: tokens are read from the client's session file instead of its OpenTelemetry export, which needs a receiver.
 
 **Problem.** Nobody can see afterwards what a mission spent and where (F15).
 

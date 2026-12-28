@@ -3,8 +3,14 @@
 ## Unreleased
 
 ### Added
-- **Watching AIPERF itself** (`aiperf/trace.py`, `aiperf/story.py`, D-033). `perfctl story` tells a mission step by step: what was measured, decided and why, which agents, skills and guides were used, what was refused, and the time and tokens of each step. `perfctl missions [folders]` puts many missions in one table and names those left open, never measured or changed, and work that never got a mission. Local only; `AIPERF_TRACE=off` switches the log off.
+- **Watching AIPERF itself** (`aiperf/trace.py`, `aiperf/story.py`, D-034). `perfctl story` tells a mission step by step: what was measured, decided and why, which agents, skills and guides were used, what was refused, and the time and tokens of each step. `perfctl missions [folders]` puts many missions in one table and names those left open, never measured or changed, and work that never got a mission. Local only; `AIPERF_TRACE=off` switches the log off.
 - Book details that only the agents' files named are now in the skills (GPU process checkpoints, tensor memory, DP4A, decode kernels, compiler stages, SimpleFSDP and others). A test keeps it so. They were written from the book, not tried on hardware.
+- **The record opens itself for a system** (D-033): after /perf a hook opens it from the first measuring command, when the user's words name the number. `perfctl decline` ends it. Without a mission, the last line of a turn gives the numbers that the system printed first and last.
+- **No load on a system that serves live users** without the user's yes (`aiperf/liveload.py`, `perfctl allow-live-load`).
+- A target is compared with what the parts allow, and with the hardware's limit, before the first change.
+- How to trace a wait to its timer, retries, connection or lock (`symptom-tables`), managed memory that keeps moving, and work for users who have left.
+- When part times add up to more than the run, `time` also says that a busy machine can cause it, and to run it again.
+- `measure --time` and `check --time --close` join steps for small programs.
 - **The specialist for the largest part** (`aiperf/specialist.py`, D-032): once the parts are timed, `next` names one agent and writes the call out. `perfctl brief <agent>` gives it the measured parts, what was tried and the guide; it reads in its own context, changes nothing and answers in a few lines. `docs/ROUTES.md` (`perfctl routes`) shows the route to each agent and skill. Flag `specialists`, on. Not tried with a model yet.
 - **Doubts about a gain** (`aiperf/doubts.py`, D-031). `check` compares more than the program's answer: files that every run of the original wrote, a first run much longer than the later ones, new stored data, code that keeps results outside the project, and a printed time that improves while the whole run does not (looked at again when only the runs in turn show the gain). Such a version is judged only with `--because "<why>"`, and the record, the report and the user get both.
 - `perfctl measure --second "<command>"` names a second input. The program's answer to it is compared too, untimed, so a version that returns a stored answer is dropped.
@@ -17,6 +23,8 @@
 
 ### Changed
 - A mission learns from earlier ones on the same program (the same folder, or the same command with the same files): `start` names what was tried, and `next` says it for the part at hand, kept or not, with the number.
+- The safety check reads `$'...'` with its escapes filled in, as bash does. A part that takes nearly all of the time is no longer taken for the total.
+- One shared word no longer names a guide: Claude chooses from three when none is clear. `shared-gpu` leads to `gpu-driver-runtime`, `many-small-operations` to `pytorch-hygiene`, and five guides about missing hardware reach their agent.
 - For a system reached only through commands, the hardware of this machine no longer rules a specialist out.
 - The unit of the goal's number is read from what the command prints or from the metric's name (`p95_ms`). An undo counts only when the best version's number is back, not when it is better.
 - `perfctl where` downloads nothing by itself any more: without py-spy it stops and names `perfctl tools --install`.

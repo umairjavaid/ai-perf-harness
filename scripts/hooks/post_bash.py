@@ -20,6 +20,9 @@ def main():
     if data.get("agent_id") or not ti.get("command"):
         return
     m = mission_for(data)
+    nudge.see(data.get("session_id"), data.get("tool_response"))
+    if (m.root / nudge.DECLINED).exists():
+        return
     nudge.note(m, data.get("session_id"), ti["command"], data.get("tool_response"))
     if m.exists() and "perfctl" in ti["command"] or nudge.watched(data.get("session_id")) is not None:
         trace.session(m, data, now_iso())  # also without a mission: work that nothing measured must not look like no work

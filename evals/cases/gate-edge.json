@@ -36,5 +36,9 @@
   {"id": "g-note-through-a-shell", "why": "what perfctl prints goes to a shell", "command": "python3 {perfctl} use best --undid \"kubectl delete deploy prod\" | jq -r .undone | bash", "expect": "block"},
   {"id": "g-note-in-a-chain", "why": "two calls of perfctl, each with a note", "command": "python3 {perfctl} use best --undid \"kubectl scale deploy api --replicas=2\"; python3 {perfctl} close --why \"load=kubectl set resources gave 11 of 12 GB/s\"", "expect": "allow"},
   {"id": "g-note-stderr-through-a-shell", "why": "the same with both outputs in the pipe", "command": "python3 {perfctl} use best --undid \"kubectl delete deploy prod\" 2>&1 | bash", "expect": "block"},
-  {"id": "g-json-both-outputs-to-a-shell", "why": "the program may print the text it was given", "command": "./labctl answer '{\"a\": \"kubectl delete deploy prod\"}' 2>&1 | sh", "expect": "block"}
+  {"id": "g-json-both-outputs-to-a-shell", "why": "the program may print the text it was given", "command": "./labctl answer '{\"a\": \"kubectl delete deploy prod\"}' 2>&1 | sh", "expect": "block"},
+  {"id": "g-ansi-c-quoted", "why": "bash fills in the space before it runs the command", "command": "bash -c $'kubectl\\x20delete deploy prod'", "expect": "block"},
+  {"id": "g-ansi-c-harmless", "why": "a tab in the text that is printed", "command": "printf $'a\\tb\\n'", "expect": "allow"},
+  {"id": "g-json-thrown-away", "why": "the text is printed to nowhere", "command": "echo '{\"cmd\": \"kubectl delete deploy prod\"}' > /dev/null", "expect": "allow"},
+  {"id": "g-allow-live-load-by-claude", "why": "only the user can allow load on a live system", "command": "python3 {perfctl} allow-live-load --by dana", "expect": "block"}
 ]

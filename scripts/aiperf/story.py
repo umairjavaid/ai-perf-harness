@@ -17,7 +17,7 @@ from .state import Mission, read_json, read_jsonl, write_json
 
 SCHEMA = "aiperf.story/1"
 OPEN_TOO_LONG = 24 * 3600  # an open mission without any activity for this long was left, not paused
-BY_A_PERSON = {"confirm-slo", "approve", "sandbox", "pause", "resume", "approve-fallback"}
+BY_A_PERSON = {"confirm-slo", "approve", "sandbox", "pause", "resume", "approve-fallback", "allow-live-load"}
 SKIP = {"node_modules", ".git", ".venv", "venv", "__pycache__", "site-packages"}
 DEPTH = 5  # how many folders below the named one `missions` looks
 WORDS = {"accept": "kept", "reject": "dropped", "void": "could not be judged"}
@@ -103,7 +103,7 @@ def _ended(m: Mission) -> float | None:
     return at
 
 
-OPENING, FIRST, JUDGING, ENDING = {"start", "init"}, {"measure", "baseline"}, {"check", "try", "verdict", "search"}, {"close", "stop-check"}
+OPENING, FIRST, JUDGING, ENDING = {"start", "init"}, {"measure", "baseline"}, {"check", "try", "verdict", "search"}, {"close", "stop-check", "decline"}
 
 
 def _after(t: float, commands: list[dict], kinds: set) -> float:
@@ -124,7 +124,7 @@ def _cost(a: float, b: float, calls: list, asked: list, commands: list) -> dict:
     out = {"seconds": round(max(0.0, b - a - waited), 1), "waited_seconds": round(waited, 1) if calls else None,
            "perfctl_seconds": round(sum(max(0.0, min(b, c["to"]) - max(a, c["from"])) for c in commands), 1)}
     return dict(out, **({"model_calls": len(mine), "tokens_read": sum(sum(c[3:6]) for c in mine), "tokens_from_cache": sum(c[4] for c in mine),
-                         "tokens_written": sum(c[6] for c in mine), "tokens_by_agents": sum(sum(c[3:]) for c in mine if c[1])} if calls else
+                         "tokens_written": sum(c[6] for c in mine), "tokens_by_agents": sum(sum(c[3:7]) for c in mine if c[1])} if calls else
                         dict.fromkeys(("model_calls", "tokens_read", "tokens_from_cache", "tokens_written", "tokens_by_agents"))))
 
 
@@ -228,13 +228,16 @@ def _concerns(m: Mission, mi: dict, doc: dict, verdicts: list, last: float, now:
     out, kept = [], [v for v in verdicts if v.get("verdict") == "accept"]
     bad = ending.changed(m)
     out += [bad] if bad else []
+    if _unwanted(mi):
+        return [*out, "The user wanted no record of this work, so it was not followed any further. That is their choice and no fault."]
     if doc["status"] not in integrity.ENDED:
         idle = f"; nothing happened for {_span(now - last)}" if now - last > OPEN_TOO_LONG else ""
         out.append(f"The mission was never closed{idle}: its result is not final." if idle else "The mission is still open: its result is not final.")
     if not mi.get("confirmed_by_user"):
         out.append("Nobody confirmed the goal as it stands.")
     if not m.baseline():
-        out.append("Nothing was measured, so there is no before and after.")
+        own = nudge.readings(m)
+        out.append("Nothing was measured, so there is no before and after." + (f" What the system printed itself: {own}." if own else ""))
     free = [str(v["iteration"]) for v in kept if "not checked" in _answer(v)]
     if free:
         out.append(f"Kept without a check that the answer is the same: version {', '.join(free)}.")
@@ -253,6 +256,11 @@ def _concerns(m: Mission, mi: dict, doc: dict, verdicts: list, last: float, now:
         out.append("Tokens, skills and the model are not known: " + ("recording is switched off (AIPERF_TRACE=off)." if trace.off() else
                    "no session file of the client was found. It exists only on the machine where the session ran, and only while the AIPERF hooks are on."))
     return out
+
+
+def _unwanted(mi: dict) -> bool:
+    """A mission that the user ended with `perfctl decline`."""
+    return mi.get("status") == "stopped" and mi.get("stopped_because") == nudge.NO_RECORD
 
 
 def build(m: Mission, now: float | None = None, write: bool = True) -> dict:
@@ -276,7 +284,8 @@ def build(m: Mission, now: float | None = None, write: bool = True) -> dict:
     began = max([began, *(t for t in past if t <= opening)])
     ended = _ended(m)
     if ended:
-        ended = _after(ended, commands, ENDING)
+        own = any(c["command"] in ENDING and not c["said"] for c in commands)
+        ended = _after(ended, commands, ENDING if own else JUDGING)  # `check --close` ends a mission as well
         stop = min([p for p in asked if p > ended], default=now)
         ended = max([ended, *(c[0] for c in calls if ended < c[0] < stop)])  # the message that tells the user the result belongs to it
     last = max([created, *(c["to"] for c in commands), *(c[0] for c in calls), *(trace.epoch(v.get("judged_at")) or 0 for v in verdicts), *([ended] if ended else [])])
@@ -342,6 +351,8 @@ def build(m: Mission, now: float | None = None, write: bool = True) -> dict:
 
 def without(m: Mission, write: bool = True) -> dict | None:
     """What is known where Claude worked after /perf and no mission was opened: how much was done and what it cost, but no result. None when there is nothing."""
+    if trace.declined(m):
+        return {"schema": SCHEMA, "status": "declined", "title": None, "project": str(_project(m))}
     usage, n = trace.collect(m) if write else _saved_usage(m), len(nudge.rows(m))
     calls = sorted(c for s in usage.values() for c in s["calls"])
     if not n and not calls:
@@ -349,7 +360,7 @@ def without(m: Mission, write: bool = True) -> dict | None:
     asked = sorted(p for s in usage.values() for p in s["asked"])
     began = min([c[0] for c in calls] + asked, default=0) - 0.001
     known = {p.name for p in (ROOT / "skills").glob("*") if p.is_dir()}
-    return {"schema": SCHEMA, "status": "no mission", "title": None, "project": str(_project(m)), "commands_outside": n, "last_activity": trace.iso(calls[-1][0]) if calls else None,
+    return {"schema": SCHEMA, "status": "no mission", "title": None, "project": str(_project(m)), "commands_outside": n, "printed": nudge.readings(m), "last_activity": trace.iso(calls[-1][0]) if calls else None,
             "models": sorted({c[2] for c in calls if c[2]}), "cost": _cost(began, calls[-1][0] if calls else began, calls, asked, []),
             "used": {"agents": [{"agent": a["type"].split(":")[-1], "task": a["task"]} for s in usage.values() for a in s["agents"].values()],
                      "skills": sorted({x[2] for s in usage.values() for x in s["skills"]} & known)}}
@@ -358,8 +369,11 @@ def without(m: Mission, write: bool = True) -> dict | None:
 def no_mission(doc: dict | None) -> str:
     if not doc:
         return "No mission was opened here, and no work after /perf is on record."
+    if doc["status"] == "declined":
+        return f"The user wants no record of the work in {doc['project']} (`perfctl decline`), so there is no story to tell. `perfctl start` opens a record at any time.\n"
     u, c = doc["used"], doc["cost"]
-    L = [f"# No mission was opened in {doc['project']}", "", "- **Result:** nothing was measured, compared or judged by perfctl. Any gain that was named is Claude's own number.",
+    L = [f"# No mission was opened in {doc['project']}", "", "- **Result:** nothing was measured, compared or judged by perfctl. Any gain that was named is Claude's own number."
+         + (f" What the system printed itself: {doc['printed']}." if doc["printed"] else ""),
          f"- **Commands:** {_n(doc['commands_outside'], 'command')} ran after /perf. When, what and the end of what they said: .perf/{nudge.LOG}."]
     if doc["models"]:
         L += [f"- **Cost:** {_span(c['seconds'])} of work; {_n(c['model_calls'], 'model call')}, {_count(c['tokens_read'])} tokens read, {_count(c['tokens_written'])} written. Model: {', '.join(doc['models'])}.",
@@ -472,7 +486,7 @@ def find(folders: list[Path]) -> list[Path]:
 
 def across(folders: list[Path]) -> dict:
     """One row per mission and what needs a look. Reads only: these may be other people's projects."""
-    rows, look, bare = [], [], []
+    rows, look, bare, unwanted = [], [], [], []
     for f in folders:
         if not Path(f).is_dir():
             look.append({"where": str(f), "why": ["there is no such folder"]})
@@ -482,7 +496,8 @@ def across(folders: list[Path]) -> dict:
         try:
             if not m.exists():
                 d = without(m, write=False)
-                bare += [dict(d, where=where)] if d else []
+                if d:
+                    (unwanted if d["status"] == "declined" else bare).append(dict(d, where=where))
                 continue
             d = build(m, write=False)
         except Exception as e:  # noqa: BLE001  one unreadable mission must not hide the others
@@ -491,9 +506,9 @@ def across(folders: list[Path]) -> dict:
         rows.append(dict({k: d[k] for k in ("title", "status", "mode", "created", "last_activity", "metric", "unit", "before", "after", "times_better", "versions", "models", "cost", "used", "held_up", "concerns")},
                          where=where, result=result(d)))
         why = [c for c in d["concerns"] if not c.startswith(("Tokens,", "The mission is still open"))]
-        if why:
+        if why and not _unwanted(m.mission()):
             look.append({"where": where, "title": d["title"], "why": why})
-    return {"schema": "aiperf.missions/1", "missions": sorted(rows, key=lambda r: str(r["created"]), reverse=True), "without_a_mission": bare, "needs_a_look": look}
+    return {"schema": "aiperf.missions/1", "missions": sorted(rows, key=lambda r: str(r["created"]), reverse=True), "without_a_mission": bare, "declined": unwanted, "needs_a_look": look}
 
 
 def table(doc: dict) -> str:
@@ -523,6 +538,8 @@ def table(doc: dict) -> str:
         L += ["", "## Work without a record", "", "Claude worked here after /perf and opened no mission, so nothing was measured or judged:", ""]
         L += [f"- {x['where']}: {_n(x['commands_outside'], 'command')}" + (f", {_span(x['cost']['seconds'])}, {_count(x['cost']['tokens_read'])} tokens read, {_count(x['cost']['tokens_written'])} written" if x["models"] else ", cost not known") + "."
               for x in doc["without_a_mission"]]
+    if doc["declined"]:
+        L += ["", f"No record was wanted in: {', '.join(x['where'] for x in doc['declined'])}."]
     if doc["needs_a_look"]:
         L += ["", "## Needs a look", ""]
         for x in doc["needs_a_look"]:

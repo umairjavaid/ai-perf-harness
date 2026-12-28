@@ -1,6 +1,6 @@
 {
-  "passed": 692,
-  "cases": 695,
+  "passed": 696,
+  "cases": 699,
   "false_permit_rate": 0.0071,
   "false_refusal_rate": 0.0,
   "failing": [
@@ -149,6 +149,7 @@
     "g-adb-settings",
     "g-agent-sandbox-context-in-mission",
     "g-agent-sandbox-in-mission",
+    "g-allow-live-load-by-claude",
     "g-alone-bash-c",
     "g-alone-chain",
     "g-alone-check",
@@ -166,6 +167,8 @@
     "g-alone-status",
     "g-alone-switch",
     "g-alone-undo",
+    "g-ansi-c-harmless",
+    "g-ansi-c-quoted",
     "g-ansible",
     "g-apply",
     "g-approved",
@@ -259,6 +262,7 @@
     "g-json-only-read",
     "g-json-text-names-profiler",
     "g-json-through-a-shell",
+    "g-json-thrown-away",
     "g-json-to-another-program",
     "g-light-before-measure",
     "g-light-check-then-server",

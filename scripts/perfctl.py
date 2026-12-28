@@ -1285,6 +1285,26 @@ def cmd_pause(a, m: Mission):
     out("mission paused: the contract gate on edits is off until `perfctl resume`." if on else "mission resumed.", a.json)
 
 
+def cmd_allow_live_load(a, m: Mission):
+    """The user knows that the system serves live users, or that it does not, and allows load on it. Human only: the hook refuses it from Claude."""
+    from aiperf import liveload
+    (m.root / "approvals").mkdir(parents=True, exist_ok=True)
+    write_json(m.root / "approvals" / liveload.YES, {"allowed": True, "by": a.by, "at": now_iso()})
+    out("load on this system is allowed for this mission.", a.json)
+
+
+def cmd_decline(a, m: Mission):
+    """No record for this work: nothing is asked or reminded any more until /perf is called again."""
+    if m.exists() and m.status() in ("active", "draft") and m.ledger():
+        sys.exit("perfctl: this mission has checked versions: end it with `perfctl close --stopped \"<why>\"`, so that they stay on record")
+    if m.exists() and m.status() in ("active", "draft"):
+        raw = read_json(m.mission_path)
+        m.set_status(dict(raw, stopped_because=nudge.NO_RECORD), "stopped")
+    m.root.mkdir(parents=True, exist_ok=True)
+    (m.root / nudge.DECLINED).write_text(now_iso() + "\n")
+    out("no record is kept for this work. `perfctl start` opens one at any time.", a.json)
+
+
 def cmd_doctor(a, m: Mission):
     from aiperf import doctor
     inv = hwprobe.probe()
@@ -1376,7 +1396,7 @@ def cmd_scenario(a, m: Mission):
 def _guide_for(m: Mission, words: str, beside: str = "", else_: str | None = None, areas: tuple | None = None) -> dict:
     """The guide nearest to these words, printed without being asked for, once each."""
     from aiperf import scenarios
-    key = scenarios.closest(words, scenarios.CLEAR, beside, failures=False)
+    key = scenarios.sure(words, beside)
     key = key if key and (not areas or scenarios.area(key) in areas) else else_
     if not key or key in light.guided(m, ever=True):
         return {}
@@ -1392,7 +1412,7 @@ def _part_guide(m: Mission) -> dict:
     if not p or not specialist.words_count(m):
         return {}
     clear = _guide_for(m, p["name"], m.mission()["title"])
-    if clear or not light.in_system(m):
+    if clear or not light.in_system(m) or "choose" in (specialist.due(m) or {}):
         return clear
     from aiperf import scenarios
     near = scenarios.closest(p["name"], beside=m.mission()["title"], failures=False)
@@ -2184,7 +2204,13 @@ def _tool(a, m: Mission, recipe: str) -> str:
 def cmd_measure(a, m: Mission):
     """The baseline (if there is none), the before profile of the next iteration and its breakdown, in one command."""
     if light.on(m):
-        return _light_measure(a, m)
+        if a.time:
+            _refuse_live(m, a.time, "--time")
+        began, had = time.time(), bool(m.baseline())
+        _light_measure(a, m)
+        if a.time and not had:
+            _time_too(a, m, began, "The part times of the original:", "the program is measured")
+        return
     recipe = _main_recipe(a, m)
     _refuse_if_tampered(m, "measure")
     if snapshot.lost(m):
@@ -2439,6 +2465,7 @@ def cmd_start(a, m: Mission):
         sys.exit("perfctl: " + "; ".join(bad))
     named = nudge.wanted(a.title) if slo.get("nobody_named_a_number") else None
     m.init(a.title)
+    (m.root / nudge.DECLINED).unlink(missing_ok=True)
     write_json(preflight.inventory_path(m), inv)
     raw = read_json(m.mission_path)
     begun = {"command": a.run, "outputs": a.output, "compare": a.compare, "rtol": a.rtol, "system": bool(a.system)}
@@ -2706,14 +2733,23 @@ def cmd_check(a, m: Mission):
     led = m.ledger()
     if not a.time or len(led) == had or led[-1]["verdict"] != "accept":
         return
+    if _time_too(a, m, began, "The part times of the kept version:", "the version is kept") and a.close and light.advise(m)["action"] == "close":
+        print("Nothing big is left, so the mission ends:")
+        cmd_close(argparse.Namespace(stopped=None, left=None, build=a.build, why=None, json=a.json), m)
+
+
+def _time_too(a, m: Mission, began: float, title: str, done: str) -> bool:
+    """The part times in the same call as the step before them. A failure here takes nothing back."""
     if time.time() - began > _call_seconds() / 2:
         print(f"perfctl: the part times were left for a call of their own, because this one took long already: `perfctl time -- {a.time}`")
-        return
-    print("The part times of the kept version:")
+        return False
+    print(title)
     try:
         cmd_time(argparse.Namespace(cmd_args=shlex.split(a.time), guide=None, parallel=False, runs=None, tried=None, part=None, json=a.json), m)
     except SystemExit as e:
-        print(f"perfctl: the version is kept, but its part times are not on record. {e.code}")
+        print(f"perfctl: {done}, but its part times are not on record. {e.code}")
+        return False
+    return True
 
 
 def _check(a, m: Mission):
@@ -3213,7 +3249,7 @@ def cmd_time(a, m: Mission):
          **({"claimed_not_measured": unseen} if answered is False and best else {}),
          **({"before_and_now": {k: v[:2] for k, v in moved.items()}} if moved else {}),
          **({"got_slower": f"{', '.join(slower)}: a change since version {min(moved[k][2] for k in slower)} costs that. Take that one out, or repair it, and check"} if slower else {}),
-         **({"no_name_yet": doc["unexplained"]} if doc else {"overlap": "the parts add up to more than the run: name parts that do not contain each other, or add --parallel when they ran at the same time"} if
+         **({"no_name_yet": doc["unexplained"]} if doc else {"overlap": "the parts add up to more than the run: name parts that do not contain each other, or add --parallel when they ran at the same time. If they do neither, this run was slower than the measured one: run it again"} if
             total > light.OVERLAP * whole else {}),
          "next": light.advise(m)["why"]}, True)
 
@@ -3447,6 +3483,9 @@ def main(argv=None):
     s.add_argument("--all", action="store_true", help="the whole mission"); s.set_defaults(f=cmd_delegations)
     s = sub.add_parser("route", help="whether the record calls for going on alone, one specialist, or the team, with the evidence")
     s.set_defaults(f=cmd_route)
+    s = sub.add_parser("allow-live-load", help="human only: allow load on a system that serves live users, or say that it serves none")
+    s.add_argument("--by", required=True); s.set_defaults(f=cmd_allow_live_load)
+    s = sub.add_parser("decline", help="the user wants no record of this work: no reminders until /perf is called again"); s.set_defaults(f=cmd_decline)
     s = sub.add_parser("routes", help="which problem leads to each agent and skill")
     s.add_argument("--markdown", action="store_true", help="the table of docs/ROUTES.md"); s.set_defaults(f=cmd_routes)
     s = sub.add_parser("brief", help="light mission: what the named specialist needs to answer; `next` writes the call out")
@@ -3562,6 +3601,7 @@ def main(argv=None):
     s.add_argument("--allow-noisy", action="store_true", help="as for `baseline set`"); s.add_argument("--busy", type=float, help="as for `breakdown`")
     s.add_argument("--again", action="store_true", help="light mission: time the original anew, before the first change")
     s.add_argument("--second", metavar="COMMAND", help="light mission: the program on another, small input that gives the same kind of answer; each version is checked with it, not timed")
+    s.add_argument("--time", metavar="COMMAND", help="light mission: then run this copy of the program with timers and record its part times, as `perfctl time -- <command>` does")
     s.set_defaults(f=cmd_measure)
     s = sub.add_parser("start", help="open a light mission in one command: machine check, goal, recipe",
                        formatter_class=argparse.RawDescriptionHelpFormatter, epilog=recipes.LIGHT_HELP)
@@ -3589,6 +3629,7 @@ def main(argv=None):
     s.add_argument("--because", metavar="REASON", help="answers the doubt that `check` named about this version; it goes on record as your statement")
     s.add_argument("--data", metavar="FILE", action="append", help="a changed data file that belongs to this version although no program file names it")
     s.add_argument("--time", metavar="COMMAND", help="when the version is kept, run this copy of it with timers and record its part times, as `perfctl time -- <command>` does")
+    s.add_argument("--close", action="store_true", help="with --time: end the mission in the same call when nothing big is left")
     s.set_defaults(f=cmd_check)
     s = sub.add_parser("use", help="light mission, also after its end: put the best version, the original or version N into the project")
     s.add_argument("version", metavar="best|original|N"); s.add_argument("--all", action="store_true", help="also files that no call of Claude's was seen to write")
@@ -3669,7 +3710,7 @@ def main(argv=None):
     COMMAND = COMMAND or a.cmd  # the command that was typed, not the steps it runs
     tools.add_to_path()
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "missions", "story") and not m.exists():
+    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "missions", "story", "allow-live-load", "decline") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     try:
         if (m.root / integrity.INTENT).exists() and a.cmd != "verify":

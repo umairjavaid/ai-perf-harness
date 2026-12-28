@@ -23,15 +23,15 @@ On `/perf`, perfctl names the agent as the next step (`scripts/aiperf/specialist
 | `capacity-planning` | size-or-buy |  |
 | `power-thermal-energy` | slows-down-over-time, slow-or-sick-gpu, energy-use |  |
 | `os-host-tuning` | host-interference |  |
-| `gpu-driver-runtime` | gpu-not-used |  |
-| `container-cluster` | slow-start, container-slower, shared-gpu |  |
+| `gpu-driver-runtime` | gpu-not-used, shared-gpu |  |
+| `container-cluster` | slow-start, container-slower |  |
 | `collectives-network` | weak-multi-node-scaling |  |
 | `data-pipeline` | gpu-waits-for-data, checkpoint-stalls, slow-storage |  |
 | `kernel-analyst` | slow-kernel |  |
 | `kernel-optimizer` | host-device-copies, gpu-work-in-series, uneven-work-inside-gpu |  |
 | `kernel-author` | wrong-custom-kernel |  |
-| `pytorch-hygiene` | slow-model-step |  |
-| `compiler` | many-small-operations, compile-not-helping, tpu-and-other-accelerators |  |
+| `pytorch-hygiene` | slow-model-step, many-small-operations |  |
+| `compiler` | compile-not-helping, tpu-and-other-accelerators |  |
 | `memory-manager` | out-of-memory, data-in-wrong-memory |  |
 | `distributed-training` | weak-multi-gpu-scaling, straggler, large-model-layout, lost-training-time, rl-post-training |  |
 | `deployment` | no | a model that nothing serves yet, `/perf-deploy` |

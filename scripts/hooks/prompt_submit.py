@@ -17,6 +17,7 @@ def main():
     prompt = str(data.get("prompt") or "").lstrip()
     if nudge.called(prompt):
         nudge.watch(data.get("session_id"), prompt)
+        (mission_for(data).root / nudge.DECLINED).unlink(missing_ok=True)
     if not at_least("standard"):
         return
     m = mission_for(data)

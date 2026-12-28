@@ -44,8 +44,11 @@ def mission(here, a, program, files, prepare, goal, output, keep, memory_gb, cha
             return {}
 
     def parts(title):
-        out = perfctl(title, "time", "--", python, here / "parts.py")
-        print("   " + ", ".join(f"{part} {seconds:.2f} s" for part, seconds in out["recorded"].items()))
+        for _ in range(3):  # on a busy machine the parts can add up to more than the measured run, and perfctl then does not record them
+            out = perfctl(title, "time", "--", python, here / "parts.py")
+            if "recorded" in out:
+                break
+        print("   " + (", ".join(f"{part} {seconds:.2f} s" for part, seconds in out["recorded"].items()) if "recorded" in out else "not recorded, the machine is too busy"))
 
     print(f"project folder: {project}")
     print(run(f"prepare: {prepare}", python, prepare), end="")

@@ -185,6 +185,78 @@ class MissionTest(unittest.TestCase):
         self.assertEqual((doc["missions"], doc["without_a_mission"][0]["commands_outside"]), ([], 3))
         self.assertIn("Work without a record", story.table(doc))
 
+    def test_a_record_that_the_user_does_not_want_is_no_fault(self):
+        self.s._hook("prompt_submit", prompt="/perf make the cluster faster")
+        self.client.call(wrote=20)
+        self.after("./cluster set batch=8", "p95 40 ms")
+        self.stop()
+        self.s.run("decline")
+        log = (self.m.root / trace.LOG).read_bytes()
+        self.client.call(wrote=30)
+        self.after("./cluster set batch=9", "p95 39 ms")
+        self.stop()
+        self.assertEqual((self.m.root / trace.LOG).read_bytes(), log)
+        self.assertEqual(sum(c[6] for s in story._saved_usage(self.m).values() for c in s["calls"]), 20)  # nothing is counted any more
+        self.assertIn("wants no record", self.s.run("story"))
+        doc = story.across([self.s.dir])
+        self.assertEqual((doc["without_a_mission"], doc["needs_a_look"], len(doc["declined"])), ([], [], 1))
+        self.assertIn("No record was wanted in", story.table(doc))
+        # With the next /perf the work counts again.
+        self.s._hook("prompt_submit", prompt="/perf make the cluster faster")
+        self.assertEqual(story.without(self.m)["status"], "no mission")
+
+    def test_a_mission_that_a_hook_opened_and_the_user_declined(self):
+        self.client.person("/perf bring the p95 latency under 30 ms")
+        self.s._hook("prompt_submit", prompt="/perf bring the p95 latency under 30 ms")
+        self.client.call()
+        self.after("./cluster bench", "p95_ms=41.5\nerrors=0\ncompleted=200")
+        self.assertTrue(self.m.exists())
+        self.assertEqual([r["command"] for r in trace.rows(self.m.root, "command")], ["start"])
+        self.client.call()
+        self.after("./cluster set batch=8", "ok")
+        self.client.call()
+        self.after("./cluster bench", "p95_ms=29.5\nerrors=0\ncompleted=200")
+        self.stop()
+        doc = story.build(self.m)
+        self.assertEqual(doc["cost"]["model_calls"], 3)  # also the call before the record was open
+        self.assertTrue(any("p95_ms 41.5 to 29.5" in c for c in doc["concerns"]), doc["concerns"])
+        self.s.run("decline")
+        doc = story.build(self.m)
+        self.assertEqual(len(doc["concerns"]), 1)
+        self.assertIn("The user wanted no record", doc["concerns"][0])
+        self.assertEqual(story.across([self.s.dir])["needs_a_look"], [])
+
+    def test_a_check_that_closes_the_mission_ends_its_story(self):
+        """`check --time --close` leaves one row where `check` and `close` leave two."""
+        s = self.s
+        (s.dir / "app.py").write_text(app(0.3, 0.2))
+        self.client.person("/perf make app.py faster")
+        self.perfctl('start "faster scoring" --keep "loads the scores" --run "python3 app.py" --output out.json --device cpu --memory-gb 0.5')
+        s.run("confirm-slo --by tester", human=True)
+        self.perfctl("measure")
+        time.sleep(1.1)
+        s.write("app.py", app(0.05, 0.2))
+        self.perfctl('check "load once" --part load --less none')
+        s.run('close --stopped "enough"')
+        log = [json.loads(x) for x in (self.m.root / trace.LOG).read_text().splitlines()]
+        end = log.pop()
+        self.assertEqual((end["command"], log[-1]["command"]), ("close", "check"))
+        log[-1]["seconds"] = trace.epoch(end["at"]) + end["seconds"] - trace.epoch(log[-1]["at"])
+        (self.m.root / trace.LOG).write_text("".join(json.dumps(r) + "\n" for r in log))
+        self.client.call(wrote=99)
+        self.stop()
+        doc = json.loads((self.m.root / "reports" / "story.json").read_text())
+        self.assertEqual([x["name"].split(":")[0] for x in doc["steps"]], ["Getting started", "Version 1, kept", "Closing"])
+        self.assertEqual(sum(x["cost"]["model_calls"] for x in doc["steps"]), self.client.n)
+        self.assertEqual(doc["steps"][2]["cost"]["tokens_written"], 99)
+
+    def test_a_guide_that_claude_has_to_choose_is_no_agent_that_was_not_called(self):
+        from aiperf import specialist
+        with mock.patch.object(specialist, "due", return_value={"part": "x", "why": "x is the largest part", "choose": ["a", "b"]}):
+            self.assertEqual(trace._named(self.m), {})
+        with mock.patch.object(specialist, "due", return_value={"part": "x", "why": "x is the largest part", "card": "a", "agent": "io"}):
+            self.assertEqual(trace._named(self.m)["named"], "io")
+
     def test_a_session_that_has_nothing_to_do_with_aiperf_is_not_logged(self):
         self.after("ls")
         self.after("make test")

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from _common import at_least, block, disabled, mission_for, read_input, stop_first_edit
 
-from aiperf import attended, heavycheck, livecheck, shellwrite, snapshot
+from aiperf import attended, heavycheck, livecheck, liveload, nudge, shellwrite, snapshot
 from aiperf.state import Damaged
 
 
@@ -44,6 +44,9 @@ def gates(cmd: str, data: dict) -> None:
     if not sysd["allow"]:
         gate = "human-only gate" if all(h["scope"] == "approval" for h in sysd["hits"]) else "system gate"
         block(f"aiperf {gate}: blocked ({', '.join(h['what'] for h in sysd['hits'])}). {sysd['reason']}.")
+    why = liveload.refusal(m, (nudge.watched(data.get("session_id")) or {}).get("live"), cmd)
+    if why:
+        block(why)
     if not m.exists() and os.environ.get("AIPERF_LIVE_GATE", "mission").lower() != "always":
         return
     d = livecheck.decide(cmd, m, cwd)

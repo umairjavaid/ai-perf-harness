@@ -17,7 +17,7 @@ import os
 import re
 from pathlib import Path
 
-from . import redact
+from . import nudge, redact
 from .state import Mission, append_jsonl, keep_out_of_git, read_json, write_json
 
 LOG, USAGE = "trace.jsonl", "usage.json"
@@ -41,6 +41,11 @@ def epoch(at) -> float | None:
 
 def iso(t: float) -> str:
     return _dt.datetime.fromtimestamp(t, _dt.timezone.utc).isoformat(timespec="milliseconds")
+
+
+def declined(m: Mission) -> bool:
+    """The user wants no record of this work (`perfctl decline`), so nothing more is logged or counted until the next /perf or `perfctl start`."""
+    return (m.root / nudge.DECLINED).exists()
 
 
 def rows(root: Path, kind: str | None = None) -> list[dict]:
@@ -79,7 +84,7 @@ def command(argv: list[str], began: float, ended: float, code) -> None:
             if name == "--perf-dir":
                 folder = value if eq else argv.pop(0)
         m = Mission(Path(folder) if folder else None)
-        if off() or not argv or argv[0] in VIEWS or not m.exists():
+        if off() or not argv or argv[0] in VIEWS or not m.exists() or declined(m) and argv[0] != "decline":
             return
         said = " ".join(redact.clean(code).split())[:300] if isinstance(code, str) else None
         _add(m, {"kind": "command", "at": iso(began), "seconds": round(ended - began, 3), "command": argv[0], "exit": 1 if said else code or 0, **({"said": said} if said else {}), **(_named(m) if not code and argv[0] in NAMES_THE_NEXT else {})})
@@ -91,7 +96,7 @@ def _named(m: Mission) -> dict:
     """The specialist that this command's next step asked Claude to call, so that a call that never came shows."""
     from . import specialist
     d = specialist.due(m)
-    return {"named": d["agent"], "because": redact.clean(d["why"])[:200]} if d else {}
+    return {"named": d["agent"], "because": redact.clean(d["why"])[:200]} if d and d.get("agent") else {}  # without a name Claude picks a guide first, and no call is due
 
 
 def reminder(m: Mission, at: str) -> None:
@@ -181,7 +186,7 @@ def collect(m: Mission) -> dict:
         have = read_json(m.root / USAGE, {}) or {}
     except ValueError:  # damaged: count again
         have = {}
-    if off():
+    if off() or declined(m):
         return have
     new = dict(have)
     for r in rows(m.root, "session"):

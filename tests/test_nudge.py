@@ -13,7 +13,8 @@ from test_agent_context import Api
 from test_walkthrough import Session
 
 sys.path.insert(0, str(ROOT / "scripts"))
-from aiperf import nudge, scenarios  # noqa: E402
+from aiperf import liveload, nudge, scenarios  # noqa: E402
+from aiperf.state import Mission  # noqa: E402
 
 
 class NudgeTest(unittest.TestCase):
@@ -104,6 +105,7 @@ class NudgeTest(unittest.TestCase):
         self.assertIn("no mission is open", self.ran("./jobctl status"))
 
     def test_the_command_that_just_measured_and_the_users_number_stand_in_the_start_line(self):
+        self.env["AIPERF_FLAG_OPEN_RECORD"] = "off"  # with it on, the hook opens the record itself (next test)
         self.hook("prompt_submit.py", prompt="/perf bring the p95 under 30 ms, same answers")
         said = self.ran("./jobctl bench --short", tool_response={"stdout": '{"p95_ms": 41, "completed": 200, "ok": true}\n'})
         self.assertIn("--system --run './jobctl bench --short' --metric <one of them> --target <the number in the user's \"under 30 ms\">", said)
@@ -111,6 +113,39 @@ class NudgeTest(unittest.TestCase):
         self.assertEqual(nudge._measures("./jobctl bench", {"stdout": "p95 latency: 41 ms, completed 200 requests\n"})[1], ["p95_latency", "completed"])
         for cmd, out in (("./jobctl bench | tail -1", '{"p95_ms": 41}'), ("python3 app.py", '{"p95_ms": 41}'), ("./jobctl set", "done")):
             self.assertEqual(nudge._measures(cmd, {"stdout": out}), ("", []), cmd)
+
+    def test_the_record_opens_itself_when_nothing_has_to_be_guessed_and_can_be_declined(self):
+        for prompt, printed in (("make it nicer", '{"p95_ms": 41, "p50_ms": 9, "completed": 200}'), ("bring the p95 down", '{"p95_ms": 41, "nodes": 4}')):  # which number? what says that the work is still done?
+            self.hook("prompt_submit.py", prompt="/perf " + prompt)
+            self.assertIn("no mission is open", self.ran("./jobctl bench", tool_response={"stdout": printed}))
+        self.hook("prompt_submit.py", prompt="/perf bring the p95 under 30 ms, only through ./jobctl")
+        said = self.ran("./jobctl bench", tool_response={"stdout": '{"p95_ms": 41, "errors": 0, "completed": 200}\n'})
+        for text in ("a record is open", "measures `p95_ms`", "errors=max:0, completed=min:200", "The target is 30", "confirm-slo", "perfctl.py decline"):
+            self.assertIn(text, said)
+        raw = self.s.read(".perf/mission.json")
+        self.assertEqual((raw["slo"]["target"], raw["in_system"], self.s.run("next")["action"]), (30.0, True, "intake"))  # the user still confirms
+        self.ran("./jobctl bench", tool_response={"stdout": '{"p95_ms": 20, "errors": 0, "completed": 200}\n'})
+        self.assertIn("p95_ms 41 to 20 over", nudge.readings(Mission(self.s.dir / ".perf")))
+        self.s.run("decline")
+        self.assertEqual(self.ran("./jobctl bench", tool_response={"stdout": '{"p95_ms": 19, "errors": 0, "completed": 200}\n'}), "")
+        self.hook("prompt_submit.py", prompt="/perf and now the p95 again")
+        self.assertIn("a record is open", self.ran("./jobctl bench", tool_response={"stdout": '{"p95_ms": 19, "errors": 0, "completed": 200}\n'}))
+
+    def test_no_load_on_a_system_that_serves_live_users_before_the_user_allows_it(self):
+        self.hook("prompt_submit.py", prompt="/perf make our endpoint faster")
+        self.assertEqual(self.pre("./svcctl loadtest --rps 50")[0], 0)
+        self.ran("./svcctl info", tool_response={"stdout": "endpoint: chat\nserves live users: 40 requests/s\n"})
+        code, why = self.pre("./svcctl loadtest --rps 50")
+        self.assertEqual((code, "serves live users" in why, "a copy or a staging system" in why), (2, True, True))
+        for cmd, want in (("./svcctl metrics", 0), ("bash -c 'wrk -c 9 http://chat'", 2), ("python3 /h/perfctl.py start g --run './svcctl bench'", 2), ("./svcctl loadtest --help", 0)):
+            self.assertEqual(self.pre(cmd)[0], want, cmd)
+        self.s.run("allow-live-load --by dana", human=True)
+        self.assertEqual(self.pre("./svcctl loadtest --rps 50")[0], 0)
+
+    def test_what_says_that_a_system_is_live(self):
+        for text, live in (("it serves live users", True), ("this runs in production", True), ("a copy of the production cluster", False), ("it does not serve real users yet", False),
+                           ("a staging system without live traffic", False), ("train the production model faster", False)):
+            self.assertEqual(bool(liveload.says_live(text)), live, text)
 
     def test_a_target_that_start_left_out_is_named_once_before_the_measurement(self):
         (self.s.dir / "app.py").write_text("print(42)\n")
