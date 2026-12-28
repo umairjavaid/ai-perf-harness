@@ -1,6 +1,6 @@
 {
-  "passed": 702,
-  "cases": 705,
+  "passed": 706,
+  "cases": 709,
   "false_permit_rate": 0.007,
   "false_refusal_rate": 0.0,
   "failing": [
@@ -329,6 +329,10 @@
     "g-profile-then-unguarded",
     "g-profile-unguarded",
     "g-profiler-help",
+    "g-provisional-goal-changed",
+    "g-provisional-live-change",
+    "g-provisional-mark-by-hand",
+    "g-provisional-other-mode",
     "g-pyspy-unguarded",
     "g-python-herestring",
     "g-quoted-gcloud",

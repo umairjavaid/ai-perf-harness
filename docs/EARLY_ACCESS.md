@@ -59,7 +59,7 @@ So:
 4. Commit first. Undo covers files in the project under 10 MB, not databases, services or system settings. New data files are listed, never removed, and a compiled program must be built again after going back.
 5. For a memory limit on the whole session, start it with `perfctl session -- claude`. It needs a systemd user session, which many containers do not have.
 
-Changes to live systems, `sudo`, and confirming a goal always need you. AIPERF gives Claude no command to approve them.
+Changes to live systems, `sudo`, and confirming a goal always need you. AIPERF gives Claude no command to approve them. On `/perf` Claude goes on before you confirm, with a goal that the report marks as provisional.
 
 ## Known problems
 

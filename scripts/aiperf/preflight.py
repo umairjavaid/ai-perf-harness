@@ -30,6 +30,12 @@ def inventory_path(m: Mission) -> Path:
     return m.root / "inventory" / "hardware.json" if m.exists() else home() / "inventory" / "hardware.json"
 
 
+def needs_inventory(m: Mission) -> bool:
+    """No inventory of this machine, or one from before the last boot or older than allowed."""
+    inv = read_json(inventory_path(m))
+    return not inv or inv.get("host", {}).get("boot_id") != hwprobe.boot_id() or time.time() - os.path.getmtime(inventory_path(m)) > INVENTORY_MAX_AGE_S
+
+
 def fallback_approval(m: Mission) -> dict | None:
     for p in sorted((m.root / "approvals").glob("fallback-*.json")):
         a = read_json(p) or {}

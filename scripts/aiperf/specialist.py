@@ -126,7 +126,17 @@ def due(m: Mission) -> dict | None:
                 return view
     if auto and doc and not named and (words_count(m) or p and card(m, p["name"]) != "ordinary-program"):
         return first(("profiling-triage",), card(m, p["name"] if p else ""), part=light.REST, why=f"{doc['unexplained']:.0%} of the time has no name")
+    if auto and not doc and light.in_system(m) and not m.ledger():
+        return _unsplit(m, asked, first)
     return field()
+
+
+def _unsplit(m: Mission, asked: list, first) -> dict | None:
+    """A system that was measured, and nothing says where the number comes from. The goal's words name a symptom, not a cause (in open training goals one
+    guide was the nearest for very different causes), so the agent that finds the largest part looks first, in its own context. A guide that Claude chose names its own agent."""
+    b, chosen = m.baseline(), [g for g in light.guided(m, shown=False) if g not in ALONE and scenarios.exists(g)]
+    why = dict(part="", why=f"nothing says yet where the {b['median']:.4g} {b.get('unit') or ''}".rstrip() + " come from")
+    return chosen and first((scenarios.stuck_agent(chosen[-1]),), chosen[-1], **why) or (None if asked else first(("profiling-triage",), None, **why))
 
 
 def call(m: Mission) -> str | None:
@@ -185,7 +195,8 @@ def brief(m: Mission, name: str) -> str:
               + f"; without a name {doc['unexplained']:.0%}."]
     reports = sorted((m.root / "outputs").glob("report-*.txt"), key=lambda f: f.stat().st_mtime)[-3:]
     L += ["What the system printed: " + ", ".join(str(f.resolve()) for f in reports) + "."] if reports else []
-    L += [f"Your question: why does {part or 'the largest part'} take this long, and which one change is likely to cut it most?"]
+    L += [f"Your question: why does {part or 'the largest part'} take this long, and which one change is likely to cut it most?" if part or not light.in_system(m) or doc else
+          f"Your question: where does this number come from, and which one change is likely to help most? Take {light.WIDE_LOOK}. Name the largest cause that you saw in a reading, not one that would fit the goal's words."]
     old = [r["change"][:80] for r in m.ledger()[:-8] if r["verdict"] != "accept"] + [r["attempt"][:80] for r in light.attempts(m)[:-5]]
     done = [f"- earlier, not kept: {'; '.join(old)}"] if old else []
     done += [f"- {'kept' if r['verdict'] == 'accept' else 'not kept'} ({r['gain_pct']:+.0f}%, {r['bottleneck']}): {r['change']}" for r in m.ledger()[-8:]]

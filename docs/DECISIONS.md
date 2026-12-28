@@ -2,6 +2,22 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-037 The light route goes on with a provisional goal, and code opens and leads the record (in the draft, waiting for the owner, 2026-12-28)
+
+**Problem.** In a second round of nine situations, on D-033's version, the record opened in one of eight sessions on systems reached through commands, and no specialist was called. The hook read JSON lines only, and only from a command that stood alone, while Claude nearly always bundles commands. A list of possible changes that mentioned production made the system count as live, and later benchmarks were refused. On a real program Claude found a large improvement in a trial copy and then ended its turn to wait for the confirmation of the goal.
+
+**Decision.**
+- `aiperf/fields.py` reads output as a person would: JSON, sentences, lists of readings, units. The user's own words choose the field: the unit of the target, the percentile, and the number they give for how it is now. Where that leaves a guess, the record stays closed and the reminder comes.
+- The hook takes the measuring command out of a line of several. It takes none when the line changes something first, changes the folder or sets a variable.
+- The record opens without a number that shows whether the work is still done. It then says what is missing, and no change is judged until it is there.
+- **Provisional goal** (flag `provisional_goal`, on): in the light mode `perfctl measure` goes on without the user's confirmation. The goal is marked in `approvals/mission.json` under `provisional`, which is no confirmation; the end of the turn and the report say that nobody confirmed it. It ends when the goal, guards or budget change, and it never starts after the user took a yes back. Live changes, lower accuracy and less work still need the user. The team routes still wait.
+- The first measurement of a system names `profiling-triage`, because the goal's words name a symptom and not a cause. A guide that Claude chose names its own agent.
+- Only a statement about the system itself makes it live. Real statements are refused as before.
+
+**Status of the choice.** The owner asked for repairs. The provisional goal was chosen by the project's coordinator, not by the owner, and is to be confirmed or dropped before a merge. `AIPERF_FLAG_PROVISIONAL_GOAL=off` brings the wait back.
+
+**Alternatives.** Letting the hook run the benchmark: it would go around the user's permission prompt. Letting the hook confirm the goal: that switch belongs to the user.
+
 ## D-034 AIPERF's own work is logged beside the record and told as a story (accepted, 2026-12-28)
 
 **Problem.** The owner asked for monitoring of the harness itself, for the engineer and for teams. The record says what was decided and measured. It did not say which session and model worked on it, what a step cost, which skills were opened, or how often Claude was sent back. A session that never opened a mission looked like no work at all; in one test round that was 7 of 8 sessions on systems reached only through commands. The owner had rejected a dashboard and wants plain reports that tell the story step by step.

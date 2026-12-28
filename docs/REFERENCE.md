@@ -26,7 +26,7 @@ On one machine, `/perf` takes the **light route**: one agent, one change at a ti
 ```
 /perf "this report takes a minute, make it faster"
 
-perfctl start (machine check, goal, recipe) -> you confirm the goal once -> perfctl measure (the original)
+perfctl start (machine check, goal, recipe) -> you confirm the goal, now or later -> perfctl measure (the original)
 perfctl time: the time of every part, and the guide that fits
    +--> one change to the largest part still open -> perfctl check: timed again, answer compared with the original's
    |    faster and the same: kept. Otherwise the best version is put back. It asks for new part times
@@ -36,7 +36,9 @@ perfctl close: the original and the best version once more in turn, then the rep
 
 A profiler (`perfctl where`) runs only when timings do not show where the time goes. When the parts are timed, `next` names the one specialist that fits the largest part, at most three times a mission. It gets its brief from `perfctl brief`, reads in its own context and only advises ([which problem leads to which agent](ROUTES.md)). An ordinary program needs none until two tries at a part gained nothing. `AIPERF_FLAG_SPECIALISTS=off` turns this off.
 
-For a system reached only through commands, a hook opens the record from the first command that measures it, when the user's words name the number; `perfctl decline` ends it. Load on a system that serves live users is refused until the user runs `perfctl allow-live-load` (`aiperf/liveload.py`).
+For a system reached only through commands, a hook opens the record from the first command that measures it, when the user's words name the number; `perfctl decline` ends it. It reads JSON and plain sentences, takes the measuring command out of a line of several, and leaves the record closed when the number would be a guess (`aiperf/fields.py`). With the first measurement `profiling-triage` is named, unless Claude chose a guide: then that guide's agent. Load on a system that serves live users is refused until the user runs `perfctl allow-live-load` (`aiperf/liveload.py`).
+
+**The goal may be provisional** (D-037, flag `provisional_goal`, on). On `/perf`, `perfctl measure` goes on when you have not confirmed the goal yet. The record marks the goal as provisional, and the last line of the turn and the report say that nobody confirmed it. `confirm-slo` confirms it at any time and `confirm-slo --revoke` stops the work. A goal that changes after the measurement needs your yes. Changes to a live system, lower accuracy and doing less work always do. The team routes wait for your yes.
 
 Several GPUs or nodes (`/perf-mission`), or a hard problem on one machine (`/perf-team`), get the team of agents:
 
@@ -73,7 +75,7 @@ The rules about contracts, separate agents, profiles behind each share, retries 
 
 | Rule from the design | Enforced by |
 | --- | --- |
-| No change without a confirmed SLO and an open contract | `pre_edit` blocks edits and `pre_bash` blocks shell writes (`sed -i`, redirects, `patch`, inline Python and similar) in an active mission. Only the user confirms (`perfctl confirm-slo`), and editing the SLO, guards, budget, thresholds or mode afterwards withdraws it. With a relative goal ("twice as fast") that includes the target worked out from it |
+| No change without a confirmed SLO and an open contract | `pre_edit` blocks edits and `pre_bash` blocks shell writes (`sed -i`, redirects, `patch`, inline Python and similar) in an active mission. Only the user confirms (`perfctl confirm-slo`), and editing the SLO, guards, budget, thresholds or mode afterwards withdraws it. A light mission may work with a provisional goal once the original is measured (D-037). With a relative goal ("twice as fast") that includes the target worked out from it |
 | The agent cannot switch its own gates off | the SLO confirmation, sandbox marks and pause live in `.perf/approvals/`, written only by human-only commands the hook refuses from Claude |
 | Contract has every field: regime, one change, outcome + mechanism prediction, guards, recipe, rollback | `post_write` hook runs `perfctl contract check` on every contract write |
 | Before and after use the identical recipe | `perfctl verdict` voids runs whose recipe hash differs |
@@ -108,7 +110,7 @@ The rules about contracts, separate agents, profiles behind each share, retries 
 Set `AIPERF_HOOK_PROFILE`:
 
 - `minimal`: live-change gate and state-file guard only.
-- `standard` (default): plus a note that points Claude to `/perf` when you ask for speed in plain words and no mission is open, the contract gate (no project change while a mission is open and its goal is unconfirmed, or without an open contract), hand-off validation, session status, and a Stop hook that will not end a turn while a contract waits for its verdict, and asks once to check `perfctl next` when Claude stops after you confirmed the goal and before any change was judged.
+- `standard` (default): plus a note that points Claude to `/perf` when you ask for speed in plain words and no mission is open, the contract gate (no project change while a mission is open and its goal is unconfirmed, or without an open contract), hand-off validation, session status, and a Stop hook that will not end a turn while a contract waits for its verdict, and asks once to check `perfctl next` when Claude stops after you confirmed the goal and before any change was judged. After `/perf`, in every profile, it also asks once to measure when the record is open and nothing was measured.
 - `strict`: the same as `standard` today (the Stop hook used to be strict-only).
 
 Every refusal is logged to `.perf/audit.jsonl`, without what looks like a password or key. A gate that crashes or cannot read a mission file refuses the call and says how to repair the file. Ledgers, verdicts, the baseline, approvals and the inventory are tamper-evident: `perfctl verify` compares them with what perfctl last wrote, and verdicts are refused after an outside change until a human runs `perfctl verify --accept --by NAME --reason "..."`. This is evidence, not a lock: run untrusted agents as another user or in a container for a hard boundary.

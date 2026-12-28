@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import flags, light, livecheck, liveload, outputs
+from . import fields, flags, light, livecheck, liveload, outputs
 from .redact import likely
 from .state import Mission, append_jsonl, keep_out_of_git, now_iso, read_json, read_jsonl, write_json
 
@@ -71,16 +71,28 @@ def watch(session: str | None, prompt: str = "") -> None:
             _store(session).parent.mkdir(parents=True, exist_ok=True)
             goal = " ".join(re.sub(CALLED, "", prompt.lstrip(), count=1).split())
             live = liveload.says_live(prompt)
-            write_json(_store(session), {"alone": 0, "goal": likely(goal)[:300], **({"live": likely(live)} if live else {}), **({"wanted": likely(w)} if (w := wanted(prompt)) else {})})
+            write_json(_store(session), {"alone": 0, "goal": likely(goal)[:1200], **({"live": likely(live)} if live else {}), **({"wanted": likely(w)} if (w := wanted(prompt)) else {})})
         except OSError:
             pass
 
 
-def see(session: str | None, result) -> None:
+def more(session: str | None, prompt: str) -> None:
+    """What the user writes after /perf belongs to it as well: whether the system is live, the goal when /perf stood alone, and a number that was missing."""
+    see(session, prompt)
+    seen = watched(session)
+    if seen is None or seen.get("had_one") or prompt.startswith("/"):
+        return
+    goal, number = " ".join(prompt.split()), wanted(prompt)
+    new = {**({"goal": likely(goal)[:1200]} if len((seen.get("goal") or "").split()) < 4 <= len(goal.split()) else {}), **({"wanted": likely(number)} if number and not seen.get("wanted") else {})}
+    if new:
+        write_json(_store(session), dict(seen, **new))
+
+
+def see(session: str | None, result, cmd: str | None = None) -> None:
     """Does this output say that the system serves live users? Then load on it needs the user's yes."""
     seen = watched(session)
     if seen is not None and not seen.get("live"):
-        quote = liveload.says_live(said(result)[:20000])
+        quote = liveload.says_live(said(result)[:20000]) if cmd is None else liveload.shows_live(cmd, said(result)[:20000])
         if quote:
             write_json(_store(session), dict(seen, live=likely(quote)))
 
@@ -103,8 +115,8 @@ def after(m: Mission, session: str | None, cmd: str, result=None) -> str | None:
     if not opened and seen.get("had_one"):
         return None  # this session closed its mission: the next /perf asks for the next one
     n = seen["alone"] + 1
-    run, fields = _measures(cmd, result)
-    seen = dict(seen, alone=n, **({"run": run, "fields": fields, "now": _numbers(result)} if run else {}))
+    run, names = _measures(cmd, result)
+    seen = dict(seen, alone=n, **({"run": run, "fields": names, "now": _found(result, cmd)} if run else {}))
     write_json(f, seen)
     if not opened:
         mine = open_record(m, session, seen)
@@ -131,47 +143,40 @@ def after(m: Mission, session: str | None, cmd: str, result=None) -> str | None:
     return None
 
 
-SPEED = re.compile(r"latency|time|throughput|_m?s$|per_s|second|speed|rate|p\d\d", re.I)
-FASTER = re.compile(r"\b(?:fast\w*|slow\w*|speed\w*|quick\w*|latenc\w*|time|seconds?|throughput)\b", re.I)
 MUST_NOT_RISE = re.compile(r"error|fail|drop|timeout|reject|violation", re.I)
 MUST_NOT_FALL = re.compile(r"complet|success|accura|quality|recall|correct|served|samples|processed", re.I)
 
 
-def _numbers(result) -> dict:
-    text = str(result.get("stdout") or "") if isinstance(result, dict) else str(result or "")
-    found = {k: v for line in text.splitlines() for k, v in light._fields(line).items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
-    return found or {k: v[0] for k, v in light.said_numbers(text).items() if len(v) == 1}
+def _found(result, cmd: str = "") -> dict:
+    """{field: {value, unit}} of the numbers that the command printed; perfctl reads them in the same place."""
+    return fields.read(str(result.get("stdout") or "") if isinstance(result, dict) else str(result or ""), several=bool(LOOP.search(cmd)))
 
 
-def _metric(goal: str, fields: dict) -> str | None:
-    """The one field that the user's words name; the only one there is; None when it is a guess."""
-    goal = re.sub(r"\b(\w*(?:error|fail|drop|timeout|reject|success|completion)\w*)\s+rates?\b", r"\1", goal, flags=re.I)  # not the field `rate`
-    asked = [k for k in fields if not MUST_NOT_RISE.search(k) and not MUST_NOT_FALL.search(k)]
-    words = set(re.findall(r"[a-z]+\d*", goal.lower()))
-    score = {k: len(words & set(re.findall(r"[a-z]+\d*", k.lower().replace("_", " ")))) for k in asked}
-    singular = {w.rstrip("s") for w in words}
-    if not any(score.values()) and not FASTER.search(goal) and any(singular & {w.rstrip("s") for w in re.findall(r"[a-z]+", k.lower().replace("_", " "))} for k in fields if k not in asked):
-        return None  # the words name a field such as `errors`, so none of the others is what the user means
-    best = [k for k in asked if score[k] == max(score.values()) > 0]
-    return best[0] if len(best) == 1 else asked[0] if len(asked) == 1 and SPEED.search(asked[0]) else None
+def _numbers(result, cmd: str = "") -> dict:
+    return {k: v["value"] for k, v in _found(result, cmd).items()}
+
+
+def _metric(goal: str, found: dict, wanted: str | None = None) -> tuple[str | None, list]:
+    """(the field that the user's words name, others that would fit as well); no field when it would be a guess."""
+    leave = [k for k in found if MUST_NOT_RISE.search(k) or MUST_NOT_FALL.search(k)]
+    return fields.pick(goal, wanted, found, leave)
 
 
 def open_record(m: Mission, session: str | None, seen: dict) -> str | None:
-    """Open the record for a system by itself, from the first command that measures it. Only when nothing has to be guessed: the field that the user's words name, and another field that says
-    whether the work is still done. perfctl runs nothing here. The user still confirms the goal, and `perfctl decline` ends it."""
+    """Open the record for a system by itself, from the first command that measures it, when the user's words name one of its numbers. A number that shows whether the work
+    is still done may be missing: the record says so and asks for it before the first change. perfctl runs nothing here. The user still confirms the goal, and `perfctl decline` ends it."""
     run, now, goal = seen.get("run"), seen.get("now") or {}, seen.get("goal") or ""
     if not flags.on("open_record") or not run or not goal or seen.get("tried_to_open") == run or not _no_program(m):
         return None
-    metric = _metric(goal, now)
-    guards = [f"{k}=max:{now[k]:g}" for k in now if MUST_NOT_RISE.search(k)] + [f"{k}=min:{now[k]:g}" for k in now if MUST_NOT_FALL.search(k)]
-    if not metric or not guards:
+    metric, others = _metric(goal, now, seen.get("wanted"))
+    if not metric:
         return None
+    unit, higher = now[metric]["unit"], bool(light.RATE.search(metric)) or fields.kind(metric, now[metric]["unit"]) == "rate"
+    guards = fields.guards(now, metric, MUST_NOT_RISE, MUST_NOT_FALL)
     write_json(_store(session or ""), dict(seen, tried_to_open=run))
-    argv = [sys.executable, str(PERFCTL), "--perf-dir", str(m.root), "--json", "start", goal[:200], "--system", "--run", run, "--metric", metric, "--keep", f"what the goal asks to keep: {goal[:200]}"]
-    aim = re.search(r"(\d[\d,]*(?:\.\d+)?)\s?(ms|s|sec|seconds)\b(?!\w)", seen.get("wanted") or "", re.I)
-    if aim and metric.lower().endswith("_" + ("ms" if aim.group(2).lower() == "ms" else "s")):  # the same unit in both, so nothing is guessed
-        argv += ["--target", aim.group(1).replace(",", "")]
-    for g in guards[:4]:
+    argv = [sys.executable, str(PERFCTL), "--perf-dir", str(m.root), "--json", "start", goal[:200], "--system", "--run", run, "--metric", metric, "--better", "higher" if higher else "lower",
+            "--keep", f"what the goal asks to keep: {goal[:200]}", *(["--unit", unit] if unit else []), *fields.target(seen.get("wanted"), metric, unit, higher)]
+    for g in guards:
         argv += ["--guard", g]
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=8, cwd=m.root.parent)
@@ -181,11 +186,12 @@ def open_record(m: Mission, session: str | None, seen: dict) -> str | None:
     if not doc:
         return None  # the reminder with the command to fill in comes instead
     write_json(_store(session or ""), dict(seen, tried_to_open=run, had_one=True, alone=0))
-    number = f" The user wrote \"{seen['wanted']}\": if that is about {metric}, add it with `--target` as said below." if seen.get("wanted") and "--target" not in argv else f" The target is {argv[argv.index('--target') + 1]}, from the user's \"{seen['wanted']}\"." if "--target" in argv else ""
+    number = f" The user wrote \"{seen['wanted']}\": if that is about {metric}, add it with `--target` as said below." if seen.get("wanted") and not {"--target", "--ratio"} & set(argv) else f" The user's \"{seen['wanted']}\" is its target." if {"--target", "--ratio"} & set(argv) else ""
     guide = "\n".join(doc.get("guide") or [])
-    return (f"aiperf: a record is open for this work. It measures `{metric}` ({'more' if light.RATE.search(metric) else 'less'} is better) with the command you just ran, `{run}`, and checks {', '.join(guards[:4])}. perfctl runs that same command and "
+    also = (f"{', '.join(others[:3])} would fit the user's words as well: if one of them is meant, say so with the last line below. " if others else "") + (doc["before_the_first_change"] + ". " if doc.get("before_the_first_change") else "")
+    return (f"aiperf: a record is open for this work. It measures `{metric}` ({'more' if higher else 'less'} is better) with the command you just ran, `{run}`, and checks {', '.join(guards) or 'nothing else yet'}. {also}perfctl runs that same command and "
             f"nothing else, so it stays within \"only through this command\".{number}\n"
-            f"Next: tell the user the goal in one sentence with this line, which only they can run: {doc.get('for_the_user_only') or 'confirm-slo'}. Then `python3 {PERFCTL} measure`, and after each change `python3 {PERFCTL} check \"<what and why>\" "
+            f"Next: tell the user the goal in one sentence with this line, which only they can run: {doc.get('for_the_user_only') or 'confirm-slo'}. Do not wait for it: your next command is `python3 {PERFCTL} measure`, and after each change `python3 {PERFCTL} check \"<what and why>\" "
             f"--part \"<part>\" --less none`.\nWrong field or limit: `python3 {PERFCTL} start \"<goal>\" --system --run {shlex.quote(run)} --metric <field> --target <number> --guard <field>=min:<limit> --changes-with \"<first words of the "
             f"command that changes the system>\" --keep \"<work that must stay>\"` replaces it. The user wants no record: `python3 {PERFCTL} decline`.\nFirst {light.WIDE_LOOK}.\n{guide}")
 
@@ -220,7 +226,7 @@ def note(m: Mission, session: str | None, cmd: str, result) -> None:
         return
     run, _ = _measures(cmd, result)
     if run and not (m.exists() and m.baseline()):
-        append_jsonl(m.root / READINGS, {"at": now_iso(), "run": likely(run), "values": _numbers(result)})
+        append_jsonl(m.root / READINGS, {"at": now_iso(), "run": likely(run), "values": _numbers(result, cmd)})
     line = lambda text, most: " ".join(likely(text).replace("`", "'").split())[-most:]  # noqa: E731
     with log.open("a", encoding="utf-8") as f:
         f.write(f"- {now_iso()} `{' '.join(likely(cmd).replace('`', chr(39)).split())[:300]}`: {line(said(result), 300) or 'no output'}\n")
@@ -306,28 +312,78 @@ def _only_tells_or_changes(cmd: str) -> bool:
                 or re.match(r"(python|pypy|node|perl|ruby)[\d.]*$", name) and {"-c", "-e"} & set(rest) or any(CHANGES.match(w) for w in words) or "--set" in rest)
 
 
+READER = re.compile(r"(?:\s+2>&1|\s+2>\s*/dev/null)?(?:\s*\|&?\s*(?:head|tail|cat|tee\s+[\w./-]+|e?grep\s+(?:'[^']*'|\"[^\"]*\"|[\w.|-]+))(?:\s+-[\w]+|\s+\d+)*)?\s*$")
+LOOP = re.compile(r"(?:^|[;&\n])\s*(?:for|while|until)\s")
+
+
+def _without_reader(cmd: str) -> str:
+    """`./x bench 2>&1 | tail -20` measures with `./x bench`; the rest only says how much of it to show."""
+    for _ in range(3):
+        cmd = READER.sub("", cmd, count=1)
+    return cmd
+
+
+def _pieces(cmd: str) -> list[str]:
+    """The simple commands of a line as they were typed: `for i in 1 2; do ./x bench; done; ./x info` has `./x bench` and `./x info`."""
+    out, cur, quote, i = [], "", "", 0
+    while i < len(cmd):
+        c = cmd[i]
+        if c == "\\" and quote != "'":
+            cur, i = cur + cmd[i:i + 2], i + 2
+            continue
+        if c in "'\"":
+            quote = "" if quote == c else quote or c
+        if not quote and (c in ";\n" or cmd[i:i + 2] in ("&&", "||")):
+            out, cur, i = [*out, cur], "", i + (2 if c in "&|" else 1)
+            continue
+        cur, i = cur + c, i + 1
+    return [p for x in [*out, cur] if (p := re.sub(r"^\s*(?:do|then|else)\s+", "", x).strip()) and not re.match(r"(?:for|while|until|if|done|fi|do|then|else)\b", p)]
+
+
+BENCH = re.compile(r"\b(?:bench\w*|measure\w*|perf|load[-_]?test|time|timing|latency|throughput|eval\w*|serve)\b", re.I)
+
+
+def _the_one(cmd: str) -> str:
+    """Of several commands in one line, the one that measures: the only one that could, or the only one that names a benchmark. "" when that would be a guess, or when the
+    line changes something first or goes to another folder: then the command alone would not measure the same."""
+    pieces = [_without_reader(p) for p in _pieces(cmd)]
+    if len(pieces) < 2:
+        return _without_reader(cmd) if not pieces or not LOOP.search(cmd) else pieces[0]
+    can = []
+    for p in dict.fromkeys(pieces):
+        if re.match(r"(?:cd|pushd|export|source|\.|set|unset|alias)\s", p) or livecheck.ASSIGN.match(p):
+            return ""
+        toks = p.split()
+        if outputs.only_says(toks) or livecheck.only_reads(p):
+            continue
+        if any(CHANGES.match(t) for t in toks[1:3]) or "--set" in toks:
+            return ""
+        can.append(p)
+    named = [p for p in can if BENCH.search(p)]
+    return can[0] if len(can) == 1 else named[0] if len(named) == 1 else ""
+
+
 def _measures(cmd: str, result) -> tuple[str, list]:
     """The command that just ran and the numbers it printed, when it is one plain command: then it may be the one to measure with."""
-    text = str(result.get("stdout") or "") if isinstance(result, dict) else str(result or "")  # perfctl reads the number there
-    fields = [k for line in text.splitlines() for k, v in light._fields(line).items() if isinstance(v, (int, float)) and not isinstance(v, bool)]
-    fields = fields or [k for k, v in light.said_numbers(text).items() if len(v) == 1]  # in plain words, each once
-    if len(cmd) > 500 or _only_tells_or_changes(cmd) or not cmd.strip() or livecheck.classify(cmd)["hits"]:
+    names = list(_found(result, cmd))
+    whole, cmd = cmd, _the_one(cmd)
+    if len(cmd) > 500 or livecheck.classify(whole)["hits"] or _only_tells_or_changes(cmd) or not cmd.strip() or livecheck.classify(cmd)["hits"]:
         return "", []  # what perfctl would refuse to run
     if any(re.search(r"\.(?:py|sh|js|ts|rb|pl|R|jl)$", t) and not t.startswith("/") for t in cmd.split()):
         return "", []  # a program of this folder: both ways are open
     plain = len(livecheck.segments(cmd)) == 1 and not re.search(r"[|<>;&$`\n]", cmd) and likely(cmd) == cmd and not outputs.only_says(cmd.split()) and not livecheck.ASSIGN.match(cmd)
-    return (cmd.strip(), list(dict.fromkeys(fields))[:8]) if fields and plain else ("", [])
+    return (cmd.strip(), names[:8]) if names and plain else ("", [])
 
 
 def _ways(seen: dict | None = None) -> str:
     seen = seen or {}
-    number, run, fields = seen.get("wanted"), seen.get("run"), seen.get("fields") or []
+    number, run, names = seen.get("wanted"), seen.get("run"), seen.get("fields") or []
     p = f"python3 {PERFCTL} start"
     factor = number and re.search(r"\d\s?(?:x|times)\b", number, re.I)
     goal = (f" --ratio <the new value over today's, for the user's \"{number}\": 0.33 for a third of the time, 3 for three times the rate>" if factor else
             f" --target <the number in the user's \"{number}\">") if number else " --target <the user's number, if they named one>"
     if run:
-        return (f"- `{run}` printed numbers ({', '.join(fields)}). If it measures what the user cares about: `{p} \"<goal>\" --system --run {shlex.quote(run)} --metric <one of them>{goal} "
+        return (f"- `{run}` printed numbers ({', '.join(names)}). If it measures what the user cares about: `{p} \"<goal>\" --system --run {shlex.quote(run)} --metric <one of them>{goal} "
                 "--guard <another one>=min:<limit> --changes-with \"<first words of the command that changes the system>\" --keep \"<work that must stay>\"`\n"
                 "- otherwise the same with the command that does, in its JSON form if it has one. If what you change is a program in this folder: without --system and --changes-with, and with --output <result file> in place of --guard")
     return (f"- the program is in this folder: `{p} \"<goal>\" --run \"<command>\" --output <result file, or - for what it prints>{goal} --keep \"<work that must stay>\"`\n"

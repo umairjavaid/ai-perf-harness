@@ -21,7 +21,7 @@ def main():
         if hint := liveload.hint(prompt):
             print(hint)
     else:
-        nudge.see(data.get("session_id"), prompt)  # "it serves live users" may come later
+        nudge.more(data.get("session_id"), prompt)  # "it serves live users" may come later
     if not at_least("standard"):
         return
     m = mission_for(data)

@@ -32,10 +32,10 @@ OPTIONS = re.compile(r"^--?(?:rps|qps|request-rate|rate|concurrency|max-concurre
 YES = "live-load.json"
 
 
-def says_live(text: str) -> str | None:
+def says_live(text: str, by: tuple = (SERVES, NAMED)) -> str | None:
     """The words that say it of the system, with a little around them. None when nothing does, when the sentence says that it is not, or when it only
     tells under which load it is slow or what else uses the hardware: that is no reason to refuse the user's own benchmark."""
-    for found in sorted([*SERVES.finditer(text), *NAMED.finditer(text)], key=lambda x: x.start()):
+    for found in sorted((x for p in by for x in p.finditer(text)), key=lambda x: x.start()):
         begin = max(text.rfind(c, 0, found.start()) for c in ".\n;!?") + 1
         end = min((k for c in ".\n;!?" if (k := text.find(c, found.end())) >= 0), default=len(text))
         if NOT_LIVE.search(text[begin:found.end()]):
@@ -44,6 +44,20 @@ def says_live(text: str) -> str | None:
             continue
         return " ".join(text[max(begin, found.start() - 40):found.end() + 20].split())[:140]
     return None
+
+
+# What a status output says of the system: `environment: production`, `live traffic: 40 req/s`. Elsewhere a list only names what one could do ("run it against the production deployment").
+STATUS = re.compile(r"\b(?:env(?:ironment)?|stage|tier|role|deployment|cluster|endpoint|target|profile)[\"']?\s*[:=]\s*[\"']?(?:prod|production|live)\b|\b(?:live|paying|production)[ _-](?:users?|customers?|traffic|requests?)[\"']?\s*[:=]\s*[\"']?(?:[1-9]|true|yes|on\b)", re.I)
+
+
+def shows_live(cmd: str, text: str) -> str | None:
+    """The same for what a command printed. Help, guides and lists of possible changes speak of production systems too, so only a statement about the system itself counts."""
+    if "perfctl" in cmd or re.search(r"(?:^|\s)(?:--help|-h|help|man)(?:\s|$)", cmd):
+        return None
+    found = STATUS.search(text)
+    if found and not NOT_LIVE.search(text[max(text.rfind("\n", 0, found.start()), 0):found.end()]):
+        return " ".join(found.group().split())[:140]
+    return says_live(text, (SERVES,))
 
 
 def hint(text: str) -> str | None:

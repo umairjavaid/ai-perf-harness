@@ -4,6 +4,8 @@
 
 ### Added
 - **Watching AIPERF itself** (`aiperf/trace.py`, `aiperf/story.py`, D-034). `perfctl story` tells a mission step by step: what was measured, decided and why, which agents, skills and guides were used, what was refused, and the time and tokens of each step. `perfctl missions [folders]` puts many missions in one table and names those left open, never measured or changed, and work that never got a mission. Local only; `AIPERF_TRACE=off` switches the log off.
+- **The first measurement leads on by itself** (D-037). The record of a system opens from plain sentences as well as JSON, and from a line of several commands (`aiperf/fields.py`). `/perf` goes on with a provisional goal until you confirm it, and the report says when nobody did. The first measurement of a system names the specialist that looks for the largest part. Flag `provisional_goal`, on. Not tried with a model yet.
+- `perfctl guard` looks at the machine first when there is no inventory. A mission that measured without a judged change is remembered with its numbers. A turn that ends before the first measurement is sent back once.
 - Book details that only the agents' files named are now in the skills (GPU process checkpoints, tensor memory, DP4A, decode kernels, compiler stages, SimpleFSDP and others). A test keeps it so. They were written from the book, not tried on hardware.
 - **The record opens itself for a system** (D-033): after /perf a hook opens it from the first measuring command, when the user's words name the number. `perfctl decline` ends it. Without a mission, the last line of a turn gives the numbers that the system printed first and last.
 - **No load on a system that serves live users** without the user's yes (`aiperf/liveload.py`, `perfctl allow-live-load`).
@@ -22,6 +24,8 @@
 - The report says what the answer check was: a comparison by perfctl, or only a field that the measuring command prints. It also says when the record was changed outside perfctl.
 
 ### Changed
+- What a system prints makes it "live" only when it says so of itself. Help texts and lists of possible changes that mention production no longer refuse later benchmarks.
+- `step_s` is read as a time, `steps_s` as a rate.
 - A mission learns from earlier ones on the same program (the same folder, or the same command with the same files): `start` names what was tried, and `next` says it for the part at hand, kept or not, with the number.
 - The safety check reads `$'...'` with its escapes filled in, as bash does. A part that takes nearly all of the time is no longer taken for the total.
 - Fifteen findings of a sixth independent review (`tests/test_review_sixth.py`). The gate judges a word that `$(echo ...)` prints, and refuses a perfctl command that is only known when it runs. The record no longer opens from help text, from a command that sets something, or on another field than the one the user's words name. Reading a statistic called `load` is no load, and the user may say later that a system is live. A target of 0 and a rate get an answer from `next`; `measure --time` also runs when the original was measured before.
