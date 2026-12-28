@@ -2,6 +2,47 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-036 Ideas side by side, each in its own copy, and the rest of ecc (proposed, 2026-12-28)
+
+**Problem.** The light route worked on one thing at a time. While a version was timed, Claude waited; ideas were written one after another. The owner asked for parallel work in separate copies, and for everything in the ecc project (github.com/affaan-m/ecc, MIT, © 2026 Affaan Mustafa, read at 957202ab) that makes this harness better. D-035 judged four pull requests; this entry judges the whole repository. Ideas were taken, no text or code.
+
+**Class.** Open source core: it serves one mission on one machine.
+
+**Decision, parallel work.** What can overlap does, and what cannot takes turns.
+
+- `perfctl copies new "<part>: <idea>" ...` makes up to four copies of the best version in `.perf/copies/`, and a brief for each. Claude writes small ideas itself in one go; an idea that needs much reading goes to an agent, all agents in one message, so that they work at the same time.
+- `perfctl copies compare` builds the copies side by side under one shared memory limit. Then it times them one after another, in rotating order, beside an unchanged copy. A wrong answer or a clearly slower copy is not timed again. What did not gain counts as a try at its part.
+- `perfctl check --from <copy>` brings one change into the project, on top of what was kept meanwhile, and judges it like any other. So several good ideas are kept one at a time, each with its own before and after. When two of them changed the same lines, nothing is changed and the clash is named.
+- While a `check` or `measure` runs in the background, the next change is written in a copy. An edit of the project itself is refused until it has ended, because it would change what is being timed; `perfctl wait` waits for the end.
+
+**Why not Claude Code's worktrees.** They start from a commit, by default the one of the remote's main branch. The versions that a mission has kept are not committed, so a worktree would start from an old program. It also needs git. Running several agents at once and commands in the background is Claude Code's own work, and AIPERF uses it.
+
+**Decision, the rest of ecc.** About 72 agents, 99 commands, more than 300 skills, 122 rule files and the hooks.
+
+| From ecc | Decision | Why |
+| --- | --- | --- |
+| Agents in their own worktrees, lanes with their own files, a merge at the end | Taken, rebuilt as above | The part that fits is separate files; the merge is a measured check |
+| Clean-up of leftover worktrees | Taken: a copy goes with its verdict, and all of them with `close` | Forgotten copies cost disk space |
+| Several variants of one hypothesis against a fixed baseline | Taken: the unchanged copy runs in every round | It also shows when a copy does not work at all, or when the command runs the project's own files |
+| A hint to compact the conversation at a natural break | Taken for the user: after a kept version, when each further step reads more than 120,000 tokens again (`aiperf/ending.py`) | Reading the conversation again is nearly all of a mission's tokens, only the user can type /compact, and the record is on disk. Claude reads nothing more for it |
+| Counting what a data path moved: read, skipped, failed | Taken into the skill `storage-and-dataloader` | A faster loader can lose data without an error |
+| Reconciling two tools that disagree | Taken into the skill `baseline-benchmarking` | It says what to write down before one number is trusted |
+| Ending processes whose parent is gone | Taken into the guard, on Linux: a job ends with the perfctl that started it, also after `kill -9` | Before, it went on without a memory limit. Processes that the job itself started may still outlive it |
+| Pairs with alternating order, all of the same sign, all tokens counted | Taken as the rule for comparing `side_by_side` on and off | See below |
+| Baseline first, one change per try, a record of tries, the same answer, a stop when nothing is gained, state after compaction, cost per session, earlier results | Here already, and checked by code | ecc asks for them in words |
+| Skills on PyTorch, latency, data throughput, ML workflow | Here already, deeper | The skills and the 56 guides cover them with tools and numbers |
+| Learning from sessions: every tool call is logged, a model turns habits into rules with a confidence score, and rules grow into skills | Left; not planned for this repository (owner, 2026-12-28) | The score rises with how often a habit is seen, not with proof that it helps, so a common mistake would grow stronger. What stays here: the local memory of measured results, and `/perf-improve`, which a person starts and merges |
+| tmux and worktree orchestrators, a board of tasks, a loop runner | Left | Claude Code starts agents and background work itself |
+| A check that stops a loop of equal tool calls | Left | A hook on every call costs time in every step, and the list of what sent Claude back most often (D-035) finds the cause. Open to a second look when a real session shows such a loop |
+| Blocking until facts are written, or until a review ran | Left | Every refused call reads the conversation again, and the open version adds no forced steps |
+| Reviewers per language, web, business, writing, languages' rules, learned instincts | Left | Not performance engineering |
+
+**Alternatives.** Timing the copies at the same time: they would share processors, memory bandwidth or the GPU, and the numbers would be about the sharing. Letting the comparison decide: three runs of a copy are too few, and changes can cancel each other out.
+
+**Trade-off.** An agent for each idea costs its own tokens, and this harness is above its token limit already. So `next` offers copies only with the flag `side_by_side`, which is off, and only when two parts are open or a try gained nothing. The command itself always works. A program that is installed as a package, or that finds its files by a full path, runs the project's own files in every copy: the first case is reported when all copies are equally fast, the second is refused.
+
+**Before the flag goes on.** At least three pairs of sessions on the same tasks, with and without it, in alternating order. All pairs have to point the same way in time to the same result; the tokens of all agents count, and failed sessions stay in. Nothing here was tried with a model or a GPU. Timing on several free GPUs at once is not built, because there was no machine to test it on.
+
 ## D-035 What AIPERF takes from ecc, part by part (proposed, 2026-12-28)
 
 **Problem.** Four draft PRs (57 to 60) brought ideas from the ecc project, the harness that AIPERF's structure came from. Some parts were good, some doubled what the versions of D-032 to D-034 do, and some worked against them. The owner asked for everything in them that makes the harness better.

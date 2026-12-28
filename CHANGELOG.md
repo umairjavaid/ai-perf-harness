@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- **Several ideas at once** (`aiperf/copies.py`, D-036). `perfctl copies new` gives each idea its own copy of the best version, `copies compare` builds them side by side and times them in turn beside an unchanged copy, and `check --from <copy>` brings one in and judges it. While a check runs in the background, the next change is written in a copy; `perfctl wait` waits for it. `next` offers this only with the flag `side_by_side`, off. Not tried with a model or a GPU.
+- From the rest of ecc (D-036 lists all of it): after a kept version in a long conversation the user is told that it is a good moment for /compact; the skills say how to show that a faster data path lost nothing, and what to do when two tools give different numbers.
 - **Parts taken from ecc, repaired** (D-035, which lists each idea and what became of it). Not tried with a model or a GPU:
   - `check` asks for a reason, and `verdict` warns, when a version also changed a test, a test setting or the lines that work out the number that shows the answer (`aiperf/checks.py`). It compares files, so it does not matter which command changed them. New tests and what the user changes during `perfctl pause` are fine; `resume` names the latter. Flag `protect_checks`, off: such a version is not judged until the check is put back.
   - `perfctl story` and `missions` estimate dollars per step and mission at list prices (`aiperf/prices.py`), with the day of the list. A model without a price makes the sum "not known"; `AIPERF_PRICES` names a file with your own prices.
@@ -31,6 +33,8 @@
 - The report says what the answer check was: a comparison by perfctl, or only a field that the measuring command prints. It also says when the record was changed outside perfctl.
 
 ### Changed
+- On Linux a job ends when the perfctl that guards it is killed outright; it used to go on without a memory limit.
+- While a `measure`, `check` or `close` runs in the background, an edit of the project is refused with a way to prepare the change in a copy. It would have changed what was being timed.
 - A mission learns from earlier ones on the same program (the same folder, or the same command with the same files): `start` names what was tried, and `next` says it for the part at hand, kept or not, with the number.
 - The safety check reads `$'...'` with its escapes filled in, as bash does. A part that takes nearly all of the time is no longer taken for the total.
 - Fifteen findings of a sixth independent review (`tests/test_review_sixth.py`). The gate judges a word that `$(echo ...)` prints, and refuses a perfctl command that is only known when it runs. The record no longer opens from help text, from a command that sets something, or on another field than the one the user's words name. Reading a statistic called `load` is no load, and the user may say later that a system is live. A target of 0 and a rate get an answer from `next`; `measure --time` also runs when the original was measured before.

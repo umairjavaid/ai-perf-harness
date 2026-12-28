@@ -36,6 +36,17 @@ perfctl close: the original and the best version once more in turn, then the rep
 
 A profiler (`perfctl where`) runs only when timings do not show where the time goes. When the parts are timed, `next` names the one specialist that fits the largest part, at most three times a mission. It gets its brief from `perfctl brief`, reads in its own context and only advises ([which problem leads to which agent](ROUTES.md)). An ordinary program needs none until two tries at a part gained nothing. `AIPERF_FLAG_SPECIALISTS=off` turns this off.
 
+**Several ideas at once.** Writing and building can overlap; timing takes turns, because two programs on one machine slow each other down.
+
+```
+perfctl copies new "load: read it once" "score: use numpy"   -> two copies of the best version, and a brief for each
+   write them at the same time: Claude in one go, or an agent for each
+perfctl copies compare [--build "<command>"]                 -> built side by side, then timed in turn beside an unchanged copy
+perfctl check "<what and why>" --from a --less none ...      -> the best one comes into the project and is judged; then the next one
+```
+
+What git ignores, such as a data folder, is not in a copy: `perfctl copies link <path>` lets the copies use the project's own. While a check runs in the background, the next change can be written in a copy, and `perfctl wait` waits for the check. `AIPERF_FLAG_SIDE_BY_SIDE=on` makes `next` offer this when it may pay; it is off until a comparison shows that the time saved is worth the tokens (D-036).
+
 For a system reached only through commands, a hook opens the record from the first command that measures it, when the user's words name the number; `perfctl decline` ends it. Load on a system that serves live users is refused until the user runs `perfctl allow-live-load` (`aiperf/liveload.py`).
 
 Several GPUs or nodes (`/perf-mission`), or a hard problem on one machine (`/perf-team`), get the team of agents:
@@ -167,6 +178,7 @@ Single stages (inventory, baseline, profile, diagnose, plan, verify, one kernel)
 | `perfctl snapshot list\|diff\|restore --iteration N` | the file copies behind the automatic undo |
 | `perfctl snapshot reapply` | put back accepted changes that are no longer in the project |
 | `perfctl measure` | the baseline if there is none, the before profile and its breakdown, in one command |
+| `perfctl copies new\|compare\|link\|list\|drop`, `check --from`, `wait` | several ideas at once, each in its own copy; wait for a command in the background |
 | `perfctl try [--judge]` | before and after runs in turn, the after profile, the mechanism metric and the verdict, in one command |
 | `perfctl close` | end a finished mission: status, memory and report |
 | `perfctl scenario [id]` | what to measure first for a symptom, how the result separates the causes, and the method for a problem that is not listed ([docs/SCENARIOS.md](SCENARIOS.md)) |

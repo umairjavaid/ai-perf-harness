@@ -96,6 +96,10 @@ perfctl measure                                  # one machine: capture, baselin
 
 Run the same recipe on every change or every night (`perfctl regress`, exit code 3 when slower beyond noise) and plot the history, as the PyTorch HUD does. A slow drift shows there and not in one comparison.
 
+## When two tools give different numbers
+
+Do not pick one or take the average. Write six things down for each number: what it counts, at which level (request, batch, process, device, node), over which period, over which requests or steps (warm-up, errors, retries, the idle ones), the unit (GB or GiB, per GPU or in all), and when it was read. Usually one of them differs: `nvidia-smi` memory holds the caching allocator and the CUDA context, `torch.cuda.memory_allocated` only live tensors; a client's latency holds the queue and the network, a server's does not. Bring one to the other's terms and compute it. A difference that stays goes into the record with its size as not explained, not away in a rounding.
+
 ## When noise is too high
 
 Pin clocks in the sandbox (`nvidia-smi -lgc`), isolate the node, raise warm-up, lengthen the timed region, check for thermal throttling (`nvidia-smi -q -d PERFORMANCE`), and look for background jobs. Then measure again.

@@ -54,7 +54,7 @@ def record(m, data: dict) -> None:
     back = None if data.get("stop_hook_active") else ending.ask(m, session, text)
     if back and first_time(m, "claim"):
         block(back)
-    line = ending.tell(m, session, text)
+    line = ending.tell(m, session, text, data.get("transcript_path"))
     if line:
         print(json.dumps({"systemMessage": line}))
 

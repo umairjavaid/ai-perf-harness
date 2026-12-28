@@ -25,6 +25,8 @@ FLAGS = {
     "protect_checks": ("off", "on"),
     # One call of the numerics agent before `close`, when a kept version touched kernels, precision or the compiler's rules for floating point (D-035).
     "second_review": ("off", "on"),
+    # `next` offers to write several ideas at once, each in its own copy (`perfctl copies`, D-036). The command itself always works; "off" until it is compared.
+    "side_by_side": ("off", "on"),
     # Act on the detected model type (agents, next step, accuracy check). A type declared in workload.json is always used.
     "model_types": ("off", "on"),
     # After a performance request, refuse the first project edit made without a mission, once per request.

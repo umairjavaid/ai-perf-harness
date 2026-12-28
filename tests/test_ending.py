@@ -23,6 +23,25 @@ class ClaimsTest(unittest.TestCase):
             self.assertEqual(ending.claims(text), [], text)
 
 
+class CrowdedTest(unittest.TestCase):
+    def test_a_long_conversation_is_named_and_a_short_one_or_an_agents_is_not(self):
+        with tempfile.TemporaryDirectory() as t:
+            f = Path(t) / "s.jsonl"
+
+            def row(i, read):
+                return json.dumps({"type": "assistant", "timestamp": f"2026-12-28T10:00:0{i}Z", "message": {"id": f"m{i}", "model": "claude-x", "usage": {
+                    "input_tokens": 5, "cache_read_input_tokens": read, "cache_creation_input_tokens": 0, "output_tokens": 9}, "content": []}}) + "\n"
+            f.write_text(row(1, 50_000) + row(2, ending.FULL))
+            self.assertIn("/compact", ending.crowded(str(f)))
+            f.write_text(row(1, ending.FULL) + row(2, 30_000))  # shortened already
+            self.assertIsNone(ending.crowded(str(f)))
+            (Path(t) / "s" / "subagents").mkdir(parents=True)
+            (Path(t) / "s" / "subagents" / "agent-1.jsonl").write_text(row(3, ending.FULL))
+            self.assertIsNone(ending.crowded(str(f)))
+            self.assertIsNone(ending.crowded(str(Path(t) / "gone.jsonl")))
+            self.assertIsNone(ending.crowded(None))
+
+
 class EndingTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

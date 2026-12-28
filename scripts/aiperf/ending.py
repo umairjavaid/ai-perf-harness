@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 
-from . import integrity, light, nudge
+from . import integrity, light, nudge, trace
 from .state import Mission, write_json
 
 FROM = 2  # commands that perfctl did not see, before a session without a mission is named as such
@@ -55,7 +55,23 @@ def ask(m: Mission, session: str | None, text: str) -> str | None:
                      "number for one part may stay, when it names the part and the recorded gain stands beside it. This reminder comes once.")
 
 
-def tell(m: Mission, session: str | None, text: str) -> str | None:
+FULL = 120_000  # tokens read again by every further call, from where /compact at a natural break pays
+
+
+def crowded(transcript: str | None) -> str | None:
+    """After a kept version the conversation can be shortened without a loss, because the record is on disk. Only the user can do that, so the line is for them."""
+    if not transcript or trace.off():
+        return None
+    try:
+        doc = trace.read_session(transcript)
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    last = [c for c in (doc or {}).get("calls", []) if not c[1]]  # not those of an agent
+    size = sum(last[-1][3:6]) if last else 0
+    return (f"Every further step reads more than {FULL:,} tokens of conversation again. A version was just kept and the record is on disk, so this is a good moment to type /compact." if size >= FULL else None)
+
+
+def tell(m: Mission, session: str | None, text: str, at: str | None = None) -> str | None:
     """The line for the user, from the record and not from Claude; None when it was said already or there is nothing to say."""
     seen = nudge.watched(session)
     if seen is None or (m.root / nudge.DECLINED).exists():
@@ -87,6 +103,7 @@ def tell(m: Mission, session: str | None, text: str) -> str | None:
         line += f"\nClaude's message says {high:.3g} times; the recorded number counts." if high else ""
         there = light.still_there(m)
         line += f"\nNot kept, and not shown to be undone: {'; '.join(x['change'][:80] for x in there)}." if there else ""
+        line += f"\n{full}" if status == "active" and led and led[-1]["verdict"] == "accept" and (full := crowded(at)) else ""
     bad = changed(m)
     line += f"\n{bad}" if bad else ""
     if seen.get("told") == line:

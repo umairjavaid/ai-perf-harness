@@ -25,6 +25,11 @@ def new_text(path: Path, ti: dict) -> str:
     return text
 
 
+def rel_in_copy(rel) -> bool:
+    """A copy of the project for one idea (perfctl copies): what it holds is the project's own text."""
+    return Path(rel).parts[:1] == ("copies",)
+
+
 def keep_a_copy(m, path: Path, text: str) -> None:
     snapshot.note_call(m)
     why = snapshot.before_edit(m, path, text)
@@ -50,7 +55,7 @@ def check(data: dict, m, path, ti: dict) -> None:
         if shellwrite.protected(Path(path), m):
             block(f"aiperf: .perf/{rel} is written only by perfctl (baseline ratchet, ledgers, verdicts) or, for approvals, by a human. "
                   "Use scripts/perfctl.py.")
-        if redact.held(new_text(Path(path), ti)):
+        if not rel_in_copy(rel) and redact.held(new_text(Path(path), ti)):
             block(f"aiperf: this would store a password or key in .perf/{rel}. Leave it in the shell's environment and give the recipe its name: "
                   "\"pass_env\": [\"HF_TOKEN\"].")
         if Path(rel) == Path("mission.json"):

@@ -182,6 +182,7 @@ Claude runs these for you, except the ones marked as yours. In a plugin install,
 | `perfctl start`, `measure` | opens a mission; times the original |
 | `perfctl time`, `where`, `left` | times the parts; profiles; lists what remains |
 | `perfctl check` | times a version, compares its answer, then keeps or undoes it |
+| `perfctl copies new`, `compare` | several ideas at once: each in its own copy, built side by side, timed in turn |
 | `perfctl use N`, `use best`, `use original` | puts any version back, also after the mission |
 | `perfctl stuck`, `mode quick` | lists the specialists that fit; hands the mission to the team |
 | **Team** | |

@@ -20,7 +20,7 @@ from .state import Damaged, Mission
 
 PROTECTED_FILES = {"baseline.json", "baselines.jsonl", "ledger.jsonl", "tried.jsonl", "delegations.jsonl", "confirmations.jsonl",
                    "captures.jsonl", "timings.jsonl", "left.json", "rounds.json", ".mission.lock", "intent.json", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "integrity.jsonl", "audit.jsonl", "status.jsonl", "unattended.jsonl", "briefs.jsonl", "readings.jsonl",
-                   "trace.jsonl", "usage.json"}
+                   "trace.jsonl", "usage.json", "copies.json"}
 PROTECTED_DIRS = ("approvals", "verdicts", "inventory", "snapshots", "outputs", "provenance", "history")
 
 HARNESS = Path(__file__).resolve().parents[2]

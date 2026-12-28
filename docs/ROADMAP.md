@@ -292,6 +292,7 @@ Each mission publishes its whole ledger, rejected changes and an honest stop inc
 | P1-11 Model types beyond LLMs | Tested | off by default for detected types |
 | P1-12 Plain-words requests point to `/perf` | Tested | flag `mission_gate` turns on only if the note alone opens a mission in fewer than 9 of 10 sessions, the flag opens it in more, and no other request is stopped |
 | P1-13 Scenario cards | Tested | REAL-6 |
+| P1-14 Ideas side by side in their own copies (D-036) | Tested on small CPU programs | flag `side_by_side` goes on only after three pairs of sessions with and without it point the same way, with the tokens of all agents counted |
 
 Other old items continue under new names: P0-7 is REAL-5, P0-8 is REAL-2, P0-9 is REAL-3, P0-10 is PROD-3, P0-11a is PROD-2, P0-11b is VAL-1, P0-12 is PROD-4, P1-1 is REAL-6, P1-2 is PROD-6, P1-3 is PROD-1, P1-4 is SAFE-6, P1-5 is REL-2, P1-6 is REL-5 and P1-7 is REL-6.
 

@@ -185,7 +185,10 @@ def closed(m: Mission) -> str | None:
     if snapshot.swapped(m):
         return CUT_OFF
     if m.baseline():
-        return None
+        from . import copies
+        running = copies.busy(m)
+        return (f"{running} is timing the project's files now, and an edit would change what it measures. Prepare the next change in a copy meanwhile: "
+                "`perfctl copies new \"<part>: <idea>\"`, or wait for it: `perfctl wait`") if running and "perfctl copies" not in running else None
     return ("the program has not been measured yet, so there would be nothing to compare with. Run `perfctl measure` first; after that you may "
             "edit freely. Benchmark scripts go in `.perf/bench/` and scratch copies in /tmp")
 
@@ -1290,11 +1293,13 @@ def next_part(m: Mission, hint: bool = True) -> str | None:
     took = f", {p['share'] * b['median']:.3g} {b.get('unit') or ''}".rstrip() if b["direction"] == "lower" else ""
     how = "" if p["measured"] else " (claimed)"
     inside = "" if in_system(m) else " It is half of the time or more: time the steps inside it, and change the largest." if p["share"] >= HUGE_PART and p["measured"] else ""
+    from . import copies
+    more = copies.hint(m, len(todo), failed_tries(m).get(p["name"].lower(), 0))
     if was_won(m, p["name"]):
         return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}. It was faster in a scratch copy: bring that change into the project, then "
                 f"`perfctl check \"<what and why>\" --part \"{p['name']}\" --less none{does(m)}`{hidden}")
     return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}.{inside}{reach(m)}{remembered(m, p['name'])} {'' if in_system(m) or not m.ledger() else idea(m, p['name'])}Make one change to it, then `perfctl check \"<what and why>\" "
-            f"--part \"{p['name']}\" --less none{does(m)}`{'' if guided(m) or not hint else '. Its guide: ' + GUIDE}{hidden}")
+            f"--part \"{p['name']}\" --less none{does(m)}`{'' if guided(m) or not hint else '. Its guide: ' + GUIDE}{hidden}{'.' + more if more else ''}")
 
 
 GUIDE = "`perfctl scenario <id>`, the one that fits what you measured (without an id it lists them)"
@@ -1344,6 +1349,10 @@ def advise(m: Mission) -> dict:
     back = (there + ". " if there and there != ask else "" if there or not misses(m) or in_system(m) else
             f"not kept, so the best version is back in place{but}; `perfctl use {led[-1]['iteration']}` brings yours back for a repair. ")
     back += stuck
+    from . import copies
+    waiting = copies.standing(m)
+    if waiting:
+        return {"action": "change", "why": back + waiting}
     if not leftovers(m):
         b = m.baseline()
         if led and led[-1]["verdict"] == "accept" and "," in str(led[-1]["bottleneck"]):

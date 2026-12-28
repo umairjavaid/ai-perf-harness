@@ -172,6 +172,19 @@ def rss(pids) -> int:
     return total
 
 
+PR_SET_PDEATHSIG = 1
+
+
+def _libc():
+    """The C library on Linux, for prctl. Loaded before a fork, never after it."""
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        return ctypes.CDLL(None, use_errno=True)
+    except OSError:
+        return None
+
+
 def _adopt(on: bool) -> bool:
     """Make this process the one that orphans below it are handed to, instead of init (Linux only)."""
     try:
@@ -432,9 +445,14 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
         stderr=subprocess.PIPE, nice: int = 10) -> dict:
     """Run cmd under the guard. Returns returncode, stdout, stderr and the guard report."""
     cpus = set(b["cpus"])
+    libc, me = _libc(), os.getpid()
 
     def pre():
         os.setsid()
+        if libc:  # when this process is killed outright nobody watches the job any more, so it ends too
+            libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL)
+            if os.getppid() != me:
+                os._exit(1)
         try:
             os.nice(nice)
         except OSError:

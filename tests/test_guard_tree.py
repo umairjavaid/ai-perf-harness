@@ -275,6 +275,27 @@ if 'SLEEP' in a:
             self.assertEqual(os.listdir(t), [])
 
 
+@unittest.skipUnless(sys.platform.startswith("linux"), "prctl is Linux only")
+class GuardKilledTest(unittest.TestCase):
+    def test_the_job_ends_when_its_guard_is_killed_outright(self):
+        with tempfile.TemporaryDirectory() as d:
+            pid = Path(d) / "pid"
+            job = f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
+            code = f"import sys; sys.path.insert(0, {str(ROOT / 'scripts')!r}); from aiperf import guard; guard.run([sys.executable, '-c', {job!r}], guard.budget(None, 0.5))"
+            g = subprocess.Popen([sys.executable, "-c", code])
+            end = time.time() + 20
+            while not (pid.exists() and pid.read_text()) and time.time() < end:
+                time.sleep(0.05)
+            g.kill()
+            g.wait()
+            at = Path(f"/proc/{pid.read_text()}/stat")
+            gone = lambda: not at.exists() or at.read_text().rsplit(")", 1)[1].split()[0] == "Z"  # noqa: E731
+            end = time.time() + 5
+            while not gone() and time.time() < end:
+                time.sleep(0.05)
+            self.assertTrue(gone())
+
+
 @unittest.skipUnless(os.environ.get("AIPERF_TEST_DOCKER"), "set AIPERF_TEST_DOCKER=1 to start real containers")
 class RealDockerTest(unittest.TestCase):
     IMAGE, SHOW = "alpine:3.20", "cat /sys/fs/cgroup/memory.max"

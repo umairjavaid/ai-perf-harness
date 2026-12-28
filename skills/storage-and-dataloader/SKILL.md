@@ -18,6 +18,15 @@ Required read GB/s = samples/s per GPU x GPUs x bytes per sample (after decompre
 - Cache the hot set on local NVMe or in RAM; shard data across nodes so each reads its own part.
 - Mechanism metric: GPU idle ms at step start; `DataLoader` wait time in the PyTorch profiler.
 
+## Is all of the data there?
+
+A faster loader can lose, repeat or reorder data without an error, and a loss curve hides it for a long time. When a change touches reading, sharding, shuffling or resuming, count both sides over one whole epoch before you compare times:
+
+- samples (rows, files, tokens) that the source holds, that were read, and that reached the model: read + skipped + failed = source, and every skip has a reason. `drop_last`, a filter and a short last shard are reasons.
+- the same per rank and worker: no sample twice, none missing (a sharded iterable dataset repeats all data in every worker unless it splits by `get_worker_info()`).
+- bytes and, for data in time order, the first and last timestamp.
+- after a resume from a checkpoint: the next sample is the one after the last one trained.
+
 ## Storage
 
 Local NVMe RAID0 for scratch; parallel filesystems (Lustre, GPFS, WekaFS) with striping matched to file size; object stores with many concurrent range reads. GPUDirect Storage (`cuFile`, `gdsio`) skips the host bounce buffer for large reads.
