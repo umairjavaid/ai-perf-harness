@@ -9,6 +9,10 @@
 - `check --data FILE` says that a data file is the change itself. `use best --all` also takes out edits that no call of Claude's was seen to write.
 
 ### Changed
+- **Systems reached only through commands** (`start --system`): the reminder without a mission holds the command that just ran with the numbers it printed, and names the target in the user's words; a rate (`tokens_per_s`, `throughput`) counts as better when higher. Files in the project folder are neither put back after a rejected change nor in the way of `close`, and `close --stopped` ends a mission when the system gives no more measurements.
+- The user's confirmation: a refused `start` leaves it alone; another answer check (`--compare`, `--rtol`), or a changed target in seconds beside a relative one, withdraws it.
+- `next` says what `close` would ask, instead of sending Claude to `close` and back. A kept change to the whole program makes earlier tries at a part count as old.
+- An answer of several rows is compared row by row, also when a timed copy leaves fields out.
 - After a kept version the parts have to be timed again; perfctl no longer works the new shares out from the old ones. `next` names the timing command that was used before.
 - A part that still takes a third of the time is not given up after one lost try: `next` and `close` ask for a second, different one, or for two rates. `close` also asks when a reason names far less time than perfctl measured for that part.
 - **A plain CPU program is judged on a machine with a GPU.** `start` without `--device` took it for a GPU job, and every version ended as "not judged". The run stays guarded as a GPU job, and `measure` says when the GPU was never used. A program that did use the GPU and stops doing so is still not judged.

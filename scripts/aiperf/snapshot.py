@@ -544,6 +544,7 @@ def best_copy(m: Mission, n: int) -> Path:
     d = copy_folder(m, n)
     if d.is_dir():
         return d  # Claude may have put timers in it already
+    d.mkdir(parents=True, exist_ok=True)
     for f, row in ((manifest(m, n, "before") or {}).get("files") or {}).items():
         try:
             _put(m, d / f, row)

@@ -215,20 +215,17 @@ def places(rule: dict, cmd: list, cwd: Path) -> dict:
     return {p: stamp(p) for p in found}
 
 
-def _printed_fields(text: str) -> dict:
-    """The fields of the JSON lines. A field that several lines hold is kept once for each: every row of an answer counts."""
-    out: dict = {}
-    seen: dict = {}
+def _rows(text: str) -> list[dict]:
+    """The fields of each JSON line. Every row of an answer counts, and a field belongs to its row."""
+    out = []
     for line in text.splitlines():
         try:
             doc = json.loads(line) if line.lstrip().startswith("{") else None
         except ValueError:
             continue
-        for k, v in _leaves(doc) if isinstance(doc, dict) else ():
-            if not k.endswith("{}"):  # the number of fields may differ
-                seen[k] = seen.get(k, 0) + 1
-                out[k if seen[k] == 1 else f"{seen[k]}:{k}"] = v
-    return out
+        if isinstance(doc, dict):
+            out.append({k: v for k, v in _leaves(doc) if not k.endswith("{}")})  # the number of fields may differ
+    return [r for r in out if r]
 
 
 SAYS_LITTLE = re.compile(r"(?:^|[._\]])(?:n|num\w*|\w*count|rows|items|size|name|id|version|status|ok|seed|runs?|trials?|threads|mode)$", re.I)
@@ -242,11 +239,21 @@ def _result(key, value) -> bool:
 
 
 def _agrees(answer: str, printed: str) -> bool:
-    """The measured command goes through a script of its own, which may add or leave out fields. Those that both print must agree, be at least half of the answer,
-    and one of them must be a result."""
-    a, b = _printed_fields(answer), _printed_fields(printed)
-    both = a.keys() & b.keys()
-    return 2 * len(both) >= max(1, len(a)) and any(_result(k, a[k]) for k in both) and all(_same(a[k], b[k], 0.0, 0.0) for k in both)
+    """The measured command goes through a script of its own, which may add or leave out fields and rows. Those that both print must agree, be at least half of the
+    answer, and one of them must be a result."""
+    want, have = _rows(answer), _rows(printed)
+    both, taken, odd, at = [], set(), [], 0
+    for r in have:
+        fits = next((i for i in range(at, len(want)) if (k := r.keys() & want[i].keys()) and all(_same(want[i][x], r[x], 0.0, 0.0) for x in k)), None)
+        if fits is None:
+            odd.append(r)
+        else:
+            both += [(k, want[fits][k]) for k in r.keys() & want[fits].keys()]
+            taken.add(fits)
+            at = fits + 1
+    if any(r.keys() & w.keys() for r in odd for i, w in enumerate(want) if i not in taken):
+        return False  # it holds a field of a row that nothing else gave, with another value. Beside a complete answer it is a line of its own, such as a timer
+    return 2 * len(both) >= max(1, sum(map(len, want))) and any(_result(k, v) for k, v in both)
 
 
 def once(text: str) -> tuple[str, int]:
@@ -288,7 +295,8 @@ def comparable(root: Path, original: dict, printed: str) -> bool:
     copy = root / str(kept.get("copy"))
     if (kept.get("rule") or {}).get("file") != PRINTED or not copy.is_file():
         return True
-    return bool(_printed_fields(copy.read_text(errors="replace")).keys() & _printed_fields(printed).keys())
+    fields = lambda text: {k for r in _rows(text) for k in r}  # noqa: E731
+    return bool(fields(copy.read_text(errors="replace")) & fields(printed))
 
 
 def gave_answer(root: Path, original: dict, cmd: list, printed: str, was: dict, is_timer, scripted: bool = False) -> bool | None:

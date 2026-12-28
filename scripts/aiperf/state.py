@@ -147,7 +147,7 @@ def run_digest(run: dict) -> str:
     """Digest of the measured timings. Mechanism and guard values may be added later by other agents."""
     d = {"recipe_hash": run.get("recipe_hash"), "values": (run.get("outcome") or {}).get("values")}
     if run.get("telemetry"):  # what the guard saw the GPU do is part of the measurement, not something to edit later
-        d.update(telemetry=run["telemetry"], device=run.get("device"))
+        d.update(telemetry=run["telemetry"], device=run.get("device"), **({"device_from": run["device_from"]} if run.get("device_from") else {}))
     if run.get("outputs"):
         d["outputs"] = run["outputs"]
     if run.get("rounds"):
@@ -297,6 +297,14 @@ class Mission:
         """What a human decided for this mission. Lives under approvals/, which agents cannot write."""
         return read_json(self.switches_path, {}) or {}
 
+    def _derived_target_holds(self, mission: dict, conf: dict) -> bool:
+        """With a target relative to the first measurement, is the number beside it the one that the user saw, or that perfctl worked out? The hash leaves it out."""
+        slo = mission.get("slo") or {}
+        ratio, target = slo.get("target_ratio_to_baseline"), slo.get("target")
+        if ratio is None or target is None or target == (conf.get("slo") or {}).get("target"):
+            return True
+        return any(r.get("iteration") == 0 and target == round(r["median"] * ratio, 6) for r in read_jsonl(self.baselines_history_path))
+
     def mission(self) -> dict:
         """mission.json with the human-only switches laid over it.
 
@@ -313,7 +321,7 @@ class Mission:
         sw = self.switches()
         conf = sw.get("slo_confirmed") or {}
         # A goal confirmed for a light mission also holds for the stricter modes it may be handed to, never the other way round.
-        m["confirmed_by_user"] = bool(conf) and conf.get("hash") in (confirmed_hash(m), confirmed_hash(dict(m, mode="light")))
+        m["confirmed_by_user"] = bool(conf) and conf.get("hash") in (confirmed_hash(m), confirmed_hash(dict(m, mode="light"))) and self._derived_target_holds(m, conf)
         m["confirmation_stale"] = bool(conf) and not m["confirmed_by_user"]
         sb = sw.get("sandbox") or {}
         m["environment"] = dict(m.get("environment") or {}, sandbox_host=bool(sb.get("host")),

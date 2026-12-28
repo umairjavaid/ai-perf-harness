@@ -1830,7 +1830,9 @@ def _times_seen(m: Mission, cmd: list, g: dict, kept: dict) -> None:
     if kept.get("was") is not None:
         snapshot.note_generated(m, kept["n"], kept["was"])
     printed = (g["stdout"] or "") + "\n" + (g["stderr"] or "")
-    found, alone, _ = light.longer_than_the_run(printed, wall, light.read_times(printed, wall), outputs.answer_text(m.root, kept["original"]) if kept.get("original") else "")
+    found, alone, longer = light.longer_than_the_run(printed, wall, light.read_times(printed, wall), outputs.answer_text(m.root, kept["original"]) if kept.get("original") else "")
+    if longer and base:
+        print(f"perfctl guard: left out, because they are longer than the whole run: {', '.join(longer)}", file=sys.stderr)
     if len(found) < 2:  # one number can be anything: `perfctl time` is there to say that it is a part
         return
     if not base:
@@ -2308,6 +2310,10 @@ def _reasons(items: list | None, parts, unnamed: bool = False) -> dict:
     whys = {}
     for w in items or []:
         name, _, why = w.partition("=")
+        if not name.strip():
+            sys.exit(f"perfctl: --why {w!r} names no part: write \"<part>=<what you measured>\" for one of: {', '.join([*parts, light.REST])}")
+        if light.REST in whys and name.strip() not in parts and light.same_part(name.strip(), parts) not in parts:
+            sys.exit(f"perfctl: --why {w!r}: there is a reason for {light.REST} already. Put both into one: --why \"{light.REST}=<all of it>\"")
         if name.strip().lower() in (light.REST, "rest", "the rest", "no name", "unnamed") and name.strip() not in parts and why.strip():
             whys[light.REST] = why.strip()
             continue
@@ -2374,23 +2380,21 @@ def cmd_start(a, m: Mission):
     by_name = not a.better and bool(a.metric) and bool(light.RATE.search(a.metric))
     a.better = a.better or ("higher" if by_name else "lower")
     slo, guards = _light_goal(a)
+    recipe = recipes.light(a, slo, guards, inv, snapshot.project(m))
+    bad = [*goal_problems({"slo": slo, "guards": guards}), *(f"{x} (here: --pass-env NAME)" for x in jobenv.problems(recipe))]
+    if bad:  # before anything is written: the open mission and the user's yes to it stay
+        sys.exit("perfctl: " + "; ".join(bad))
     m.init(a.title)
     write_json(preflight.inventory_path(m), inv)
     raw = read_json(m.mission_path)
-    begun = {"command": a.run, "outputs": a.output}
+    begun = {"command": a.run, "outputs": a.output, "compare": a.compare, "rtol": a.rtol, "system": bool(a.system)}
     if raw.get("started_with") and raw["started_with"] != begun:  # the user said yes to another program or another check of its answer
         _switch(m, slo_confirmed=None)
     raw = {k: v for k, v in raw.items() if k not in ("in_system", "changes_with", "sent_back")}
     raw.update(title=a.title, mode="light", **({"in_system": True} if a.system else {}), **({"changes_with": a.changes_with} if a.changes_with else {}), started_with=begun, slo=slo, guards=guards, constraints=dict(raw.get("constraints") or {}, work_to_keep=a.keep), budget=dict(raw.get("budget") or {}, max_iterations=30))
-    bad = goal_problems(raw)
-    if bad:
-        sys.exit("perfctl: " + "; ".join(bad))
     write_json(m.mission_path, raw)
     if not m.inventory():
         write_json(m.inventory_path, {"workload": a.title, "nodes": 1})
-    recipe = recipes.light(a, slo, guards, inv, snapshot.project(m))
-    if jobenv.problems(recipe):
-        sys.exit("perfctl: " + "; ".join(jobenv.problems(recipe)) + " (here: --pass-env NAME)")
     path = m.root / "recipes" / "main.json"
     write_json(path, recipe)
     pf = preflight.check(m, recipe, path)
@@ -2406,6 +2410,7 @@ def cmd_start(a, m: Mission):
     same = [f"{'what it prints' if a.output == outputs.PRINTED else a.output} stays the same" + (f", apart from `{a.metric}`, which is measured" if (recipe.get("outputs") or {}).get("leave_out") else "")] if a.output else []
     past, cpus = light.earlier(m), light.cpu_limit(recipe, snapshot.project(m), inv)
     own = None if a.metric or whole else light.own_time(recipe, snapshot.project(m))
+    own = None if own == "wall_seconds" else own  # the whole command's time, which is measured already
     before = nudge.guide_before(m)
     if before:
         light.note_guide(m, before)
@@ -3135,18 +3140,8 @@ def _light_close(a, m: Mission):
         light.note_leftovers(m, {p["name"]: p["share"] for p in doc["parts"]}, {p["name"] for p in doc["parts"] if p["measured"]},
                              _reasons(a.why, [p["name"] for p in doc["parts"]], doc["unexplained"] > light.BIG_PART))
     todo = light.unfinished(m) if base and not a.stopped else None
-    said = light.only_said(m) if base and not a.stopped and not light.spent(m) else None
-    if said == light.REST:
-        todo = (f"the reason for the {light.leftovers(m)['unexplained']:.0%} without a name has no number, or one that covers less than half of it. Measure it, such as the same command with an empty program, and write: `--why \"{light.REST}=<what it "
-                "is>, <seconds you measured> s\"`" + (f". Also {todo}" if todo else ""))
-    elif said:
-        todo = (f"{said} is the largest part, and its reason gives no rate to compare. {light.idea(m, said)}Try one change to it (`perfctl check`, or `perfctl time --tried` in a copy). When it "
-                f"really is at its limit, give both numbers: `--why \"{said}=<the rate you measured> of <the rate this hardware is known to reach>\"`" + (f". Also {todo}" if todo else ""))
-    elif base and not a.stopped and light.tried_once(m):
-        todo = light.second_try(m, light.tried_once(m)) + (f". Also {todo}" if todo else "")
-    wrong = light.against_record(m) if base and not a.stopped and not light.spent(m) else None
-    if wrong:
-        todo = wrong + (f". Also {todo}" if todo else "")
+    ask = light.asks(m) if base and not a.stopped else None
+    todo = ". Also ".join(x for x in (ask, todo) if x) or None
     if todo and raw.get("sent_back", 0) < light.MOST_REFUSALS:
         write_json(m.mission_path, dict(raw, sent_back=raw.get("sent_back", 0) + 1))
         end = (". When the system gives no more measurements (its budget is spent, access is gone), end with what is known: `perfctl close --stopped \"<what is not measured, and why>\"`. The report says it in "

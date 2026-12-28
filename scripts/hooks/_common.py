@@ -64,7 +64,10 @@ def disabled() -> bool:
 
 def read_input() -> dict:
     try:
-        return json.load(sys.stdin)
+        doc = json.load(sys.stdin)
+        if isinstance(doc, dict):
+            return doc
+        raise ValueError("a hook event is an object")
     except Exception:
         if GATE:
             raise

@@ -59,9 +59,9 @@ KINDS = ("work done twice, or not needed for the answer", "another method for th
          "many at once: in batches, or beside another part", "another place: the device, library or build it runs with")  # ideas for one part, one at a time
 # how a change is told apart, by the words Claude gave it; the first that fits. Without one it counts as the next kind in line
 KIND_WORDS = (re.compile(r"\b(once|twice|cach\w*|reus\w*|duplicat\w*|redundan\w*|memoi\w*)\b", re.I),
-              re.compile(r"\b(copy|copies|copied|layout|order\w*|sort\w*|index\w*|lay out|laid out)\b", re.I),
+              re.compile(r"\b(copy\w*|copies|copied|layout|(?:re)?order\w*|sort\w*|index\w*|lay out|laid out)\b", re.I),
               re.compile(r"\b(batch\w*|parallel\w*|concurren\w*|thread\w*|worker\w*|processes|chunk\w*|side by side)\b", re.I),
-              re.compile(r"\b(librar\w*|build|built|compil\w*|flags?|gpu|device|image)\b", re.I))
+              re.compile(r"\b(librar\w*|(?:re)?buil[dt]\w*|compil\w*|flags?|gpu|device|image)\b", re.I))
 
 ANSWER_SCRIPT = ("write `.perf/bench/answer.sh` with `set -eo pipefail`, the program's own command, and a last line that prints the answer without that "
                  "value (such as `python3 app.py | grep -v '^took '`, or a line that prints the result file without one field). In .perf/recipes/main.json set "
@@ -491,7 +491,7 @@ def beside_copy(m: Mission, cmd: list) -> str | None:
     """Why these times do not count for the best version: the project holds a change that was not checked, `check` has put the best version into a
     folder, and this command does not use that folder. It may run the changed files, or the image that they name."""
     folder = snapshot.copy_folder(m, m.next_iteration())
-    if not folder.is_dir() or not edits(m) or any(re.search(re.escape(str(folder)) + r"(?![\w.-])", t) for t in _command_texts({"command": cmd}, snapshot.project(m))[0]):
+    if not folder.is_dir() or not edits(m) or any(re.search(r"(?<![\w.-])" + re.escape(folder.name) + r"(?![\w.-]|/\.\.)", t) for t in _command_texts({"command": cmd}, snapshot.project(m))[0]):
         return None
     return f"the project has changes that were not checked yet, and this command does not use the best version in {folder}, so nothing shows which version it timed"
 
@@ -653,15 +653,17 @@ def one_run(m: Mission, whole: float, wall: float, found: dict, recipe: dict, or
 def too_quick(m: Mission, whole: float, wall: float, runs: int | None) -> str | None:
     """Why this command cannot have done the work of the best version: all of it took much less time than the program itself reports for one run."""
     b = m.baseline()
-    if runs or b["metric"] == "wall_seconds" or whole <= wall * MANY:
+    if runs == 1 or b["metric"] == "wall_seconds" or whole <= wall * MANY:
         return None
-    return (f"the whole command took {wall:.3g} s, and the best version's own {b['metric']} is {whole:.3g} s. So this was another version, or it did less work. If that number holds several runs, "
-            "repeat this with --runs <how many>")
+    return (f"the whole command took {wall:.3g} s, and the best version's own {b['metric']} is {whole:.3g} s. So this was another version, or it did less work" + ("" if runs else ". If that number holds several runs, "
+            "repeat this with --runs <how many>"))
 
 
 def copy_hint(m: Mission) -> str:
     """Where the best version is when the project already holds a change, and how to time it."""
-    return (f"The best version without your change is in {snapshot.best_copy(m, m.next_iteration())}: put timers around its parts there, let it print a line `<part>=<seconds>` for each and still "
+    folder = snapshot.best_copy(m, m.next_iteration())
+    gone = [f for f in ((snapshot.manifest(m, m.next_iteration(), "before") or {}).get("files") or {}) if not (folder / f).exists()]
+    return (f"The best version without your change is in {folder}{' (without ' + ', '.join(gone[:3]) + ', too large to be kept: link to the project' + chr(39) + 's own)' if gone else ''}: put timers around its parts there, let it print a line `<part>=<seconds>` for each and still "
             "give the answer, and run it from that folder the way the original runs, with `perfctl time -- <command>`. Your change stays in the project meanwhile")
 
 
@@ -807,14 +809,16 @@ def note_leftovers(m: Mission, parts: dict, timed: set, whys: dict) -> dict:
 def _tries(m: Mission, since_gain: bool = False) -> list:
     """The part of each version that was measured and was not faster, and of each attempt that was not. A crash or a wrong answer needs a repair, so it
     does not count. `since_gain`: only tries after the last kept change to that part."""
-    gained: dict = {}
+    gained, everywhere = {}, -1  # a kept change to the whole program reached every part
     for r in m.ledger() if since_gain else []:
-        if r["verdict"] == "accept":
+        if r["verdict"] == "accept" and EVERYTHING in _names(str(r["bottleneck"])):
+            everywhere = r["iteration"]
+        elif r["verdict"] == "accept":
             gained.update({p: r["iteration"] for p in _names(str(r["bottleneck"]))})
     def same_answer(n: int) -> bool:
         return all(g["held"] for g in (read_json(m.verdict_path(n)) or {}).get("guards") or [])
-    return [p for r in m.ledger() if r["verdict"] == "reject" and same_answer(r["iteration"]) for p in _names(str(r["bottleneck"])) if r["iteration"] > gained.get(p, -1)] + [
-        p["part"].lower() for r in attempts(m) for p in r["parts"] if not p["faster"] and r["version"] >= gained.get(p["part"].lower(), -1)]
+    return [p for r in m.ledger() if r["verdict"] == "reject" and same_answer(r["iteration"]) for p in _names(str(r["bottleneck"])) if r["iteration"] > max(everywhere, gained.get(p, -1))] + [
+        p["part"].lower() for r in attempts(m) for p in r["parts"] if not p["faster"] and r["version"] >= max(everywhere, gained.get(p["part"].lower(), -1))]
 
 
 def _tried(m: Mission, since_gain: bool = False) -> set:
@@ -955,6 +959,9 @@ def stuck_on(m: Mission) -> str | None:
                    "tried. It advises; you change and check")
 
 
+TIMER = re.compile(r"perf_counter|monotonic|time\.time\(|clock_gettime|steady_clock|\bprint\(")  # a copy with timers has these of its own
+
+
 def dropped_lines(m: Mission, cmd: list) -> str | None:
     """Why the files that this command names are not the best version with timers: they hold lines that only a version that was not kept has.
 
@@ -968,7 +975,7 @@ def dropped_lines(m: Mission, cmd: list) -> str | None:
         n = r["iteration"]
         files = snapshot.changed(m, n) if r["verdict"] == "reject" and snapshot.manifest(m, n, "after") else {}
         best = {x.strip() for f in ((snapshot.manifest(m, m.next_iteration(), "before") or {}).get("files") or {}).values() for x in doubts._text(m, (f or {}).get("sha"))} if files else set()
-        gone = {x.strip() for x in doubts.lines_changed(m, n, files)[0].splitlines() if len(x.strip()) > 8} - best
+        gone = {x.strip() for x in doubts.lines_changed(m, n, files)[0].splitlines() if len(x.strip()) > 8 and not TIMER.search(x)} - best
         names = {Path(f).name for f in files}
         for p in places:
             for f in ([p] if p.is_file() else [p / x for x in names if (p / x).is_file()]):
@@ -982,7 +989,7 @@ def dropped_lines(m: Mission, cmd: list) -> str | None:
     return None
 
 
-SPAN = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(us|microseconds?|ms|milliseconds?|s|secs?|seconds?)\b", re.I)
+SPAN = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?(?:e[-+]?\d+)?)\s*(us|microseconds?|ms|milliseconds?|s|secs?|seconds?)\b", re.I)
 
 
 NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?")
@@ -1006,6 +1013,22 @@ def only_said(m: Mission) -> str | None:
     if not p or p["share"] < BIG_PART or not p["why"] or in_system(m) or NOT_OURS.match(p["why"]) or _in(p["name"], _tried(m, since_gain=True)):
         return None
     return None if len(NUMBER.findall(p["why"])) >= 2 else p["name"]
+
+
+def asks(m: Mission) -> str | None:
+    """What `close` asks before a part is given up on words, or after one lost try. It asks at most twice in a mission, and `next` says it too."""
+    if in_system(m) and not leftovers(m) or spent(m) or (read_json(m.mission_path, {}) or {}).get("sent_back", 0) >= MOST_REFUSALS:
+        return None
+    said, once = only_said(m), tried_once(m)
+    if said == REST:
+        first = (f"the reason for the {leftovers(m)['unexplained']:.0%} without a name has no number, or one that covers less than half of it. Measure it, such as the same command with an empty program, "
+                 f"and write: `perfctl close --why \"{REST}=<what it is>, <seconds you measured> s\"`")
+    elif said:
+        first = (f"{said} is the largest part, and its reason gives no rate to compare. {idea(m, said)}Try one change to it (`perfctl check`, or `perfctl time --tried` in a copy). When it "
+                 f"really is at its limit, give both numbers: `perfctl close --why \"{said}=<the rate you measured> of <the rate this hardware is known to reach>\"`")
+    else:
+        first = second_try(m, once) if once else None
+    return ". Also ".join(x for x in (against_record(m), first) if x) or None
 
 
 def against_record(m: Mission) -> str | None:
@@ -1096,7 +1119,7 @@ def own_time(recipe: dict, root) -> str | None:
 def measures_itself(cmd: list, root) -> str | None:
     """The field with the time, when the command is a script that starts another program and times that: what the script itself adds is not the program's."""
     texts, _ = _command_texts({"command": cmd}, root)
-    return own_time({"command": cmd}, root) if any("subprocess" in t for t in texts[1:]) else None
+    return next((f for t in texts[1:] if "subprocess" in t and "json" in t for f in OWN_TIME.findall(t)), None)  # of that script, not of the program it starts
 
 
 def idea(m: Mission, name: str) -> str:
@@ -1169,8 +1192,8 @@ def advise(m: Mission) -> dict:
     todo = unfinished(m)
     stuck = stuck_on(m)
     stuck = stuck + ". " if stuck else ""
-    once = tried_once(m)
-    if not todo and not once:
+    ask = asks(m)
+    if not todo and not ask:
         return {"action": "close", "why": stuck + "Every big part was tried or has a reason. Run `perfctl close`"}
     but = ", except what `not_covered` names" if snapshot.not_covered(m) else ""
     back = ("" if not misses(m) else "not kept: undo that change with the system's own command, unless it did so itself. " if in_system(m) else
@@ -1188,7 +1211,7 @@ def advise(m: Mission) -> dict:
         return {"action": "change", "why": f"{back}where do the {b['median']:.3g} {b.get('unit') or ''} go? Time the parts in a scratch copy with timers that prints `<part>=<seconds>` lines and still gives the program's answer: "
                                             f"`perfctl time --guide <id> -- <command>`, with the id of the guide that fits. Then change one thing in the largest part. {WHERE}; `perfctl scenario <id>` prints a guide alone, when the system "
                                             "has its own metrics instead of timers"}
-    return {"action": "change", "why": back + (second_try(m, once) if once else next_part(m, not stuck) or todo)}
+    return {"action": "change", "why": back + (ask or next_part(m, not stuck) or todo)}
 
 
 # No agent is part of the route. When the main agent is stuck, one specialist may help: the one named by the scenario that was measured.
