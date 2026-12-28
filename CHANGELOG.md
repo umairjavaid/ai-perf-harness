@@ -34,6 +34,9 @@
 - Fewer calls at the end of a mission: a refused `close` ends with the one line that supplies everything it still misses, and a closed one prints before and after, also for one run, and says that no further timing is needed.
 - A number for the time without a name has to cover at least half of it. "Got slower" leaves out parts that hardly count. A refused `--does` says which one is too vague. `status` shows no invented goal.
 - Part times taken while the project holds an unchecked change count as measured only when the command uses the copy of the best version that `check` made. Before, a run in the image of the changed Dockerfile was recorded for the best version.
+- When the measured command is a script that runs the program and prints its time in a JSON field, `start` takes that field as the number to improve; `--metric wall_seconds` times the whole command. The measured field is left out when printed answers are compared (`outputs.leave_out`), so no answer script is needed for it.
+- A part whose time was added up over several workers is counted with its share of the sum, not dropped. `time` names every number that it leaves out.
+- `start` prints no guide about models for a CPU program without a model.
 - A refused direct run of the mission's own program names the line that may run instead.
 - `start` replaces a mission in which nothing was measured yet. A changed goal has to be confirmed again.
 - After a mission is closed the reminder stays quiet until /perf is called again. The report's "What is left" shows the time without a name and its reason.

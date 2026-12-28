@@ -622,6 +622,42 @@ class LightMissionTest(unittest.TestCase):
         self.assertNotIn("claimed_not_measured", s.run(f"time -- python3 {folder}/timed.py"))
         self.assertEqual(set(light.timings(Mission(s.dir / ".perf"))), {"load", "score"})
 
+    def test_a_script_that_measures_the_program_gives_the_number_and_the_rest_is_the_answer(self):
+        s = self.s
+        s.write("measure.py", "import json, subprocess, sys, time\nfor _ in range(2):\n    t = time.time()\n    said = subprocess.run([sys.executable, 'app.py'], capture_output=True, text=True).stdout\n"
+                              "    print(json.dumps({'seconds': time.time() - t, 'ok': True, 'said': said}))\n")
+        s.write("app.py", "import time\ntime.sleep(0.3)\nprint('mean 12.345678')\n")
+        res = self.start(run="python3 measure.py", more="--output -")
+        self.assertIn("`seconds`", res["measured_by"])
+        self.assertIn("apart from `seconds`", res["must_hold"][0])
+        self.confirm()
+        self.assertLess(s.run("measure")["original"], 1.0)  # one run, and the time in the line does not count as another answer
+        s.write("app.py", "import time\ntime.sleep(0.05)\nprint('mean 12.345679')\n")
+        self.assertEqual(s.run('check "x" --part "whole program" --less none')["verdict"], "not kept")
+
+    def test_the_whole_command_can_still_be_timed(self):
+        self.s.write("measure.py", "import json, subprocess\nprint(json.dumps({'seconds': 1.0}))\n")
+        res = self.start(run="python3 measure.py", more="--output - --metric wall_seconds")
+        self.assertIn("wall_seconds", res["goal"])
+        self.assertFalse({"measured_by", "its_own_time"} & set(res))
+
+    def test_what_the_measured_field_leaves_out(self):
+        rule = {"file": "-", "leave_out": ["seconds", "run.ms"]}
+        self.assertEqual(outputs.without('{"seconds": 1.5, "rows": 7, "run": {"ms": 3, "n": 1}}\ntext seconds=2\n', rule), '{"rows": 7, "run": {"n": 1}}\ntext seconds=2\n')
+        self.assertEqual(outputs.problems(rule), [])
+        self.assertTrue(outputs.problems({"file": "out.json", "leave_out": ["seconds"]}))
+
+    def test_a_part_added_up_over_several_workers_is_not_dropped(self):
+        text = "load=0.1\nscore=1.8\nrows=3\nmean=1.7\nrate=900.5\n"
+        with mock.patch("os.cpu_count", return_value=4):
+            found, alone, out = light.longer_than_the_run(text, 1.0, {"load": 0.1}, "mean=1.7\n")
+        self.assertEqual((found, alone, out), ({"load": 0.1, "score": 1.8}, True, {"rate": 900.5}))
+        self.assertAlmostEqual(light.side_by_side(found, 1.0, alone)["score"], 1.8 / 1.9)
+
+    def test_an_ordinary_program_gets_no_guide_about_models(self):
+        res = self.s.run('start "faster token decoding feature" --run "python3 app.py" --output - --keep "all of it" --device cpu --memory-gb 0.5')
+        self.assertIn("[ordinary-program]", res["guide"][0])
+
     def test_a_number_for_the_time_without_a_name_has_to_cover_half_of_it(self):
         doc = {"unexplained": 0.4, "parts": [{"name": "score"}]}
         with mock.patch.object(light, "timed_whole", return_value=1.0):

@@ -217,5 +217,6 @@ def light(a, slo: dict, guards: list, inv: dict, root) -> dict:
     if a.pass_env:
         recipe["pass_env"] = a.pass_env
     if a.output:
-        recipe["outputs"] = {"file": a.output, "compare": a.compare or ("json" if a.rtol else "exact"), **({"rtol": a.rtol} if a.rtol else {})}
+        recipe["outputs"] = {"file": a.output, "compare": a.compare or ("json" if a.rtol else "exact"), **({"rtol": a.rtol} if a.rtol else {}),
+                             **({"leave_out": [a.metric]} if a.metric and a.output == "-" else {})}
     return recipe

@@ -96,6 +96,10 @@ def closest(text: str, bar: float = 0.0, beside: str = "", failures: bool = True
     return best if score[best] > bar else None
 
 
+def area(key: str) -> str | None:
+    return next((s["area"] for s in load()["scenarios"] if s["id"] == key), None)
+
+
 def exists(key: str) -> bool:
     return key == GENERAL or any(s["id"] == key for s in load()["scenarios"])
 

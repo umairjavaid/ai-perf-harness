@@ -4,6 +4,7 @@ Recipe: "outputs": {"file": "out/preds.jsonl", "compare": "exact" | "text" | "js
   exact  the same bytes
   text   min_match is the share of lines that must be equal (1.0 = all)
   json   JSON or JSON lines: numbers within rtol/atol, everything else equal; min_match is the share of values that agree
+  leave_out  fields of a printed JSON line that are not compared: the number that the mission measures differs from run to run
 The rule is part of the recipe, so it is fixed by the recipe hash before the change runs.
 """
 from __future__ import annotations
@@ -35,7 +36,11 @@ def problems(cfg) -> list[str]:
             errs.append(f"outputs.{k} must be a number, zero or more")
     if not errs and not 0 < cfg.get("min_match", 1) <= 1:
         errs.append("outputs.min_match must be above 0 and at most 1")
-    unknown = set(cfg) - {"file", "compare", "rtol", "atol", "min_match"}
+    if not isinstance(cfg.get("leave_out", []), list) or not all(isinstance(k, str) and k for k in cfg.get("leave_out", [])):
+        errs.append("outputs.leave_out must be a list of field names")
+    elif cfg.get("leave_out") and cfg["file"] != PRINTED:
+        errs.append("outputs.leave_out is for what the command prints (file \"-\")")
+    unknown = set(cfg) - {"file", "compare", "rtol", "atol", "min_match", "leave_out"}
     if unknown:
         errs.append(f"outputs has unknown keys: {', '.join(sorted(unknown))}")
     return errs
@@ -92,6 +97,29 @@ def keep(root: Path, cfg: dict, cwd: Path, was: tuple | None, name: str, printed
     else:
         shutil.copyfile(p, dest)
     return {"sha256": sha, "copy": f"outputs/{dest.name}", "bytes": p.stat().st_size, "rule": cfg}
+
+
+def without(text: str, rule: dict) -> str:
+    """What was printed, without the fields that the rule leaves out. Lines that are no JSON objects stay as they are."""
+    if not rule.get("leave_out"):
+        return text
+    out = []
+    for line in text.splitlines():
+        try:
+            doc = json.loads(line) if line.lstrip().startswith("{") else None
+        except ValueError:
+            doc = None
+        if isinstance(doc, dict):
+            for path in rule["leave_out"]:
+                *way, last = path.split(".")
+                at = doc
+                for k in way:
+                    at = at.get(k) if isinstance(at, dict) else None
+                if isinstance(at, dict):
+                    at.pop(last, None)
+            line = json.dumps(doc)
+        out.append(line)
+    return "\n".join(out) + "\n"
 
 
 def _values(text: str) -> list:
@@ -242,6 +270,13 @@ def _same_digest(answer: str, printed: str, is_timer) -> bool:
     return bool(want) and 2 * sum(any(h.startswith(w) or len(h) >= 16 and w.startswith(h) for h in have) for w in want) >= len(want)
 
 
+def answer_text(root: Path, original: dict) -> str:
+    """The recorded answer, when it is what the program prints."""
+    kept = original.get("outputs") or {}
+    copy = root / str(kept.get("copy"))
+    return copy.read_text(errors="replace") if (kept.get("rule") or {}).get("file") == PRINTED and copy.is_file() else ""
+
+
 def comparable(root: Path, original: dict, printed: str) -> bool:
     """Does what a command printed share a field with the recorded answer? If not, nobody can say that its answer is another one."""
     kept = original.get("outputs") or {}
@@ -262,6 +297,7 @@ def gave_answer(root: Path, original: dict, cmd: list, printed: str, was: dict, 
         return False if only_says(cmd) else None
     rule = kept["rule"]
     if rule["file"] == PRINTED:
+        printed = without(printed, rule)
         lines = lambda text: [x.rstrip() for x in text.splitlines() if x.strip()]  # noqa: E731
         answer = once(copy.read_text(errors="replace"))[0]
         have = iter(lines(printed))

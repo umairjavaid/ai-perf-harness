@@ -394,7 +394,7 @@ def _capture(m: Mission, recipe_file: str, out_file: str, label: str | None, ext
             sys.exit(f"perfctl: recipe command failed ({g['returncode']}): {_said(g)}{jobenv.note(recipe, _said(g), snapshot.project(m))}")
         if printed:
             printed.parent.mkdir(mode=0o700, exist_ok=True)
-            printed.write_text(g["stdout"])
+            printed.write_text(outputs.without(g["stdout"], keeps))
         rows_now = [{okey: g["guard"].get("seconds", g["guard"]["wall_seconds"])}] if parse.get("format") == "wall" else _result_rows(g["stdout"], parse, cwd)
         allrows += rows_now
         for d in rows_now:
@@ -1343,10 +1343,11 @@ def cmd_scenario(a, m: Mission):
         print(scenarios.markdown() if a.markdown else _guide(m, a.id) if a.id else scenarios.answer(a.id))
 
 
-def _guide_for(m: Mission, words: str, beside: str = "", else_: str | None = None) -> dict:
+def _guide_for(m: Mission, words: str, beside: str = "", else_: str | None = None, areas: tuple | None = None) -> dict:
     """The guide nearest to these words, printed without being asked for, once each."""
     from aiperf import scenarios
-    key = scenarios.closest(words, scenarios.CLEAR, beside, failures=False) or else_
+    key = scenarios.closest(words, scenarios.CLEAR, beside, failures=False)
+    key = key if key and (not areas or scenarios.area(key) in areas) else else_
     if not key or key in light.guided(m, ever=True):
         return {}
     light.note_guide(m, key, shown=True)
@@ -1822,7 +1823,8 @@ def _times_seen(m: Mission, cmd: list, g: dict, kept: dict) -> None:
     wall, base = g["guard"].get("seconds", g["guard"]["wall_seconds"]), m.baseline()
     if kept.get("was") is not None:
         snapshot.note_generated(m, kept["n"], kept["was"])
-    found = light.read_times((g["stdout"] or "") + "\n" + (g["stderr"] or ""), wall)
+    printed = (g["stdout"] or "") + "\n" + (g["stderr"] or "")
+    found, alone, _ = light.longer_than_the_run(printed, wall, light.read_times(printed, wall), outputs.answer_text(m.root, kept["original"]) if kept.get("original") else "")
     if len(found) < 2:  # one number can be anything: `perfctl time` is there to say that it is a part
         return
     if not base:
@@ -1838,8 +1840,8 @@ def _times_seen(m: Mission, cmd: list, g: dict, kept: dict) -> None:
     whole = light.whole_seconds(base, wall, found)
     full = whole
     whole, runs = light.one_run(m, whole, wall, found, recipe, kept["original"])
-    if base["metric"] == "wall_seconds":
-        found = light.side_by_side(found, whole)
+    if alone or base["metric"] == "wall_seconds":
+        found = light.side_by_side(found, whole, alone)
     if not found or sum(found.values()) > light.OVERLAP * whole:
         print("perfctl guard: these part times are not on record: they add up to more than the run. Use `perfctl time -- <command>` with parts that do not contain "
               "each other", file=sys.stderr)
@@ -2352,6 +2354,11 @@ def cmd_start(a, m: Mission):
     if not checks["ok"]:
         print(doctor.render(checks))
         sys.exit("perfctl: this machine failed the check, so nothing may run. Show the user the FAIL lines and their fixes")
+    itself = None if a.metric or a.system or a.guard or a.target is not None or a.output != outputs.PRINTED else light.measures_itself(shlex.split(a.run), snapshot.project(m))
+    if itself:
+        a.metric, a.unit = itself, a.unit or ("ms" if itself.endswith("ms") else "s")
+    whole = a.metric == "wall_seconds"
+    a.metric = None if whole else a.metric
     slo, guards = _light_goal(a)
     m.init(a.title)
     write_json(preflight.inventory_path(m), inv)
@@ -2378,17 +2385,21 @@ def cmd_start(a, m: Mission):
     else:
         r = slo["target_ratio_to_baseline"]
         goal = f"the best {slo['outcome_metric']} with the same answer, at least {(1 / r if a.better == 'lower' else r):.3g} times better than now"
-    same = [f"{'what it prints' if a.output == outputs.PRINTED else a.output} stays the same"] if a.output else []
+    same = [f"{'what it prints' if a.output == outputs.PRINTED else a.output} stays the same" + (f", apart from `{a.metric}`, which is measured" if (recipe.get("outputs") or {}).get("leave_out") else "")] if a.output else []
     past, cpus = light.earlier(m), light.cpu_limit(recipe, snapshot.project(m), inv)
-    own = None if a.metric else light.own_time(recipe, snapshot.project(m))
+    own = None if a.metric or whole else light.own_time(recipe, snapshot.project(m))
     before = nudge.guide_before(m)
     if before:
         light.note_guide(m, before)
         opened = {"guide_you_opened": f"{before}. Go on by it; `perfctl scenario {before}` prints it again"}
     else:
-        opened = _guide_for(m, a.title, else_=scenarios.GENERAL if a.system else "ordinary-program")
+        from aiperf import modeltypes
+        plain = not a.system and recipe["device"] == "cpu" and not modeltypes.detect(snapshot.project(m))["type"]  # no model here: a guide about models fits only by chance
+        opened = _guide_for(m, a.title, else_=scenarios.GENERAL if a.system else "ordinary-program", areas=("platform",) if plain else None)
     sure = m.mission().get("confirmed_by_user")  # they may answer while the machine is checked
-    out({**({"its_own_time": f"the command's script seems to print a field `{own}`. If that is the time of the program's own work, run `start` again with --metric {own} (and --unit) before anything else: now the whole "
+    out({**({"measured_by": f"the command measures the program itself and prints the time as `{itself}`, so that field is the number to improve, and it is left out of the answer. To time the whole "
+             "command instead: `start` again with --metric wall_seconds"} if itself else {}),
+         **({"its_own_time": f"the command's script seems to print a field `{own}`. If that is the time of the program's own work, run `start` again with --metric {own} (and --unit) before anything else: now the whole "
              "command is timed, with the start of a container or an interpreter in it"} if own else {}),
          "mission": str(m.root), "goal": goal, **({"tried_here_before": past} if past else {}), **({"cpu_limit": cpus} if cpus else {}), "must_hold": same + [f"it still does this work: {k}" for k in a.keep] + [f"{g['name']} {g['kind']} {g['limit']:g}" for g in guards], "recipe": str(path),
          "limits": dict(recipe["limits"], device=recipe["device"]), **({"not_given_to_the_program": f"{', '.join(unseen)}: set in this shell and named in the project's code. If the program needs one, "
@@ -2988,6 +2999,7 @@ def cmd_time(a, m: Mission):
         sys.exit(f"perfctl: the command failed ({g['returncode']}): {_said(g)}")
     wall = g["guard"].get("seconds", g["guard"]["wall_seconds"])
     found = light.read_times(g["stdout"] + "\n" + g["stderr"], wall)
+    found, alone, long = light.longer_than_the_run(g["stdout"] + "\n" + g["stderr"], wall, found, outputs.answer_text(m.root, original))
     if not found and light.in_system(m) and not a.tried:
         said = redact.clean((g["stdout"] or g["stderr"]).strip())
         n_report = 1 + len(list((m.root / "outputs").glob("report-*.txt")))
@@ -3034,7 +3046,7 @@ def cmd_time(a, m: Mission):
                      f"{'not faster, but not counted' if answered is False else 'recorded as tried and not faster'}. {light.advise(m)['why']}"}, True)
         return
     summed = sum(found.values())
-    found = light.side_by_side(found, whole, a.parallel) if a.parallel or base["metric"] == "wall_seconds" else found
+    found = light.side_by_side(found, whole, a.parallel or alone) if a.parallel or alone or base["metric"] == "wall_seconds" else found
     scaled = summed > sum(found.values()) + 1e-9
     outside = {} if base["metric"] == "wall_seconds" else {k: round(v, 4) for k, v in found.items() if v > whole * light.LONGER}
     found = {k: v for k, v in found.items() if k not in outside}
@@ -3048,6 +3060,7 @@ def cmd_time(a, m: Mission):
          "shares": {k: f"{v / whole:.0%}" for k, v in sorted(found.items(), key=lambda kv: -kv[1])},
          **({"not_in_the_goal": outside, "about_them": f"longer than the {base['metric']} of the best version, so they are not part of it and were not recorded. Parts that ran at the same time as others: run it again with --parallel"} if outside else {}),
          **({"ran_side_by_side": f"the parts add up to {summed:.3g} s in a run of {whole:.3g} s, so each is counted with its share of that sum"} if scaled else {}),
+         **({"not_recorded": f"{', '.join(f'{k}={v:.4g}' for k, v in long.items())}: more than the {wall:.3g} s that the command took, on all its processors together. If these are times, let the script print seconds"} if long else {}),
          **({} if best else {"not_the_best_version": "the project has changes that were not checked yet, so these times count for no `--part`. "
                              "Time the parts before you change the project, or after `check`"}),
          **({"claimed_not_measured": unseen} if answered is False else {}),

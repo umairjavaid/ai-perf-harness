@@ -413,6 +413,18 @@ def read_times(text: str, wall: float) -> dict:
     return keep({k: v for k, v in lines.items() if not NO_PART.match(k)}) or keep(fields)
 
 
+def longer_than_the_run(text: str, wall: float, found: dict, answer: str = "") -> tuple[dict, bool, dict]:
+    """(the times with those added that several processes or threads used together, whether there are such, what stays out).
+
+    A part timed in every worker and added up is longer than the run. Dropping it without a word would call a small part the largest."""
+    import os
+    known = {x.strip() for x in answer.splitlines()}  # a number of the answer is no time, and one in a JSON line may be anything
+    lines = "\n".join(x for x in _with_quoted(text) if LINE.match(x) and x.strip() not in known)
+    more = {k: v for k, v in read_times(lines, float("inf")).items() if v > wall and k not in found}
+    timed = {k: v for k, v in more.items() if v <= wall * (os.cpu_count() or 1) and v != int(v)}  # a count is a whole number
+    return {**found, **timed}, bool(timed), {k: v for k, v in more.items() if k not in timed and v != int(v)}
+
+
 NO_PART = re.compile(r"(?:seconds|secs?|elapsed|duration|wall|wall_seconds|return_?code|exit_?(?:code|status)|status|code|rc|pid|seed|count|runs?|trials?|repeats?|threads|cpus)$", re.I)
 
 
@@ -1003,6 +1015,12 @@ def own_time(recipe: dict, root) -> str | None:
     """The field in which the measured command seems to print its own time, by the text of its scripts."""
     found = [f for t in _command_texts(recipe, root)[0] if "json" in t for f in OWN_TIME.findall(t)]
     return found[0] if found else None
+
+
+def measures_itself(cmd: list, root) -> str | None:
+    """The field with the time, when the command is a script that starts another program and times that: what the script itself adds is not the program's."""
+    texts, _ = _command_texts({"command": cmd}, root)
+    return own_time({"command": cmd}, root) if any("subprocess" in t for t in texts[1:]) else None
 
 
 def idea(m: Mission, name: str) -> str:
