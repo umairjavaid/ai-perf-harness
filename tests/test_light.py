@@ -658,6 +658,12 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("5 times", res["about_the_runs"])
         self.assertNotIn("claimed_not_measured", res)
         self.assertGreater(light.timings(Mission(s.dir / ".perf"))["fetch"], 0.6)  # not a fifth of that
+        s.write("app.py", "import time\ntime.sleep(0.05)\nprint('mean 12.345678')\n")
+        s.run('check "shorter wait" --part fetch --less none')
+        for _ in range(light.MOST_REFUSALS):
+            s.run("close", ok=False)
+        end = s.run("close")
+        self.assertRegex(end["claim"], r"for 5 runs of the program, so [\d.]+ and [\d.]+ for one. Both ran in turn just now, so no further timing is needed")
 
     def test_parts_that_ran_side_by_side_in_one_of_several_runs(self):
         with mock.patch.object(light, "read_jsonl", return_value=[]):
@@ -699,6 +705,7 @@ class LightMissionTest(unittest.TestCase):
         refused = s.run("close", ok=False)
         self.assertIn("Now score", refused)
         self.assertNotIn(light.KINDS[1], refused)  # one idea, not the whole list
+        self.assertRegex(refused, r"All of it in one call: `perfctl time -- .*; perfctl time --tried .* --part \"score\" -- .*; perfctl close")
 
     def test_time_that_may_not_be_changed_is_a_reason_to_close(self):
         s = self.s

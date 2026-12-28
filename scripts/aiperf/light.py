@@ -609,12 +609,17 @@ def runs_inside(recipe: dict, root, answer: str) -> int:
     return max(outputs.once(answer)[1], *(said if len(said) == 1 else ()), 1)
 
 
+def known_runs(m: Mission) -> int:
+    """How many runs of the program the measured time holds, as recorded with a timing; 0 when that never came up."""
+    return next((r["runs"] for r in reversed(read_jsonl(m.root / "timings.jsonl")) if r.get("runs")), 0)
+
+
 def one_run(m: Mission, whole: float, wall: float, found: dict, recipe: dict, original: dict, said: int | None = None) -> tuple[float, int | None]:
     """(the seconds of one run of the program, how many runs the measured time holds). None: the measured command took much longer than the timed
     one and nothing says why. It may run the program again and again, or do other work such as a build."""
     if whole <= wall * MANY:
         return whole, 1  # the timed command did as much as the measured one
-    known = said or next((r["runs"] for r in reversed(read_jsonl(m.root / "timings.jsonl")) if r.get("runs")), None)
+    known = said or known_runs(m) or None
     if known is None:
         copy = m.root / str((original.get("outputs") or {}).get("copy"))
         rule = (original.get("outputs") or {}).get("rule") or {}
@@ -929,6 +934,27 @@ def only_said(m: Mission) -> str | None:
     if not p or p["share"] < BIG_PART or not p["why"] or in_system(m) or NOT_OURS.match(p["why"]) or _in(p["name"], _tried(m)):
         return None
     return None if len(re.findall(r"(?<![\w.])\d+(?:\.\d+)?", p["why"])) >= 2 else p["name"]
+
+
+def in_one_call(m: Mission) -> str:
+    """The one line that supplies everything `close` still misses. Every call of its own makes Claude read the whole conversation again."""
+    doc = leftovers(m)
+    if not doc or in_system(m):
+        return ""
+    steps, whys = [], []
+    if any(p["share"] >= BIG_PART and not p.get("measured") for p in doc["parts"]):
+        steps.append("perfctl time -- <the best version with timers>")
+    todo, said = [p["name"] for p in open_parts(m, doc)], only_said(m)
+    largest = doc["parts"][0]["name"]
+    if largest in todo or said == largest:
+        steps.append(f"perfctl time --tried \"<what and why>\" --part \"{largest}\" -- <a copy with that one change>")
+    whys += [f"--why \"{n}=<what you measured>\"" for n in todo if n != largest]
+    if said == REST or doc["unexplained"] > BIG_PART and not doc.get("why_unexplained"):
+        whys.append(f"--why \"{REST}=<what it is>, <seconds you measured> s\"")
+    if not steps and not whys:
+        return ""
+    return f". All of it in one call: `{'; '.join([*steps, ' '.join(['perfctl close', *whys])])}`" + (
+        ". If the try is faster, bring it into the project and `perfctl check` it instead" if len(steps) and "--tried" in steps[-1] else "")
 
 
 def next_open(m: Mission) -> dict | None:

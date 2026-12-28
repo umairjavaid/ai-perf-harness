@@ -3102,7 +3102,7 @@ def _light_close(a, m: Mission):
                 f"really is at its limit, give both numbers: `--why \"{said}=<the rate you measured> of <the rate this hardware is known to reach>\"`" + (f". Also {todo}" if todo else ""))
     if todo and raw.get("sent_back", 0) < light.MOST_REFUSALS:
         write_json(m.mission_path, dict(raw, sent_back=raw.get("sent_back", 0) + 1))
-        sys.exit(f"perfctl: not closed yet: {todo}")
+        sys.exit(f"perfctl: not closed yet: {todo}{light.in_one_call(m)}")
     final, n = {}, m.next_iteration()
     first, now = snapshot.manifest(m, 1, "before"), snapshot.manifest(m, n, "before")
     if any(r["verdict"] == "accept" for r in m.ledger()) and first and now and not a.stopped:
@@ -3148,7 +3148,10 @@ def _light_close(a, m: Mission):
         res["tell_the_user"] = f"closed before the work on everything big was finished: {raw['unfinished']}"
     if final:
         res["original_and_best_in_turn"] = final
-        res["claim"] = f"tell the user this result: {final['times_better']} times better. Timings of your own, made minutes apart, are not comparable"
+        runs = light.known_runs(m)
+        each = f" for {runs} runs of the program, so {final['original'] / runs:.4g} and {final['best'] / runs:.4g} for one" if runs > 1 else ""
+        res["claim"] = (f"tell the user this result: {final['times_better']} times better, from {final['original']:.4g} to {final['best']:.4g} {base.get('unit') or base['metric']}{each}. Both ran in turn just now, so no further timing is needed, also "
+                        "not for a result file: timings of your own, made minutes apart, are not comparable")
         if final["times_better"] and stand["times_better"] and final["times_better"] < 1 + (stand["times_better"] - 1) / 2:
             res["warning"] = "the closing comparison shows much less than the runs before it: tell the user this lower number"
     out(res, True)

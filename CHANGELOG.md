@@ -31,6 +31,7 @@
 - `close` sends Claude back when only a sentence says that the largest part is at its limit: it asks for a try, or for the measured rate beside the known one, and names an idea not taken yet.
 - Times of a copy that holds lines of a version that was not kept are only claimed. `--part "whole program"` is for a change to the build, image or interpreter. `close` shows no target when nobody named one, and a reason for time without a name needs a number.
 - Part times of one run are shares of one run, also when the measured command runs the program several times (`--trials 5`, or the same answer printed five times). When nothing says so, `time` asks (`--runs N`). An answer that the measured command shows only as a digest is recognised in a timed copy that prints the answer itself. When the two outputs have nothing in common, `time` says that they cannot be compared, not that the answer is wrong.
+- Fewer calls at the end of a mission: a refused `close` ends with the one line that supplies everything it still misses, and a closed one prints before and after, also for one run, and says that no further timing is needed.
 - A refused direct run of the mission's own program names the line that may run instead.
 - `start` replaces a mission in which nothing was measured yet. A changed goal has to be confirmed again.
 - After a mission is closed the reminder stays quiet until /perf is called again. The report's "What is left" shows the time without a name and its reason.
