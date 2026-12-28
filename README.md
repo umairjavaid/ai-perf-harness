@@ -1,12 +1,20 @@
 # AIPERF: an AI performance engineer inside Claude Code
 
+**Every speed-up measured, checked and on record.**
+
 **Early Access, version 0.3.0-beta.1. Experimental. Use it on a Linux development machine you trust, with Claude Code's permission prompts on.**
 
 AIPERF is an open-source harness that makes Claude Code work like an AI performance engineer: on training, inference, GPU kernels, data loading and the machine underneath, and on the ordinary code around them. It works from the biggest part of the running time to the smallest, one measured improvement after another.
 
+An agent is quick to say that it made something faster. With AIPERF, a gain counts only when `perfctl`, not Claude, has timed it against the version before, checked the answer and written the result down. Dropped changes stay on record too, with the reason.
+
 - **Claude does the reasoning,** with 39 agents, 45 skills and 56 scenario guides that follow *AI Systems Performance Engineering* (Fregly).
-- **`perfctl` keeps score.** This small program times every version, checks that the answer is still the same, keeps the best version and records what was tried.
-- **Hooks enforce the rules,** so Claude cannot confirm its own goal, edit a result or start a model server that takes all your memory.
+- **`perfctl` keeps score.** This small program times every version, checks that the answer is still the same, keeps the best version and records what was tried. The record is in `.perf/` in your project, with a readable report.
+- **Hooks enforce the rules,** so Claude is stopped when it tries to confirm its own goal, edit a result or start a model server that takes all your memory.
+
+**How the record is protected.** Hooks block Claude's normal ways of editing it. When anything but `perfctl` changes a protected file of the record, `perfctl verify` shows it, and no further version is judged until you have looked. This is evidence, not a lock: a program that runs under your account, also one that Claude wrote, could still change the files, and with effort hide it.
+
+**Where the record can be missing.** On systems that Claude reaches only through commands, such as a cluster or a running service, it often opened no record. In our latest test, on nine simulated systems, it opened one on three and finished none. There, check that a mission is open before you trust a number.
 
 **How far it is proven.** The measuring, checking and undoing are tested and were used in real sessions, mostly on CPU programs and mostly with development versions. No real session has yet shown a wrong answer being caught; that is shown only in tests. The AI side has been used on one laptop GPU. Large GPUs, several GPUs and clusters are written but have never run on real hardware. [What works where](#what-works-where) has the details. AIPERF does not promise a speedup.
 
@@ -115,7 +123,7 @@ These rules are code in `perfctl` and the hooks, not advice in a prompt. "Team" 
 | A different answer is dropped, however fast it is | yes | yes | `perfctl check` and `verdict`; only you can waive the check, on the team route |
 | A dropped change is undone | yes | yes | file copies in `.perf/snapshots/` |
 | A GPU run must really use the GPU, and one side may not be throttled alone | yes | yes | telemetry from the guard |
-| Results and history cannot be edited by hand | yes | yes | hooks, and `perfctl verify` notices changes made outside them |
+| Claude's normal ways of editing results and history are blocked, and a changed record shows | yes | yes | hooks and `perfctl verify`; evidence, not a lock |
 | **The machine is safe** | | | |
 | The hardware is studied and each run checked before it starts: memory, disk, ports, device, battery | yes | yes | `perfctl inventory` and `preflight` |
 | Model servers, training and profilers run only with limits on memory, and on GPU memory and temperature | yes | yes | `pre_bash` hook and the resource guard |
@@ -227,6 +235,7 @@ On another machine the times differ, and so can the reason a version is dropped.
 - **It is not a faster Claude Code.** Its purpose is the systematic way of working and the record, not a better speedup. In 45 sessions with Claude Haiku 5.5 on five CPU programs, three per program and configuration, an earlier version (`9e054aa`) showed no measurable difference in speed: 0.97x, 95% interval 0.91 to 1.03. It used 3.6 times the tokens and 2.3 times the time. Two of its 15 sessions ended with no gain because AIPERF's own checks stopped them; that is fixed, but not yet shown with a model on those programs. AIPERF had been developed on these programs, so this says little about others. [VALIDATION.md](docs/VALIDATION.md) has all the evidence.
 - **It can stop too early.** Claude is told to work from the biggest part to the smallest, but a mission can still end while a bigger part was never tried. The report lists what is left.
 - **It can keep a false gain.** AIPERF does not notice a second result file that broke, an answer that is right only for the timed input, an answer stored from an earlier run, work moved out of a time the program prints itself, or a machine that became faster between two runs. Read the diff and try the final version on other input. [EARLY_ACCESS.md](docs/EARLY_ACCESS.md#known-problems) says how each one looks.
+- **Times per part are taken from what a program prints.** `perfctl` times whole versions itself, but `perfctl time` reads the parts from a copy with timers that Claude writes. A copy that only prints numbers is accepted if they add up to about the right total. The before and after of a change do not depend on them.
 - **The hooks are not a security sandbox.** They catch common accidents, such as `sudo`, a `kubectl` change or a model server started without a memory limit. They cannot see inside a program Claude writes and runs. Read a command before you approve it.
 - **Programs run as you.** They can read your files and use the network. Use a machine, container or user account without production credentials.
 - **A CPU program on a machine with an NVIDIA GPU can be "not judged".** This version then expects the program to use the GPU. Ask Claude to start the mission with `--device cpu`.

@@ -6,7 +6,7 @@
     {
       "name": "aiperf",
       "source": "./",
-      "description": "Early Access. Finds what makes an AI program slow, tries fixes, times each one before and after, checks that the answer is the same, and keeps a record",
+      "description": "Early Access. Every speed-up measured, checked and on record. Finds what makes an AI program slow, tries fixes, times each one before and after, checks that the answer is the same, and keeps a record",
       "version": "0.3.0-beta.1",
       "category": "performance",
       "tags": ["gpu", "cuda", "pytorch", "inference", "training", "profiling"]
