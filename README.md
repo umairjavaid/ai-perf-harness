@@ -8,7 +8,7 @@ AIPERF is an open-source harness that makes Claude Code work like an AI performa
 - **`perfctl` keeps score.** This small program times every version, checks that the answer is still the same, keeps the best version and records what was tried.
 - **Hooks enforce the rules,** so Claude cannot confirm its own goal, edit a result or start a model server that takes all your memory.
 
-**How far it is proven.** The measuring, checking and undoing are tested and used in real sessions, mostly on CPU programs. The AI side has been used on one laptop GPU. Large GPUs, several GPUs and clusters are written but have never run on real hardware. [What works where](#what-works-where) has the details. AIPERF does not promise a speedup.
+**How far it is proven.** The measuring, checking and undoing are tested and were used in real sessions, mostly on CPU programs and mostly with development versions. No real session has yet shown a wrong answer being caught; that is shown only in tests. The AI side has been used on one laptop GPU. Large GPUs, several GPUs and clusters are written but have never run on real hardware. [What works where](#what-works-where) has the details. AIPERF does not promise a speedup.
 
 ## What it works on
 
@@ -124,7 +124,7 @@ These rules are code in `perfctl` and the hooks, not advice in a prompt. "Team" 
 | Every change has a contract: one change, its predicted effect, what must hold, how to undo it | no | yes | `post_write` hook and `perfctl contract check` |
 | Diagnosis, planning and verification are done by separate agents | no | yes | `perfctl verdict` refuses without their answers |
 | A share of the time needs a profile behind it | no | yes | `post_write` hook and `verdict` |
-| The gain must come from the predicted cause, or the experiment is repeated | no | yes | `perfctl verdict` |
+| When a gain does not come from the predicted cause, the experiment is repeated; a gain that holds is kept and the diagnosis is marked wrong | no | yes | `perfctl verdict` |
 | A rejected change is not tried again in the same setting, and a part is parked after three rejects | no | yes | `perfctl contract check` |
 | Only specialists that fit the machine are called, once a mission's goal is confirmed and its hardware known | yes | yes | `pre_agent` hook |
 | Seven stop rules: target met, hardware limit, small gains, budget, no ideas, conflicting limits, broken measurements | no | yes | `perfctl stop-check` |
@@ -170,7 +170,7 @@ Claude runs these for you, except the ones marked as yours. In a plugin install,
 | Command | Does |
 | --- | --- |
 | `perfctl doctor` | checks the machine, one line per check with the fix |
-| `perfctl session -- claude` | yours: starts Claude Code with one memory limit for everything it starts |
+| `perfctl session -- claude` | yours: starts Claude Code with one memory limit for everything it starts (needs a systemd user session) |
 | `perfctl confirm-slo`, `approve`, `pause`, `resume` | yours only: confirm the goal, approve a live change, switch the edit gate off and on |
 | **`/perf`** | |
 | `perfctl start`, `measure` | opens a mission; times the original |
@@ -212,7 +212,7 @@ Timed again without AIPERF, 8 runs each in turn: 5.66 s before, 0.51 s after, wi
 
 | | Status |
 | --- | --- |
-| **Enabled:** one program on one Linux machine, on the CPU, through `/aiperf:perf`: timing, answer check, rollback, report, local history, CPU profiling with py-spy | tested, and used in real sessions |
+| **Enabled:** one program on one Linux machine, on the CPU, through `/aiperf:perf`: timing, answer check, rollback, report, local history, CPU profiling with py-spy | tested; timing, answer check and rollback also used in real sessions ([counts](docs/VALIDATION.md)) |
 | **Experimental:** one NVIDIA GPU, CUDA, PyTorch and other frameworks | used on one laptop GPU (RTX 3050) and a CPU sample |
 | **Experimental:** the specialist agents (`/aiperf:perf-team`, `/aiperf:perf-mission`) | tested without a model; their benefit is unknown |
 | **Not validated:** A100 or H100, several GPUs or nodes, distributed training, TPU, AMD GPUs, Jetson and Android, Kubernetes | code exists, never run on the real hardware |
@@ -229,8 +229,9 @@ Timed again without AIPERF, 8 runs each in turn: 5.66 s before, 0.51 s after, wi
 - **It can keep a false gain.** AIPERF does not notice a second result file that broke, an answer that is right only for the timed input, an answer stored from an earlier run, work moved out of a time the program prints itself, or a machine that became faster between two runs. Read the diff and try the final version on other input. [EARLY_ACCESS.md](docs/EARLY_ACCESS.md#known-problems) says how each one looks.
 - **The hooks are not a security sandbox.** They catch common accidents, such as `sudo`, a `kubectl` change or a model server started without a memory limit. They cannot see inside a program Claude writes and runs. Read a command before you approve it.
 - **Programs run as you.** They can read your files and use the network. Use a machine, container or user account without production credentials.
+- **A CPU program on a machine with an NVIDIA GPU can be "not judged".** This version then expects the program to use the GPU. Ask Claude to start the mission with `--device cpu`.
 - **It costs tokens.** The plugin adds about 18,000 characters to each session (measured with Claude Code 2.1.358; roughly 4,500 tokens at four characters each), and a mission uses more than asking Claude directly.
-- **Nothing is sent anywhere by AIPERF.** Records stay in `.perf/` in your project and `~/.aiperf`. Claude Code itself talks to its model as usual.
+- **AIPERF sends your files and records nowhere, but it can download a profiler.** Records stay in `.perf/` in your project and `~/.aiperf`. When py-spy is missing, `perfctl where` fetches it from GitHub and conda-forge into `~/.cache/aiperf/tools` without asking first. Claude Code itself talks to its model as usual.
 
 ## Something wrong?
 

@@ -57,7 +57,7 @@ So:
 2. Use an account without production credentials. Jobs that `perfctl` starts do not receive keys from your environment, but they can still read your files.
 3. Start with `claude --permission-mode default`, and read a command before you approve it.
 4. Commit first. Undo covers files in the project under 10 MB, not databases, services or system settings. New data files are listed, never removed, and a compiled program must be built again after going back.
-5. For a memory limit on the whole session, start it with `perfctl session -- claude`.
+5. For a memory limit on the whole session, start it with `perfctl session -- claude`. It needs a systemd user session, which many containers do not have.
 
 Changes to live systems, `sudo`, and confirming a goal always need you. AIPERF gives Claude no command to approve them.
 
@@ -67,10 +67,13 @@ Changes to live systems, `sudo`, and confirming a goal always need you. AIPERF g
 - AIPERF does not isolate measurements. Missions on the same machine take turns, but containers take turns only if they share the lock folder (`AIPERF_LOCK_DIR`), and other programs can still disturb a result. Run one mission at a time, on a quiet machine.
 - If a session dies while a result is recorded, the next `perfctl` command finishes the record. That was tested by killing the process, not with a power cut. If `perfctl` says the records disagree, look at them and run `perfctl verify --accept --by <name> --reason "<why>"` yourself. [RECOVERY.md](RECOVERY.md) has the steps.
 - The team route accepts nothing without a check of the answer. If your program has no answer to compare, only you can waive the check, with `perfctl confirm-slo --by <name> --no-answer-check "<reason>"`, and the report says so. When a guard is marked as the check, `perfctl` cannot tell whether it really measures the answer.
-- The resource guard limits a job's memory and processes and keeps it on the allowed CPU cores. A job's containers must fit its memory limit together, and what it leaves running is stopped. But its own processes and its containers count separately, so together they can take twice the limit. A program written to open Docker's socket, to use `at` or to reset its CPU cores gets past the guard. The current version was not tried on a GPU.
+- The resource guard limits a job's memory and processes and keeps it on the allowed CPU cores. A job's containers must fit its memory limit together, and what it leaves running is stopped. But its own processes and its containers count separately, so together they can take twice the limit. A program written to open Docker's socket, to use `at` or to reset its CPU cores gets past the guard. GPU runs so far used earlier versions; the guard of this version was not tried on a GPU.
 - In a session started with `perfctl session`, a program outside the guard that reaches the session's limit can stall instead of being stopped. End it yourself. Jobs that `perfctl` starts have a limit of their own.
 - Programs that use Docker's API (Docker SDKs, testcontainers) cannot be measured. The `docker` command works, also inside scripts.
-- If your program prints a time or a date, AIPERF compares the rest of the answer and tells you which value it leaves out. Check that this is right.
+- If your program prints a time or a date, its answer differs from run to run and `perfctl measure` stops. Claude can then write a small script in `.perf/bench/` that leaves out only that value. Check what the report says is compared.
+- **A CPU program on a machine with a working NVIDIA GPU can be "not judged".** AIPERF then expects the program to use the GPU, and says it "most likely fell back to CPU". On battery such a run can be refused too. Ask Claude to start the mission with `--device cpu`.
+- When py-spy is missing, `perfctl where` downloads it from GitHub and conda-forge into `~/.cache/aiperf/tools` without asking first. Install it yourself beforehand if you do not want that.
+- The default route needs an answer to compare or a guard. Only the team route lets you waive the check.
 - **A mission can end with the biggest part still open.** Working from the biggest part to the smallest is what Claude is told to do, not something AIPERF enforces. After a kept gain under 5%, or three dropped versions in a row, a mission may close although a larger part was never tried. Look at "What is left" in the report, and ask Claude to go on with the largest part.
 - **A faster version can be kept that is not really better.** An audit on 2026-12-26 showed four ways, none of which AIPERF warns about:
   - *Something that was not compared is broken.* Only the output you name is compared, for the one input that is timed. A second result file can be emptied, or an answer written into the code, unnoticed. Name an output that covers everything, and try the final version on another input yourself.
