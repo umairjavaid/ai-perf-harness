@@ -34,7 +34,7 @@ perfctl time: the time of every part, and the guide that fits
 perfctl close: the original and the best version once more in turn, then the report
 ```
 
-A profiler (`perfctl where`) runs only when timings do not show where the time goes. No agent is called unless Claude is stuck in a specialist's field (`perfctl stuck`).
+A profiler (`perfctl where`) runs only when timings do not show where the time goes. When the parts are timed, `next` names the one specialist that fits the largest part, at most three times a mission. It gets its brief from `perfctl brief`, reads in its own context and only advises ([which problem leads to which agent](ROUTES.md)). An ordinary program needs none until two tries at a part gained nothing. `AIPERF_FLAG_SPECIALISTS=off` turns this off.
 
 Several GPUs or nodes (`/perf-mission`), or a hard problem on one machine (`/perf-team`), get the team of agents:
 
@@ -117,7 +117,7 @@ Every refusal is logged to `.perf/audit.jsonl`, without what looks like a passwo
 
 - **Where it comes from.** Decisions and measurements are read from the ledger, the verdicts and the baseline. What AIPERF did beside them comes from `.perf/trace.jsonl` (one row per `perfctl` command, reminder and session) and `.perf/usage.json` (tokens per model call, and the skills that were opened). Code writes both; Claude spends no tokens on it.
 - **Tokens** are read from the session file that Claude Code keeps on your machine. Only counts, times, model names, skill names and the short task of each agent are copied, nothing else of the conversation. "Tokens read" counts the whole conversation again for every model call, as Claude Code does. Prices are not worked out.
-- **What it cannot see.** Its time includes the time a permission prompt waits for you. Everything a session does between two steps is counted, also other work. A command that is killed leaves no row. An agent's own skills are listed as loaded with it; whether it used them is not known. When Claude Code changes its file, the tokens are reported as not known, and nothing else changes: no verdict and no gate reads them.
+- **What it cannot see.** Its time includes the time a permission prompt waits for you. Everything a session does between two steps is counted, also other work. A command that is killed leaves no row. When `next` named a specialist, the story says whether Claude called it. An agent's own skills are listed as loaded with it; whether it used them is not known. When Claude Code changes its file, the tokens are reported as not known, and nothing else changes: no verdict and no gate reads them.
 - **Private.** Nothing is sent anywhere. Both log files are kept out of git. `reports/story.md` and `story.json` can be committed so that a team sees the cost too; they name goals, changes, file names and reasons, and never the text of a refused command.
 - **Off switch:** `AIPERF_TRACE=off`. Without hooks, tokens, agents and skills are missing and the story says so.
 

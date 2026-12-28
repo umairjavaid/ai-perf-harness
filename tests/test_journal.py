@@ -238,7 +238,7 @@ from aiperf import memory
 who, rounds = sys.argv[2], int(sys.argv[3])
 for r in range(1, rounds + 1):
     row = dict(iteration=r, bottleneck="b", regime="io", change_key="k", change="c", verdict="accept", gain_pct=1, at="t")
-    m = Fake(mission=lambda: {"title": who, "created": "x"}, context=dict, context_hash=lambda: "h", tried=list, regressions=list, ledger=lambda: [row],
+    m = Fake(root=Path("/nowhere/.perf"), mission=lambda: {"title": who, "created": "x"}, context=dict, context_hash=lambda: "h", tried=list, regressions=list, ledger=lambda: [row],
              verdict_path=lambda n: Path("/nowhere"), contract_path=lambda n: Path("/nowhere"))
     memory.promote(m, include_untraced=True)
 """

@@ -25,7 +25,7 @@ def main():
         trace.session(m, data, now_iso())  # also without a mission: work that nothing measured must not look like no work
     say = nudge.after(m, data.get("session_id"), ti["command"], data.get("tool_response"))
     if say:
-        trace.reminder(m, say, now_iso())
+        trace.reminder(m, now_iso())
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": say}}))
 
 

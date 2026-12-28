@@ -1,8 +1,8 @@
 """Feature flags for engine changes that are kept only if an evaluation shows they help.
 
-Every flag starts off. A flag is read from the environment first (AIPERF_FLAG_<NAME>, for example
+Every flag but those in DEFAULT starts off. A flag is read from the environment first (AIPERF_FLAG_<NAME>, for example
 AIPERF_FLAG_DEAD_ENDS=block), then from config/flags.json at the plugin root ({"dead_ends": "block"}),
-so an experiment arm can switch a flag by writing that file. Unknown values fall back to off.
+so an experiment arm can switch a flag by writing that file. Unknown values fall back to the default.
 """
 from __future__ import annotations
 
@@ -25,8 +25,11 @@ FLAGS = {
     "model_types": ("off", "on"),
     # After a performance request, refuse the first project edit made without a mission, once per request.
     "mission_gate": ("off", "once"),
+    # /perf names the specialist for the largest part as the next step (D-032). On by the owner's decision; "off" is for comparisons.
+    "specialists": ("off", "on"),
 }
 
+DEFAULT = {"specialists": "on"}  # every other flag starts off
 CONFIG = Path(__file__).resolve().parents[2] / "config" / "flags.json"
 
 
@@ -43,8 +46,9 @@ def get(name: str) -> str:
     raw = os.environ.get(f"AIPERF_FLAG_{name.upper()}")
     if raw is None:
         raw = _file().get(name)
-    val = str(raw if raw is not None else "off").strip().lower()
-    return val if val in allowed else "off"
+    start = DEFAULT.get(name, "off")
+    val = str(raw if raw is not None else start).strip().lower()
+    return val if val in allowed else start
 
 
 def on(name: str) -> bool:

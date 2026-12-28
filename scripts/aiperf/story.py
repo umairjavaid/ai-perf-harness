@@ -170,7 +170,19 @@ def _version(m: Mission, v: dict, until: float, timed: list, unit: str) -> dict:
             "gain_pct": o.get("gain_pct"), "lines": L}
 
 
-def _helped(step: dict, commands: list, guides: list, agents: list, skills: list, refused: list, reminders: list) -> list[str]:
+def _named(commands: list, agents: list) -> list[dict]:
+    """Each time perfctl named a specialist as the next step, once until it named another one or the agent was called, and whether it was called after that."""
+    out: list = []
+    for c in commands:
+        if c["named"] and not (out and out[-1]["agent"] == c["named"] and not any(a["agent"] == c["named"] and out[-1]["at"] <= (a["at"] or 0) + 1 <= c["to"] + 1 for a in agents)):
+            out.append({"agent": c["named"], "because": c["because"], "at": c["to"]})
+    for i, x in enumerate(out):
+        until = next((y["at"] for y in out[i + 1:]), float("inf"))
+        x["called"] = any(a["agent"] == x["agent"] and x["at"] <= (a["at"] or 0) + 1 and (a["at"] or 0) <= until for a in agents)  # the hook's times are cut to the second
+    return out
+
+
+def _helped(step: dict, commands: list, named: list, guides: list, agents: list, skills: list, refused: list, reminders: list) -> list[str]:
     """What AIPERF brought to one step, and where it held Claude up."""
     a, b = step["from"], step["to"]
     here = lambda rows, key="at": [r for r in rows if r[key] is not None and a < r[key] <= b]  # noqa: E731
@@ -183,6 +195,8 @@ def _helped(step: dict, commands: list, guides: list, agents: list, skills: list
         cost = f"; {_n(x['calls'], 'model call')}, {_count(x['tokens_read'])} tokens read, {_count(x['tokens_written'])} written, {_span(x['seconds'])}" if x.get("calls") else ""
         got = {True: "it answered", False: "it ended without an answer", None: "no answer is on record"}[x["answered"]]
         L.append(f"Agent {x['agent']}" + (f" (\"{x['task']}\")" if x.get("task") else "") + f": {got}{cost}." + (f" It starts with {_n(len(x['loaded']), 'skill')}: {', '.join(x['loaded'])}." if x["loaded"] else ""))
+    for x in here(named):
+        L.append(f"perfctl named the specialist {x['agent']} as the next step ({x['because']}): Claude {'called it' if x['called'] else 'did not call it'}.")
     back: dict = {}
     for c in here(commands, "to"):
         if c["said"]:
@@ -246,7 +260,7 @@ def build(m: Mission, now: float | None = None, write: bool = True) -> dict:
     now = now or time.time()
     mi, slo = m.mission(), m.mission().get("slo") or {}
     usage = trace.collect(m) if write else _saved_usage(m)
-    commands = [{"command": r.get("command"), "from": t, "to": t + float(r.get("seconds") or 0), "said": r.get("said")}
+    commands = [{"command": r.get("command"), "from": t, "to": t + float(r.get("seconds") or 0), "said": r.get("said"), "named": r.get("named"), "because": r.get("because")}
                 for r in trace.rows(m.root, "command") if (t := trace.epoch(r.get("at"))) is not None]
     calls = sorted(c for s in usage.values() for c in s["calls"])
     asked = sorted(p for s in usage.values() for p in s["asked"])
@@ -292,12 +306,13 @@ def build(m: Mission, now: float | None = None, write: bool = True) -> dict:
     known = {p.name for p in (ROOT / "skills").glob("*") if p.is_dir()}
     skills = [{"skill": s, "at": t, "agent": a} for u in usage.values() for t, a, s in u["skills"] if s in known]
     agents = _agents(m, usage)
+    named = _named(commands, agents)
     refused = [{"what": _refusal(r), "event": r.get("event"), "at": trace.epoch(r.get("at"))} for r in read_jsonl(m.root / integrity.AUDIT)]
     reminders = [{"at": trace.epoch(r.get("at"))} for r in trace.rows(m.root, "reminder")]
     end = ended or last
     inside = lambda rows: [r for r in rows if r["at"] is not None and began - 1 < r["at"] <= end]  # noqa: E731
     for s in steps:
-        s["lines"] += _helped(s, commands, guides, agents, skills, refused, reminders)
+        s["lines"] += _helped(s, commands, named, guides, agents, skills, refused, reminders)
         s["cost"] = _cost(s["from"], s["to"], calls, asked, commands)
     total = {k: None if any(s["cost"][k] is None for s in steps) else round(sum(s["cost"][k] for s in steps), 1) for k in steps[0]["cost"]}
     real = ending.recorded(m) if light.on(m) else light.times(first["median"], base["median"], slo.get("direction", "lower")) if first and base else None
@@ -308,7 +323,8 @@ def build(m: Mission, now: float | None = None, write: bool = True) -> dict:
            "versions": {"checked": len(verdicts), "kept": kept, "dropped": sum(v.get("verdict") == "reject" for v in verdicts)},
            "models": sorted({c[2] for c in calls if began - 0.001 < c[0] <= end and c[2]}), "sessions": len(usage) or None, "cost": total,
            "used": {"guides": sorted({g["guide"] for g in inside(guides)}), "agents": [{k: v for k, v in a.items() if k != "id"} for a in inside(agents)],
-                    "skills": sorted({s["skill"] for s in inside(skills)}) if calls else None},
+                    "skills": sorted({s["skill"] for s in inside(skills)}) if calls else None,
+                    "named": [{k: x[k] for k in ("agent", "because", "called")} for x in inside(named)]},
            "held_up": {"sent_back_by_perfctl": sum(bool(c["said"]) for c in commands), "blocked_by_hooks": sum(r["event"] == "PreToolUse" for r in refused),
                        "sent_back_by_hooks": sum(r["event"] != "PreToolUse" for r in refused), "reminders": len(reminders)},
            "steps": steps}
@@ -494,8 +510,10 @@ def table(doc: dict) -> str:
             L.append(f"| {_clock(trace.epoch(r['created']))} | {cell(Path(r['where'].split(' (earlier')[0]).name)}{' (earlier)' if '(earlier' in r['where'] else ''} | {cell(r['title'])} | {got} | {v['kept']} of {v['checked']} | {r['status']} | "
                      f"{_span(c['seconds'])} | {_count(c['tokens_read'])} | {_count(c['tokens_written'])} |")
         n = len(rows)
+        named = [x for r in rows for x in r["used"].get("named") or []]
         known = [r for r in rows if r["used"]["skills"] is not None]
         L += ["", "## How AIPERF was used", "", f"- An agent was called in {sum(bool(r['used']['agents']) for r in rows)} of {n}: {_tally(a['agent'] for r in rows for a in r['used']['agents'])}.",
+              f"- perfctl named a specialist {_n(len(named), 'time')}, and Claude called it {_n(sum(x['called'] for x in named), 'time')}.",
               f"- A skill was opened in {sum(bool(r['used']['skills']) for r in known)} of {len(known)} where this is known: {_tally(s for r in known for s in r['used']['skills'])}.",
               f"- A guide was read or printed in {sum(bool(r['used']['guides']) for r in rows)} of {n}: {_tally(g for r in rows for g in r['used']['guides'])}.",
               f"- perfctl sent Claude back {_n(sum(r['held_up']['sent_back_by_perfctl'] for r in rows), 'time')}; hooks blocked {_n(sum(r['held_up']['blocked_by_hooks'] for r in rows), 'call')}."]

@@ -95,5 +95,6 @@ Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUG
 - Never run sudo, driver installs, kernel modules, package managers or reboots. Write the exact command and the reason in your hand-off for the human.
 - The prompts speak of GPUs; on a CPU-only workload apply the same method to CPU compute, memory bandwidth and host time.
 - Never edit `.perf/baseline.json`, `ledger.jsonl`, `tried.jsonl`, `verdicts/`, `approvals/` or `inventory/`. `perfctl` owns them, and hooks block direct edits.
+- Asked with `perfctl brief`: you are an adviser on the light route. The brief's rules go before every other rule here: change nothing, write no hand-off file, answer in the brief's form.
 - End your reply with the path of the hand-off file you wrote and a three-line summary: finding, evidence, next step.
 - Write your fix proposal to `.perf/proposals/NNN-<agent>.json`.

@@ -54,10 +54,10 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Open:** a data pipeline app without a GPU is being built; training and inference need a GPU.
 
 ### VAL-3 Which agents and skills earn their place
-- **Priority:** P1. **Status:** Not started. **Depends on:** VAL-1, COR-3.
+- **Priority:** P1. **Status:** In progress. **Depends on:** VAL-1, COR-3.
 - **Accept:** each group in the audit's agent table is compared with and without, under a rule fixed beforehand. Agents without a measured benefit become skills, are merged or are removed, after the owner's yes.
 - **Tests:** `tests/test_repo.py` (counts, callers).
-- **Open:** no specialist was ever started in a kept session, so its test needs workloads that call for one.
+- **Open:** no specialist was ever started in a kept session. Since D-032 `/perf` calls one for the largest part; the comparison with the flag `specialists` on and off is the first test.
 
 ### VAL-4 The light route reaches plain Claude Code
 - **Priority:** P0. **Status:** Tested. **Depends on:** COR-0, VAL-1.
@@ -190,7 +190,7 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Open:** a merge is blocked only once the owner makes the checks `audit / contracts` and `audit / mutants` required for `main`. Behaviour with a real model and real hardware is not in it.
 
 ### OBS-1 Mission trace with tokens and cost (F15)
-- **Priority:** P2. **Status:** Tested (D-032). **Depends on:** SAFE-5. **Design:** DP-5.
+- **Priority:** P2. **Status:** Tested (D-033). **Depends on:** SAFE-5. **Design:** DP-5.
 - **Accept:** one timeline of commands, agents, skills and tokens per iteration. No server.
 - **Tests:** `tests/test_story.py`, with a recorded session whose totals match the client's own; `tests/client/record_story.py` records it again with a newer client.
 - **Open:** single tool calls and prices are left out. The client's session file has no documented form, so a new version can make the tokens unknown. No real mission has been told with it yet.

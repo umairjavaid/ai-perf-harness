@@ -1,0 +1,235 @@
+"""The one specialist for the largest open part of a light mission: when to call it, which one, and the brief it gets (D-032).
+
+The guides (spec/scenarios.json) name one agent each. perfctl knows the largest part and the guide that fits it, so it names the agent
+as the next step, instead of leaving the choice to Claude. The agent asks for its own brief (`perfctl brief <agent>`), so the
+main conversation, which is read again at every step, holds one line for the call and one short answer.
+
+It is called before the first change to a part of a field, again when the largest part is of another field, and again when a try since the last
+call gained nothing: then the agent that looks for causes across fields, then the one that looks outside the book. An ordinary program needs none until two tries at a part
+gained nothing. MOST calls at most. It advises: nothing here refuses a step. Flag `specialists`: off leaves only the call after two tries.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import delegation, flags, light, memory, roster, scenarios
+from .preflight import inventory_path
+from .state import Mission, read_json, read_jsonl
+
+MOST = 3
+WORTH = 0.20        # a smaller part is not worth a second reading
+UNEXPLAINED = 0.33  # from here the time without a name is the question, not a part
+ALONE = {"ordinary-program", scenarios.GENERAL}  # one Claude solved these in real sessions
+NEXT = ("diagnosis", "research-scout")  # when the field's own agent did not help
+HARNESS = Path(__file__).resolve().parent.parent.parent
+
+
+def _agents() -> dict:
+    return {a["id"]: a for a in roster.load()["agents"]}
+
+
+def fits(m: Mission, name: str) -> bool:
+    """Can this agent help here? The kind of model is known from the guide that names the agent. The hardware counts only when the work runs on this machine."""
+    agent = _agents().get(name)
+    if not agent:
+        return False
+    if light.in_system(m):
+        return True
+    needs = {k: v for k, v in (agent.get("applies_when") or {}).items() if not k.startswith("model_types")}
+    return roster.why_not(dict(agent, applies_when=needs), roster.facts(m)) is None
+
+
+def words_count(m: Mission) -> bool:
+    """Do the names of the parts say which field they are in? The parts of an ordinary program share words with other fields."""
+    if light.in_system(m):
+        return True
+    recipe = read_json(m.root / "recipes" / "main.json", {}) or {}
+    seen = ((read_json(Path((m.baseline() or {}).get("source_run") or m.root / "none")) or {}).get("telemetry") or {}).get("job_seen_on_gpu")
+    return bool(recipe.get("device") != "cpu" and (not recipe.get("device_from") or seen))
+
+
+def calls(m: Mission) -> list[dict]:
+    """[{agent, at}] of the specialists asked in this mission: from the hook, or from the briefs when no hook runs."""
+    known = roster.agent_ids()
+    rows = [{"agent": delegation.role_of(r.get("subagent_type") or "", known), "at": str(r.get("at") or "")} for r in m.delegations() if r.get("phase", "requested") == "requested"]
+    return [r for r in rows if r["agent"]] or [{"agent": r["agent"], "at": r["at"]} for r in read_jsonl(m.root / "briefs.jsonl")]
+
+
+def card(m: Mission, part: str) -> str | None:
+    """The guide for this part: the one Claude read since the best version is in place, because it was chosen after a look at the numbers; the one that the part's name
+    clearly points to; then any earlier one. A guide whose agent was asked already gives way to the part's own name."""
+    names = {r["agent"] for r in calls(m)}
+    read = [g for g in light.guided(m, shown=False) if g != scenarios.GENERAL and scenarios.exists(g)]
+    if read and scenarios.stuck_agent(read[-1]) not in names:
+        return read[-1]
+    near = scenarios.closest(part, scenarios.CLEAR, m.mission()["title"], failures=False) if words_count(m) else None
+    if near:
+        return near
+    ever = [g for shown in (True, False) for g in light.guided(m, ever=True, shown=shown) if scenarios.exists(g)]
+    return next((g for g in reversed(ever) if g != scenarios.GENERAL), ever[-1] if ever else None)
+
+
+def _missed_since(m: Mission, at: str) -> bool:
+    """Did a try gain nothing after this time?"""
+    return any(r["verdict"] == "reject" and str(r.get("at") or "") > at for r in m.ledger()) or any(
+        str(r.get("at") or "") > at and not any(p["faster"] for p in r["parts"]) for r in light.attempts(m))
+
+
+def due(m: Mission) -> dict | None:
+    """{agent, card, part, why} when a specialist is the next step, None when there is none."""
+    if not m.exists() or not light.on(m) or not m.baseline() or m.mission().get("status") != "active":
+        return None
+    asked, auto = calls(m), flags.on("specialists")
+    names = {r["agent"] for r in asked}
+    if len(asked) >= (MOST if auto else 1):
+        return None
+
+    def first(chain, **more):
+        name = next((a for a in chain if a not in names and fits(m, a)), None)
+        return dict(more, agent=name) if name else None
+
+    tries = light.failed_tries(m)
+    part = max(tries, key=tries.get, default=None)
+    if part and tries[part] and _missed_since(m, max((r["at"] for r in asked), default="")):
+        key = card(m, part)
+        if key and key != scenarios.GENERAL and tries[part] >= (light.FAILED_TRIES if key in ALONE or not auto else 1):
+            n = tries[part]
+            return first((scenarios.stuck_agent(key), *NEXT), card=key, part=part, why=f"{n} {'try' if n == 1 else 'tries'} at {part} gained nothing")
+    doc, p = light.leftovers(m), light.next_open(m)
+    if not auto or not doc:
+        return None
+    if doc["unexplained"] >= max(UNEXPLAINED, p["share"] if p else 0):
+        key = card(m, p["name"]) if p else card(m, "")
+        return first(("profiling-triage",), card=key, part=light.REST, why=f"{doc['unexplained']:.0%} of the time has no name") if key and key not in ALONE else None
+    if not p or p["share"] < WORTH:
+        return None
+    key = card(m, p["name"])
+    if not key or key in ALONE:
+        return None
+    return first((scenarios.stuck_agent(key),), card=key, part=p["name"], why=f"{p['name']} is the largest part ({p['share']:.0%})")
+
+
+def call(m: Mission) -> str | None:
+    """The step in one sentence, with the whole call written out."""
+    d = due(m)
+    if not d:
+        return None
+    other = f" (by the guide {d['card']}; if another guide fits better, read that one first and `next` names its agent)" if d["card"] else ""
+    return (f"{d['why'][0].upper() + d['why'][1:]}{other}: before the next change call the Agent tool once with subagent_type \"aiperf:{d['agent']}\" and prompt \"Run `python3 {HARNESS / 'scripts' / 'perfctl.py'} "
+            f"--perf-dir {m.root.resolve()} brief {d['agent']}` and answer as it says.\" It reads in its own context and answers in a few lines with the cause, the proof and the change to try. You make that change and "
+            "check it, or say what you measured against it")
+
+
+def _machine(m: Mission) -> str:
+    mi, recipe = m.mission(), read_json(m.root / "recipes" / "main.json", {}) or {}
+    cmd = recipe.get("command")
+    cmd = " ".join(map(str, cmd)) if isinstance(cmd, list) else str(cmd or "")
+    if light.in_system(m):
+        return (f"Where: a system that is reached only through commands. `{cmd}` measures the number; perfctl runs it, so do not run it yourself"
+                + (f"; commands that begin with `{mi['changes_with']}` change it, so do not run those either" if mi.get("changes_with") else "") + ".")
+    hw = read_json(inventory_path(m), {}) or {}
+    acc, cpu = hw.get("accelerator") or {}, hw.get("cpu") or {}
+    gpus = [str(g.get("name")) for g in acc.get("devices") or acc.get("gpus") or [] if isinstance(g, dict) and g.get("name")]
+    return (f"Where: this machine, folder {m.root.resolve().parent}. Measured command: `{cmd}`. CPU: {cpu.get('model') or cpu.get('name') or 'see the inventory'}. "
+            f"Accelerator: {', '.join(gpus) or acc.get('status') or 'not known'}. All of it: {inventory_path(m)}.")
+
+
+def brief(m: Mission, name: str) -> str:
+    """What the specialist needs, from the record: measured parts, the place, what was tried, its guide and the form of its answer."""
+    d = due(m)
+    p = light.next_open(m)
+    part = d["part"] if d and d["agent"] == name else p["name"] if p else ""
+    tries = light.failed_tries(m)
+    if not (d and d["agent"] == name) and _missed_since(m, (calls(m) or [{"at": ""}])[-1]["at"]) and tries:
+        part = max(tries, key=tries.get)
+    own = [s["id"] for s in scenarios.load()["scenarios"] if s["stuck"] == name]
+    key = d["card"] if d and d["agent"] == name else card(m, part)
+    key = key if key in own or name in NEXT + ("profiling-triage",) or not own else next((g for g in reversed(light.guided(m, ever=True)) if g in own), None)
+    base, slo, mi = m.baseline() or {}, m.mission().get("slo") or {}, m.mission()
+    unit = base.get("unit") or ""
+    L = ["You are asked as an adviser. These rules go before those of your own file:",
+         "- Change nothing: no file of the project, no setting, nothing in the system. Commands that only read are fine; anything heavy goes through `perfctl guard`.",
+         "- Read what decides the cause and stop there, in about eight calls. Write no hand-off file and call nobody.",
+         "- Perfctl measures and decides. Do not claim a gain that nobody measured.", "",
+         f"Goal: {mi.get('title')}. Now {base.get('median', 0):.4g} {unit} ({slo.get('outcome_metric')}, {base.get('direction')} is better)"
+         + (f", target {slo['target']:g}" if slo.get("target") is not None else "") + ".",
+         "Must stay: " + "; ".join([*((mi.get("constraints") or {}).get("work_to_keep") or []), *(f"{g['name']} {g['kind']} {g['limit']:g}" for g in mi.get("guards") or [] if g.get("limit") is not None),
+                                    "the same answer; anything that changes accuracy needs the user's yes"]) + ".", _machine(m), ""]
+    doc = light.leftovers(m)
+    if doc:
+        still = {x["name"] for x in light.open_parts(m, doc)}
+        L += ["Parts of the time now: " + "; ".join(f"{x['name']} {x['share']:.0%}{'' if x['measured'] else ' (claimed, not measured)'}{'' if x['name'] in still else ' (tried, small or explained)'}" for x in doc["parts"])
+              + f"; without a name {doc['unexplained']:.0%}."]
+    reports = sorted((m.root / "outputs").glob("report-*.txt"), key=lambda f: f.stat().st_mtime)[-3:]
+    L += ["What the system printed: " + ", ".join(str(f.resolve()) for f in reports) + "."] if reports else []
+    L += [f"Your question: why does {part or 'the largest part'} take this long, and which one change is likely to cut it most?"]
+    done = [f"- {'kept' if r['verdict'] == 'accept' else 'not kept'} ({r['gain_pct']:+.0f}%, {r['bottleneck']}): {r['change']}" for r in m.ledger()[-8:]]
+    done += [f"- in a copy, {'faster' if any(x['faster'] for x in r['parts']) else 'not faster'} ({', '.join(x['part'] for x in r['parts'])}): {r['attempt']}" for r in light.attempts(m)[-5:]]
+    L += ["Tried in this mission (do not propose a rejected one again):", *done] if done else ["Nothing was tried yet."]
+    try:
+        mine = memory.same_program(m)[:3]
+        past = [] if mine else [h for h in memory.search(f"{part} {mi.get('title')}", limit=8) if h["mission"] != mi.get("title")]
+    except (OSError, ValueError, KeyError):
+        mine = past = []
+    past = [h for h in past if len(h["why"]["words"]) > 1][:3]
+    L += ["Earlier missions on this program:", *(f"- {memory.line(e)}" for e in mine)] if mine else []
+    L += ["Missions on other programs, a hint only, because the conditions may differ:", *(f"- {h['result']} ({h['gain_pct']:+.0f}%, {h['bottleneck']}): {h['change']}" for h in past)] if past else []
+    if key:
+        L += ["", "The guide that fits:", *(x for x in scenarios.answer(key).splitlines() if not x.startswith(("Read if needed:", "Tested:")))]
+    agent = _agents().get(name) or {}
+    more = [s for s in (next((c["more"] for c in scenarios.load()["scenarios"] if c["id"] == key), []) if key else []) if s not in agent.get("harness_skills", [])]
+    if more:
+        L += ["Not loaded with you, read it if the guide points there: " + ", ".join(str(HARNESS / "skills" / s / "SKILL.md") for s in more) + "."]
+    L += ["", "End with exactly these lines, 150 words at most in all, and nothing after them:", "Cause: <what limits it>", "Proof: <the number or line that shows it, and where you read it>",
+          "Change: <the one change to make, with the exact file and lines, setting or command>", "Expect: <which part falls, and roughly how far>", "If not: <what the result would mean, and what to look at next>",
+          "When nothing you read shows the cause, say so in Cause and name the one measurement that would show it in Change."]
+    return "\n".join(L)
+
+
+# Agents that no guide names: the step that calls each, and the file that says so. perfctl itself does their work on /perf.
+METHOD = {
+    "intake": ("a goal that has no number yet, on the team routes", "commands/perf-team.md"),
+    "context-inventory": ("the description of the workload, on the team routes", "commands/perf-team.md"),
+    "chief-performance-engineer": ("the role the main session takes", "commands/perf-mission.md"),
+    "optimization-planner": ("the contract for one change, on the team routes", "commands/perf-team.md"),
+    "verification": ("judging a change, on the team routes", "commands/perf-team.md"),
+    "recorder": ("the ledger, on the full team route", "commands/perf-mission.md"),
+    "explainer-report": ("the summary for the user, `/perf-report`", "commands/perf-report.md"),
+    "guardrails-governance": ("a change to a live system, `/perf-approve`", "commands/perf-approve.md"),
+    "deployment": ("a model that nothing serves yet, `/perf-deploy`", "commands/perf-deploy.md"),
+}
+
+
+def routes() -> dict:
+    """Which problem leads to each agent and skill: {agents: {id: {perf: [guide], step, where}}, skills: {name: {guides, agents}}}."""
+    doc, agents = scenarios.load()["scenarios"], _agents()
+    a = {k: {"guides": [s["id"] for s in doc if s["stuck"] == k], "step": "", "where": ""} for k in agents}
+    a["profiling-triage"].update(step="a third of the time or more has no name", where="scripts/aiperf/specialist.py")
+    a["diagnosis"].update(step="a change gained nothing, although the agent of that field was asked", where="scripts/aiperf/specialist.py")
+    a["research-scout"].update(step="the changes that `diagnosis` named gained nothing either", where="scripts/aiperf/specialist.py")
+    for k, (step, where) in METHOD.items():
+        a[k].update(step=step, where=where)
+    s = {p.parent.name: {"guides": [c["id"] for c in doc if p.parent.name in c["more"]], "agents": [k for k, v in agents.items() if p.parent.name in v["harness_skills"]]}
+         for p in sorted((HARNESS / "skills").glob("*/SKILL.md"))}
+    return {"agents": a, "skills": s}
+
+
+def on_perf(r: dict) -> set:
+    """The agents that `/perf` itself can lead to: by a guide, or by a rule of `due`."""
+    return {k for k, v in r["agents"].items() if v["guides"] or v["where"].endswith("specialist.py")}
+
+
+def markdown() -> str:
+    """docs/ROUTES.md, written from the roster and the guides so that they cannot differ."""
+    r = routes()
+    perf = on_perf(r)
+    skills = {k: [a for a in v["agents"] if a in perf] for k, v in r["skills"].items()}
+    reach = [k for k, v in r["skills"].items() if v["guides"] or skills[k]]
+    out = ["# Which problem leads to which agent and skill", "", "Written by `perfctl routes --markdown > docs/ROUTES.md` from `spec/roster.json` and `spec/scenarios.json`. Do not edit it by hand.", "",
+           "On `/perf`, perfctl names the agent as the next step (`scripts/aiperf/specialist.py`, D-032). A route is a way to be called. It does not show that the call helps: that is not measured yet.", "",
+           f"`/perf` can lead to {len(perf)} of {len(r['agents'])} agents and to {len(reach)} of {len(r['skills'])} skills. The others belong to a step that perfctl does itself on `/perf`, or to another command.", "",
+           "## Agents", "", "| Agent | Called on `/perf` for these guides | Other step that calls it |", "| --- | --- | --- |"]
+    out += [f"| `{k}` | {', '.join(v['guides']) or ('see the step' if k in perf else 'no')} | {v['step']} |" for k, v in r["agents"].items()]
+    out += ["", "## Skills", "", "| Skill | Guides that name it | Loaded with these agents |", "| --- | --- | --- |"]
+    out += [f"| `{k}` | {', '.join(v['guides'])} | {', '.join(v['agents'])} |" for k, v in r["skills"].items()]
+    return "\n".join(out)

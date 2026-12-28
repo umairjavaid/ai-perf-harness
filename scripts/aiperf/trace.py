@@ -22,6 +22,7 @@ from .state import Mission, append_jsonl, keep_out_of_git, read_json, write_json
 
 LOG, USAGE = "trace.jsonl", "usage.json"
 VIEWS = {"status", "story", "missions", "stats", "flags", "check-live", "recipe-hash", None}  # looking at a mission is no step of it
+NAMES_THE_NEXT = {"measure", "check", "time", "left", "next", "use", "where"}  # these print the next step, which may be to call a specialist
 SKILL = re.compile(r"skills/([a-z0-9][\w-]*)/SKILL\.md")
 COUNTS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
 
@@ -68,7 +69,9 @@ def _add(m: Mission, row: dict) -> None:
 # ------------------------------------------------------------------ what perfctl and the hooks write
 
 def command(argv: list[str], began: float, ended: float, code) -> None:
-    """One row for a perfctl command that has ended. Never raises: a log that fails must not change how a command ends."""
+    """One row for a perfctl command that has ended, without its arguments: they may hold a password, and the record has what counts.
+
+    Never raises: a log that fails must not change how a command ends."""
     try:
         argv, folder = list(argv), None
         while argv and argv[0].startswith("-"):
@@ -78,16 +81,22 @@ def command(argv: list[str], began: float, ended: float, code) -> None:
         m = Mission(Path(folder) if folder else None)
         if off() or not argv or argv[0] in VIEWS or not m.exists():
             return
-        said = " ".join(redact.likely(code).split())[:300] if isinstance(code, str) else None
-        _add(m, {"kind": "command", "at": iso(began), "seconds": round(ended - began, 3), "command": argv[0],
-                 "args": " ".join(redact.likely(" ".join(argv[1:])).split())[:200], "exit": 1 if said else code or 0, **({"said": said} if said else {})})
+        said = " ".join(redact.clean(code).split())[:300] if isinstance(code, str) else None
+        _add(m, {"kind": "command", "at": iso(began), "seconds": round(ended - began, 3), "command": argv[0], "exit": 1 if said else code or 0, **({"said": said} if said else {}), **(_named(m) if not code and argv[0] in NAMES_THE_NEXT else {})})
     except Exception:  # noqa: BLE001
         pass
 
 
-def reminder(m: Mission, text: str, at: str) -> None:
+def _named(m: Mission) -> dict:
+    """The specialist that this command's next step asked Claude to call, so that a call that never came shows."""
+    from . import specialist
+    d = specialist.due(m)
+    return {"named": d["agent"], "because": redact.clean(d["why"])[:200]} if d else {}
+
+
+def reminder(m: Mission, at: str) -> None:
     if not off() and m.exists():
-        _add(m, {"kind": "reminder", "at": at, "text": " ".join(redact.likely(text).split())[:200]})
+        _add(m, {"kind": "reminder", "at": at})
 
 
 def session(m: Mission, data: dict, at: str) -> None:

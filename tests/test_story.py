@@ -162,6 +162,14 @@ class MissionTest(unittest.TestCase):
         self.assertIn("Tokens, skills and the model are not known", text)
         self.assertIn("2 checked, 1 kept, 1 dropped", text)
 
+    def test_a_specialist_that_was_named_and_not_called_shows(self):
+        at = lambda t, name=None: {"named": name, "because": "io is the largest part (60%)", "to": t}  # noqa: E731
+        told = lambda commands, *agents: [(x["agent"], x["called"]) for x in story._named(commands, [{"agent": n, "at": t} for n, t in agents])]  # noqa: E731
+        self.assertEqual(told([at(10.4, "io"), at(20.1, "io"), at(30.0)]), [("io", False)])  # said again is not named again
+        self.assertEqual(told([at(10.4, "io"), at(30.0)], ("io", 10)), [("io", True)])
+        self.assertEqual(told([at(10.4, "io"), at(20.1, "nccl")], ("nccl", 25)), [("io", False), ("nccl", True)])
+        self.assertEqual(told([at(10.4), at(30.0)], ("io", 15)), [])
+
     def test_work_without_a_mission_does_not_look_like_no_work(self):
         self.client.person("/perf make the cluster faster")
         self.s._hook("prompt_submit", prompt="/perf make the cluster faster")

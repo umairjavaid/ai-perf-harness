@@ -33,7 +33,7 @@ def bash(cmd):
 def script(copy: Path) -> list:
     done = '--less none --does "app.py: score sums every row"'
     return [
-        bash(f'{P} start "faster scoring" --guide ordinary-program --keep "loads the scores" --run "python3 app.py" --output out.json --device cpu --memory-gb 0.5'),
+        bash(f'{P} start "faster scoring" --guide gpu-waits-for-data --keep "loads the scores" --run "python3 app.py" --output out.json --device cpu --memory-gb 0.5'),
         "The goal is ready. Please confirm it.",
         bash(f"{P} measure"),
         ("Skill", {"skill": "aiperf:regime-diagnosis"}),

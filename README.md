@@ -58,7 +58,7 @@ No project at hand? Try [the sample program](examples/first_run/README.md), whic
 
 There are two ways to work. Both use the same `perfctl`, hooks and record.
 
-**`/perf`, the default on one machine.** One Claude does the work, because the full team was slow and used many tokens. When it gets stuck, `perfctl stuck` names the one specialist to ask. For a system that Claude reaches only through commands, `start --system` keeps the same record, but `perfctl` cannot undo a change there.
+**`/perf`, the default on one machine.** One Claude does the work, because the full team was slow and used many tokens. For the largest part of the time, `perfctl next` names the one specialist that fits, and Claude calls it with a short brief from the record. It advises; Claude changes and `perfctl` checks. A specialist has not been tried in a real session yet. [Which problem leads to which agent](docs/ROUTES.md). For a system that Claude reaches only through commands, `start --system` keeps the same record, but `perfctl` cannot undo a change there.
 
 ```
 /perf "make this faster"
@@ -182,7 +182,7 @@ Claude runs these for you, except the ones marked as yours. In a plugin install,
 | `perfctl time`, `where`, `left` | times the parts; profiles; lists what remains |
 | `perfctl check` | times a version, compares its answer, then keeps or undoes it |
 | `perfctl use N`, `use best`, `use original` | puts any version back, also after the mission |
-| `perfctl stuck`, `mode quick` | names the specialist to ask; hands the mission to the team |
+| `perfctl stuck`, `mode quick` | lists the specialists that fit; hands the mission to the team |
 | **Team** | |
 | `perfctl init`, `recipe init`, `baseline` | sets up a mission, its benchmark and its starting point |
 | `perfctl checklist`, `rank` | quick wins for this machine; the parts by how much they can give |
