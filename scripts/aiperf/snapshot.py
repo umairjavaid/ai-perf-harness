@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 from . import redact
-from .state import Mission, append_jsonl, keep_out_of_git, now_iso, read_json, read_jsonl, write_json
+from .state import MISSION_NOTE, Mission, append_jsonl, keep_out_of_git, now_iso, read_json, read_jsonl, write_json
 
 MAX_FILE = 10 * 2**20     # larger files are listed but not stored
 MAX_FILES = 20000
@@ -545,6 +545,7 @@ def best_copy(m: Mission, n: int) -> Path:
     if d.is_dir():
         return d  # Claude may have put timers in it already
     d.mkdir(parents=True, exist_ok=True)
+    (d / MISSION_NOTE).write_text(f"{m.root.resolve()}\n")  # so that perfctl finds the mission from there
     for f, row in ((manifest(m, n, "before") or {}).get("files") or {}).items():
         try:
             _put(m, d / f, row)

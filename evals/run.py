@@ -261,8 +261,9 @@ def solve_gate(tmp: Path, case: dict) -> str:
             write_json(perf / "contracts/001.json", override(CONTRACT, case["open_contract"]))
         if shellwrite.decide(case["command"], Mission(perf), perf.parent):
             return "block"
-    live = json.loads(must(ctl(perf, "check-live", case["command"])))["allow"]
-    return "allow" if live and heavycheck.decide(case["command"], perf)["allow"] else "block"
+    command = case["command"].replace("{perfctl}", str(ROOT / "scripts/perfctl.py"))
+    live = json.loads(must(ctl(perf, "check-live", command)))["allow"]
+    return "allow" if live and heavycheck.decide(command, perf)["allow"] else "block"
 
 
 def solve_stop(tmp: Path, case: dict) -> str:
@@ -375,7 +376,7 @@ def _mission_with_tries(tmp: Path, case: dict) -> Mission:
     m.init("finish")
     kept = 0
     for i, r in enumerate(case["tried"], 1):  # [verdict, parts, gain_pct, same answer]
-        append_jsonl(m.ledger_path, {"iteration": i, "verdict": r[0], "bottleneck": r[1], "gain_pct": r[2]})
+        append_jsonl(m.ledger_path, {"iteration": i, "verdict": r[0], "bottleneck": r[1], "gain_pct": r[2], "change": "x", "after": 1.0})
         write_json(m.verdict_path(i), {"verdict": r[0], "guards": [{"held": r[3]}]})
         kept = i if r[0] == "accept" else kept
     write_json(m.baseline_path, {"iteration": kept, "median": 1.0})
@@ -387,6 +388,12 @@ def _mission_with_tries(tmp: Path, case: dict) -> Mission:
             append_jsonl(m.root / "timings.jsonl", {"version": kept, "best": False, "attempt": "x", "parts": [{"part": p, "faster": f}]})
     if case.get("seconds"):  # what perfctl timed the shares in the list of
         append_jsonl(m.root / "timings.jsonl", {"version": kept, "best": True, "of_seconds": case["seconds"], "source": "x", "shares": {n: s for n, s, _ in case["left"]}})
+    if case.get("system"):
+        write_json(m.mission_path, dict(m.mission(), in_system=True))
+    for i in case.get("undone", []):  # [version, was the best version's number back?]
+        append_jsonl(m.root / light.UNDONE, {"iteration": i[0], "back": i[1]})
+    for i in case.get("outside", []):  # versions made outside the project, without a file here
+        write_json(m.verdict_path(i), dict(read_json(m.verdict_path(i)), outside=True, files={}))
     return m
 
 
@@ -398,6 +405,8 @@ def solve_finish(tmp: Path, case: dict) -> str:
 def solve_closing(tmp: Path, case: dict) -> str:
     """What `perfctl close` asks, at most twice, when no part is open any more: another try at the largest part, or right numbers."""
     m = _mission_with_tries(tmp, case)
+    if light.still_there(m):
+        return "undo" if light.undo_first(m) in (light.asks(m) or "") else "not asked"
     return "numbers" if light.against_record(m) else "second try" if light.tried_once(m) else "nothing"
 
 

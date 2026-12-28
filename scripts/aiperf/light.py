@@ -19,11 +19,13 @@ import datetime as _dt
 import json
 import re
 import shlex
+from pathlib import Path
 
 from . import hwprobe, journal, snapshot, stats
 from . import verdict as V
 from .state import Mission, append_jsonl, now_iso, read_json, read_jsonl, write_json
 
+UNDONE = "undone.jsonl"  # changes in a system that were taken back, and the measurement after it
 MIN_TRIALS, MAX_TRIALS = 3, 5
 QUIET_PCT = 2.0      # with MIN_TRIALS runs this close together, more of them say nothing new
 CLEAR_GAIN_PCT = 20  # from here a gain may be judged against the earlier runs; below it the two versions run in turn
@@ -50,6 +52,10 @@ SPLIT = "Time every part of the best version with `perfctl time -- <command>`; t
 # The same for a system that is reached only through commands: nothing here can be copied, timed inside or put back.
 SYSTEM_SPLIT = ("Let the system say where its time goes: `perfctl time -- <its command that shows that>` prints and keeps the report; then `perfctl left \"<part>=<number in "
                 "it>\" ... --from <report>` makes the list. A number is a time in the goal's unit, or a share with %")
+# A guide narrows what is measured to what it covers, so a system gets one look at everything before it.
+WIDE_LOOK = ("before the guide narrows it, one short look at every layer, with commands that only read, several in one call: the work itself (how much, how large, what waits for what), the limits "
+             "set on it (CPU, memory, quotas, priorities), the host and what else runs there, the devices (use, clocks, errors), the storage, the network. What is out of line there, and time "
+             "that no part explains, counts also when the guide does not name it")
 TIME = ("`perfctl time -- <command>` runs a scratch copy with timers that prints a line `<part>=<seconds>` for each part and still gives the program's answer, and records them; "
         "then name the part without a number")
 PART = '--part "<part>"'
@@ -74,6 +80,28 @@ def in_system(m: Mission) -> bool:
     return bool((read_json(m.mission_path, {}) or {}).get("in_system"))
 
 
+def still_there(m: Mission) -> list:
+    """Changes that were not kept, were made outside this folder, and that no measurement shows as undone: perfctl cannot take them out itself."""
+    back = {r["iteration"] for r in read_jsonl(m.root / UNDONE) if r["back"]}
+    out = []
+    for r in m.ledger():
+        if r["verdict"] != "reject" or r["iteration"] in back:
+            continue
+        v = read_json(m.verdict_path(r["iteration"]), {}) or {}
+        if in_system(m) or v.get("outside") and not v.get("files"):
+            out.append({"version": r["iteration"], "change": r["change"], "after": r["after"]})
+    return out
+
+
+def undo_first(m: Mission) -> str | None:
+    """What to do about them, in one sentence."""
+    left = still_there(m)
+    if not left:
+        return None
+    return (f"not kept, and as far as the record shows still active where you made it: {'; '.join(x['change'][:80] for x in left)}. perfctl cannot undo what was changed outside this folder. Undo it with "
+            f"that system's own command, then `perfctl use best --undid \"<that command>\"`{', one --undid for each,' if len(left) > 1 else ''} measures once more and records it")
+
+
 def split(m: Mission) -> str:
     return SYSTEM_SPLIT if in_system(m) else SPLIT
 
@@ -83,7 +111,7 @@ def split_again(m: Mission) -> str:
     used = next((r["source"] for r in reversed(read_jsonl(m.root / "timings.jsonl")) if r.get("best") and r.get("shares") and r.get("of_seconds") and not r.get("of_the_copy")), None)
     if in_system(m) or not used:
         return split(m)
-    return (f"{SPLIT}. You timed the version before with `{used[:120]}`: make the same change in that copy and run it again. One change moves time between "
+    return (f"{SPLIT}. You timed the version before with `{used[:120]}`: make the same change in that copy and run it again with `perfctl time --`; from the next change on, `check ... --time \"<that command>\"` does both in one call. One change moves time between "
             "parts, so nothing is worked out from the old times")
 
 
@@ -445,6 +473,17 @@ def _with_quoted(text: str) -> list[str]:
     return out
 
 
+PAIR = re.compile(r"(?<![\w.])([A-Za-z][\w./%-]*(?: [A-Za-z(][\w./%()-]*){0,4})(?:\s*[:=]\s*|\s+(?=-?\d[\d.,]*\s?(?:[a-zA-Z%]+(?:/[a-zA-Z]+)?)))(-?\d+(?:,\d{3})*(?:\.\d+)?)(?![\w.]*[:-]\d)")
+
+
+def said_numbers(text: str) -> dict:
+    """{name: [numbers]} from lines such as `p95 latency: 412 ms, throughput 38 req/s`; a name is written like a field: p95_latency."""
+    out: dict = {}
+    for name, number in PAIR.findall(text):
+        out.setdefault(re.sub(r"\W+", "_", name.lower()).strip("_"), []).append(float(number.replace(",", "")))
+    return out
+
+
 def is_time(line: str) -> bool:
     return bool(LINE.match(line)) or any(isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 for v in _fields(line).values())
 
@@ -491,7 +530,7 @@ def beside_copy(m: Mission, cmd: list) -> str | None:
     """Why these times do not count for the best version: the project holds a change that was not checked, `check` has put the best version into a
     folder, and this command does not use that folder. It may run the changed files, or the image that they name."""
     folder = snapshot.copy_folder(m, m.next_iteration())
-    if not folder.is_dir() or not edits(m) or any(re.search(r"(?<![\w.-])" + re.escape(folder.name) + r"(?![\w.-]|/\.\.)", t) for t in _command_texts({"command": cmd}, snapshot.project(m))[0]):
+    if not folder.is_dir() or not edits(m) or folder.resolve() in (Path.cwd(), *Path.cwd().parents) or any(re.search(r"(?<![\w.-])" + re.escape(folder.name) + r"(?![\w.-]|/\.\.)", t) for t in _command_texts({"command": cmd}, snapshot.project(m))[0]):
         return None
     return f"the project has changes that were not checked yet, and this command does not use the best version in {folder}, so nothing shows which version it timed"
 
@@ -1017,8 +1056,11 @@ def only_said(m: Mission) -> str | None:
 
 def asks(m: Mission) -> str | None:
     """What `close` asks before a part is given up on words, or after one lost try. It asks at most twice in a mission, and `next` says it too."""
-    if in_system(m) and not leftovers(m) or spent(m) or (read_json(m.mission_path, {}) or {}).get("sent_back", 0) >= MOST_REFUSALS:
+    if (read_json(m.mission_path, {}) or {}).get("sent_back", 0) >= MOST_REFUSALS:
         return None
+    there = undo_first(m)
+    if there or in_system(m) and not leftovers(m) or spent(m):
+        return there
     said, once = only_said(m), tried_once(m)
     if said == REST:
         first = (f"the reason for the {leftovers(m)['unexplained']:.0%} without a name has no number, or one that covers less than half of it. Measure it, such as the same command with an empty program, "
@@ -1196,7 +1238,8 @@ def advise(m: Mission) -> dict:
     if not todo and not ask:
         return {"action": "close", "why": stuck + "Every big part was tried or has a reason. Run `perfctl close`"}
     but = ", except what `not_covered` names" if snapshot.not_covered(m) else ""
-    back = ("" if not misses(m) else "not kept: undo that change with the system's own command, unless it did so itself. " if in_system(m) else
+    there = undo_first(m)
+    back = (there + ". " if there and there != ask else "" if there or not misses(m) or in_system(m) else
             f"not kept, so the best version is back in place{but}; `perfctl use {led[-1]['iteration']}` brings yours back for a repair. ")
     back += stuck
     if not leftovers(m):
@@ -1204,7 +1247,7 @@ def advise(m: Mission) -> dict:
         if led and led[-1]["verdict"] == "accept" and "," in str(led[-1]["bottleneck"]):
             back += "several parts changed at once, so time them again: each gets its own before and after. "
         if in_system(m):
-            return {"action": "change", "why": f"{back}where do the {b['median']:.4g} {b.get('unit') or ''} go? {SYSTEM_SPLIT}. Then make one change to the largest part and `perfctl check` it"}
+            return {"action": "change", "why": f"{back}where do the {b['median']:.4g} {b.get('unit') or ''} go? {'' if led else WIDE_LOOK[0].upper() + WIDE_LOOK[1:] + '. '}{SYSTEM_SPLIT}. Then make one change to the largest part and `perfctl check` it"}
         again = split_again(m)
         if again != split(m):
             return {"action": "change", "why": f"{back}where do the {b['median']:.3g} {b.get('unit') or ''} go now? {again}. Then one change to the largest part"}

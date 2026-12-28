@@ -29,6 +29,12 @@ def _store(session: str) -> Path:
     return base / "pending" / f"perf-{hashlib.sha256(session.encode()).hexdigest()[:16]}.json"
 
 
+def watched(session: str | None) -> dict | None:
+    """What is known about this session since /perf was called in it; None when it was not."""
+    f = _store(session or "")
+    return read_json(f) if session and f.is_file() else None
+
+
 def called(prompt: str) -> bool:
     return bool(CALLED.match(prompt.lstrip()))
 
@@ -63,7 +69,7 @@ def after(m: Mission, session: str | None, cmd: str, result=None) -> str | None:
     opened = mi.get("status") not in (None, "done", "stopped")
     if "perfctl" in cmd:
         if opened:  # reading a guide opens nothing
-            write_json(f, {"alone": 0, "had_one": True})
+            write_json(f, dict(seen, alone=0, had_one=True))
             if seen.get("wanted") and (mi.get("slo") or {}).get("nobody_named_a_number") and not m.baseline():
                 return (f"aiperf: the mission has no target, and the user wrote \"{seen['wanted']}\". If that is about the number you measure, run the same `start` again with `--target <that number, in the unit of the "
                         "metric>` (a factor: `--ratio`, 0.5 for half the time) before the user confirms; it replaces this mission")
@@ -71,9 +77,13 @@ def after(m: Mission, session: str | None, cmd: str, result=None) -> str | None:
     if not opened and seen.get("had_one"):
         return None  # this session closed its mission: the next /perf asks for the next one
     n = seen["alone"] + 1
-    write_json(f, dict(seen, alone=n))
+    run, fields = _measures(cmd, result)
+    seen = dict(seen, alone=n, **({"run": run, "fields": fields} if run else {}))
+    write_json(f, seen)
     if not opened:
-        return opening(cmd, result, seen.get("wanted")) if n in IN_FULL else f"aiperf: still no mission open, so this is not measured or compared. Open it now: `python3 {PERFCTL} start ...`, as said before" if n <= SHORT_UNTIL else None
+        goal = f", and the user wants \"{seen['wanted']}\"" if seen.get("wanted") else ""
+        return opening(m, seen) if n in IN_FULL else (f"aiperf: still no mission open, so this is not measured or compared{goal}. Open it now: `python3 {PERFCTL} start ...`, as said before"
+                                                      if n <= SHORT_UNTIL or n % 5 == 0 else None)
     if not light.on(m):
         return None
     if not m.baseline():
@@ -122,7 +132,7 @@ def before_the_guide(m: Mission) -> str:
     if m.exists() and m.status() not in ("done", "stopped"):
         return ""
     return ("Step 1, your next command, if something is to get faster, leaner or cheaper: open the mission. It measures and records what the guide below asks for.\n"
-            + _ways() + "\n\nStep 2, the guide:\n")
+            + _ways() + "\n\nIn a system reached only through commands, " + light.WIDE_LOOK + ".\n\nStep 2, the guide:\n")
 
 
 def _same_start(cmd: str, named: str) -> bool:
@@ -131,9 +141,24 @@ def _same_start(cmd: str, named: str) -> bool:
     return any(s["tokens"][:len(want)] == want for s in livecheck.segments(cmd))
 
 
-def opening(cmd: str = "", result=None, number: str | None = None) -> str:
+PROGRAMS = {".py", ".sh", ".c", ".cc", ".cpp", ".cu", ".cuh", ".h", ".rs", ".go", ".js", ".ts", ".java", ".jl", ".rb", ".cs", ".swift", ".kt", ".scala", ".r", ".ipynb"}
+
+
+def _no_program(m: Mission) -> bool:
+    """Does the project folder hold no source file near the top? Then what is to get faster is somewhere else."""
+    root = m.root.parent
+    try:
+        near = [*root.iterdir(), *(x for d in root.iterdir() if d.is_dir() and not d.name.startswith(".") for x in d.iterdir())]
+    except OSError:
+        return False
+    return not any(p.suffix.lower() in PROGRAMS or p.name in ("Makefile", "Dockerfile", "CMakeLists.txt") for p in near if p.is_file())
+
+
+def opening(m: Mission, seen: dict) -> str:
+    far = ("There is no program in this folder, and none is needed: a mission is just as much for a system that you reach through commands, and perfctl measures it by running its own command. "
+           if _no_program(m) else "")
     return ("aiperf: no mission is open, so nothing of this work is measured, compared or on record. If the user wants something faster, leaner or cheaper, open it with your next "
-            "command, also when you already see the cause; it prints the guide that fits. One of:\n" + _ways(cmd, result, number))
+            "command, also when you already see the cause; it prints the guide that fits. " + far + "One of:\n" + _ways(seen))
 
 
 def _guides(root: Path) -> Path:
@@ -160,22 +185,24 @@ def guide_before(m: Mission) -> str | None:
 
 
 def _measures(cmd: str, result) -> tuple[str, list]:
-    """The command that just ran and the numbers it printed as JSON, when it is one plain command: then it may be the one to measure with."""
+    """The command that just ran and the numbers it printed, when it is one plain command: then it may be the one to measure with."""
     fields = [k for line in said(result).splitlines() for k, v in light._fields(line).items() if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    fields = fields or [k for k, v in light.said_numbers(said(result)).items() if len(v) == 1]  # in plain words, each once
     if any(re.search(r"\.(?:py|sh|js|ts|rb|pl|R|jl)$", t) and not t.startswith("/") for t in cmd.split()):
         return "", []  # a program of this folder: both ways are open
     plain = len(livecheck.segments(cmd)) == 1 and not re.search(r"[|<>;&$`\n]", cmd) and likely(cmd) == cmd
     return (cmd.strip(), list(dict.fromkeys(fields))[:8]) if fields and plain else ("", [])
 
 
-def _ways(cmd: str = "", result=None, number: str | None = None) -> str:
+def _ways(seen: dict | None = None) -> str:
+    seen = seen or {}
+    number, run, fields = seen.get("wanted"), seen.get("run"), seen.get("fields") or []
     p = f"python3 {PERFCTL} start"
     goal = f" --target <the number in the user's \"{number}\">" if number else " --target <the user's number, if they named one>"
-    run, fields = _measures(cmd, result)
     if run:
-        return (f"- your last command printed numbers ({', '.join(fields)}). If it measures what the user cares about: `{p} \"<goal>\" --system --run {shlex.quote(run)} --metric <one of them>{goal} "
+        return (f"- `{run}` printed numbers ({', '.join(fields)}). If it measures what the user cares about: `{p} \"<goal>\" --system --run {shlex.quote(run)} --metric <one of them>{goal} "
                 "--guard <another one>=min:<limit> --changes-with \"<first words of the command that changes the system>\" --keep \"<work that must stay>\"`\n"
-                "- otherwise the same with the command that does. If what you change is a program in this folder: without --system and --changes-with, and with --output <result file> in place of --guard")
+                "- otherwise the same with the command that does, in its JSON form if it has one. If what you change is a program in this folder: without --system and --changes-with, and with --output <result file> in place of --guard")
     return (f"- the program is in this folder: `{p} \"<goal>\" --run \"<command>\" --output <result file, or - for what it prints>{goal} --keep \"<work that must stay>\"`\n"
-            f"- a system reached only through commands: `{p} \"<goal>\" --system --run \"<command that prints the number as JSON lines>\" --metric <its field>{goal} --guard <another field>=min:<limit> "
+            f"- a system reached only through commands: `{p} \"<goal>\" --system --run \"<command that prints the number>\" --metric <its field>{goal} --guard <another field>=min:<limit> "
             "--changes-with \"<first words of the command that changes the system>\" --keep \"<work that must stay>\"` (run that command once first if you do not know its fields)")

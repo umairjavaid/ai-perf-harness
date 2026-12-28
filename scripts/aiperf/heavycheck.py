@@ -152,8 +152,11 @@ def decide(cmd: str, perf_dir=None) -> dict:
     if os.environ.get("AIPERF_HEAVY_GATE", "on").strip().lower() in ("off", "0", "false", "no"):
         return {"allow": True, "what": None, "reason": "heavy gate disabled"}
     def said(s: dict) -> str:
-        """The command without its JSON arguments: they are data that a program is given (a report, a request), not something it starts."""
-        return s["text"] if not any(map(_json, s["tokens"])) else " ".join(t for t in s["tokens"] if not _json(t))
+        """The command without its JSON arguments, which are data that a program is given (a report, a request), and without where its output goes."""
+        toks = s["tokens"]
+        if s.get("nested"):
+            return s["text"] if not any(map(_json, toks)) else " ".join(t for t in toks if not _json(t))
+        return " ".join(t for i, t in enumerate(toks) if not _json(t) and not re.match(r"\d*(?:>>?|<)", t) and not (i and re.fullmatch(r"\d*(?:>>?|<)", toks[i - 1])))
 
     # Judge each command in the line: a guard on one does not cover its neighbour.
     names = recipe_scripts(perf_dir)

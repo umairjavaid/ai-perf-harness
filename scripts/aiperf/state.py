@@ -45,6 +45,9 @@ def now_iso() -> str:
     return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat()
 
 
+MISSION_NOTE = ".aiperf-mission"
+
+
 def perf_dir(start: str | os.PathLike | None = None) -> Path:
     env = os.environ.get("PERF_DIR")
     if env:
@@ -53,6 +56,14 @@ def perf_dir(start: str | os.PathLike | None = None) -> Path:
     for p in [base, *base.parents]:
         if (p / ".perf").is_dir():
             return p / ".perf"
+        if p.name.startswith("aiperf-best-"):  # the best version's copy, made by snapshot.best_copy: its mission is the project's
+            try:
+                note = p / MISSION_NOTE
+                home = Path(note.read_text().strip())
+                if note.stat().st_uid == os.getuid() and home.name == ".perf" and home.is_dir():
+                    return home
+            except (OSError, AttributeError):
+                pass
     return base / ".perf"
 
 

@@ -42,6 +42,7 @@ class NudgeTest(unittest.TestCase):
         self.hook("prompt_submit.py", prompt="/aiperf:perf make the job faster")
         self.assertEqual(self.ran("ls -la"), "")  # reading the program comes first
         said = [self.ran("./jobctl status") for _ in range(4)]
+        self.assertIn("no program in this folder, and none is needed", said[0])
         self.assertEqual(self.ran("python3 /x/perfctl.py scenario general"), "")  # reading a guide opens nothing, so the count goes on
         said += [self.ran("./jobctl status") for _ in range(8)]
         self.assertEqual([i for i, x in enumerate(said, 1) if "start \"<goal>\" --system" in x], list(nudge.IN_FULL))
@@ -107,6 +108,7 @@ class NudgeTest(unittest.TestCase):
         said = self.ran("./jobctl bench --short", tool_response={"stdout": '{"p95_ms": 41, "completed": 200, "ok": true}\n'})
         self.assertIn("--system --run './jobctl bench --short' --metric <one of them> --target <the number in the user's \"under 30 ms\">", said)
         self.assertIn("(p95_ms, completed)", said)
+        self.assertEqual(nudge._measures("./jobctl bench", {"stdout": "p95 latency: 41 ms, completed 200 requests\n"})[1], ["p95_latency", "completed"])
         for cmd, out in (("./jobctl bench | tail -1", '{"p95_ms": 41}'), ("python3 app.py", '{"p95_ms": 41}'), ("./jobctl set", "done")):
             self.assertEqual(nudge._measures(cmd, {"stdout": out}), ("", []), cmd)
 
@@ -118,6 +120,11 @@ class NudgeTest(unittest.TestCase):
         self.assertIn('the user wrote "at least 3x"', self.ran("python3 /x/perfctl.py start x"))
         self.s.run(start + " --ratio 0.33")
         self.assertEqual(self.ran("python3 /x/perfctl.py start x"), "")
+
+    def pre(self, cmd, **more):
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/hooks/pre_bash.py")], input=json.dumps(dict(more, cwd=str(self.s.dir), session_id="s1", tool_name="Bash", tool_input={"command": cmd})),
+                           env=self.env, capture_output=True, text=True)
+        return r.returncode, r.stderr
 
     def test_numbers_that_are_no_target(self):
         for text, want in (("3 files, make it faster", None), ("p95 under 200 ms, please", "under 200 ms"), ("throughput > 1,000 req/s", "> 1,000 req/s"), ("run 2 times faster", "2 times faster")):

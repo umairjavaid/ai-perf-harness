@@ -6,6 +6,7 @@ this host or kube context as the sandbox.
 """
 from __future__ import annotations
 
+import json
 import re
 import shlex
 from pathlib import Path
@@ -296,6 +297,43 @@ def stores_text(cmd: str) -> bool:
     return all(stores(s["tokens"]) for s in segments(cmd))
 
 
+def _said(s: dict) -> str:
+    """The command without its JSON arguments: a report that names a command is data, unless the program runs text that it is given.
+    The same for the words that perfctl only writes down."""
+    toks, i = s["tokens"], program(s["tokens"])
+    words = _noted(s, toks, i)
+    if words:
+        return " ".join("words" if k in words else t for k, t in enumerate(toks))
+    if s["nested"] or i is None or UNKNOWN.search(toks[i]) or _runs_text(toks) or not any(map(_json, toks)):
+        return s["text"]
+    return " ".join(t for t in toks if not _json(t))
+
+
+NOTES = {"--why", "--because", "--does", "--undid", "--untimed", "--left", "--stopped", "--keep", "--tried"}  # none of these is ever run
+PERFCTL = Path(__file__).resolve().parent.parent / "perfctl.py"
+
+
+def _noted(s: dict, toks: list, i: int | None) -> set:
+    """Where this harness's own perfctl is given words for its record, such as the command that undid a change."""
+    if s["nested"] or i is None:
+        return set()
+    if re.match(r"python[\d.]*$", toks[i].rsplit("/", 1)[-1]):
+        i += 1
+    if i >= len(toks) - 1 or not toks[i].startswith("/") or Path(toks[i]).resolve() != PERFCTL:
+        return set()
+    end = toks.index("--") if "--" in toks else len(toks)
+    return {k for k in range(i + 2, end) if toks[k - 1] in NOTES or k == i + 2 and toks[i + 1] in ("check", "start") and not toks[k].startswith("-")}
+
+
+def _json(token: str) -> bool:
+    if token[:1] not in ("{", "["):
+        return False
+    try:
+        return isinstance(json.loads(token), (dict, list))
+    except ValueError:
+        return False
+
+
 def _live_segments(cmd: str, cwd=None) -> tuple[list[dict], list[dict]]:
     """Return (live commands, dry-run commands) in the line, started in `cwd`."""
     if stores_text(cmd):
@@ -304,7 +342,7 @@ def _live_segments(cmd: str, cwd=None) -> tuple[list[dict], list[dict]]:
     live, dry, segs = [], [], segments(cmd)
     here = Path(cwd or Path.cwd())
     for s, worse in zip(segs, destructive.hits(segs, here, perf_dir(here).parent)):
-        hits = _hits(s["text"]) + _acting_hits(s) + _human_hits(s) + worse
+        hits = _hits(_said(s)) + _acting_hits(s) + _human_hits(s) + worse
         if in_container(s) or _packages_stay_inside(s):
             hits = [h for h in hits if h["what"] != PACKAGES]
         if _asks_for_help(s) or _only_writes_data(s):

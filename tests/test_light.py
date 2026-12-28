@@ -851,6 +851,57 @@ class LightMissionTest(unittest.TestCase):
         self.assertNotIn(light.KINDS[1], refused)  # one idea, not the whole list
         self.assertRegex(refused, r"All of it in one call: `perfctl time --tried .* --part \"score\" -- .*; perfctl close")
 
+    def test_check_times_the_parts_of_a_kept_version_in_the_same_call(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        self.time_parts(load=0.5, score=0.3)
+        with tempfile.TemporaryDirectory() as t:
+            gives = f"open(r'{t}/out.json', 'w').write({(s.dir / 'out.json').read_text()!r})\n"
+            (Path(t) / "copy.py").write_text(timers(load=0.1, score=0.3) + gives)
+            s.write("app.py", app(0.1, 0.3))
+            said = s.run(f'check "load faster" --part load --less none --time "python3 {t}/copy.py"')
+            self.assertIn('"verdict": "kept"', said)
+            self.assertIn("still open is score", said)
+            self.assertTrue(light.timings(Mission(s.dir / ".perf")))
+            s.write("app.py", app(0.1, 0.7))
+            said = s.run(f'check "score slower" --part score --less none --time "python3 {t}/copy.py"')
+            self.assertEqual(said["verdict"], "not kept")  # one answer: nothing is timed for a dropped version
+
+    def test_perfctl_finds_the_mission_from_the_copy_of_the_best_version(self):
+        s = self.s
+        self.start()
+        self.confirm()
+        s.run("measure")
+        s.write("app.py", app(0.1, 0.3))
+        said = s.run('check "x" --part load --less none --does "load() reads the scores"', ok=False, bare=True)
+        folder = Path(re.search(r"is in (\S+?aiperf-best-[\w-]+)", said).group(1))
+        self.addCleanup(shutil.rmtree, folder)
+        (folder / "timed.py").write_text(timers(load=0.5, score=0.3) + f"open('out.json', 'w').write({(s.dir / 'out.json').read_text()!r})\n")
+        r = __import__("subprocess").run([sys.executable, str(ROOT / "scripts/perfctl.py"), "time", "--", "python3", "timed.py"], cwd=folder, capture_output=True, text=True, env=dict(os.environ, **s.env))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("load", json.loads(r.stdout)["recorded"])
+
+    def test_a_system_that_prints_its_number_in_words(self):
+        s = self.s
+        with tempfile.TemporaryDirectory() as far:
+            tool = Path(far) / "jobctl"
+            tool.write_text("#!/bin/sh\necho 'p95 latency: 41 ms, completed 200 requests'\n[ \"$1\" = twice ] && echo 'p95 latency: 50 ms'\nexit 0\n")
+            tool.chmod(0o755)
+            start = 'start "shorter waits" --system --run "%s %s" --metric p95_latency --unit ms --target 30 --guard completed=min:1 --keep "all requests" --device cpu --memory-gb 0.5'
+            s.run(start % (tool, "twice"))
+            self.confirm()
+            self.assertIn("2 times in one run", s.run("measure", ok=False))
+            s.run(start % (tool, "bench"))
+            self.confirm()
+            self.assertEqual(set(s.run("measure")["runs"]), {41.0})
+
+    def test_start_prints_the_guide_that_is_asked_for(self):
+        start = 'start "faster scoring" --keep "loads the scores" --run "python3 app.py" --output out.json --device cpu --memory-gb 0.5 --guide '
+        self.assertIn("no guide 'nothing'", self.s.run(start + "nothing", ok=False))
+        self.assertIn("Measure first", " ".join(self.s.run(start + "slow-storage")["guide"]))
+
     def changed_again(self, text):
         """What `check` says to a second change right after a kept one."""
         self.s.write("app.py", text)
@@ -962,14 +1013,27 @@ class LightMissionTest(unittest.TestCase):
             __import__("subprocess").run([str(tool), "set", "wait", "1700"], check=True)
             res = s.run('check "fewer workers" --part "data wait" --less none')
             self.assertEqual((res["verdict"], "put_back" in res), ("not kept", False))
-            self.assertIn("Undo the change where you made it", res["undo"])
+            self.assertIn("still in place where you made it", res["still_active"])
             self.assertNotIn("back in place", res["next"])
+            self.assertIn("still active where you made it: fewer workers", res["next"])
+            self.assertIn("NOT shown to be undone", (s.dir / ".perf/reports/report.md").read_text())
+            undo = f'use best --undid "{tool} set wait 1612"'
+            self.assertIn("number is not back", s.run(undo, ok=False))  # it was only said
+            self.assertIn("still active", s.run("next")["why"])
+            __import__("subprocess").run([str(tool), "set", "wait", "1612"], check=True)
+            res = s.run(undo)
+            self.assertEqual((res["undone"], res["measured_now"], "not_shown" in res), (["fewer workers"], 2001, False))
+            self.assertIn("dropped, and undone with", (s.dir / ".perf/reports/report.md").read_text())
+            self.assertIn("waiting to be undone", s.run(undo, ok=False))
             # Files of this folder are not what is judged: another program's notes are neither put back nor in the way of `close`.
             s.write("notes.json", '{"turn": 1}')
             res = s.run('check "even fewer workers" --part "data wait" --less none')
             self.assertEqual((res["verdict"], "put_back" in res, (s.dir / "notes.json").read_text()), ("not kept", False, '{"turn": 1}'))
             s.write("notes.json", '{"turn": 2}')
-            self.assertIn("perfctl close --stopped", s.run("close", ok=False))
+            said = s.run("close", ok=False)
+            self.assertIn("perfctl close --stopped", said)
+            self.assertIn("even fewer workers", said)
+            self.assertIn("cannot show that the change is gone", s.run('use best --undid "the system did so itself"')["not_shown"])
             __import__("subprocess").run([str(tool), "set", "wait", "100"], check=True)
             res = s.run('check "more workers" --part "data wait" --less none')
             self.assertEqual((res["verdict"], res["times_better"] > 4), ("kept", True))
@@ -984,6 +1048,8 @@ class LightMissionTest(unittest.TestCase):
             report = (s.dir / ".perf/reports/report.md").read_text()
             self.assertIn("fewer workers", report)
             self.assertIn("4 of 4 were one change to the largest part", report)
+            self.assertIn("not shown to be undone in the system: another data type", res["tell_the_user"])
+            self.assertIn("compared no answers itself. It read `completed`", report)
 
     def test_each_part_gets_its_own_before_and_after(self):
         s = self.s
@@ -1395,6 +1461,16 @@ class LightMissionTest(unittest.TestCase):
         res = s.run("where")
         self.assertIn("container", res["not_profiled"])
         self.assertIn("scratch", res["do_this"])
+
+    def test_where_downloads_nothing_by_itself(self):
+        s = self.s
+        self.start(more="--output out.json")
+        self.confirm()
+        s.run("measure")
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict("os.environ", PATH=f"{t}:/usr/bin:/bin", AIPERF_TOOLS_DIR=t):
+            if shutil.which("py-spy", path=os.environ["PATH"]):
+                self.skipTest("py-spy is a system package here")
+            self.assertIn("nothing was downloaded", s.run("where", ok=False))
 
     @unittest.skipUnless(shutil.which("py-spy"), "py-spy is not installed")
     def test_where_lists_the_largest_parts(self):

@@ -66,7 +66,7 @@ class Session:
         self.t.assertEqual(r.returncode == 0, ok, f"{args}: {r.stdout}\n{r.stderr}")
         if not ok:
             return r.stderr
-        return json.loads(r.stdout) if r.stdout.startswith("{") else r.stdout
+        return json.loads(r.stdout) if r.stdout.startswith("{") and "\nThe part times of the kept version:" not in r.stdout else r.stdout
 
     def script(self, change):
         """A program that Claude runs and that changes files by itself: the hook sees the command, not the files."""

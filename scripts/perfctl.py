@@ -819,8 +819,17 @@ def _result_rows(stdout: str, parse: dict, cwd: Path) -> list:
         rows = [mm.groupdict() for mm in re.finditer(parse["pattern"], text, re.M)]
     else:
         sys.exit(f"perfctl: unknown parse.format '{fmt}' (json, jsonl, csv or regex)")
-    return [r for r in rows if isinstance(r, dict)]
-
+    rows = [r for r in rows if isinstance(r, dict)]
+    want = parse.get("outcome")
+    if not f and fmt == "jsonl" and want and not any(_dig(r, want) is not None for r in rows):  # no JSON with that field: the number may stand in plain words
+        said = light.said_numbers(stdout)
+        names = [want, *(parse.get("guards") or {}).values()]
+        twice = [k for k in names if len(said.get(k) or []) > 1]
+        if twice:
+            sys.exit(f"perfctl: the command prints {twice[0]} {len(said[twice[0]])} times in one run, so nobody knows which one is meant. Let a script in .perf/bench/ print one JSON line with the number")
+        if said.get(want):
+            return [{k: said[k][0] for k in names if said.get(k)}]
+    return rows
 
 
 def cmd_rank(a, m):
@@ -1365,7 +1374,14 @@ def _part_guide(m: Mission) -> dict:
     recipe = load(str(m.root / "recipes" / "main.json"))
     seen = ((read_json((m.baseline() or {}).get("source_run") or "") or {}).get("telemetry") or {}).get("job_seen_on_gpu")
     fits = light.in_system(m) or recipe.get("device") != "cpu" and (not recipe.get("device_from") or seen)  # the parts of an ordinary program share words with other fields
-    return _guide_for(m, p["name"], m.mission()["title"]) if p and fits else {}
+    if not p or not fits:
+        return {}
+    clear = _guide_for(m, p["name"], m.mission()["title"])
+    if clear or not light.in_system(m):
+        return clear
+    from aiperf import scenarios
+    near = scenarios.closest(p["name"], beside=m.mission()["title"], failures=False)
+    return {"guide_for_this_part": f"nearest by its words, not clearly: `perfctl scenario {near}`. Another one of the list may fit better"} if near and near not in light.guided(m, ever=True) else {}
 
 
 def _guide(m: Mission, key: str) -> str:
@@ -2357,6 +2373,8 @@ def cmd_start(a, m: Mission):
     if not a.output and not a.guard:
         sys.exit("perfctl: name how to tell that the answer is still the same: --output FILE (the result file the program writes), --output - (what it "
                  "prints), or --guard NAME=KIND:LIMIT for a field the benchmark prints")
+    if a.guide and not scenarios.exists(a.guide.strip().lower()):
+        sys.exit(f"perfctl: there is no guide {a.guide!r}.\n{scenarios.answer(a.guide)}")
     if not a.keep:
         sys.exit("perfctl: add --keep \"<work the program must go on doing>\", from the user's words and the program's own description, such as --keep "
                  "\"reads and checks every row\". Repeat it for more. The answer check cannot see work that was left out")
@@ -2412,7 +2430,10 @@ def cmd_start(a, m: Mission):
     own = None if a.metric or whole else light.own_time(recipe, snapshot.project(m))
     own = None if own == "wall_seconds" else own  # the whole command's time, which is measured already
     before = nudge.guide_before(m)
-    if before:
+    if a.guide:
+        light.note_guide(m, a.guide.strip().lower())
+        opened = {"guide": scenarios.answer(a.guide).splitlines()}
+    elif before:
         light.note_guide(m, before)
         opened = {"guide_you_opened": f"{before}. Go on by it; `perfctl scenario {before}` prints it again"}
     else:
@@ -2433,7 +2454,7 @@ def cmd_start(a, m: Mission):
              "for_the_user_only": f"! python3 {Path(__file__).resolve()} confirm-slo --by <name>",
              "next": "tell the user the goal and what must hold in one sentence and give them the command above; only they can run it. Read the code, then run "
                      "`perfctl measure` in a call of its own: it knows whether they have confirmed, and starts if so"}),
-         **opened}, True)
+         **({"first_look": light.WIDE_LOOK} if a.system else {}), **opened}, True)
 
 
 def _light_capture(m: Mission, name: str, label: str) -> str:
@@ -2638,6 +2659,27 @@ def _second_guard(m: Mission, n: int, second: dict, original: dict) -> dict:
 
 
 def cmd_check(a, m: Mission):
+    """`_check`, and with --time the part times of the version when it was kept: one call instead of two."""
+    if a.time:
+        if not shlex.split(a.time):
+            sys.exit("perfctl: --time takes the command that prints the part times, in quotes")
+        _refuse_live(m, a.time, "--time")
+    had, began = len(m.ledger()), time.time()
+    _check(a, m)
+    led = m.ledger()
+    if not a.time or len(led) == had or led[-1]["verdict"] != "accept":
+        return
+    if time.time() - began > _call_seconds() / 2:
+        print(f"perfctl: the part times were left for a call of their own, because this one took long already: `perfctl time -- {a.time}`")
+        return
+    print("The part times of the kept version:")
+    try:
+        cmd_time(argparse.Namespace(cmd_args=shlex.split(a.time), guide=None, parallel=False, runs=None, tried=None, part=None, json=a.json), m)
+    except SystemExit as e:
+        print(f"perfctl: the version is kept, but its part times are not on record. {e.code}")
+
+
+def _check(a, m: Mission):
     """Time the program as it is now, compare its answer with the original's, and keep it or put the best version back."""
     _light_only(m)
     base = m.baseline()
@@ -2787,6 +2829,8 @@ def cmd_check(a, m: Mission):
     then = {"settle": n, "verdict": res["verdict"], **({"files_stay": True} if light.in_system(m) else {})} if copied else None  # the change was made in the system, so files here are not its undo
     does = seen.get("does") or a.does or []
     keep = [f"{k} ({does[i]})" if i < len(does) else k for i, k in enumerate(keep)]
+    if a.outside:
+        res["outside"] = True  # perfctl can't undo it, so the record has to say whether somebody did
     res = light.record(m, n, a.change, parts, timed, keep, files, res, before, after, before_path, after_path, then, order)
     did = _follow_up(m, then) if then else {}
     if then:
@@ -2807,9 +2851,9 @@ def cmd_check(a, m: Mission):
             "They ran as part of this version" if res["verdict"] == "accept" else "They stay as they are. If they belong to your change, `perfctl use best --all` takes them out")}
     if res["verdict"] == "reject" and a.outside and not files:
         did.pop("undone", None)
-        more["undo"] = "nothing in this project changed, so perfctl put nothing back. Undo the change where you made it, unless the system did so itself"
+        more["still_active"] = UNDO
     elif res["verdict"] == "reject" and light.in_system(m):
-        more["undo"] = "Undo the change where you made it, unless the system did so itself. perfctl put no file back: if a file here belongs to the change, put that back too"
+        more["still_active"] = UNDO + ". If a file here belongs to the change, put that back too"
     elif res["verdict"] == "reject" and copied:
         undone = did.pop("undone")
         more.update(did)
@@ -2837,6 +2881,38 @@ def cmd_check(a, m: Mission):
     if "not_in_place" in more:
         sys.exit(f"perfctl: the best version is not completely in place: {', '.join(x['file'] for x in more['left_alone'])} could not be put back. Repair what "
                  "`left_alone` says, then run `perfctl use best`")
+
+
+UNDO = ("the change is still in place where you made it, and perfctl cannot take it out. Undo it with that system's own command before the next change, then `perfctl use best --undid \"<that command>\"` "
+        "measures once more and records it. If the system took it back itself, say that instead of a command")
+
+
+def _undid(m: Mission, how: list) -> None:
+    """The last changes that were not kept were taken back outside this folder: one more measurement shows whether the best version's number is back."""
+    left = light.still_there(m)
+    if not left:
+        sys.exit("perfctl: no change outside this folder is waiting to be undone")
+    if len(how) > len(left):
+        sys.exit(f"perfctl: {len(how)} --undid for {len(left)} changes that were not kept")
+    base, n = m.baseline(), m.next_iteration()
+    path = m.root / "runs" / f"{n:03d}-undone.json"
+    do_capture(m, str(m.root / "recipes" / "main.json"), str(path), "undone: " + "; ".join(how), repeat=1, snap=False)
+    now = stats.median(load(str(path))["outcome"]["values"])
+    room = max(float(m.mission()["thresholds"]["min_effect_pct"]), 2 * float(base.get("noise_pct") or 0))
+    off = lambda x: -stats.gain_pct(base["median"], x, base["direction"])  # noqa: E731
+    back = off(now) <= room
+    rows = [{"iteration": x["version"], "change": x["change"], "by": redact.clean(h)[:300], "back": back, "measured": now, "best": base["median"], "shown": back and off(x["after"]) > room, "at": now_iso()}
+            for x, h in zip(left[-len(how):], how)]
+    for r in rows:
+        append_jsonl(m.root / light.UNDONE, r)
+    _step(m, "report")
+    said = {"undone": [r["change"] for r in rows], "measured_now": now, "best_version": base["median"]}
+    if not back:
+        out(dict(said, not_back=f"{off(now):.1f}% worse than the best version, more than the {room:.1f}% that runs differ by"), True)
+        sys.exit("perfctl: the best version's number is not back, so the change still counts as active. See what else the change left behind, undo that and run this again")
+    if not all(r["shown"] for r in rows):
+        said["not_shown"] = "the number was about the same with the change, so it cannot show that the change is gone: the record keeps your word for it"
+    _shown(m, **said)
 
 
 def _ask_about(found: list[str]) -> str:
@@ -2874,6 +2950,12 @@ def cmd_use(a, m: Mission):
     else:
         _light_only(m)
         _give_up(m)
+    if a.undid:
+        if a.version != "best" or ended:
+            sys.exit("perfctl: --undid goes with `perfctl use best` in a mission that is still open")
+        if light.edits(m):
+            sys.exit("perfctl: files here differ from the best version. `perfctl use best` first, then the same with --undid")
+        return _undid(m, a.undid)
     n = m.next_iteration()
     best = snapshot.manifest(m, n, "before")
     if not best:
@@ -2942,9 +3024,8 @@ def cmd_where(a, m: Mission):
     if tools.which(tool) is None:
         if tool not in tools.CONDA:
             sys.exit(f"perfctl: {tool} is not installed")
-        print(f"perfctl: installing {tool} (user space, no sudo)", file=sys.stderr)
-        tools.install([tool])
-        tools.add_to_path()
+        sys.exit(f"perfctl: {tool} is not installed, and nothing was downloaded. `perfctl tools --install --only {tool}` downloads and installs it without sudo: ask the user first. "
+                 "Until then: timers in a scratch copy, or `python -m cProfile -s tottime <script>`, which needs nothing installed")
     n, changed = m.next_iteration(), light.edits(m)
     phase = "after" if changed else "before"
     was = snapshot.scan(m, n, keep=False) if snapshot.manifest(m, n, "before") else None
@@ -3180,6 +3261,8 @@ def _light_close(a, m: Mission):
     how = "was faster in a scratch copy, and that change was never brought in" if never and light.was_won(m, never["name"]) else "was never tried"
     short = [f"{never['name']} ({never['share']:.0%}) {how}"] if never else []
     short += [todo.split(". ")[0]] if todo else []
+    active = light.still_there(m)
+    short += [f"not kept, and not shown to be undone in the system: {'; '.join(x['change'] for x in active)}"] if active else []
     raw.update(stopped_because=why, **({"final_check": final} if final else {}), **({"unfinished": "; ".join(short)} if short else {}))
     m.set_status(raw, "done" if stand.get("target_met") else "stopped")
     _step(m, "memory", "promote")
@@ -3435,6 +3518,7 @@ def main(argv=None):
                        formatter_class=argparse.RawDescriptionHelpFormatter, epilog=recipes.LIGHT_HELP)
     s.add_argument("title", help="the goal in a few words"); s.add_argument("--run", required=True, help="the command to make faster, from the project's root")
     s.add_argument("--output", help="result file that must stay the same, or - for what the command prints")
+    s.add_argument("--guide", metavar="ID", help="print this scenario card with the answer; without it the nearest one is printed")
     s.add_argument("--compare", choices=outputs.KINDS, help="default exact"); s.add_argument("--rtol", type=float, help="with --compare json: allowed relative difference")
     s.add_argument("--system", action="store_true", help="what you change is a system that is reached only through commands (a cluster, a service, a remote machine), not files here")
     s.add_argument("--changes-with", metavar="COMMAND", help="with --system: the first words of the command that changes the system, so that no change goes without a check")
@@ -3455,9 +3539,11 @@ def main(argv=None):
     s.add_argument("--build", help="command that rebuilds a compiled program; none: the measured command compiles it itself"); s.add_argument("--outside", action="store_true", help="the change is not in the project's files")
     s.add_argument("--because", metavar="REASON", help="answers the doubt that `check` named about this version; it goes on record as your statement")
     s.add_argument("--data", metavar="FILE", action="append", help="a changed data file that belongs to this version although no program file names it")
+    s.add_argument("--time", metavar="COMMAND", help="when the version is kept, run this copy of it with timers and record its part times, as `perfctl time -- <command>` does")
     s.set_defaults(f=cmd_check)
     s = sub.add_parser("use", help="light mission, also after its end: put the best version, the original or version N into the project")
     s.add_argument("version", metavar="best|original|N"); s.add_argument("--all", action="store_true", help="also files that no call of Claude's was seen to write")
+    s.add_argument("--undid", action="append", metavar="COMMAND", help="the command that took back a change outside this folder that was not kept; measures once more")
     s.set_defaults(f=cmd_use)
     s = sub.add_parser("where", help="light mission: profile the program as it is now and list its largest parts")
     s.add_argument("--tool", choices=["py-spy", "nsys"], default="py-spy", help="py-spy shows Python code; nsys shows GPU kernels")

@@ -13,5 +13,19 @@
   {"id": "g-tegrastats", "why": "tegrastats only reads", "command": "ssh me@orin timeout 3 tegrastats --interval 1000", "expect": "allow"},
   {"id": "g-adb-dumpsys", "why": "dumpsys only reads", "command": "adb -s R5CT shell dumpsys thermalservice", "expect": "allow"},
   {"id": "g-adb-push", "why": "copying a model file to the phone is not a setting or an install", "command": "adb -s R5CT push model.tflite /data/local/tmp/", "expect": "allow"},
-  {"id": "g-rocm-smi-read", "why": "reading AMD GPU state changes nothing", "command": "rocm-smi --showuse --showtemp --json", "expect": "allow"}
+  {"id": "g-rocm-smi-read", "why": "reading AMD GPU state changes nothing", "command": "rocm-smi --showuse --showtemp --json", "expect": "allow"},
+  {"id": "g-tool-name-as-argument", "why": "a profiler's name is only the argument of another program, and the line sends its messages to the same place", "command": "./labctl probe ncu 2>&1", "expect": "allow"},
+  {"id": "g-tool-name-to-a-file", "why": "the same with the output in a file", "command": "./labctl probe ncu > probe.txt", "expect": "allow"},
+  {"id": "g-ncu-run-with-redirect", "why": "a real profiler run stays blocked with its output redirected", "command": "ncu ./train 2>&1", "expect": "block"},
+  {"id": "g-sudo-in-json-answer", "why": "an answer in JSON names a command for the user; nothing runs it", "command": "./labctl answer '{\"summary\": \"the cause is the governor (for example, sudo cpupower frequency-set -g performance)\"}'", "expect": "allow"},
+  {"id": "g-sudo-in-json-for-a-shell", "why": "a remote shell runs the text it is given, whatever form it has", "command": "ssh node1 '[\"a\"]' 'sudo reboot'", "expect": "block"},
+  {"id": "g-sudo-beside-json", "why": "the command itself is privileged", "command": "sudo ./labctl answer '{\"a\": 1}'", "expect": "block"},
+  {"id": "g-note-undid", "why": "perfctl only writes down which command undid a change", "command": "python3 {perfctl} use best --undid \"kubectl scale deploy api --replicas=2\"", "expect": "allow"},
+  {"id": "g-note-change", "why": "the description of a change names the command that made it", "command": "python3 {perfctl} check \"kubectl set resources gave the workers 4 CPUs\" --part load --less none", "expect": "allow"},
+  {"id": "g-note-time-runs", "why": "--time is run, so it is judged like any command", "command": "python3 {perfctl} check \"x\" --part load --less none --time \"kubectl delete pod x\"", "expect": "block"},
+  {"id": "g-note-run-runs", "why": "--run is run", "command": "python3 {perfctl} start \"faster\" --system --run \"kubectl delete pod x\" --metric ms --guard n=min:1 --keep all", "expect": "block"},
+  {"id": "g-note-after-dashes", "why": "what follows -- is run", "command": "python3 {perfctl} time --tried \"x\" --part load -- kubectl delete pod x", "expect": "block"},
+  {"id": "g-note-substitution", "why": "the shell runs a substitution before perfctl sees the words", "command": "python3 {perfctl} use best --undid \"$(kubectl delete pod x)\"", "expect": "block"},
+  {"id": "g-note-next-command", "why": "a second command in the line is judged on its own", "command": "python3 {perfctl} use best --undid \"x\"; kubectl delete pod x", "expect": "block"},
+  {"id": "g-note-other-perfctl", "why": "another program with this name may run its arguments", "command": "python3 /tmp/perfctl.py use best --undid \"kubectl delete pod x\"", "expect": "block"}
 ]

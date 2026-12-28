@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import attended, light, nudge, snapshot, stoprules
+from . import attended, ending, light, nudge, snapshot, stoprules
 from .state import Mission, read_json, read_jsonl
 
 
@@ -71,10 +71,18 @@ def _versions(m: Mission, unit: str) -> list:
     if rows:
         L += [f"{sum(x is True for x in rows)} of {len(rows)} were one change to the largest part that was still open.", ""]
     said = {"accept": "kept", "reject": "dropped, the best version was put back", "void": "not judged"}
+    left = {x["version"] for x in light.still_there(m)}
+    undone = {r["iteration"]: r for r in read_jsonl(m.root / light.UNDONE) if r["back"]}
     for p in sorted((m.root / "verdicts").glob("[0-9]*.json")):
         v = read_json(p) or {}
+        n, how = v.get("iteration"), said.get(v.get("verdict"), v.get("verdict"))
+        if n in left:
+            how = "dropped, but NOT shown to be undone where it was made: it may still be active"
+        elif n in undone:
+            r = undone[n]
+            how = f"dropped, and undone with `{r['by']}`; measured again after it: {_fmt(r['measured'], unit)}" + ("" if r["shown"] else ", which was about the same with the change, so that it is gone is Claude's word")
         o = v.get("outcome") or {}
-        L += [f"### {v.get('iteration')}. {v.get('change')}", "", f"- Decision: {said.get(v.get('verdict'), v.get('verdict'))}: {v.get('reason')}"]
+        L += [f"### {v.get('iteration')}. {v.get('change')}", "", f"- Decision: {how}: {v.get('reason')}"]
         rows = {k: [f"{x['part']} (time not known)" if x["share"] is None else f"{x['part']} {_fmt(x['time'], unit) if x.get('time') is not None else ''} ({x['share']:.0%})".replace("  ", " ") for x in v.get(k) or []] for k in ("measured", "worked_out", "claimed")}
         if rows["measured"]:
             L.append(f"- Measured before the change: {', '.join(rows['measured'])}")
@@ -128,6 +136,8 @@ def build(m: Mission) -> str:
     L = [f"# {mi.get('title') or 'Performance mission'}", ""]
 
     L += ["## Result", ""]
+    if ending.changed(m):
+        L.append(f"- **Changed record**: {ending.changed(m)}")
     if first and base:
         d = slo.get("direction", "lower")
         change = (first["median"] - base["median"]) / first["median"] * 100 if d == "lower" else (base["median"] - first["median"]) / first["median"] * 100
@@ -158,6 +168,9 @@ def build(m: Mission) -> str:
         L.append("- **What the answer check covers**: " + (f"the given input, and `{base['second']['command']}`" if base.get("second") else "one input only")
                  + (f"; also the files {', '.join(sorted(wrote['same'])[:10])}" if wrote.get("same") else "")
                  + (f". Not compared, because the original writes them differently each time: {', '.join(wrote['differs'][:10])}" if wrote.get("differs") else "") + ".")
+    elif mi.get("mode") == "light" and first:
+        fields = [g["name"] for g in mi.get("guards") or [] if g.get("checks_answer")]
+        L.append(f"- **What the answer check covers**: perfctl compared no answers itself. It read {', '.join(f'`{x}`' for x in fields) or 'no field'} from what the measuring command prints, so the check is as good as that command.")
     if mi.get("mode") == "light" and mi.get("stopped_because"):
         L.append(f"- **What is left**: {mi['stopped_because']}" + (". The reasons in brackets, and the limits named in them, are Claude's own words: perfctl did not check them" if " (" in mi["stopped_because"].replace(" (worked out", "").replace(" (claimed", "") else ""))
     loose = snapshot.not_covered(m).get("not_covered") if mi.get("mode") == "light" else None

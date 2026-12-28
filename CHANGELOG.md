@@ -8,7 +8,17 @@
 - `perfctl measure --second "<command>"` names a second input. The program's answer to it is compared too, untimed, so a version that returns a stored answer is dropped.
 - `check --data FILE` says that a data file is the change itself. `use best --all` also takes out edits that no call of Claude's was seen to write.
 
+- **The end of a turn after `/perf`** (`aiperf/ending.py`): the user gets one line from the record itself, with the recorded gain, or that there is no record, that it is still open, or that it was changed outside perfctl. When Claude's message names a higher gain than the record, it is sent back once to write the recorded one. Nobody is made to keep a record.
+- `start --guide <id>` prints the guide, and `check --time "<command>"` times the parts of a version that was kept, each in the same call.
+- `perfctl use best --undid "<command>"`: in a system reached only through commands, and for changes outside the project, perfctl cannot take a rejected change out. `check` says that it is still active, this command measures once more after it was undone, and `next`, `close` and the report name every rejected change that is not shown to be undone.
+- The report says what the answer check was: a comparison by perfctl, or only a field that the measuring command prints. It also says when the record was changed outside perfctl.
+
 ### Changed
+- `perfctl where` downloads nothing by itself any more: without py-spy it stops and names `perfctl tools --install`.
+- For a system, `start` asks for one short look at every layer before a guide narrows the work, and the list of parts names the nearest guide for the largest one.
+- A system that prints its numbers in plain words (`p95 latency: 41 ms`) can be measured without a script.
+- `perfctl time` works from inside the separate copy of the best version.
+- The safety check reads what a command runs, not what it says: a profiler's name as an argument, a command named inside a JSON answer, and the words perfctl only writes down no longer block. What perfctl runs (`--run`, `--time`, `--build`, after `--`) is judged as before.
 - **Systems reached only through commands** (`start --system`): the reminder without a mission holds the command that just ran with the numbers it printed, and names the target in the user's words; a rate (`tokens_per_s`, `throughput`) counts as better when higher. Files in the project folder are neither put back after a rejected change nor in the way of `close`, and `close --stopped` ends a mission when the system gives no more measurements.
 - The user's confirmation: a refused `start` leaves it alone; another answer check (`--compare`, `--rtol`), or a changed target in seconds beside a relative one, withdraws it.
 - `next` says what `close` would ask, instead of sending Claude to `close` and back. A kept change to the whole program makes earlier tries at a part count as old.
