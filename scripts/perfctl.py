@@ -260,8 +260,8 @@ def _telemetry_void(runs: dict, m: Mission | None = None) -> tuple[str | None, l
             fix = "JAX or PyTorch/XLA build, libtpu, a device flag" if dev == "tpu" else "CUDA build, device flag"
             return (f"{name} run was declared a {label} run but the job was never seen on the {label} (no process on it, no memory "
                     f"taken): it most likely fell back to CPU. Fix the environment ({fix}) and capture again"), warnings
-        if dev in ("gpu", "tpu") and not t:
-            warnings.append(f"{name} run has no {label} telemetry, so a silent CPU fallback or thermal throttling cannot be ruled out")
+        if dev in ("gpu", "tpu") and not plain and t.get("samples", 0) < 3:
+            warnings.append(f"{name} run has {'too little' if t else 'no'} {label} telemetry, so a silent CPU fallback or thermal throttling cannot be ruled out")
     fps = {n: run.get("cluster_fingerprint") for n, (_, run) in runs.items()}
     if len(set(fps.values())) > 1 and all(fps.values()):
         return ("the runs used different node sets or nodes that changed (driver, NIC, GPUs) between them, so they are not a fair "
@@ -2296,7 +2296,10 @@ def cmd_left(a, m: Mission):
         if gone or not a.parts:
             sys.exit(f"perfctl: {a.report} does not show the number in: {', '.join(gone) or '(no part given)'}. Write \"<part>=<number as it stands in the report>\", with % for a share")
         try:
-            light.note_times(m, light.parse_parts(a.parts, base, {})[0], a.report)
+            shares = light.parse_parts(a.parts, base, {})[0]
+            if sum(shares.values()) < 0.02 and any(re.search(r"\d\s*$", p) for p in a.parts):
+                raise ValueError(f"these numbers add up to {sum(shares.values()):.1%} of the {base['median']:.4g} {base.get('unit') or ''} of the goal, so they seem to be in another unit. Write the unit too, such as \"<part>=103.7 s\"")
+            light.note_times(m, shares, a.report)
         except ValueError as e:
             sys.exit(f"perfctl: {e}")
         a.parts = [p.rpartition("=")[0].strip() for p in a.parts]
@@ -2402,14 +2405,15 @@ def cmd_start(a, m: Mission):
     bad = [*goal_problems({"slo": slo, "guards": guards}), *(f"{x} (here: --pass-env NAME)" for x in jobenv.problems(recipe))]
     if bad:  # before anything is written: the open mission and the user's yes to it stay
         sys.exit("perfctl: " + "; ".join(bad))
+    named = nudge.wanted(a.title) if slo.get("nobody_named_a_number") else None
     m.init(a.title)
     write_json(preflight.inventory_path(m), inv)
     raw = read_json(m.mission_path)
     begun = {"command": a.run, "outputs": a.output, "compare": a.compare, "rtol": a.rtol, "system": bool(a.system)}
     if raw.get("started_with") and raw["started_with"] != begun:  # the user said yes to another program or another check of its answer
         _switch(m, slo_confirmed=None)
-    raw = {k: v for k, v in raw.items() if k not in ("in_system", "changes_with", "sent_back")}
-    raw.update(title=a.title, mode="light", **({"in_system": True} if a.system else {}), **({"changes_with": a.changes_with} if a.changes_with else {}), started_with=begun, slo=slo, guards=guards, constraints=dict(raw.get("constraints") or {}, work_to_keep=a.keep), budget=dict(raw.get("budget") or {}, max_iterations=30))
+    raw = {k: v for k, v in raw.items() if k not in ("in_system", "changes_with", "sent_back", "number_in_goal")}
+    raw.update(title=a.title, mode="light", **({"in_system": True} if a.system else {}), **({"number_in_goal": named} if named else {}), **({"changes_with": a.changes_with} if a.changes_with else {}), started_with=begun, slo=slo, guards=guards, constraints=dict(raw.get("constraints") or {}, work_to_keep=a.keep), budget=dict(raw.get("budget") or {}, max_iterations=30))
     write_json(m.mission_path, raw)
     if not m.inventory():
         write_json(m.inventory_path, {"workload": a.title, "nodes": 1})
@@ -2441,7 +2445,8 @@ def cmd_start(a, m: Mission):
         plain = not a.system and (recipe["device"] == "cpu" or not a.device) and not modeltypes.detect(snapshot.project(m))["type"]  # no model here: a guide about models fits only by chance
         opened = _guide_for(m, a.title, else_=scenarios.GENERAL if a.system else "ordinary-program", areas=("platform",) if plain else None)
     sure = m.mission().get("confirmed_by_user")  # they may answer while the machine is checked
-    out({**({"measured_by": f"the command measures the program itself and prints the time as `{itself}`, so that field is the number to improve, and it is left out of the answer. To time the whole "
+    out({**({"no_target_yet": f"your goal says \"{named}\", and no target was given. If that is about the measured number, run the same `start` again with --target <that number in {slo.get('unit') or 'the unit of the metric'}> (a factor: "
+             "--ratio, 0.5 for half the time)"} if named else {}), **({"measured_by": f"the command measures the program itself and prints the time as `{itself}`, so that field is the number to improve, and it is left out of the answer. To time the whole "
              "command instead: `start` again with --metric wall_seconds"} if itself else {}),
          **({"its_own_time": f"the command's script seems to print a field `{own}`. If that is the time of the program's own work, run `start` again with --metric {own} (and --unit) before anything else: now the whole "
              "command is timed, with the start of a container or an interpreter in it"} if own else {}),
@@ -2696,6 +2701,7 @@ def _check(a, m: Mission):
         sys.exit(f"perfctl: add {light.PART}: the part of the best version that this change speeds up. The record needs it: what was slow, "
                  f"what you changed and why it should help. {f'Its parts: {known}' if known else light.TIME}")
     a.outside = a.outside or light.in_system(m)
+    a.does = light.paired((m.mission().get("constraints") or {}).get("work_to_keep") or [], a.does or [])
     order = light.order_of(m, parts, a.why)
     if a.untimed:
         order["untimed"] = a.untimed
@@ -2831,6 +2837,7 @@ def _check(a, m: Mission):
     keep = [f"{k} ({does[i]})" if i < len(does) else k for i, k in enumerate(keep)]
     if a.outside:
         res["outside"] = True  # perfctl can't undo it, so the record has to say whether somebody did
+        res.update({k: v for k, v in (("applied", light.applied(m)), ("beside", [x["version"] for x in light.still_there(m)])) if v})
     res = light.record(m, n, a.change, parts, timed, keep, files, res, before, after, before_path, after_path, then, order)
     did = _follow_up(m, then) if then else {}
     if then:
@@ -3263,6 +3270,8 @@ def _light_close(a, m: Mission):
     short += [todo.split(". ")[0]] if todo else []
     active = light.still_there(m)
     short += [f"not kept, and not shown to be undone in the system: {'; '.join(x['change'] for x in active)}"] if active else []
+    loose = light.applied(m)
+    short += [f"changed in the system and never checked: {'; '.join(loose[:5])}"] if loose else []
     raw.update(stopped_because=why, **({"final_check": final} if final else {}), **({"unfinished": "; ".join(short)} if short else {}))
     m.set_status(raw, "done" if stand.get("target_met") else "stopped")
     _step(m, "memory", "promote")

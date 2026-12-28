@@ -69,9 +69,13 @@ def mission(here, a, program, files, prepare, goal, output, keep, memory_gb, cha
     # After a kept change perfctl wants another attempt at that part, or a reason. Claude would go on; this script has no more ideas.
     perfctl("list what is left", "left", *left)
     end = perfctl("time the original and the best version once more in turn", "close", may_fail=True)
-    if not end:  # on a busy machine the parts may not add up to the whole run: time them again, once
+    for _ in range(2):  # on a busy machine the parts may not add up to the whole run, and `close` asks for more ideas twice, then it names what is open
+        if end:
+            break
         parts("where the time goes, again")
         perfctl("list what is left", "left", *left)
-        end = perfctl("time the original and the best version once more in turn", "close")
+        end = perfctl("time the original and the best version once more in turn", "close", may_fail=True)
+    if not end:
+        sys.exit(f"the mission could not be closed. Project folder: {project}")
     print(f"   {end['original_and_best_in_turn']}")
     print(f"\nreport: {project / '.perf/reports/report.md'}")

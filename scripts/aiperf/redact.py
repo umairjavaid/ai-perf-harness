@@ -19,7 +19,7 @@ KEY_BLOCK = r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KE
 URL_LOGIN = r"(?<=://)([^/\s:@\"']*):([^@/\s\"']+)(?=@)"
 CERTAIN = re.compile(rf"({SHAPED})|(?P<wordy>{WORDY})|({KEY_BLOCK})|(?<=\bBearer )(?=\S*\d)[A-Za-z0-9._~+/-]{{16,}}=*", re.S)
 LIKELY = re.compile(
-    r"((?:[A-Za-z0-9_-]*(?:token|secret|passw(?:or)?d|passwd|api[_-]?key|access[_-]?key|private[_-]?key|credential)[A-Za-z0-9_-]*)[\"']?\s*[=: ]\s*)"
+    r"((?:[A-Za-z0-9_-]{0,64}(?:token|secret|passw(?:or)?d|passwd|api[_-]?key|access[_-]?key|private[_-]?key|credential)[A-Za-z0-9_-]{0,64})[\"']?\s*[=: ]\s*)"
     r"(\"[^\"]*\"|'[^']*'|[^\s\"';&|]+)"
     r"|(\b(?:Bearer|Basic)\s+)([^\s\"']+)"
     r"|(://[^/\s:@]+:)([^@\s]+)(?=@)"

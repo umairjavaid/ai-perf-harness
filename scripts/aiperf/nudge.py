@@ -11,7 +11,7 @@ import shlex
 import time
 from pathlib import Path
 
-from . import light, livecheck
+from . import light, livecheck, outputs
 from .redact import likely
 from .state import Mission, keep_out_of_git, now_iso, read_json, write_json
 
@@ -95,7 +95,7 @@ def after(m: Mission, session: str | None, cmd: str, result=None) -> str | None:
                     f"`python3 {PERFCTL} time -- <command>` before you change the program, in a container if the measured command runs in one: lines `<part>=<seconds>`, and the program's own answer as well")
         return None
     named = mi.get("changes_with")
-    if named and _same_start(cmd, named) or not named and n in AT:
+    if named and same_start(cmd, named) or not named and n in AT:
         part = (light.next_open(m) or {}).get("name") or "<part>"
         return (f"aiperf: {'that changed the system' if named else 'if that changed the system'}, and no version is on record for it. Before anything else: `python3 {PERFCTL} check "
                 f"\"<what you changed and why it helps>\" --part \"{part}\" --less none`. A before and after that the system prints itself is not in the record")
@@ -135,7 +135,7 @@ def before_the_guide(m: Mission) -> str:
             + _ways() + "\n\nIn a system reached only through commands, " + light.WIDE_LOOK + ".\n\nStep 2, the guide:\n")
 
 
-def _same_start(cmd: str, named: str) -> bool:
+def same_start(cmd: str, named: str) -> bool:
     """Does one of the commands in this line begin with the words of the named one?"""
     want = shlex.split(named)
     return any(s["tokens"][:len(want)] == want for s in livecheck.segments(cmd))
@@ -186,11 +186,14 @@ def guide_before(m: Mission) -> str | None:
 
 def _measures(cmd: str, result) -> tuple[str, list]:
     """The command that just ran and the numbers it printed, when it is one plain command: then it may be the one to measure with."""
-    fields = [k for line in said(result).splitlines() for k, v in light._fields(line).items() if isinstance(v, (int, float)) and not isinstance(v, bool)]
-    fields = fields or [k for k, v in light.said_numbers(said(result)).items() if len(v) == 1]  # in plain words, each once
+    text = str(result.get("stdout") or "") if isinstance(result, dict) else str(result or "")  # perfctl reads the number there
+    fields = [k for line in text.splitlines() for k, v in light._fields(line).items() if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    fields = fields or [k for k, v in light.said_numbers(text).items() if len(v) == 1]  # in plain words, each once
+    if len(cmd) > 500 or not cmd.strip() or livecheck.classify(cmd)["hits"]:
+        return "", []  # what perfctl would refuse to run
     if any(re.search(r"\.(?:py|sh|js|ts|rb|pl|R|jl)$", t) and not t.startswith("/") for t in cmd.split()):
         return "", []  # a program of this folder: both ways are open
-    plain = len(livecheck.segments(cmd)) == 1 and not re.search(r"[|<>;&$`\n]", cmd) and likely(cmd) == cmd
+    plain = len(livecheck.segments(cmd)) == 1 and not re.search(r"[|<>;&$`\n]", cmd) and likely(cmd) == cmd and not outputs.only_says(cmd.split()) and not livecheck.ASSIGN.match(cmd)
     return (cmd.strip(), list(dict.fromkeys(fields))[:8]) if fields and plain else ("", [])
 
 
@@ -198,7 +201,9 @@ def _ways(seen: dict | None = None) -> str:
     seen = seen or {}
     number, run, fields = seen.get("wanted"), seen.get("run"), seen.get("fields") or []
     p = f"python3 {PERFCTL} start"
-    goal = f" --target <the number in the user's \"{number}\">" if number else " --target <the user's number, if they named one>"
+    factor = number and re.search(r"\d\s?(?:x|times)\b", number, re.I)
+    goal = (f" --ratio <the new value over today's, for the user's \"{number}\": 0.33 for a third of the time, 3 for three times the rate>" if factor else
+            f" --target <the number in the user's \"{number}\">") if number else " --target <the user's number, if they named one>"
     if run:
         return (f"- `{run}` printed numbers ({', '.join(fields)}). If it measures what the user cares about: `{p} \"<goal>\" --system --run {shlex.quote(run)} --metric <one of them>{goal} "
                 "--guard <another one>=min:<limit> --changes-with \"<first words of the command that changes the system>\" --keep \"<work that must stay>\"`\n"

@@ -1412,7 +1412,7 @@ class LightMissionTest(unittest.TestCase):
         self.start(run="sh run.sh", more="--output -")
         self.confirm()
         s.run("measure")
-        s.write("p.c", src % 1290000)
+        s.write("p.c", src % 1215000)
         res = s.run('check "sleep less" --part load=0.1 --less none')
         self.assertEqual(res["verdict"], "kept", res)
         self.assertTrue(list((s.dir / ".perf/runs").glob("001-*-round*.json")))  # too small a gain for separate runs

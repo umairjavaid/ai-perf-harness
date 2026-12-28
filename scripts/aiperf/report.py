@@ -101,7 +101,12 @@ def _versions(m: Mission, unit: str) -> list:
         L += [f"- Not measured alone: {x}" for x in v.get("disturbed") or []]
         if v.get("work_kept"):
             L.append(f"- Work still done, as Claude stated: {'; '.join(v['work_kept'])}")
-        L += [f"- Files: {', '.join(v.get('files') or {}) or 'outside the project'}. `perfctl use {v.get('iteration')}` puts this version in place", ""]
+        if v.get("applied"):
+            L.append(f"- Commands that made it: {'; '.join(f'`{x}`' for x in v['applied'])}")
+        if v.get("beside"):
+            L.append(f"- Not a clean pair: version {', '.join(map(str, v['beside']))} was not kept and not shown to be undone, so this may measure both changes")
+        L += ["- Made in the system, so perfctl has no copy of it" if v.get("outside") and not v.get("files") or light.in_system(m) else
+              f"- Files: {', '.join(v.get('files') or {}) or 'none'}. `perfctl use {v.get('iteration')}` puts this version in place", ""]
     L = L if len(L) > 2 else L + ["None yet.", ""]
     seen = light.part_history(m)
     cols = sorted({v for x in seen.values() for v in x})
@@ -145,7 +150,7 @@ def build(m: Mission) -> str:
                  f"{_fmt(base['median'], unit)} after ({change:+.1f}% {'better' if change >= 0 else 'worse'}; "
                  f"run-to-run noise {first.get('noise_pct', 0):.1f}% before, {base.get('noise_pct', 0):.1f}% after).")
         if slo.get("nobody_named_a_number"):
-            L.append("- **Target**: no number was asked for.")
+            L.append(f"- **Target**: the goal says \"{mi['number_in_goal']}\", but no target was set, so perfctl did not check it." if mi.get("number_in_goal") else "- **Target**: no number was asked for.")
         elif slo.get("target") is not None:
             met = base["median"] <= slo["target"] if d == "lower" else base["median"] >= slo["target"]
             L.append(f"- **Target**: {_fmt(slo['target'], unit)} ({d} is better): {'met' if met else 'not met'}.")
@@ -170,7 +175,7 @@ def build(m: Mission) -> str:
                  + (f". Not compared, because the original writes them differently each time: {', '.join(wrote['differs'][:10])}" if wrote.get("differs") else "") + ".")
     elif mi.get("mode") == "light" and first:
         fields = [g["name"] for g in mi.get("guards") or [] if g.get("checks_answer")]
-        L.append(f"- **What the answer check covers**: perfctl compared no answers itself. It read {', '.join(f'`{x}`' for x in fields) or 'no field'} from what the measuring command prints, so the check is as good as that command.")
+        L.append(f"- **What the answer check covers**: perfctl compared no answers itself. It read {', '.join(f'`{x}`' for x in fields) or 'no field'} from what the measuring command prints, so the check is as good as that command. A count of finished items shows that it ran, not that what it gives is right.")
     if mi.get("mode") == "light" and mi.get("stopped_because"):
         L.append(f"- **What is left**: {mi['stopped_because']}" + (". The reasons in brackets, and the limits named in them, are Claude's own words: perfctl did not check them" if " (" in mi["stopped_because"].replace(" (worked out", "").replace(" (claimed", "") else ""))
     loose = snapshot.not_covered(m).get("not_covered") if mi.get("mode") == "light" else None

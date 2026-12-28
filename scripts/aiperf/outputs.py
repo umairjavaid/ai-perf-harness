@@ -221,10 +221,10 @@ def _rows(text: str) -> list[dict]:
     for line in text.splitlines():
         try:
             doc = json.loads(line) if line.lstrip().startswith("{") else None
-        except ValueError:
+            if isinstance(doc, dict):
+                out.append({k: v for k, v in _leaves(doc) if not k.endswith("{}")})  # the number of fields may differ
+        except (ValueError, RecursionError):  # no JSON, or nested deeper than Python reads
             continue
-        if isinstance(doc, dict):
-            out.append({k: v for k, v in _leaves(doc) if not k.endswith("{}")})  # the number of fields may differ
     return [r for r in out if r]
 
 
@@ -242,17 +242,18 @@ def _agrees(answer: str, printed: str) -> bool:
     """The measured command goes through a script of its own, which may add or leave out fields and rows. Those that both print must agree, be at least half of the
     answer, and one of them must be a result."""
     want, have = _rows(answer), _rows(printed)
-    both, taken, odd, at = [], set(), [], 0
+    seen: list = [set() for _ in want]  # the fields of each row that were printed with the right value: a row may come in pieces
+    odd, at = [], 0
     for r in have:
-        fits = next((i for i in range(at, len(want)) if (k := r.keys() & want[i].keys()) and all(_same(want[i][x], r[x], 0.0, 0.0) for x in k)), None)
+        fits = next((i for i in range(at, len(want)) if (k := r.keys() & want[i].keys()) - seen[i] and all(_same(want[i][x], r[x], 0.0, 0.0) for x in k)), None)
         if fits is None:
             odd.append(r)
         else:
-            both += [(k, want[fits][k]) for k in r.keys() & want[fits].keys()]
-            taken.add(fits)
-            at = fits + 1
-    if any(r.keys() & w.keys() for r in odd for i, w in enumerate(want) if i not in taken):
-        return False  # it holds a field of a row that nothing else gave, with another value. Beside a complete answer it is a line of its own, such as a timer
+            seen[fits] |= r.keys() & want[fits].keys()
+            at = fits
+    if any((r.keys() & w.keys()) - s for r in odd for w, s in zip(want, seen)):
+        return False  # it holds a field that nothing gave with the right value. Beside a complete answer it is a line of its own, such as a timer
+    both = [(k, w[k]) for w, s in zip(want, seen) for k in s]
     return 2 * len(both) >= max(1, sum(map(len, want))) and any(_result(k, v) for k, v in both)
 
 

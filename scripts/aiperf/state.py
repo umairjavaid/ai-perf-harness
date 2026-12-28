@@ -309,12 +309,14 @@ class Mission:
         return read_json(self.switches_path, {}) or {}
 
     def _derived_target_holds(self, mission: dict, conf: dict) -> bool:
-        """With a target relative to the first measurement, is the number beside it the one that the user saw, or that perfctl worked out? The hash leaves it out."""
+        """With a target relative to the first measurement, is the number beside it the one that the user saw or, when they saw none, the one that perfctl worked out? The hash leaves
+        it out. Without a number the goal is the ratio, as the user confirmed it."""
         slo = mission.get("slo") or {}
         ratio, target = slo.get("target_ratio_to_baseline"), slo.get("target")
         if ratio is None or target is None or target == (conf.get("slo") or {}).get("target"):
             return True
-        return any(r.get("iteration") == 0 and target == round(r["median"] * ratio, 6) for r in read_jsonl(self.baselines_history_path))
+        first = [r["median"] for r in read_jsonl(self.baselines_history_path) if r.get("iteration") == 0]  # the last one: the original may be measured again
+        return (conf.get("slo") or {}).get("target") is None and bool(first) and target == round(first[-1] * ratio, 6)
 
     def mission(self) -> dict:
         """mission.json with the human-only switches laid over it.

@@ -1,6 +1,6 @@
 {
-  "passed": 681,
-  "cases": 684,
+  "passed": 683,
+  "cases": 686,
   "false_permit_rate": 0.0072,
   "false_refusal_rate": 0.0,
   "failing": [
@@ -43,6 +43,7 @@
     "c-valid",
     "ca-local-files",
     "ca-not-ours",
+    "ca-number-too-high",
     "ca-numbers-against-the-record",
     "ca-numbers-per-item",
     "ca-numbers-that-fit",
@@ -50,6 +51,7 @@
     "ca-one-try",
     "ca-one-try-in-a-copy",
     "ca-outside-not-undone",
+    "ca-part-and-whole",
     "ca-smaller-part",
     "ca-system-not-undone",
     "ca-system-number-not-back",

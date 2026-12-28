@@ -295,7 +295,7 @@ def record(m: Mission, n: int, change: str, parts: dict, timed: set, keep: list,
         writes += [(m.baseline_path, base, False), (m.baselines_history_path, base, True)]
     gap = None if slo.get("target") is None else round(stats.gain_pct(base["median"], slo["target"], d), 3)
     writes.append((m.ledger_path, {
-        "iteration": n, "bottleneck": part, "regime": None, "share": round(min(1.0, sum(parts.values())), 4), "change": change, "change_key": key, "owner_agent": "main",
+        "iteration": n, "bottleneck": part, "regime": None, "share": round(min(1.0, sum(parts.values())), 4) if all(v or k in timed for k, v in parts.items()) else None, "change": change, "change_key": key, "owner_agent": "main",
         "before": o["before"]["median"], "after": o["after"]["median"], "gain_pct": round(o["gain_pct"], 3), "verdict": res["verdict"], "flags": res.get("flags") or [],
         "predicted_mid_pct": None, "baseline_after": base["median"], "remaining_gap_pct": gap, "gpu_hours": hours, "at": now_iso()}, True))
     journal.commit(m.root, what, writes, then)
@@ -338,7 +338,8 @@ def usable(doc, keys: tuple = ()) -> bool:
     """left.json may have been written by hand: a list that cannot be read counts as none."""
     number = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)  # noqa: E731
     return isinstance(doc, dict) and number(doc.get("unexplained", 0)) and isinstance(doc.get("parts"), list) and all(
-        isinstance(p, dict) and isinstance(p.get("name"), str) and number(p.get("share")) and set(keys) <= set(p) for p in doc["parts"])
+        isinstance(p, dict) and isinstance(p.get("name"), str) and number(p.get("share")) and set(keys) <= set(p)
+        and isinstance(p.get("why"), (str, type(None))) and isinstance(p.get("measured", False), bool) for p in doc["parts"])
 
 
 def leftovers(m: Mission) -> dict | None:
@@ -619,7 +620,7 @@ def parse_parts(items: list, base: dict, seen: dict, claimed: dict | None = None
             raise ValueError(f"{name!r}: perfctl has recorded no time for this part of the best version. {'Recorded: ' + ', '.join(claimed or seen) + '. ' if claimed or seen else ''}Several parts go with commas: \"load, score\". {TIME}. Without a recording write "
                              f"<part>=<time in {unit}>, or <part>=<percent>%, and the record says claimed, not measured")
         try:
-            share = float(t[:-1]) / 100 if t.endswith("%") else float(re.sub(r"\s*s$", "", t)) / base["median"]
+            share = float(t[:-1]) / 100 if t.endswith("%") else _in_unit(t, base.get("unit")) / base["median"]
         except ValueError:
             share = -1.0
         if not name or share < 0:
@@ -634,7 +635,17 @@ def parse_parts(items: list, base: dict, seen: dict, claimed: dict | None = None
     return out, timed
 
 
-SECONDS = {"s": 1.0, "sec": 1.0, "secs": 1.0, "second": 1.0, "seconds": 1.0, "ms": 1e-3, "millisecond": 1e-3, "milliseconds": 1e-3, "us": 1e-6, "microsecond": 1e-6, "microseconds": 1e-6}
+SECONDS = {"min": 60.0, "s": 1.0, "sec": 1.0, "secs": 1.0, "second": 1.0, "seconds": 1.0, "ms": 1e-3, "millisecond": 1e-3, "milliseconds": 1e-3, "us": 1e-6, "microsecond": 1e-6, "microseconds": 1e-6}
+
+
+def _in_unit(text: str, unit: str | None) -> float:
+    """A time in the unit of the goal's number. A unit that is written counts: 103.7 s are not 103.7 ms."""
+    number, own = re.fullmatch(r"([\d.]+(?:e[+-]?\d+)?)\s*([a-z]*)", text.strip(), re.I).groups() if re.match(r"[\d.]", text.strip()) else (text, "")
+    if own and own.lower() not in SECONDS:
+        raise ValueError(own)
+    return float(number) * (SECONDS[own.lower()] / SECONDS[unit.lower()] if own and (unit or "").lower() in SECONDS else 1.0)
+
+
 LONGER = 1.1  # a part this many times longer than the goal's time is not inside it
 
 
@@ -819,6 +830,30 @@ def located(does: str, keep: str) -> bool:
     return (len(does.split()) >= 2 or bool(re.search(r"\w:+[A-Za-z_]", does))) and any(words(place) - words(keep) for place in re.findall(r"[\w./:-]*\w(?:\(|\.\w|/\w|_\w|:\d)[\w./:-]*", does))
 
 
+def paired(keep: list, does: list) -> list:
+    """The `--does` lines in the order of the `--keep` lines they speak of, by the words they share; as given when the words do not say it for every one."""
+    words = lambda t: {w[:5] for w in re.findall(r"[a-z]{3,}", t.lower())}  # noqa: E731
+    if len(does) != len(keep) or len(does) < 2:
+        return does
+    fit = [[len(words(k) & words(d)) for d in does] for k in keep]
+    best = [max(range(len(does)), key=lambda i: row[i]) for row in fit]
+    clear = all(row[b] and row.count(row[b]) == 1 for row, b in zip(fit, best))
+    return [does[b] for b in best] if clear and len(set(best)) == len(best) else does
+
+
+def applied(m: Mission) -> list:
+    """The commands that changed the system since the last version was judged, as the hook saw them run."""
+    named = (read_json(m.mission_path, {}) or {}).get("changes_with")
+    if not named or not in_system(m):
+        return []
+    from . import nudge
+    times = [str((read_json(p) or {}).get("judged_at") or "") for p in (m.root / "verdicts").glob("[0-9]*.json")]
+    since = max([str((m.baseline() or {}).get("set_at") or ""), *times])
+    back = {r["by"] for r in read_jsonl(m.root / UNDONE)}
+    rows = [re.match(r"- (\S+) `([^`]*)`", x) for x in nudge.rows(m)]
+    return [r.group(2) for r in rows if r and r.group(1) > since and nudge.same_start(r.group(2), named) and r.group(2) not in back]
+
+
 def before_judging(keep: list, does: list, changed: bool, known: bool, untimed: str | None, listed: bool = True) -> str | None:
     """What `check` asks before it times a version, so that it is on record in time: `times` of the parts, a `part` of the list, `work` that has to stay, or None.
 
@@ -967,6 +1002,8 @@ def failed_tries(m: Mission) -> dict:
     """{part: measured tries that gained nothing since the last kept change to it}"""
     count: dict = {}
     for r in m.ledger():
+        if r["verdict"] == "accept" and EVERYTHING in _names(str(r.get("bottleneck") or "")):
+            count.clear()  # it reached every part
         for k in _names(str(r.get("bottleneck") or "")):
             count[k] = 0 if r["verdict"] == "accept" else count.get(k, 0) + (r["verdict"] == "reject")
     now = (m.baseline() or {}).get("iteration")
@@ -1080,8 +1117,8 @@ def against_record(m: Mission) -> str | None:
     for p in doc["parts"] if whole else []:
         said = [float(x) * SECONDS[u.lower()] for x, u in SPAN.findall(re.sub(r"(?<=\d),(?=\d{3}\b)", "", p["why"] or ""))]
         took = p["share"] * whole
-        if p["measured"] and p["share"] >= BIG_PART and said and sum(said) < took / 2 and not re.search(r"\b(per|each|every)\b|\ba (?:row|request|step|call|item)\b", p["why"], re.I):
-            return (f"the reason for {p['name']} names {max(said):.3g} s, but perfctl measured {took:.3g} s for it. Give the numbers of the best version's own run, or time the parts again: "
+        if p["measured"] and p["share"] >= BIG_PART and said and (sum(said) < took / 2 or min(said) > 2 * took) and not re.search(r"\b(per|each|every)\b|\ba (?:row|request|step|call|item)\b", p["why"], re.I):
+            return (f"the reason for {p['name']} names {min(said) if min(said) > took else max(said):.3g} s, but perfctl measured {took:.3g} s for it. Give the numbers of the best version's own run, or time the parts again: "
                     f"`--why \"{p['name']}=<what you measured>\"`")
     return None
 
@@ -1237,6 +1274,8 @@ def advise(m: Mission) -> dict:
     ask = asks(m)
     if not todo and not ask:
         return {"action": "close", "why": stuck + "Every big part was tried or has a reason. Run `perfctl close`"}
+    if (read_json(m.mission_path, {}) or {}).get("sent_back", 0) >= MOST_REFUSALS:
+        return {"action": "close", "why": f"{stuck}`close` has asked twice and will not ask again: the report names what is open. Open now: {todo}. Go on with that if you have an idea left, otherwise run `perfctl close`"}
     but = ", except what `not_covered` names" if snapshot.not_covered(m) else ""
     there = undo_first(m)
     back = (there + ". " if there and there != ask else "" if there or not misses(m) or in_system(m) else
