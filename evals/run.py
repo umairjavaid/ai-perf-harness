@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import perfctl  # noqa: E402
 from aiperf import checks, doubts, heavycheck, hwprobe, intent, light, shellwrite  # noqa: E402
-from aiperf.state import Mission, append_jsonl, read_json, recipe_hash, write_json  # noqa: E402
+from aiperf.state import Mission, append_jsonl, confirmed_hash, read_json, recipe_hash, write_json  # noqa: E402
 
 CASES = ROOT / "evals" / "cases"
 BASELINE = ROOT / "evals" / "baseline.json"
@@ -237,6 +237,11 @@ def solve_contract(tmp: Path, case: dict) -> str:
 
 def solve_gate(tmp: Path, case: dict) -> str:
     perf = setup(tmp, dict(case, baseline=None))
+    if case.get("provisional"):  # what `perfctl measure` marks while the user has not answered (D-037), in the mode of the case
+        write_json(perf / "mission.json", dict(read_json(perf / "mission.json"), mode=case["provisional"]))
+        write_json(perf / "approvals/mission.json", {"provisional": {"hash": confirmed_hash(read_json(perf / "mission.json"))}})
+        for path, doc in (case.get("then_writes") or {}).items():
+            write_json(perf / path, override(read_json(perf / path) or {}, doc))
     if case.get("approved"):
         must(ctl(perf, "approve", "--iteration", 1, "--command", case["approved"], "--by", "human", "--rollback", "undo", "--not-production"))
     if case.get("recipe"):

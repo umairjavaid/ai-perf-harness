@@ -153,6 +153,8 @@ def build(m: Mission) -> str:
         L.append(f"- **{slo.get('outcome_metric') or base.get('metric')}**: {_fmt(first['median'], unit)} before, "
                  f"{_fmt(base['median'], unit)} after ({change:+.1f}% {'better' if change >= 0 else 'worse'}; "
                  f"run-to-run noise {first.get('noise_pct', 0):.1f}% before, {base.get('noise_pct', 0):.1f}% after).")
+        if mi.get("provisional"):
+            L.append("- **Goal never confirmed**: the user did not confirm this goal, so it is Claude's reading of the request. To confirm it: `perfctl confirm-slo --by <name>`.")
         if slo.get("nobody_named_a_number"):
             L.append(f"- **Target**: the goal says \"{mi['number_in_goal']}\", but no target was set, so perfctl did not check it." if mi.get("number_in_goal") else "- **Target**: no number was asked for.")
         elif slo.get("target") is not None:

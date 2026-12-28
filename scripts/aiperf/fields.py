@@ -1,0 +1,199 @@
+"""What a measuring command printed, and which of its numbers the user's words mean (D-037).
+
+A hook opens the record from the first command that measures a system. For that it has to read the output as a person would: a number in JSON or in a
+sentence, a list of readings, its unit, and names such as `p99_ttft` for "p99 time to first token".
+"""
+from __future__ import annotations
+
+import json
+import re
+import statistics
+
+_NUM = r"-?\d+(?:,\d{3})*(?:\.\d+)?"
+_UNIT = r"[a-zA-Zµ%]+(?:/[a-zA-Z]+)?"
+ASIDE = re.compile(r"\s*\([^()\n]*(?<![A-Za-z\d.])\d[^()\n]*\)")  # "latency (last 50): ..."; "(p95)" is part of the name
+LIST = re.compile(rf"([A-Za-z][\w./% -]{{0,60}}?)\s*[:=]\s*\[?\s*({_NUM}(?:\s*(?:,\s+|;\s*|\s/\s){_NUM}){{2,}})\s*\]?\s*({_UNIT})?")
+SINGLE = re.compile(rf"(?<![\w.])([A-Za-z][\w./%-]*(?: [A-Za-z(][\w./%()-]*){{0,4}})(?:\s*[:=]\s*|\s+(?=-?\d[\d.,]*\s?(?:{_UNIT})?))({_NUM})(?![\w.]*[:-]\d)(?:\s?({_UNIT})(?![\w=]))?")
+COUNT = re.compile(rf"(?<![\w.,])({_NUM})\s+(errors?|failures?|failed|dropped|timeouts?|completed|succeeded|successful)\b", re.I)  # "0 errors, 200 completed"
+KINDS = {"time": re.compile(r"^(?:ns|us|µs|ms|s|secs?|seconds?|milliseconds?|microseconds?|min|minutes?)$", re.I),
+         "rate": re.compile(r"/(?:s|sec|second|min|minute|h)$|^(?:[tqr]ps|k?hz)$|^(?:.*_)?per_(?:s|sec|second)$", re.I),
+         "size": re.compile(r"^[kmgt]?i?b(?:ytes)?$", re.I), "share": re.compile(r"^%$|^(?:pct|percent)$", re.I)}
+_THINGS = r"(?:tok(?:en)?s?|reqs?|requests?|items|images|imgs?|samples|steps|its?|frames|rows|[kmg]i?b)"  # `step_s` is a time
+RATE_NAME = re.compile(rf"(?:^|[_.]){_THINGS}_s(?:ec)?$|(?:^|[_.])(?:per_s(?:ec(?:ond)?)?|throughput|goodput|tps|rps|qps|bandwidth)(?:[_.]|$)", re.I)
+TIME_NAME = re.compile(r"(?:^|[_.])(?:ns|us|ms|s|secs?|seconds?|latency|lat|ttft|tpot|itl|time|duration)(?:[_.]|$)", re.I)
+SAME = [(r"time[ _-]to[ _-](?:the[ _-])?first[ _-]token", "ttft"), (r"(?:inter|between)[ _-]tokens?(?:[ _-]latency)?", "itl"), (r"time[ _-]per[ _-](?:output[ _-])?token", "tpot"),
+        (r"\b(\d\d)(?:th|st|nd|rd)[ _-]percentile\b", r"p\1"), (r"\bpercentile[ _-](\d\d)\b", r"p\1"), (r"\bmedian\b", "p50"), (r"\bq(?:uerie|uery|p)s?\b", "req s"), (r"\brps\b", "req s"), (r"\btps\b", "tok s"),
+        (r"\b(?:error|failure|drop|timeout|success)s?[ _-]rates?\b", lambda m: re.split(r"[ _-]", m.group())[0])]
+WORD = {"tokens": "tok", "token": "tok", "toks": "tok", "requests": "req", "request": "req", "reqs": "req", "seconds": "s", "second": "s", "sec": "s", "secs": "s", "milliseconds": "ms", "millisecond": "ms",
+        "lat": "latency", "latencies": "latency", "tput": "throughput", "thpt": "throughput", "mem": "memory", "utilization": "util", "utilisation": "util", "avg": "mean", "average": "mean", "duration": "time"}
+ANY_NAME = {"benchmark", "bench", "result", "value", "total", "elapsed", "wall", "run", "time", "latency", "throughput", "mean", "p50", "best", "score", "real", "overall", "end"}  # names that say nothing about what was measured
+PAST = re.compile(r"(?:^|_)(?:earlier|previous|before|yesterday|after|history|historical|baseline|target|goal|limit|budget|slo|expected)(?:_|$)", re.I)
+STAT = re.compile(r"p\d\d(?:\d|_\d)?|mean|avg|average|median|max|min|std")
+EMPTY = {"s", "ms", "us", "ns", "per", "the", "a", "an", "to", "of", "in", "and", "our", "my", "is", "it", "we", "no", "on", "for", "rate", "pct", "gb", "mb", "at", "with", "more", "than"}
+
+
+def tokens(text: str) -> list[str]:
+    """The words of a goal or of a field's name, in one spelling."""
+    text = text.lower()
+    for pattern, word in SAME:
+        text = re.sub(pattern, word if callable(word) else re.sub(r"^(?=\w)", " ", word) + " ", text)
+    out = [WORD.get(w, w) for w in re.findall(r"[a-z]+\d*|\d+", text.replace("_", " "))]
+    return [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in out]
+
+
+def kind(name: str = "", unit: str | None = None) -> str | None:
+    """time, rate, size or share, from the unit beside the number or else from the name."""
+    found = next((k for k, p in KINDS.items() if unit and p.search(unit)), None)
+    return found or ("rate" if RATE_NAME.search(name) else None if re.search(r"(?:^|_)(?:rate|ratio)(?:_|$)", name) else "time" if TIME_NAME.search(name) else "size" if re.search(r"_(?:[kmg]i?b|bytes)$", name, re.I) else "share" if re.search(r"_(?:pct|percent)$", name, re.I) else None)
+
+
+def _number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _flat(doc: dict, before: str = "", depth: int = 3) -> dict:
+    out: dict = {}
+    for k, v in doc.items():
+        if _number(v):
+            out[f"{before}{k}"] = float(v)
+        elif isinstance(v, dict) and depth > 1 and "." not in str(k):
+            out.update(_flat(v, f"{before}{k}.", depth - 1))
+    return out
+
+
+def _name(words: str) -> str:
+    return re.sub(r"\W+", "_", words.lower()).strip("_")
+
+
+def in_words(text: str) -> dict:
+    """{name: [(value, unit, readings)]} from sentences. A list such as `latency: 812, 799, 805 ms` is one entry: its median."""
+    out: dict = {}
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):  # a comment, as in what a metrics endpoint prints
+            continue
+        line = ASIDE.sub("", line)
+        for name, many, unit in LIST.findall(line):
+            values = [float(x.replace(",", "")) for x in re.findall(_NUM, many)]
+            out.setdefault(_name(name), []).append((statistics.median(values), unit or None, len(values)))
+        about = ""
+        for name, number, unit in SINGLE.findall(LIST.sub(" ", line)):
+            known = unit if unit and any(p.search(unit) for p in KINDS.values()) else None
+            name = _name(name)
+            head = re.fullmatch(rf"(\w+)_(?:{STAT.pattern})", name)  # `ttft_seconds p50=0.2 p99=0.5`: the second one belongs to ttft_seconds as well
+            name, about = (f"{about}_{name}", about) if about and STAT.fullmatch(name) else (name, head.group(1) if head else "")
+            out.setdefault(name, []).append((float(number.replace(",", "")), known, 1))
+        for number, name in COUNT.findall(line):
+            if _name(name) not in out:
+                out[_name(name)] = [(float(number.replace(",", "")), None, 1)]
+    return out
+
+
+def whole_json(text: str) -> dict | None:
+    """The output as one JSON object, also when it is written over several lines."""
+    begin = text.find("{")
+    if begin < 0:
+        return None
+    try:
+        doc, _ = json.JSONDecoder().raw_decode(text[begin:])
+    except ValueError:
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def read(text: str, several: bool = False) -> dict:
+    """{name: {value, unit}} of what the command printed: from JSON lines (the median over them), one JSON object, or sentences. A name that stands in several sentences
+    is left out, because it may be about different things, unless the command ran `several` times in one line."""
+    found: dict = {}
+    rows: dict = {}
+    for line in text.splitlines():
+        if line.lstrip().startswith("{"):
+            try:
+                doc = json.loads(line)
+            except ValueError:
+                continue
+            for k, v in (_flat(doc) if isinstance(doc, dict) else {}).items():
+                rows.setdefault(k, []).append(v)
+    found = {k: statistics.median(v) for k, v in rows.items()}
+    if not found:
+        found = _flat(whole_json(text) or {})
+    if found:
+        return {k: {"value": v, "unit": None} for k, v in found.items()}
+    return {k: {"value": statistics.median(x[0] for x in v), "unit": v[0][1]} for k, v in in_words(text).items() if k and (len(v) == 1 or several and len({x[1] for x in v}) == 1)}
+
+
+LONG = {"min": 60.0, "s": 1.0, "ms": 1e-3, "us": 1e-6, "µs": 1e-6, "ns": 1e-9}
+
+
+def _size(number: float, name: str, unit: str | None) -> tuple[str | None, float]:
+    """(kind, value) with times in seconds, so that 12 minutes and 720 s are the same."""
+    of = kind(name, unit)
+    if of != "time":
+        return of, number
+    word = next((w for w in tokens(unit or name.replace(".", "_")) if w in LONG or w.startswith("min")), "s")
+    return of, number * LONG["min" if word.startswith("min") else word]
+
+
+def _stated(goal: str, wanted: str | None) -> list:
+    """The numbers with a unit that the user gives for how it is now: "it takes about 12 minutes"."""
+    rest = goal.replace(wanted, " ") if wanted else goal
+    return [s for n, u in re.findall(rf"(?<![\w.])({_NUM})\s?({_UNIT})(?![\w/])", rest) if (s := _size(float(n.replace(",", "")), "", u))[0] in ("time", "rate") and s[1] > 0]
+
+
+def pick(goal: str, wanted: str | None, found: dict, leave: list) -> tuple[str | None, list]:
+    """(the field that the user means, others that would fit as well). `leave`: fields that say whether the work is still done.
+
+    The unit of the wanted number rules fields out: "under 300 ms" is about no field in items/s. None when the words say nothing about any field."""
+    unit = re.search(rf"\d\s?({_UNIT})", wanted or "")
+    aim = kind(unit=unit.group(1)) if unit else None
+    words, points = set(tokens(goal)), {}
+    percentile = lambda ws: {w for w in ws if re.fullmatch(r"p\d\d", w)}  # noqa: E731
+    asked = percentile(words)
+    can = [k for k in found if k not in leave and not PAST.search(k) and (not aim or kind(k, found[k]["unit"]) in (aim, None))]
+    if any(percentile(tokens(k)) & asked for k in can):  # the 99th percentile is wanted and printed: no other one is meant
+        can = [k for k in can if not percentile(tokens(k)) - asked]
+    now = _stated(goal, wanted)
+    apart = lambda k: min((max(s[1] / v, v / s[1]) for s in now if s[0] == of), default=None) if (of := _size(0, k, found[k]["unit"])[0]) and (v := _size(found[k]["value"], k, found[k]["unit"])[1]) > 0 else None  # noqa: E731
+    for k in can:
+        mine, off = set(tokens(k)), apart(k)
+        points[k] = len((mine & words) - EMPTY) - 0.5 * len({w for w in mine if re.fullmatch(r"p\d\d", w)} - asked if asked else ())
+        bare = not mine - EMPTY - ANY_NAME  # `benchmark: 298 ms` is the user's step time; a CPU time or another latency is not, only because it is a time too
+        if (points[k] > 0 or bare) and (kind(k, found[k]["unit"]) == "rate" and {"throughput"} & words or aim and kind(k, found[k]["unit"]) == aim):
+            points[k] += 0.5
+        if aim and kind(k, found[k]["unit"]) is None:
+            points[k] -= 1  # one word in common is too little for a number that does not say what it is
+        if off is not None:  # the user said how large the number is now
+            points[k] = points[k] + 1 if off < 1.2 else 0 if bare and off > 3 else points[k]
+    if not points or max(points.values()) <= 0:
+        named = any(set(tokens(k)) & words - EMPTY for k in leave)
+        fast = re.search(r"\b(?:fast\w*|slow\w*|speed\w*|quick\w*|latenc\w*|time|throughput)\b", goal, re.I)
+        only = can[0] if len(can) == 1 and kind(can[0], found[can[0]]["unit"]) in ("time", "rate") and (apart(can[0]) or 1) <= 3 else None
+        return (only if only and (fast or not named) else None), []
+    top = [k for k in can if points[k] == max(points.values())]
+    return top[0], top[1:]
+
+
+def target(wanted: str | None, name: str, unit: str | None, higher: bool) -> list[str]:
+    """`--target N` or `--ratio N` for the user's own number, when its unit is the field's; nothing when that would be a guess."""
+    if not wanted:
+        return []
+    factor = re.search(r"(\d+(?:\.\d+)?)\s?(?:x|times)\b", wanted, re.I)
+    if factor and float(factor.group(1)) > 0:
+        n = float(factor.group(1))
+        return ["--ratio", f"{n if higher else 1 / n:.4g}"]
+    got = re.search(rf"({_NUM})\s?({_UNIT})", wanted)
+    if not got:
+        return []
+    if kind(unit=got.group(2)) == kind(name, unit) == "time":  # the field may be in seconds where the user says milliseconds
+        value = _size(float(got.group(1).replace(",", "")), "", got.group(2))[1] / _size(1.0, name, unit)[1]
+        return ["--target", f"{value:.10g}"]
+    says, have = set(tokens(got.group(2))) - {"per"}, set(tokens(unit or "")) | set(tokens(name))
+    same = says and says <= have and (kind(unit=got.group(2)) == kind(name, unit))
+    return ["--target", got.group(1).replace(",", "")] if same else []
+
+
+def guards(found: dict, metric: str, rise: re.Pattern, fall: re.Pattern) -> list[str]:
+    """What shows that the work is still done: errors and completed work first; otherwise a throughput beside a time, which may not fall by more than 5%."""
+    out = [f"{k}=max:{v['value']:g}" for k, v in found.items() if k != metric and rise.search(k)] + [f"{k}=min:{v['value']:g}" for k, v in found.items() if k != metric and fall.search(k)]
+    if not out and kind(metric, found[metric]["unit"]) == "time":
+        out = [f"{k}=min:{v['value'] * 0.95:g}" for k, v in found.items() if k != metric and kind(k, v["unit"]) == "rate"][:1]
+    return out[:4]

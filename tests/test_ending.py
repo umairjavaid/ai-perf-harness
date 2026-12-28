@@ -82,7 +82,8 @@ class EndingTest(unittest.TestCase):
         self.event("prompt_submit.py", prompt="/aiperf:perf make it faster")
         self.s.run('start "faster scoring" --keep "loads the scores" --run "python3 app.py" --output out.json --device cpu --memory-gb 0.5')
         self.ran("python3 perfctl.py start")
-        self.assertEqual(self.stop("Please confirm"), ("", ""))  # only the user can go on
+        self.assertIn("Nothing has to be waited for", self.stop("Please confirm")[0])  # D-037: the goal may be provisional
+        self.assertEqual(self.stop("Please confirm"), ("", ""))  # said once
         self.s.run("confirm-slo --by dana", human=True)
         self.s.run("measure")
         (self.dir / "app.py").write_text(app(0.1, 0.1))

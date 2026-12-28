@@ -111,16 +111,24 @@ class NudgeTest(unittest.TestCase):
         self.assertIn("--system --run './jobctl bench --short' --metric <one of them> --target <the number in the user's \"under 30 ms\">", said)
         self.assertIn("(p95_ms, completed)", said)
         self.assertEqual(nudge._measures("./jobctl bench", {"stdout": "p95 latency: 41 ms, completed 200 requests\n"})[1], ["p95_latency", "completed"])
-        for cmd, out in (("./jobctl bench | tail -1", '{"p95_ms": 41}'), ("python3 app.py", '{"p95_ms": 41}'), ("./jobctl set", "done")):
+        for cmd, out in (("python3 app.py", '{"p95_ms": 41}'), ("./jobctl set", "done")):
             self.assertEqual(nudge._measures(cmd, {"stdout": out}), ("", []), cmd)
 
+    def test_the_measuring_command_is_found_in_a_line_of_several(self):
+        out = {"stdout": '{"p95_ms": 41}'}
+        for cmd, want in (("./jobctl bench | tail -1", "./jobctl bench"), ("./jobctl bench --json 2>&1 | head -40; ./jobctl info", "./jobctl bench --json"), ("for i in 1 2 3; do ./jobctl bench; done", "./jobctl bench"),
+                          ("./jobctl info && ./jobctl bench | grep p95", "./jobctl bench"), ("echo hi; ./jobctl bench", "./jobctl bench"),
+                          # alone it would measure something else, or nobody can tell which one measures
+                          ("cd other && ./jobctl bench", ""), ("./jobctl set workers=4 && ./jobctl bench", ""), ("N=2; ./jobctl bench $N", ""), ("for i in 1 2; do ./jobctl bench --n $i; done", ""), ("./jobctl a; ./jobctl b", ""),
+                          ("kubectl delete pod x; ./jobctl bench", "")):
+            self.assertEqual(nudge._measures(cmd, out)[0], want, cmd)
+
     def test_the_record_opens_itself_when_nothing_has_to_be_guessed_and_can_be_declined(self):
-        for prompt, printed in (("make it nicer", '{"p95_ms": 41, "p50_ms": 9, "completed": 200}'), ("bring the p95 down", '{"p95_ms": 41, "nodes": 4}')):  # which number? what says that the work is still done?
-            self.hook("prompt_submit.py", prompt="/perf " + prompt)
-            self.assertIn("no mission is open", self.ran("./jobctl bench", tool_response={"stdout": printed}))
+        self.hook("prompt_submit.py", prompt="/perf make it nicer")  # which number?
+        self.assertIn("no mission is open", self.ran("./jobctl bench", tool_response={"stdout": '{"p95_ms": 41, "p50_ms": 9, "completed": 200}'}))
         self.hook("prompt_submit.py", prompt="/perf bring the p95 under 30 ms, only through ./jobctl")
         said = self.ran("./jobctl bench", tool_response={"stdout": '{"p95_ms": 41, "errors": 0, "completed": 200}\n'})
-        for text in ("a record is open", "measures `p95_ms`", "errors=max:0, completed=min:200", "The target is 30", "confirm-slo", "perfctl.py decline"):
+        for text in ("a record is open", "measures `p95_ms`", "errors=max:0, completed=min:200", "is its target", "confirm-slo", "perfctl.py decline"):
             self.assertIn(text, said)
         raw = self.s.read(".perf/mission.json")
         self.assertEqual((raw["slo"]["target"], raw["in_system"], self.s.run("next")["action"]), (30.0, True, "intake"))  # the user still confirms

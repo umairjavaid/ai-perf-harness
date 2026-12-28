@@ -412,6 +412,11 @@ def _holds_code(d: Path) -> bool:
 
 def unconfirmed(path: str | Path, mission: dict) -> str:
     """Why a project file may not change yet: a mission is open and its goal is not (or no longer) confirmed."""
+    if mission.get("mode") == "light" and not mission.get("confirmation_stale"):
+        from . import flags
+        if flags.on("provisional_goal"):
+            return (f"aiperf method gate: the original was not timed yet, or its goal was changed since, so {path} may not change yet. Run `perfctl measure` first: it works with the goal as provisional until the user "
+                    "confirms it. If it was measured already, put the goal back as it was, or ask the user to run `perfctl confirm-slo --by <name>` (you cannot run it).")
     why = ("the goal, guards, budget or thresholds changed after the user confirmed them" if mission.get("confirmation_stale")
            else "the user has not confirmed its goal")
     return (f"aiperf method gate: a mission is open and {why}, so {path} may not change yet. Show the user the target, guards and budget and "

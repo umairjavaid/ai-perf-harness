@@ -250,6 +250,16 @@ class MissionTest(unittest.TestCase):
         self.assertEqual(sum(x["cost"]["model_calls"] for x in doc["steps"]), self.client.n)
         self.assertEqual(doc["steps"][2]["cost"]["tokens_written"], 99)
 
+    def test_a_goal_that_nobody_confirmed_is_told(self):
+        (self.s.dir / "app.py").write_text(app(0.1, 0.05))
+        self.client.person("/perf make app.py faster")
+        self.perfctl('start "faster scoring" --keep "loads the scores" --run "python3 app.py" --output out.json --device cpu --memory-gb 0.5')
+        self.perfctl("measure")
+        doc = story.build(self.m)
+        self.assertIn("Provisional, not confirmed by anybody", doc["steps"][0]["lines"][0])
+        self.assertTrue(any("Claude's reading of the request" in c for c in doc["concerns"]))
+        self.assertIsNotNone(doc["before"])
+
     def test_a_guide_that_claude_has_to_choose_is_no_agent_that_was_not_called(self):
         from aiperf import specialist
         with mock.patch.object(specialist, "due", return_value={"part": "x", "why": "x is the largest part", "choose": ["a", "b"]}):
@@ -279,7 +289,7 @@ class LogTest(unittest.TestCase):
         for look in ("status", "story", "missions"):
             perfctl(self.perf, look)
         self.assertEqual(self.commands(), [("init", 0), ("measure", 1)])
-        self.assertIn("confirm", trace.rows(self.perf, "command")[1]["said"])
+        self.assertIn("not found", trace.rows(self.perf, "command")[1]["said"])
 
     def test_no_password_is_written(self):
         perfctl(self.perf, "time", "--", "python3", "x.py", "--password", "hunter2hunter2", check=False)

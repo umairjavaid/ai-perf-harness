@@ -336,12 +336,16 @@ class Mission:
         # A goal confirmed for a light mission also holds for the stricter modes it may be handed to, never the other way round.
         m["confirmed_by_user"] = bool(conf) and conf.get("hash") in (confirmed_hash(m), confirmed_hash(dict(m, mode="light"))) and self._derived_target_holds(m, conf)
         m["confirmation_stale"] = bool(conf) and not m["confirmed_by_user"]
+        # Set by `perfctl measure` in the light mode while the user has not answered (D-037). It holds for this goal only, and it is no confirmation.
+        prov = sw.get("provisional") or {}
+        m["provisional"] = m.get("mode") == "light" and not conf and bool(prov.get("hash")) and prov["hash"] == confirmed_hash(m) and self._derived_target_holds(m, prov)
+        m["may_work"] = m["confirmed_by_user"] or m["provisional"]
         sb = sw.get("sandbox") or {}
         m["environment"] = dict(m.get("environment") or {}, sandbox_host=bool(sb.get("host")),
                                 sandbox_kube_contexts=list(sb.get("kube_contexts") or []))
         if m.get("status") == "paused" or sw.get("paused"):
             m["status"] = "paused" if sw.get("paused") else "active"
-        if m.get("status") == "active" and not m["confirmed_by_user"]:
+        if m.get("status") == "active" and not m["may_work"]:
             m["status"] = "draft"
         return m
 

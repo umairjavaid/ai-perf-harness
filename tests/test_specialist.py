@@ -34,7 +34,7 @@ class SpecialistTest(unittest.TestCase):
         (self.perf / "approvals").mkdir(exist_ok=True)
         raw = {
             "title": title, "mode": "light", "status": "active", "in_system": system, "changes_with": "jobctl set",
-            "slo": {"outcome_metric": "step_ms", "direction": "lower", "unit": "ms", "target": 100}, "guards": [], "thresholds": {}, "budget": {},
+            "slo": {"outcome_metric": "step_ms", "direction": "lower", "unit": "ms", "target": 100}, "guards": [{"name": "completed", "kind": "min", "limit": 200}], "thresholds": {}, "budget": {},
             "constraints": {"work_to_keep": ["all data"]}}
         write_json(self.perf / "mission.json", raw)
         write_json(self.perf / "approvals" / "mission.json", {"slo_confirmed": {"by": "u", "at": "2026-01-01T00:00:00+00:00", "hash": confirmed_hash(raw), "slo": raw["slo"]}})

@@ -260,7 +260,7 @@ def _concerns(m: Mission, mi: dict, doc: dict, verdicts: list, last: float, now:
         idle = f"; nothing happened for {_span(now - last)}" if now - last > OPEN_TOO_LONG else ""
         out.append(f"The mission was never closed{idle}: its result is not final." if idle else "The mission is still open: its result is not final.")
     if not mi.get("confirmed_by_user"):
-        out.append("Nobody confirmed the goal as it stands.")
+        out.append("Nobody confirmed the goal: it is Claude's reading of the request, and the work went on with it." if mi.get("provisional") else "Nobody confirmed the goal as it stands.")
     if not m.baseline():
         own = nudge.readings(m)
         out.append("Nothing was measured, so there is no before and after." + (f" What the system printed itself: {own}." if own else ""))
@@ -323,7 +323,7 @@ def build(m: Mission, now: float | None = None, write: bool = True) -> dict:
         steps.append({"name": name, "from": at, "to": to, **more})
         at = to
     conf = (m.switches().get("slo_confirmed") or {}).get("by")
-    L = [f"Goal: {mi.get('title')}." + (f" Confirmed by {conf}." if conf and mi.get("confirmed_by_user") else " Not confirmed by anybody." if not mi.get("confirmed_by_user") else "")]
+    L = [f"Goal: {mi.get('title')}." + (f" Confirmed by {conf}." if conf and mi.get("confirmed_by_user") else " Provisional, not confirmed by anybody." if mi.get("provisional") else " Not confirmed by anybody." if not mi.get("confirmed_by_user") else "")]
     if first:
         L.append(f"The original was measured: {slo.get('outcome_metric') or first.get('metric')} {_fmt(first['median'], unit)} ({_n(len(first.get('values') or []), 'run')}, {first.get('noise_pct', 0):.1f}% noise).")
     add("Getting started", _after(trace.epoch(first.get("set_at")) or created, commands, FIRST) if first else (ended or last), lines=L)

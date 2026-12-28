@@ -21,7 +21,7 @@ def main():
     if data.get("agent_id") or not ti.get("command"):
         return
     m = mission_for(data)
-    nudge.see(data.get("session_id"), data.get("tool_response"))
+    nudge.see(data.get("session_id"), data.get("tool_response"), ti["command"])
     if (m.root / nudge.DECLINED).exists():
         return
     nudge.note(m, data.get("session_id"), ti["command"], data.get("tool_response"))

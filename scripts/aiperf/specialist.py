@@ -132,6 +132,8 @@ def due(m: Mission) -> dict | None:
                 return view
     if auto and doc and not named and (words_count(m) or p and card(m, p["name"]) != "ordinary-program"):
         return first(("profiling-triage",), card(m, p["name"] if p else ""), part=light.REST, why=f"{doc['unexplained']:.0%} of the time has no name")
+    if auto and not doc and light.in_system(m) and not m.ledger():
+        return _unsplit(m, asked, first)
     return field()
 
 
@@ -163,6 +165,14 @@ def review_call(m: Mission) -> str | None:
     d = review(m)
     return d and (f"{d['why'][0].upper() + d['why'][1:]}: before `perfctl close`, {_written_out(m, d['agent'])} It looks for inputs on which the answer would now be wrong. Its answer decides nothing: run the check it "
                   "names, and tell the user what it found")
+
+
+def _unsplit(m: Mission, asked: list, first) -> dict | None:
+    """A system that was measured, and nothing says where the number comes from. The goal's words name a symptom, not a cause (in open training goals one
+    guide was the nearest for very different causes), so the agent that finds the largest part looks first, in its own context. A guide that Claude chose names its own agent."""
+    b, chosen = m.baseline(), [g for g in light.guided(m, shown=False) if g not in ALONE and scenarios.exists(g)]
+    why = dict(part="", why=f"nothing says yet where the {b['median']:.4g} {b.get('unit') or ''}".rstrip() + " come from")
+    return chosen and first((scenarios.stuck_agent(chosen[-1]),), chosen[-1], **why) or (None if asked else first(("profiling-triage",), None, **why))
 
 
 def call(m: Mission) -> str | None:
@@ -229,7 +239,8 @@ def brief(m: Mission, name: str) -> str:
     L += ["What the system printed: " + ", ".join(str(f.resolve()) for f in reports) + "."] if reports else []
     L += ([f"Your question: version {look['version']} is kept and changes how numbers are worked out: {next(r['change'] for r in m.ledger() if int(r['iteration']) == look['version'])}. The answer was "
            f"compared on the measured input only. On which other inputs (shapes, lengths, ranges, rare tokens, empty or very large ones) could the answer now be wrong? {_where_to_read(m, look['version'])}"] if look else
-          [f"Your question: why does {part or 'the largest part'} take this long, and which one change is likely to cut it most?"])
+          [f"Your question: why does {part or 'the largest part'} take this long, and which one change is likely to cut it most?" if part or not light.in_system(m) or doc else
+           f"Your question: where does this number come from, and which one change is likely to help most? Take {light.WIDE_LOOK}. Name the largest cause that you saw in a reading, not one that would fit the goal's words."])
     old = [r["change"][:80] for r in m.ledger()[:-8] if r["verdict"] != "accept"] + [r["attempt"][:80] for r in light.attempts(m)[:-5]]
     done = [f"- earlier, not kept: {'; '.join(old)}"] if old else []
     done += [f"- {'kept' if r['verdict'] == 'accept' else 'not kept'} ({r['gain_pct']:+.0f}%, {r['bottleneck']}): {r['change']}" for r in m.ledger()[-8:]]

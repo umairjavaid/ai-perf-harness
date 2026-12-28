@@ -227,7 +227,7 @@ class SixthTest(unittest.TestCase):
     def test_the_field_that_the_words_name(self):
         fields = {"errors": 3, "latency_ms": 50, "completed": 200}
         for goal, field in (("make it faster without errors", "latency_ms"), ("cut latency, keep errors low", "latency_ms"), ("improve it", "latency_ms"), ("reduce errors", None), ("reduce the error rate", None)):
-            self.assertEqual(nudge._metric(goal, fields), field, goal)
+            self.assertEqual(nudge._metric(goal, {k: {"value": v, "unit": None} for k, v in fields.items()})[0], field, goal)
 
     def test_only_a_measuring_command_is_taken_for_one(self):
         out = {"stdout": '{"p95_ms": 41, "errors": 0, "completed": 200}'}

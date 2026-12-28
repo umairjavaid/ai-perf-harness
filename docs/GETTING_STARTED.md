@@ -28,7 +28,7 @@ Use your own program, or [the sample workload](../examples/first_run/README.md).
 
 1. In the project folder, run `claude --permission-mode default` and type `/aiperf:perf "<what is too slow, and what must stay the same>"`.
 2. Read the goal Claude proposes. Is the right command timed? Is the right output compared, and does it cover every result file you care about? Say so if not.
-3. Confirm it by typing the line Claude gives you, which starts with `! python3` and ends with `confirm-slo --by <name>`. Put your name there. The `!` runs it as you, not as Claude.
+3. Confirm it by typing the line Claude gives you, which starts with `! python3` and ends with `confirm-slo --by <name>`. Put your name there. The `!` runs it as you, not as Claude. Claude does not wait for it: until you confirm, it works with the goal as provisional, on files that can be put back, and the report says so.
 4. Approve commands as they come. Claude times the original, times its parts, changes the largest one and has each version checked.
 5. When it is done, read `.perf/reports/report.md` and then `git diff`. Look at "What is left", and run the final version once on other input. Commit only what you agree with.
 

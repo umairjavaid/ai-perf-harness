@@ -87,7 +87,7 @@ def tell(m: Mission, session: str | None, text: str, at: str | None = None) -> s
         line += f" What the system printed itself: {said}." if said else ""
     elif not m.exists() or not light.on(m):
         return None
-    elif not m.mission().get("confirmed_by_user"):
+    elif not m.mission().get("may_work"):
         said = nudge.readings(m)
         if not said:
             return None
@@ -99,6 +99,7 @@ def tell(m: Mission, session: str | None, text: str, at: str | None = None) -> s
         gain = f"{real:.3g} times better than the original" if real and kept else "no version was kept"
         line = (f"AIPERF record{'' if status in ('done', 'stopped') else ' (still open, not closed)'}: {gain}; {len(led)} version{'' if len(led) == 1 else 's'} checked, {kept} kept. "
                 f"Report: {m.root / 'reports' / 'report.md'}")
+        line += "\nThe goal was never confirmed, so it is Claude's reading of your request." if m.mission().get("provisional") else ""
         high = too_high(m, text)
         line += f"\nClaude's message says {high:.3g} times; the recorded number counts." if high else ""
         there = light.still_there(m)

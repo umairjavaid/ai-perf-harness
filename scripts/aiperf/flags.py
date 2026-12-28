@@ -35,9 +35,11 @@ FLAGS = {
     "specialists": ("off", "on"),
     # After /perf, a hook opens the record for a system from the first command that measures it (D-033). `perfctl decline` ends it; "off" is for comparisons.
     "open_record": ("off", "on"),
+    # The light route goes on with an unconfirmed goal, marked as provisional in the record (D-037). "off" waits for the user, as the team routes always do.
+    "provisional_goal": ("off", "on"),
 }
 
-DEFAULT = {"specialists": "on", "open_record": "on"}  # every other flag starts off
+DEFAULT = {"specialists": "on", "open_record": "on", "provisional_goal": "on"}  # every other flag starts off
 CONFIG = Path(__file__).resolve().parents[2] / "config" / "flags.json"
 
 

@@ -100,10 +100,13 @@ def decide(m: Mission) -> dict:
             res.update(_flag_hints(m))
         return res
 
-    if not mission.get("confirmed_by_user"):
+    if not mission.get("may_work"):
         if mission.get("confirmation_stale"):
             return step("intake", "the SLO, guards, budget or thresholds changed after the user confirmed them: "
                                   "show the change and ask the user to run `perfctl confirm-slo` again" + LOOK_AGAIN)
+        from . import flags
+        if mode == "light" and flags.on("provisional_goal") and not (m.switches().get("provisional") or {}).get("refused"):
+            return step("intake", "the user has not confirmed the goal: show it with their line, `perfctl confirm-slo --by <name>`, and do not wait: run `perfctl measure` now. Until they confirm it is provisional, and the report says so")
         return step("intake", "the user has not confirmed the SLO: show it and ask them to run `perfctl confirm-slo --by <name>`" + LOOK_AGAIN)
     from . import snapshot
     lost = snapshot.lost_text(m) if mission.get("status") != "paused" else None
