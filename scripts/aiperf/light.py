@@ -151,8 +151,14 @@ def answer_changed(m: Mission, recipe: dict) -> str | None:
             f"{say(now.get('file'))} of `{shlex.join(map(str, recipe.get('command') or []))}`. Say what is no longer compared, and why")
 
 
+PROVISIONAL = ("provisional: the user has not confirmed it. Go on with {what}; the report says that nobody confirmed the goal. Give them the goal and their `confirm-slo` line with your result. Less work, lower accuracy and "
+               "changes to a live system still need their yes")
+
+
 def confirmed(m: Mission) -> str:
     who = m.switches().get("slo_confirmed") or {}
+    if not who and m.mission().get("provisional"):
+        return PROVISIONAL.format(what="changes that a command can undo, and note that command" if in_system(m) else "the files here, which perfctl can put back")
     return f"confirmed by {who.get('by')} on {str(who.get('at'))[:16].replace('T', ' ')} UTC; nothing is left to confirm"
 
 
@@ -483,15 +489,10 @@ def _with_quoted(text: str) -> list[str]:
     return out
 
 
-PAIR = re.compile(r"(?<![\w.])([A-Za-z][\w./%-]*(?: [A-Za-z(][\w./%()-]*){0,4})(?:\s*[:=]\s*|\s+(?=-?\d[\d.,]*\s?(?:[a-zA-Z%]+(?:/[a-zA-Z]+)?)))(-?\d+(?:,\d{3})*(?:\.\d+)?)(?![\w.]*[:-]\d)")
-
-
 def said_numbers(text: str) -> dict:
-    """{name: [numbers]} from lines such as `p95 latency: 412 ms, throughput 38 req/s`; a name is written like a field: p95_latency."""
-    out: dict = {}
-    for name, number in PAIR.findall(text):
-        out.setdefault(re.sub(r"\W+", "_", name.lower()).strip("_"), []).append(float(number.replace(",", "")))
-    return out
+    """{name: [numbers]} from lines such as `p95 latency: 412 ms, throughput 38 req/s`; a name is written like a field: p95_latency. A list of readings gives its median."""
+    from . import fields
+    return {k: [x[0] for x in v] for k, v in fields.in_words(text).items()}
 
 
 def is_time(line: str) -> bool:
@@ -839,9 +840,15 @@ def out_of_reach(recipe: dict, root) -> str | None:
 
 
 def earlier(m: Mission, most: int = 8) -> list[str]:
-    """What earlier missions in this project tried, newest first: a line for each version."""
+    """What earlier missions in this project tried, newest first: a line for each version, or what a mission without a judged version had measured."""
     rows = []
     for d in sorted((m.root / "history").glob("[0-9]*"), reverse=True):
+        if not (d / "ledger.jsonl").exists():
+            base, doc = read_json(d / "baseline.json") or {}, read_json(d / "left.json") or {}
+            parts = "; ".join(f"{p['name']} {p['share']:.0%}" for p in (doc.get("parts") or [])[:4] if isinstance(p, dict) and "share" in p)
+            tried = "; ".join(str(r["attempt"])[:80] for r in read_jsonl(d / "timings.jsonl")[-20:] if r.get("attempt"))
+            if base.get("median") is not None:
+                rows.append(f"measured, no change judged: {base.get('metric')} {base['median']:.4g} {base.get('unit') or ''}".rstrip() + (f"; parts: {parts}" if parts else "") + (f"; tried in a copy: {tried}" if tried else ""))
         for r in reversed(read_jsonl(d / "ledger.jsonl")):
             rows.append(f"{'kept' if r['verdict'] == 'accept' else 'dropped'} ({r['gain_pct']:+.0f}%, {r['bottleneck']}): {r['change']}")
     return rows[:most]
@@ -1242,7 +1249,7 @@ def does(m: Mission) -> str:
 OWN_TIME = re.compile(r"""["']((?:\w+_)?(?:seconds|secs|elapsed|elapsed_s|duration|duration_s|latency|latency_ms|time_s|time_ms|wall_s|ms))["']\s*[:\]]""")
 
 
-RATE = re.compile(r"(?:^|_)(?:per_s(?:ec(?:ond)?)?|throughput|goodput|tps|rps|qps|hit_?rate|hit_?ratio|bandwidth|efficiency|util(?:ization|isation)?(?:_pct)?)(?:_|$)", re.I)
+RATE = re.compile(r"(?:^|_)(?:per_s(?:ec(?:ond)?)?|throughput|goodput|tps|rps|qps|(?:tok(?:en)?s?|reqs?|requests?|items|images|imgs?|samples|steps|its?|frames|rows|[kmg]i?b)_s(?:ec)?|hit_?rate|hit_?ratio|bandwidth|efficiency|util(?:ization|isation)?(?:_pct)?)(?:_|$)", re.I)
 
 
 def scripted(recipe: dict) -> bool:
@@ -1311,10 +1318,21 @@ def guided(m: Mission, ever: bool = False, shown: bool = True) -> list[str]:
     return [r["guide"] for r in read_jsonl(m.root / "timings.jsonl") if r.get("guide") and (shown or not r.get("shown")) and (ever or r["version"] == now)]
 
 
+def unguarded(m: Mission) -> str | None:
+    """A system whose command prints nothing that shows whether the work is still done. The record is open and the original can be measured, but no change can be judged."""
+    if not in_system(m) or m.mission().get("guards") or (read_json(m.root / "recipes" / "main.json") or {}).get("outputs"):
+        return None
+    return ("Nothing shows that the work is still done, so no change could be judged. Before the first change run the same `perfctl start` again with `--guard <field>=min:<limit>` (or max) for a number that the command "
+            "prints. If it prints none, let a script in .perf/bench/ run it and one more reading command of the system, such as finished or failed requests, and print both as one JSON line")
+
+
 def advise(m: Mission) -> dict:
     """The next step, from the files on disk."""
     if not m.baseline():
         return {"action": "baseline", "why": "nothing has been measured yet: run `perfctl measure`"}
+    if unguarded(m) and not m.ledger():
+        from . import specialist
+        return {"action": "guard", "why": ". ".join(filter(None, (unguarded(m), specialist.call(m))))}
     if snapshot.swapped(m):
         return {"action": "check", "why": CUT_OFF}
     try:
@@ -1348,7 +1366,7 @@ def advise(m: Mission) -> dict:
         if led and led[-1]["verdict"] == "accept" and "," in str(led[-1]["bottleneck"]):
             back += "several parts changed at once, so time them again: each gets its own before and after. "
         if in_system(m):
-            return {"action": "change", "why": f"{back}where do the {b['median']:.4g} {b.get('unit') or ''} go? {'' if led else WIDE_LOOK[0].upper() + WIDE_LOOK[1:] + '. '}{SYSTEM_SPLIT}. Then make one change to the largest part and `perfctl check` it"}
+            return {"action": "change", "why": f"{back}where do the {b['median']:.4g} {b.get('unit') or ''} go? {'' if led or stuck else WIDE_LOOK[0].upper() + WIDE_LOOK[1:] + '. '}{SYSTEM_SPLIT}. Then make one change to the largest part and `perfctl check` it"}
         again = split_again(m)
         if again != split(m):
             return {"action": "change", "why": f"{back}where do the {b['median']:.3g} {b.get('unit') or ''} go now? {again}. Then one change to the largest part"}

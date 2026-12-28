@@ -47,7 +47,7 @@ claude --permission-mode default
 The option matters: Claude Code now starts in auto mode, which runs commands without asking you, and AIPERF refuses to run a mission that way. In an open session, press Shift+Tab until it says manual mode.
 
 1. Claude reads the program and proposes a goal: what gets timed and what must stay the same.
-2. You confirm the goal by running the one command it shows you. Claude cannot confirm it for you.
+2. You confirm the goal by running the one command it shows you. Claude cannot confirm it for you. On `/perf` it does not wait: until you confirm, the goal is provisional and the report says so.
 3. Claude measures, changes code and measures again. A version that is not faster, or gives another answer, is undone.
 4. You get a report in `.perf/reports/report.md`. AIPERF commits and pushes nothing.
 5. To go back, during the mission or after it, ask Claude for the version you want: `perfctl use N`, `use best` or `use original`.
@@ -62,7 +62,7 @@ There are two ways to work. Both use the same `perfctl`, hooks and record.
 
 ```
 /perf "make this faster"
-  start    check the machine, set the goal          -> you confirm it once
+  start    check the machine, set the goal          -> you confirm it, now or later
   measure  time the original
     time the parts -> change the largest -> check: timed again, answer compared
     faster and the same: kept, and the parts are timed again
@@ -105,7 +105,7 @@ These rules are code in `perfctl` and the hooks, not advice in a prompt. "Team" 
 | Rule | `/perf` | Team | Enforced by |
 | --- | --- | --- | --- |
 | **You stay in charge** | | | |
-| No project change before you confirm the goal; changing the goal, guards or budget later withdraws your yes | yes | yes | `pre_edit` and `pre_bash` hooks |
+| No project change before you confirm the goal; changing the goal, guards or budget later withdraws your yes | before the original is measured; the goal may be provisional | yes | `pre_edit` and `pre_bash` hooks |
 | Claude cannot confirm the goal or approve a live change | yes | yes | `pre_bash` and `pre_edit` hooks |
 | No `git push` and no change to a cluster, cloud, service or running container without your approval, in a project with a mission | yes | yes | `pre_bash` hook |
 | `sudo`, drivers, packages and reboots stay with you, also without a mission | yes | yes | `pre_bash` hook |
@@ -142,7 +142,7 @@ These rules are code in `perfctl` and the hooks, not advice in a prompt. "Team" 
 | Session starts | `session_start` | shows Claude where an open mission stands |
 | You send a request | `prompt_submit` | points Claude to `/perf` when you ask for speed in plain words |
 | Before a command | `pre_bash` | refuses live changes, `sudo`, unguarded heavy jobs, edits to results and missions without a person |
-| Before an edit | `pre_edit` | refuses edits before the goal is confirmed and the original measured; on the team route, without a contract |
+| Before an edit | `pre_edit` | refuses edits before the original is measured; on the team route, before the goal is confirmed and without a contract |
 | Before another tool that writes or runs something | `pre_other` | applies the same rules to PowerShell and to tools of MCP servers |
 | Before an agent | `pre_agent` | refuses agents that do not fit this machine, and identical repeats |
 | After an edit | `post_write` | checks contracts, profiles and hand-offs as they are written |

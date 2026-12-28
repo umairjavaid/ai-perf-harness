@@ -2,14 +2,14 @@
 """Stop: do not end a turn while a contract waits for its verdict, and not, once per mission, right after the user confirmed
 the goal and before any change was judged (standard and strict profiles; minimal skips both).
 
-After /perf, in every profile: Claude is sent back once when its message names a higher gain than the record, and the user gets one line from the record itself: the
+After /perf, in every profile: Claude is sent back once when the record is open and nothing was measured, once when its message names a higher gain than the record, and the user gets one line from the record itself: the
 gain, or that there is no record or that it is still open (aiperf/ending.py)."""
 import json
 import sys
 
 from _common import at_least, block, disabled, mission_for, read_input
 
-from aiperf import ending, light, snapshot
+from aiperf import ending, flags, light, nudge, snapshot
 from aiperf.state import read_json
 
 
@@ -46,8 +46,22 @@ def main():
     record(m, data)
 
 
+def unmeasured(m, session) -> str | None:
+    """The record is open, nothing keeps the first measurement back, and Claude ends its turn: most often to wait for an answer that is not needed yet."""
+    if not nudge.watched(session) or not m.exists() or not light.on(m) or m.baseline():
+        return None
+    mi = m.mission()
+    if mi.get("status") not in ("draft", "active") or not (mi.get("may_work") or flags.on("provisional_goal") and not (m.switches().get("provisional") or {}).get("refused")):
+        return None
+    return ("aiperf: the record is open and the original was not measured yet. Nothing has to be waited for: " + ("the goal is confirmed" if mi.get("confirmed_by_user") else "until the user confirms the goal it is provisional, and the report says so")
+            + ". Run `perfctl measure` now, in a call of its own, and go on from what it names. If the user asked you to wait, or you need something that only they can give, say so and stop again; this reminder comes once.")
+
+
 def record(m, data: dict) -> None:
     session, text = data.get("session_id"), str(data.get("last_assistant_message") or "")
+    waits = None if data.get("stop_hook_active") else unmeasured(m, session)
+    if waits and first_time(m, "unmeasured"):
+        block(waits)
     back = None if data.get("stop_hook_active") else ending.ask(m, session, text)
     if back and first_time(m, "claim"):
         block(back)

@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import __version__  # noqa: E402
 from aiperf import contract as C  # noqa: E402
-from aiperf import attended, doubts, failures, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, nudge, outputs, preflight, provenance, redact, snapshot, stats, stoprules, tools, window  # noqa: E402
+from aiperf import attended, doubts, failures, fields, flags, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, nudge, outputs, preflight, provenance, redact, snapshot, stats, stoprules, tools, window  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, keep_out_of_git, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, stable_hash, write_json  # noqa: E402
 
@@ -822,6 +822,9 @@ def _result_rows(stdout: str, parse: dict, cwd: Path) -> list:
     rows = [r for r in rows if isinstance(r, dict)]
     want = parse.get("outcome")
     if not f and fmt == "jsonl" and want and not any(_dig(r, want) is not None for r in rows):  # no JSON with that field: the number may stand in plain words
+        whole = fields.whole_json(stdout)
+        if whole and _dig(whole, want) is not None:  # one object, written over several lines
+            return [whole]
         said = light.said_numbers(stdout)
         names = [want, *(parse.get("guards") or {}).values()]
         twice = [k for k in names if len(said.get(k) or []) > 1]
@@ -1245,7 +1248,7 @@ def cmd_confirm_slo(a, m: Mission):
     if not slo.get("outcome_metric") or (slo.get("target") is None and slo.get("target_ratio_to_baseline") is None):
         sys.exit("perfctl: refused: a confirmed SLO needs slo.outcome_metric and slo.target (or slo.target_ratio_to_baseline)")
     if a.revoke:
-        _switch(m, slo_confirmed=None)
+        _switch(m, slo_confirmed=None, provisional={"refused": True})  # the user said no: nothing goes on without their yes
         out("SLO confirmation withdrawn; the mission is a draft again.", a.json)
         return
     main_recipe = read_json(m.root / "recipes" / "main.json") or {}
@@ -1933,6 +1936,9 @@ def cmd_guard(a, m):
         limits["vram_gb"] = a.vram_gb
     if a.disk_gb is not None:
         limits["disk_gb"] = a.disk_gb
+    if preflight.needs_inventory(m):  # a copy of the project, or a folder without a mission: look at the machine first, as every heavy command requires
+        write_json(preflight.inventory_path(m), hwprobe.probe())
+        print("perfctl guard: the machine was inventoried first", file=sys.stderr)
     pf = preflight.check(m, {"device": a.device, "limits": limits, "ports": a.port or [], "command": cmd})
     for w in pf["warnings"]:
         print(f"perfctl guard: warning: {w}", file=sys.stderr)
@@ -2414,7 +2420,7 @@ def cmd_start(a, m: Mission):
     if a.system and a.output:
         sys.exit("perfctl: with --system the program's files are not here, so --output cannot be compared. Give --guard NAME=KIND:LIMIT for a number that shows that the "
                  "work is still done and right, such as errors=max:0")
-    if not a.output and not a.guard:
+    if not a.output and not a.guard and not a.system:
         sys.exit("perfctl: name how to tell that the answer is still the same: --output FILE (the result file the program writes), --output - (what it "
                  "prints), or --guard NAME=KIND:LIMIT for a field the benchmark prints")
     if a.guide and not scenarios.exists(a.guide.strip().lower()):
@@ -2424,7 +2430,12 @@ def cmd_start(a, m: Mission):
                  "\"reads and checks every row\". Repeat it for more. The answer check cannot see work that was left out")
     m.archive()
     old = m.mission() if m.exists() else {}
-    unused = old.get("mode") == "light" and not m.baseline() and not m.ledger() and not m.switches().get("paused")  # nothing is measured, so a better goal may replace it; another goal has to be confirmed again
+    unguarded = old.get("in_system") and not old.get("guards") and not m.ledger()  # measured, and nothing yet shows that the work is still done
+    unused = old.get("mode") == "light" and (not m.baseline() or unguarded) and not m.ledger() and not m.switches().get("paused")  # nothing is measured, so a better goal may replace it; another goal has to be confirmed again
+    if m.exists() and unused and m.baseline():
+        m.set_status(read_json(m.mission_path), "stopped")
+        m.archive()
+        old = {}
     if m.exists() and not unused and (old.get("confirmed_by_user") or old.get("status") != "draft" or m.baseline()):
         sys.exit(f"perfctl: a mission is open here already: {old.get('title')!r}. Run `perfctl next`")
     inv = hwprobe.probe()
@@ -2497,11 +2508,12 @@ def cmd_start(a, m: Mission):
              "add its name to pass_env in the recipe before `perfctl measure`; the value is not stored"} if unseen else {}), **({"fix_before_measuring": pf["failures"]} if pf["failures"] else {}),
          **({"confirmed": "the user has confirmed this goal", "next": "`perfctl measure`"} if sure else {
              "next": "whoever started this session unattended confirms the goal from outside; you cannot, so do not try. Read the code, then run `perfctl measure` in a "
-                     "call of its own: it starts once the goal is confirmed"} if attended.switched_on(snapshot.project(m)) else {
+                     "call of its own: " + ("it goes on with the goal as provisional, so do not wait for anybody and do not end your turn here" if flags.on("provisional_goal") else "it starts once the goal is confirmed")} if attended.switched_on(snapshot.project(m)) else {
              "for_the_user_only": f"! python3 {Path(__file__).resolve()} confirm-slo --by <name>",
              "next": "tell the user the goal and what must hold in one sentence and give them the command above; only they can run it. Read the code, then run "
-                     "`perfctl measure` in a call of its own: it knows whether they have confirmed, and starts if so"}),
-         **({"first_look": light.WIDE_LOOK} if a.system else {}), **opened}, True)
+                     "`perfctl measure` in a call of its own. " + ("Do not wait for them: until they confirm, the goal is provisional, and the report says so" if flags.on("provisional_goal") else
+                     "It knows whether they have confirmed, and starts if so")}),
+         **({"before_the_first_change": light.unguarded(m)} if light.unguarded(m) else {}), **({"first_look": light.WIDE_LOOK} if a.system else {}), **opened}, True)
 
 
 def _light_capture(m: Mission, name: str, label: str) -> str:
@@ -2596,9 +2608,20 @@ def _set_second(m: Mission, command: str) -> None:
     journal.commit(m.root, "noting the second input", [(m.baseline_path, base, False)])
 
 
+def _go_on_provisionally(m: Mission) -> bool:
+    """The user has not answered yet. The light route works on files that it can put back, so it goes on with the goal as it stands now, marked as never confirmed (D-037).
+    Not after a yes to another goal, not after the user took a yes back, and not for a goal that was changed after the original was measured."""
+    raw, sw = read_json(m.mission_path) or {}, m.switches()
+    if not flags.on("provisional_goal") or sw.get("slo_confirmed") or (sw.get("provisional") or {}).get("refused") or m.baseline() or m.mission().get("status") != "draft" or goal_problems(raw):
+        return False
+    _switch(m, provisional={"hash": confirmed_hash(raw), "slo": raw.get("slo") or {}, "at": now_iso()})
+    m.set_status(raw, "active")
+    return bool(m.mission().get("provisional"))
+
+
 def _light_measure(a, m: Mission):
     """The original program's timing: what every later version is compared with."""
-    if not m.mission().get("confirmed_by_user"):
+    if not m.mission().get("may_work") and not _go_on_provisionally(m):
         sys.exit("perfctl: refused: " + _unconfirmed(m.mission()) + " Requirements come before measurement.")
     if m.baseline() and a.second and not a.again:
         _set_second(m, a.second)
@@ -2610,7 +2633,7 @@ def _light_measure(a, m: Mission):
     recipe = load(str(m.root / "recipes" / "main.json"))
     if light.watch_scripts(recipe, snapshot.project(m)):  # a benchmark script that changes later counts as another recipe
         write_json(m.root / "recipes" / "main.json", recipe)
-    if not recipe.get("outputs") and not m.mission().get("guards"):
+    if not recipe.get("outputs") and not m.mission().get("guards") and not light.in_system(m):
         sys.exit("perfctl: refused: nothing would show that the answer is still the same. Give the recipe `outputs` (the result file), or the mission a guard")
     if m.baseline() and (m.ledger() or light.edits(m)):
         sys.exit("perfctl: refused: --again measures the original program anew, and that is only possible before the first change")
@@ -2655,7 +2678,7 @@ def _light_only(m: Mission) -> None:
     if not light.on(m):
         sys.exit(f"perfctl: this mission is in {m.mission().get('mode')} mode, where a change needs a contract: run `perfctl next`")
     _refuse_if_tampered(m, "this")
-    if not m.mission().get("confirmed_by_user"):
+    if not m.mission().get("may_work"):
         sys.exit("perfctl: refused: " + _unconfirmed(m.mission()))
     if m.mission().get("status") != "active":
         sys.exit(f"perfctl: the mission is {m.mission().get('status')}: run `perfctl next`")
@@ -2752,6 +2775,8 @@ def _check(a, m: Mission):
         sys.exit(f"perfctl: add {light.PART}: the part of the best version that this change speeds up. The record needs it: what was slow, "
                  f"what you changed and why it should help. {f'Its parts: {known}' if known else light.TIME}")
     a.outside = a.outside or light.in_system(m)
+    if light.unguarded(m):
+        sys.exit(f"perfctl: not timed yet. {light.unguarded(m)}. If the system was changed already, take the change back first")
     a.does = light.paired((m.mission().get("constraints") or {}).get("work_to_keep") or [], a.does or [])
     order = light.order_of(m, parts, a.why)
     if a.untimed:

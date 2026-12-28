@@ -169,8 +169,10 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("confirm-slo", res["for_the_user_only"])
         self.assertIn("No number was asked for", res["goal"])
         self.assertEqual(s.run("next")["action"], "intake")
-        s.write("app.py", app(0, 0), refused=True)  # not before the goal is confirmed
+        s.write("app.py", app(0, 0), refused=True)  # not before the original is timed
+        s.env["AIPERF_FLAG_PROVISIONAL_GOAL"] = "off"  # with it on, the measurement goes on with a provisional goal (tests/test_provisional.py)
         self.assertIn("confirm", s.run("measure", ok=False))
+        del s.env["AIPERF_FLAG_PROVISIONAL_GOAL"]
         self.confirm()
         self.assertIn("perfctl measure", s.write("app.py", app(0, 0), refused=True))  # nor before the original is timed
         self.assertIn("perfctl measure", s.run("check early", ok=False))
