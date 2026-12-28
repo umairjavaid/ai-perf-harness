@@ -1084,6 +1084,25 @@ class LightMissionTest(unittest.TestCase):
         from aiperf import scenarios
         self.assertIn(f"aiperf:{scenarios.stuck_agent('ordinary-program')}", s.run("next")["why"])
 
+    def test_a_small_program_needs_three_calls(self):
+        s = self.s
+        copy = s.dir.parent / "copy.py"
+
+        def timed(load):
+            copy.write_text(app(load, 0.02) + f"print('load={load}')\nprint('score=0.02')\n")
+        s.write("app.py", app(0.9, 0.02))
+        self.start(more="--output out.json")
+        self.confirm()
+        timed(0.9)
+        res = s.dir and __import__("helpers").perfctl(s.dir / ".perf", "measure", "--time", f"python3 {copy}").stdout
+        self.assertIn("The part times of the original:", res)
+        self.assertEqual(s.read(".perf/left.json")["parts"][0]["name"], "load")
+        s.write("app.py", app(0.0, 0.02))
+        timed(0.0)
+        text = __import__("helpers").perfctl(s.dir / ".perf", "check", "load once", "--part", "load", "--less", "none", "--does", "app.py:load", "--time", f"python3 {copy}", "--close").stdout
+        self.assertIn("The part times of the kept version:", text)
+        self.assertEqual("Nothing big is left" in text, s.read(".perf/mission.json")["status"] in ("done", "stopped"), text)
+
     def test_a_second_mission_learns_from_the_first(self):
         s = self.s
         original = self.app.read_text()

@@ -2,12 +2,28 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-033 The record opens itself, live users come first, and a target meets the hardware's limit (accepted, 2026-12-28)
+
+**Problem.** In a round of nine situations on 582c739, seven of eight sessions on systems reached through commands opened no mission, although a hook reminded them; four took "only through this command" to exclude perfctl. One put load on a system that served live users. One tried changes towards a target beyond the hardware. A small program with one change took 6.5 times the tokens of plain Claude Code.
+
+**Decision.**
+- After /perf, the hook opens the record itself from the first command that measures a system, when nothing has to be guessed: the user's words name the field, and another field says whether the work is still done. It runs nothing on the system. The user still confirms the goal. `perfctl decline` ends it until /perf is called again. Where the field is a guess, the reminder with the filled-in command stays. Flag `open_record`, on.
+- Without a measurement by perfctl, the last line of the turn gives the system's own first and last numbers, marked as not compared.
+- A load generator is refused when the user, the goal or the system's own output says that it serves live users. The refusal offers a copy, a replay or recorded numbers. Only the user can allow it (`perfctl allow-live-load`). This is a safety rule and holds in every hook profile.
+- Before the first change towards a number, `next` says how many times faster it asks for, what the parts allow, and asks for the comparison with the measured hardware limit.
+- `measure --time` and `check --time --close` join steps, so that a small program needs three calls of perfctl.
+- One shared word no longer names a guide. Two of the guide's own words, or a whole phrase, do; otherwise Claude chooses from three.
+
+**Alternatives.** Refusing work without a record: the owner wants the open version to offer one, not to force it. Letting the hook confirm the goal: that switch belongs to the user.
+
+**Trade-off.** The words that say "live" and the names of load generators are lists, so an unusual one is missed, and a benchmark of a system called live is refused although it may be harmless. More parts have no certain guide than before. Not tried with a model yet.
+
 ## D-032 perfctl names the specialist for the largest part, and /perf calls it (accepted, 2026-12-28; revises D-013)
 
 **Problem.** In 17 real sessions on the light route no agent and no skill was called, because D-013 left that to Claude and allowed one agent, only when stuck. The owner's words: "no, keep the agents. By lighter I meant use them in an effective way. I want all the skills learned by the book to be effectively used by our harness without wasting so many tokens".
 
 **Decision.**
-- When the parts are timed, `next` names one specialist for the largest open part and writes the whole call out. The agent comes from the guide: the one Claude read since the best version is in place, otherwise the one that the part's name clearly points to. Claude may read a better guide first, and then that guide's agent is named.
+- When the parts are timed, `next` names one specialist for the largest open part and writes the whole call out. The agent comes from the guide: the one Claude read since the best version is in place, otherwise the one that the part's name clearly points to, otherwise one that Claude picks from three. Claude may read a better guide first, and then that guide's agent is named.
 - The agent runs `perfctl brief <agent>`: parts, place, limits, what was tried, the guide, and the form of the answer (cause, proof, change, expected effect, what if not). It reads in its own context with its own skills. The main conversation gets one line and a short answer.
 - It advises. A hook refuses its edits of project files on this route; Claude makes the change and perfctl measures it.
 - Called again only when the largest part is of another field, or a try since the last call gained nothing: then `diagnosis`, then `research-scout`. A third of the time without a name calls `profiling-triage`. At most three calls a mission.

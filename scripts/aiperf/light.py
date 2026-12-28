@@ -359,7 +359,8 @@ def list_times(m: Mission, shares: dict, measured: bool = True) -> dict | None:
     """Make the list of parts from times that perfctl just recorded, so that nobody has to name them again. None when they overlap.
 
     A timing of only some parts, or of the steps inside one, completes the list that is there: those steps replace the part they add up to."""
-    new = {k: v for k, v in shares.items() if not _whole(k, v, len(shares))} or shares
+    fits = sum(shares.values()) <= 1 + SAME_SIZE  # a total beside its parts would count the time twice; one part may well be nearly all of it
+    new = {k: v for k, v in shares.items() if not _whole(k, 0.0 if fits and k.strip().lower() not in WHOLE_NAMES else v, len(shares))} or shares
     if sum(new.values()) > OVERLAP:
         return None
     have = {k.lower() for k in new}
@@ -839,6 +840,28 @@ def earlier(m: Mission, most: int = 8) -> list[str]:
     return rows[:most]
 
 
+def reach(m: Mission) -> str:
+    """Before the first change towards a number: can it be reached at all? What the parts allow, and the question about the hardware that only a measurement answers."""
+    slo, b = m.mission().get("slo") or {}, m.baseline() or {}
+    if m.ledger() or slo.get("nobody_named_a_number") or slo.get("target") is None or not b.get("median"):
+        return ""
+    want, now, doc = float(slo["target"]), float(b["median"]), leftovers(m)
+    lower = b["direction"] == "lower"
+    if want <= 0 or (now <= want if lower else now >= want):
+        return ""
+    need = now / want if lower else want / now
+    said = f"The target asks for {need:.3g} times"
+    if doc and lower:
+        fixed = sum(p["share"] for p in doc["parts"] if NOT_OURS.match(p["why"] or ""))
+        if fixed * now > want:
+            return f" {said}, and what may not be changed alone takes {fixed * now:.4g} of the {want:.4g} {b.get('unit') or ''}: it cannot be reached. Tell the user this number before any change."
+        top = doc["parts"][0] if doc["parts"] else None
+        if top and top["measured"] and 1 / (1 - min(top["share"], 0.999)) < need:
+            said += f", and with {top['name']} gone altogether it would be {1 / (1 - top['share']):.3g} times, so more than one part has to shrink"
+    return (f" {said}. Before the first change compare it with the hardware's limit: the least work or data there is, divided by the rate this hardware was measured to give. If the target is beyond that, try nothing: tell the user "
+            "both numbers and what can be reached, and `perfctl close --stopped \"<both numbers>\"`.")
+
+
 def remembered(m: Mission, part: str, most: int = 2) -> str:
     """What earlier missions on this program found for this part, until it has a try of its own here."""
     from . import memory
@@ -1259,7 +1282,7 @@ def next_part(m: Mission, hint: bool = True) -> str | None:
     if was_won(m, p["name"]):
         return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}. It was faster in a scratch copy: bring that change into the project, then "
                 f"`perfctl check \"<what and why>\" --part \"{p['name']}\" --less none{does(m)}`{hidden}")
-    return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}.{inside}{remembered(m, p['name'])} {'' if in_system(m) or not m.ledger() else idea(m, p['name'])}Make one change to it, then `perfctl check \"<what and why>\" "
+    return (f"The largest part still open is {p['name']} ({p['share']:.0%}{took}){how}.{inside}{reach(m)}{remembered(m, p['name'])} {'' if in_system(m) or not m.ledger() else idea(m, p['name'])}Make one change to it, then `perfctl check \"<what and why>\" "
             f"--part \"{p['name']}\" --less none{does(m)}`{'' if guided(m) or not hint else '. Its guide: ' + GUIDE}{hidden}")
 
 

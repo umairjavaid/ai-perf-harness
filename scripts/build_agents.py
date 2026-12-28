@@ -97,6 +97,10 @@ def applies_text(a: dict) -> str:
         bits.append(f"at least {w['min_nodes']} nodes")
     if w.get("needs"):
         bits.append("needs " + ", ".join(w["needs"]))
+    if w.get("needs_any"):
+        bits.append("needs one of " + ", ".join(w["needs_any"]))
+    if w.get("model_types"):
+        bits.append("models of the kind " + " or ".join(w["model_types"]))
     if w.get("task"):
         bits.append(" or ".join(w["task"]) + " tasks")
     return "; ".join(bits)

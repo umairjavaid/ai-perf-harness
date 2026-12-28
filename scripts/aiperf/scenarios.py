@@ -80,20 +80,42 @@ def _words(text: str) -> set:
     return {re.sub(r"(ing|ed|er|e)$", "", w) if len(w) > 4 else w for w in one}
 
 
-def closest(text: str, bar: float = 0.0, beside: str = "", failures: bool = True) -> str | None:
-    """The id of the card whose own words cover these words best, rare words counting more. None when nothing is above the
-    bar. `beside`: words that only decide between cards which `text` names already. Without `failures` no card about a failure or a wrong
-    answer: the words are a goal of speed, or a part of the time."""
+def _scores(text: str, beside: str = "", failures: bool = True) -> list[dict]:
+    """[{id, score, hint, words}] for every card that shares a word with the text, the best first."""
     cards = {s["id"]: (_words(" ".join([s["title"], s["id"].replace("-", " "), *s["seen_as"]])), _words(" ".join([s["first"], *(r["if"] for r in s["read"])]))) for s in load()["scenarios"]
              if failures or s["area"] not in ("operations", "correctness")}
     want = _words(text)
     worth = {w: math.log(len(cards) / (1 + sum(w in names for names, _ in cards.values()))) + 0.2 for w in want}
     score = {k: sum(v * (1.0 if w in names else 0.4 if w in rest else 0.0) for w, v in worth.items()) for k, (names, rest) in cards.items()}
+    whole = {}
     for s in (s for s in load()["scenarios"] if s["id"] in cards):  # a phrase that is there as a whole says more than the same words spread over the card
+        whole[s["id"]] = max(len(p & want) / len(p) if p else 0 for p in map(_words, [*s["seen_as"], s["id"].replace("-", " ")]))
         score[s["id"]] += 1.5 * max(len(p & want) / len(p) if p else 0 for p in map(_words, s["seen_as"])) if score[s["id"]] else 0
     hint = _words(beside) - want
-    best = max(score, key=lambda k: score[k] + (0.3 * len(hint & cards[k][0]) if score[k] else 0))
-    return best if score[best] > bar else None
+    rows = [{"id": k, "score": v, "hint": 0.3 * len(hint & cards[k][0]), "words": len(want & cards[k][0]), "of": len(want), "whole": whole[k] == 1} for k, v in score.items() if v]
+    return sorted(rows, key=lambda r: -(r["score"] + r["hint"]))
+
+
+def closest(text: str, bar: float = 0.0, beside: str = "", failures: bool = True) -> str | None:
+    """The id of the card whose own words cover these words best, rare words counting more. None when nothing is above the
+    bar. `beside`: words that only decide between cards which `text` names already. Without `failures` no card about a failure or a wrong
+    answer: the words are a goal of speed, or a part of the time."""
+    rows = _scores(text, beside, failures)
+    return rows[0]["id"] if rows and rows[0]["score"] > bar else None
+
+
+def sure(text: str, beside: str = "") -> str | None:
+    """The card that a part's name points to clearly: two of its words are the card's own, or all that it says is one of the card's phrases. One shared word is a coincidence too often."""
+    rows = [r for r in _scores(text, beside, failures=False) if r["score"] > CLEAR]
+    best = rows[0] if rows else None
+    return best["id"] if best and (best["words"] >= 2 or best["whole"] and best["words"] == best["of"]) else None
+
+
+def candidates(text: str, beside: str = "", most: int = 3) -> list[dict]:
+    """The cards to choose from when none is sure: the nearest ones to the part's name, then to the goal."""
+    near = [r["id"] for r in _scores(text, beside, failures=False)[:2]] + [r["id"] for r in _scores(beside, failures=False)]
+    by = {s["id"]: s for s in load()["scenarios"]}
+    return [by[k] for k in dict.fromkeys(near)][:most]
 
 
 def area(key: str) -> str | None:

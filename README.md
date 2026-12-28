@@ -110,6 +110,7 @@ These rules are code in `perfctl` and the hooks, not advice in a prompt. "Team" 
 | No `git push` and no change to a cluster, cloud, service or running container without your approval, in a project with a mission | yes | yes | `pre_bash` hook |
 | `sudo`, drivers, packages and reboots stay with you, also without a mission | yes | yes | `pre_bash` hook |
 | No missions without a person: auto mode, skipped permissions and `claude -p` are refused | yes | yes | `pre_bash` hook |
+| No load generator against a system that you, the goal or its own output call live, without your yes | yes | yes | `pre_bash` hook; it knows the common tools and words |
 | **A gain must be real** | | | |
 | No change before the original is measured; on the team route, before a contract is open | yes | yes | `pre_edit` and `pre_bash` hooks |
 | Before and after use the same command and benchmark script | yes | yes | `perfctl check` and `verdict` compare a hash |
@@ -176,7 +177,7 @@ Claude runs these for you, except the ones marked as yours. In a plugin install,
 | --- | --- |
 | `perfctl doctor` | checks the machine, one line per check with the fix |
 | `perfctl session -- claude` | yours: starts Claude Code with one memory limit for everything it starts (needs a systemd user session) |
-| `perfctl confirm-slo`, `approve`, `pause`, `resume` | yours only: confirm the goal, approve a live change, switch the edit gate off and on |
+| `perfctl confirm-slo`, `approve`, `allow-live-load`, `pause`, `resume` | yours only: confirm the goal, approve a live change or load on a live system, switch the edit gate off and on |
 | **`/perf`** | |
 | `perfctl start`, `measure` | opens a mission; times the original |
 | `perfctl time`, `where`, `left` | times the parts; profiles; lists what remains |

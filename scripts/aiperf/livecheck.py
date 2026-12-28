@@ -39,7 +39,7 @@ LIVE_PATTERNS = [
     (r"\b(ubuntu-drivers|nvidia-installer|dkms)\b\s+(install|autoinstall|remove|uninstall|add|build)", "system", "GPU driver install"),
     (r"\b(apt|apt-get|dnf|yum|zypper|pacman|snap)\b(?:\s+-\S+(?:\s+[\w:.-]+=\S+)?)*\s+(install|reinstall|autoremove|remove|purge|upgrade|dist-upgrade|-S|refresh)", "system", PACKAGES),
     (r"\bupdate-initramfs\b|\bgrub-(install|mkconfig)\b|\bupdate-grub\b", "system", "boot configuration change"),
-    (r"\bperfctl(\.py)?\b.*\s(approve(-fallback)?|confirm-slo|sandbox|pause|resume)\b", "approval", HUMAN_ONLY),
+    (r"\bperfctl(\.py)?\b.*\s(approve(-fallback)?|confirm-slo|sandbox|pause|resume|allow-live-load)\b", "approval", HUMAN_ONLY),
     (r"\bperfctl(\.py)?\b.*\sverify\b.*\s--accept\b", "approval", "accepting protected files changed outside perfctl is decided by a human only"),
 ]
 
@@ -64,13 +64,25 @@ ACTING_PATTERNS = [
     (r"\bgit\b(?:\s+(?:-[cC]|--(?:git-dir|work-tree|namespace|exec-path))\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+push\b", "cluster", "publishing commits to a shared repository"),
 ]
 READERS = {"grep", "egrep", "fgrep", "rg", "cat", "echo", "printf", "less", "head", "tail", "man", "jq", "wc", "ls", "which"}
-HUMAN_COMMANDS = {"approve", "approve-fallback", "confirm-slo", "sandbox", "pause", "resume"}
+HUMAN_COMMANDS = {"approve", "approve-fallback", "confirm-slo", "sandbox", "pause", "resume", "allow-live-load"}
 UNKNOWN = re.compile(r"[$`*?\[]")  # part of a word the shell fills in later
 
 DRY_RUN = re.compile(r"--dry-run(=(client|server|true))?(?=\s|$)|\bhelm\b.*\b(template|lint|diff)\b|\bterraform\b\s+plan\b")
 KUBE_CTX = re.compile(r"--(?:kube-)?context[= ](\S+)")
 SEPARATORS = ";&|()\n"
 NESTED = re.compile(r"[;&|\n`]|\$\(")
+
+
+ANSI_C = re.compile(r"(?<![\\\w$])\$'((?:[^'\\]|\\.)*)'", re.S)
+
+
+def _plain(found) -> str:
+    """bash reads $'a\\x20b' as 'a b', so the text is judged with its escapes filled in."""
+    try:
+        text = re.sub(r"\\e|\\E", "", found.group(1)).encode("latin-1", "backslashreplace").decode("unicode_escape")
+    except (UnicodeDecodeError, ValueError):
+        return found.group()
+    return "'" + text.replace("'", "'\"'\"'") + "'"  # always quoted, so that the quotes of the line stay in pairs
 
 
 ASSIGN = re.compile(r"^([A-Za-z_]\w*)=(.*)$", re.S)
@@ -117,7 +129,7 @@ def segments(cmd: str) -> list[dict]:
     `nested` marks a command with more shell inside a quoted argument (bash -c '...', "$(...)").
     It cannot be taken apart safely, so it gets no dry-run, sandbox or approval exemption.
     """
-    lex = shlex.shlex(cmd.replace("\\\n", " "), posix=True, punctuation_chars=SEPARATORS)
+    lex = shlex.shlex(ANSI_C.sub(_plain, cmd).replace("\\\n", " "), posix=True, punctuation_chars=SEPARATORS)
     lex.whitespace = " \t\r"
     lex.whitespace_split = True
     lex.commenters = ""
@@ -332,7 +344,8 @@ def _said(s: dict, segs: list[dict] | None = None) -> str:
     if words and _only_read(_after(segs, here)):
         return " ".join("words" if k in words else t for k, t in enumerate(toks))
     if s["nested"] or i is None or UNKNOWN.search(toks[i]) or _runs_text(toks) or not any(map(_json, toks)) or not _only_read([x for k, x in enumerate(segs) if k != here and not _joined(segs, k)]) or any(
-            ">" in t and not _json(t) and not re.search(r">/dev/null$", t) for t in (toks[:-1] if _joined(segs, here + 1) else toks)):
+            ">" in t and not _json(t) and not re.search(r">/dev/null$", t) and not (t.endswith(">") and toks[k + 1:k + 2] == ["/dev/null"])
+            for k, t in enumerate(toks[:-1] if _joined(segs, here + 1) else toks)):
         return s["text"]
     return " ".join(t for t in toks if not _json(t))
 

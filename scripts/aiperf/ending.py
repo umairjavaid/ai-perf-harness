@@ -58,7 +58,7 @@ def ask(m: Mission, session: str | None, text: str) -> str | None:
 def tell(m: Mission, session: str | None, text: str) -> str | None:
     """The line for the user, from the record and not from Claude; None when it was said already or there is nothing to say."""
     seen = nudge.watched(session)
-    if seen is None:
+    if seen is None or (m.root / nudge.DECLINED).exists():
         return None
     status = m.status() if m.exists() else None
     if status in (None, "done", "stopped") and not seen.get("had_one"):
@@ -67,8 +67,15 @@ def tell(m: Mission, session: str | None, text: str) -> str | None:
         line = (f"AIPERF: this session added nothing to the record. The last mission here is closed; its report is {m.root / 'reports' / 'report.md'}. Any gain named above that is not in it is Claude's own number." if status else
                 f"AIPERF: no record. No mission was opened, so nothing here was measured or compared by perfctl, and any gain named above is Claude's own number. "
                 f"The commands are listed in .perf/{nudge.LOG}.")
-    elif not m.exists() or not light.on(m) or not m.mission().get("confirmed_by_user"):
+        said = nudge.readings(m) if not status else None
+        line += f" What the system printed itself: {said}." if said else ""
+    elif not m.exists() or not light.on(m):
         return None
+    elif not m.mission().get("confirmed_by_user"):
+        said = nudge.readings(m)
+        if not said:
+            return None
+        line = f"AIPERF: the record is open, but its goal was never confirmed, so nothing was measured or compared by perfctl. What the system printed itself: {said}."
     elif not m.baseline():
         line = "AIPERF: the mission was closed before anything was measured." if status in ("done", "stopped") else "AIPERF: the record is open, and nothing is measured yet."
     else:

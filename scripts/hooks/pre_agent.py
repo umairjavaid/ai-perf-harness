@@ -31,7 +31,7 @@ def main():
         if name not in known:
             block(f"aiperf: there is no agent '{name}'. Run `perfctl roster --applicable` for the agents this mission can use.")
         agent = next((a for a in roster.load()["agents"] if a["id"] == name), None)
-        why = roster.why_not(agent, roster.facts(m)) if agent and not (light.on(m) and specialist.fits(m, name)) else None
+        why = roster.why_not(agent, roster.facts(m)) if agent and not (light.on(m) and specialist.may_be_asked(m, name)) else None
         if why:
             block(f"aiperf: '{name}' does not apply to this mission: it {why}. Choose from `perfctl roster --applicable`.")
         twin = delegation.duplicate(m.delegations(), delegation.since_last_verdict(m), st, psha, known, delegation.last_measured(m))

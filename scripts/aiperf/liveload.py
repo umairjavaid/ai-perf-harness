@@ -1,0 +1,70 @@
+"""Load on a system that serves live users: not without the user's yes, given with the knowledge that it is live (D-033).
+
+Two things have to come together. Something in this session says that the system serves live users: the user's own words, or what a command or the mission's goal said.
+And the command puts load on a system: a known load generator, or a word or option that says so. A copy, a replay on another system, or
+numbers that the system has recorded already need no permission.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from . import livecheck
+from .state import Mission, read_json
+
+LIVE = re.compile(r"\b(?:serv(?:es?|ing)|handl(?:es?|ing)|carr(?:y|ies|ying)|takes?|taking|has|with)\s+(?:\w+\s+){0,2}?(?:live|real|production|paying|actual)\s+(?:\w+\s+)?(?:users?|customers?|traffic|requests?|calls?)\b"
+                  r"|\b(?:live|production|paying|real)[ _-](?:users?|customers?|traffic)\b|\b(?:customers?|users?|people)\s+(?:are\s+)?(?:right\s+now\s+)?(?:using|on|depend(?:ing)?\s+on)\s+(?:it|this|the\s+(?:service|system|server|endpoint|model))\b"
+                  r"|\b(?:is|runs?|running)\s+(?:live|in\s+production)\b|\bproduction\s+(?:system|service|server|cluster|endpoint|deployment)\b", re.I)
+NOT_LIVE = re.compile(r"\b(?:no|not|n't|without|never|copy\s+of|replica\s+of|clone\s+of|mirror(?:s|ed)?|staging|sandbox|simulat\w*|before\s+(?:it|this)\s+goes)\b", re.I)
+TOOLS = {"wrk", "wrk2", "hey", "ab", "locust", "k6", "vegeta", "siege", "artillery", "jmeter", "gatling", "oha", "bombardier", "ghz", "drill", "tsung", "fortio", "genai-perf", "guidellm", "aiperf-load"}
+WORDS = re.compile(r"^(?:\w+[-_])?(?:load[-_]?(?:test|gen|generate|run)\w*|load|bench(?:mark)?|stress(?:[-_]?test)?|soak|flood|hammer)$", re.I)
+OPTIONS = re.compile(r"^--?(?:rps|qps|request-rate|rate|concurrency|max-concurrency|users|num-prompts|arrival-rate|connections)(?:=|$)", re.I)
+YES = "live-load.json"
+
+
+def says_live(text: str) -> str | None:
+    """The words that say it, with a little around them; None when nothing does, or when the sentence says that it is not."""
+    for found in LIVE.finditer(text):
+        begin = max(text.rfind(c, 0, found.start()) for c in ".\n;!?") + 1
+        if not NOT_LIVE.search(text[begin:found.end()]):
+            return " ".join(text[max(begin, found.start() - 40):found.end() + 20].split())[:140]
+    return None
+
+
+def puts_load(cmd: str) -> str | None:
+    """The command in this line that puts load on something, or None."""
+    for s in livecheck.segments(cmd):
+        toks, i = s["tokens"], livecheck.program(s["tokens"])
+        if i is None or toks[i].rsplit("/", 1)[-1] in livecheck.READERS:
+            continue
+        rest = toks[i + 1:]
+        if "--help" in rest or "-h" in rest and len(rest) < 3 or livecheck.DRY_RUN.search(s["text"]):
+            continue
+        name = toks[i].rsplit("/", 1)[-1]
+        inner = next((t for t in toks if re.search(r"\s", t) and t != toks[i] and puts_load(t)), None) if livecheck._runs_text(toks) or "perfctl" in s["text"] else None
+        if name in TOOLS or any(t.rsplit("/", 1)[-1] in TOOLS for t in toks) or inner or any(WORDS.match(t) or OPTIONS.match(t) for t in rest):
+            return (inner or s["text"])[:200]
+    return None
+
+
+def allowed(m: Mission) -> bool:
+    return bool((read_json(m.root / "approvals" / YES) or {}).get("allowed"))
+
+
+def refusal(m: Mission, quote: str | None, cmd: str) -> str | None:
+    """Why this command may not run yet. `quote`: what was seen in the session that says the system is live."""
+    goal = (m.mission().get("title") or "") if m.exists() else ""
+    quote = quote or says_live(goal)
+    if not quote or allowed(m):
+        return None
+    text = cmd
+    if re.search(r"\bperfctl(?:\.py)?\b.*\s(?:measure|check|use|close)\b", cmd):  # these run the mission's own command
+        run = (read_json(m.root / "recipes" / "main.json") or {}).get("command")
+        text = cmd + "\n" + (" ".join(map(str, run)) if isinstance(run, list) else str(run or ""))
+    what = puts_load(text)
+    if not what:
+        return None
+    me = Path(__file__).resolve().parents[1] / "perfctl.py"
+    return (f"aiperf: `{what}` puts load on a system, and \"{quote}\" says that it serves live users. Their requests would get slower or fail, and the numbers would mix both loads. Tell the user this and offer "
+            "another way: the same load on a copy or a staging system, a replay of recorded traffic there, or the numbers the system has recorded already, which you may read now. If they want it on the live system all the same, "
+            f"only they can say so: `! python3 {me} allow-live-load --by <name>`. If it does not serve live users, they can say that with the same command")

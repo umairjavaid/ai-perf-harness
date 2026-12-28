@@ -23,7 +23,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | --- | --- | --- | --- | --- |
 | [GPU idle while it waits for input data](#gpu-waits-for-data) | training | `data-pipeline` | checks: simulated demo only; two test apps showed almost no gain on the laptop GPU | 5, 8, 13 |
 | [GPU is busy, but the model step is slow](#slow-model-step) | training | `pytorch-hygiene` | session: one small app on a laptop GPU, 3.2x (Dec 18 2026; record not in the repository yet) | 9, 13, 14 |
-| [CPU busy launching many small GPU operations](#many-small-operations) | framework | `compiler` | session: one small app on a laptop GPU, 6.0x (Dec 18 2026; record not in the repository yet) | 8, 12, 13 |
+| [CPU busy launching many small GPU operations](#many-small-operations) | framework | `pytorch-hygiene` | session: one small app on a laptop GPU, 6.0x (Dec 18 2026; record not in the repository yet) | 8, 12, 13 |
 | [torch.compile is slow, recompiles or gives nothing](#compile-not-helping) | framework | `compiler` | never: no run | 13, 14 |
 | [Out of GPU memory](#out-of-memory) | memory | `memory-manager` | checks: preflight refuses runs that cannot fit; no model session | 3, 13 |
 | [More GPUs in one machine give too little](#weak-multi-gpu-scaling) | distributed | `distributed-training` | never: no run on more than one GPU | 4, 13 |
@@ -58,7 +58,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | [The program does not use the GPU at all](#gpu-not-used) | platform | `gpu-driver-runtime` | checks: machine check and fallback detection tested, no session | 3 |
 | [The CPU side disturbs the job: jitter, far memory, too many threads](#host-interference) | platform | `os-host-tuning` | never: no run | 3 |
 | [Slower inside a container or on Kubernetes than on the machine](#container-slower) | platform | `container-cluster` | session: one CPU service with a CPU limit in Docker, 2.9x measured again (Dec 18 2026) | 3 |
-| [Several jobs or users share GPUs badly](#shared-gpu) | platform | `container-cluster` | never: no run | 2, 3 |
+| [Several jobs or users share GPUs badly](#shared-gpu) | platform | `gpu-driver-runtime` | never: no run | 2, 3 |
 | [Disk, network file system or object store is slow](#slow-storage) | platform | `data-pipeline` | never: no run | 5 |
 | [CPU, GPU and disk are all idle, yet it is slow](#everything-idle-but-slow) | platform | `code-intelligence` | session: one small service in Docker, 30x measured again (Dec 18 2026) | outside |
 | [A CPU program, script or service is slow](#ordinary-program) | platform | `code-intelligence` | session: small CPU apps in Docker, 1.4x to 5.2x measured again (Dec 18 2026) | outside |

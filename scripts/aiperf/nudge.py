@@ -5,20 +5,25 @@ that is read once does not change that; the exact next command beside a result m
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shlex
+import subprocess
+import sys
 import time
 from pathlib import Path
 
-from . import light, livecheck, outputs
+from . import flags, light, livecheck, liveload, outputs
 from .redact import likely
-from .state import Mission, keep_out_of_git, now_iso, read_json, write_json
+from .state import Mission, append_jsonl, keep_out_of_git, now_iso, read_json, read_jsonl, write_json
 
 PERFCTL = Path(__file__).resolve().parents[1] / "perfctl.py"
 AT = (1, 2, 4, 8)  # after which of the commands in a row that perfctl did not see
 IN_FULL, SHORT_UNTIL = (1, 4, 8), 10  # without a mission: the whole command after these, one line after the others
 LOG, MOST_ROWS = "commands.md", 500
+READINGS = "readings.jsonl"  # the numbers that a measuring command printed, with no mission or before its first measurement
+DECLINED = "declined"        # the user wants no record of this work
 HEAD = ("# Commands outside perfctl\n\nWritten by a hook after /perf was called, so that nothing goes without a trace. perfctl did not measure, compare or judge any of "
         "these; a number here is what the command said itself.\n\n")
 CALLED = re.compile(r"^/(aiperf:)?perf(?![\w-])")
@@ -54,9 +59,20 @@ def watch(session: str | None, prompt: str = "") -> None:
     if session:
         try:
             _store(session).parent.mkdir(parents=True, exist_ok=True)
-            write_json(_store(session), {"alone": 0, **({"wanted": likely(w)} if (w := wanted(prompt)) else {})})
+            goal = " ".join(re.sub(CALLED, "", prompt.lstrip(), count=1).split())
+            live = liveload.says_live(prompt)
+            write_json(_store(session), {"alone": 0, "goal": likely(goal)[:300], **({"live": likely(live)} if live else {}), **({"wanted": likely(w)} if (w := wanted(prompt)) else {})})
         except OSError:
             pass
+
+
+def see(session: str | None, result) -> None:
+    """Does this output say that the system serves live users? Then load on it needs the user's yes."""
+    seen = watched(session)
+    if seen is not None and not seen.get("live"):
+        quote = liveload.says_live(said(result)[:20000])
+        if quote:
+            write_json(_store(session), dict(seen, live=likely(quote)))
 
 
 def after(m: Mission, session: str | None, cmd: str, result=None) -> str | None:
@@ -78,9 +94,12 @@ def after(m: Mission, session: str | None, cmd: str, result=None) -> str | None:
         return None  # this session closed its mission: the next /perf asks for the next one
     n = seen["alone"] + 1
     run, fields = _measures(cmd, result)
-    seen = dict(seen, alone=n, **({"run": run, "fields": fields} if run else {}))
+    seen = dict(seen, alone=n, **({"run": run, "fields": fields, "now": _numbers(result)} if run else {}))
     write_json(f, seen)
     if not opened:
+        mine = open_record(m, session, seen)
+        if mine:
+            return mine
         goal = f", and the user wants \"{seen['wanted']}\"" if seen.get("wanted") else ""
         return opening(m, seen) if n in IN_FULL else (f"aiperf: still no mission open, so this is not measured or compared{goal}. Open it now: `python3 {PERFCTL} start ...`, as said before"
                                                       if n <= SHORT_UNTIL or n % 5 == 0 else None)
@@ -102,6 +121,73 @@ def after(m: Mission, session: str | None, cmd: str, result=None) -> str | None:
     return None
 
 
+SPEED = re.compile(r"latency|time|throughput|_m?s$|per_s|second|speed|rate|p\d\d", re.I)
+MUST_NOT_RISE = re.compile(r"error|fail|drop|timeout|reject|violation", re.I)
+MUST_NOT_FALL = re.compile(r"complet|success|accura|quality|recall|correct|served|samples|processed", re.I)
+
+
+def _numbers(result) -> dict:
+    text = str(result.get("stdout") or "") if isinstance(result, dict) else str(result or "")
+    found = {k: v for line in text.splitlines() for k, v in light._fields(line).items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    return found or {k: v[0] for k, v in light.said_numbers(text).items() if len(v) == 1}
+
+
+def _metric(goal: str, fields: dict) -> str | None:
+    """The one field that the user's words name; the only one there is; None when it is a guess."""
+    asked = [k for k in fields if not MUST_NOT_RISE.search(k) and not MUST_NOT_FALL.search(k)]
+    words = set(re.findall(r"[a-z]+\d*", goal.lower()))
+    score = {k: len(words & set(re.findall(r"[a-z]+\d*", k.lower().replace("_", " ")))) for k in asked}
+    best = [k for k in asked if score[k] == max(score.values()) > 0]
+    return best[0] if len(best) == 1 else asked[0] if len(asked) == 1 and SPEED.search(asked[0]) else None
+
+
+def open_record(m: Mission, session: str | None, seen: dict) -> str | None:
+    """Open the record for a system by itself, from the first command that measures it. Only when nothing has to be guessed: the field that the user's words name, and another field that says
+    whether the work is still done. perfctl runs nothing here. The user still confirms the goal, and `perfctl decline` ends it."""
+    run, now, goal = seen.get("run"), seen.get("now") or {}, seen.get("goal") or ""
+    if not flags.on("open_record") or not run or not goal or seen.get("tried_to_open") == run or not _no_program(m):
+        return None
+    metric = _metric(goal, now)
+    guards = [f"{k}=max:{now[k]:g}" for k in now if MUST_NOT_RISE.search(k)] + [f"{k}=min:{now[k]:g}" for k in now if MUST_NOT_FALL.search(k)]
+    if not metric or not guards:
+        return None
+    write_json(_store(session or ""), dict(seen, tried_to_open=run))
+    argv = [sys.executable, str(PERFCTL), "--perf-dir", str(m.root), "--json", "start", goal[:200], "--system", "--run", run, "--metric", metric, "--keep", f"what the goal asks to keep: {goal[:200]}"]
+    aim = re.search(r"(\d[\d,]*(?:\.\d+)?)\s?(ms|s|sec|seconds)\b(?!\w)", seen.get("wanted") or "", re.I)
+    if aim and metric.lower().endswith("_" + ("ms" if aim.group(2).lower() == "ms" else "s")):  # the same unit in both, so nothing is guessed
+        argv += ["--target", aim.group(1).replace(",", "")]
+    for g in guards[:4]:
+        argv += ["--guard", g]
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=8, cwd=m.root.parent)
+        doc = json.loads(done.stdout) if done.returncode == 0 else {}
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        doc = {}
+    if not doc:
+        return None  # the reminder with the command to fill in comes instead
+    write_json(_store(session or ""), dict(seen, tried_to_open=run, had_one=True, alone=0))
+    number = f" The user wrote \"{seen['wanted']}\": if that is about {metric}, add it with `--target` as said below." if seen.get("wanted") and "--target" not in argv else f" The target is {argv[argv.index('--target') + 1]}, from the user's \"{seen['wanted']}\"." if "--target" in argv else ""
+    guide = "\n".join(doc.get("guide") or [])
+    return (f"aiperf: a record is open for this work. It measures `{metric}` ({'more' if light.RATE.search(metric) else 'less'} is better) with the command you just ran, `{run}`, and checks {', '.join(guards[:4])}. perfctl runs that same command and "
+            f"nothing else, so it stays within \"only through this command\".{number}\n"
+            f"Next: tell the user the goal in one sentence with this line, which only they can run: {doc.get('for_the_user_only') or 'confirm-slo'}. Then `python3 {PERFCTL} measure`, and after each change `python3 {PERFCTL} check \"<what and why>\" "
+            f"--part \"<part>\" --less none`.\nWrong field or limit: `python3 {PERFCTL} start \"<goal>\" --system --run {shlex.quote(run)} --metric <field> --target <number> --guard <field>=min:<limit> --changes-with \"<first words of the "
+            f"command that changes the system>\" --keep \"<work that must stay>\"` replaces it. The user wants no record: `python3 {PERFCTL} decline`.\nFirst {light.WIDE_LOOK}.\n{guide}")
+
+
+def readings(m: Mission) -> str | None:
+    """What the system itself printed, first and last, for the command that was run most often: a trace when nothing was measured by perfctl."""
+    by: dict = {}
+    for r in read_jsonl(m.root / READINGS):
+        by.setdefault(r["run"], []).append(r["values"])
+    run = max(by, key=lambda k: len(by[k]), default=None)
+    if not run or len(by[run]) < 2:
+        return None
+    a, b = by[run][0], by[run][-1]
+    moved = [f"{k} {a[k]:g} to {b[k]:g}" for k in a if k in b and a[k] != b[k]][:4]
+    return f"`{run[:100]}` printed {', '.join(moved)} over {len(by[run])} runs, single readings that perfctl did not compare" if moved else None
+
+
 def said(result) -> str:
     return "\n".join(str(result.get(k) or "") for k in ("stdout", "stderr")) if isinstance(result, dict) else str(result or "")
 
@@ -113,10 +199,13 @@ def note(m: Mission, session: str | None, cmd: str, result) -> None:
     log = m.root / LOG
     if not log.exists():
         m.root.mkdir(parents=True, exist_ok=True)
-        keep_out_of_git(m.root, LOG)
+        keep_out_of_git(m.root, LOG, READINGS)
         log.write_text(HEAD)
     if len(rows(m)) >= MOST_ROWS:
         return
+    run, _ = _measures(cmd, result)
+    if run and not (m.exists() and m.baseline()):
+        append_jsonl(m.root / READINGS, {"at": now_iso(), "run": likely(run), "values": _numbers(result)})
     line = lambda text, most: " ".join(likely(text).replace("`", "'").split())[-most:]  # noqa: E731
     with log.open("a", encoding="utf-8") as f:
         f.write(f"- {now_iso()} `{' '.join(likely(cmd).replace('`', chr(39)).split())[:300]}`: {line(said(result), 300) or 'no output'}\n")
@@ -155,7 +244,7 @@ def _no_program(m: Mission) -> bool:
 
 
 def opening(m: Mission, seen: dict) -> str:
-    far = ("There is no program in this folder, and none is needed: a mission is just as much for a system that you reach through commands, and perfctl measures it by running its own command. "
+    far = ("There is no program in this folder, and none is needed: a mission is just as much for a system that you reach through commands, and perfctl measures it by running that same command and nothing else, so \"only through this command\" does not rule it out. "
            if _no_program(m) else "")
     return ("aiperf: no mission is open, so nothing of this work is measured, compared or on record. If the user wants something faster, leaner or cheaper, open it with your next "
             "command, also when you already see the cause; it prints the guide that fits. " + far + "One of:\n" + _ways(seen))

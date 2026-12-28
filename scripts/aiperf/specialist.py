@@ -10,6 +10,7 @@ gained nothing. MOST calls at most. It advises: nothing here refuses a step. Fla
 """
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 
 from . import delegation, flags, light, memory, roster, scenarios
@@ -28,15 +29,23 @@ def _agents() -> dict:
     return {a["id"]: a for a in roster.load()["agents"]}
 
 
-def fits(m: Mission, name: str) -> bool:
-    """Can this agent help here? The kind of model is known from the guide that names the agent. The hardware counts only when the work runs on this machine."""
+GONE = {"gpu-not-used", "slow-start", "shared-gpu", "lost-training-time", "rl-post-training"}  # guides that apply also, or just then, when the hardware their agent names is not there
+
+
+def fits(m: Mission, name: str, key: str | None = None) -> bool:
+    """Can this agent help here? The kind of model is known from the guide `key` that names the agent. The hardware counts only when the work runs on this machine."""
     agent = _agents().get(name)
     if not agent:
         return False
-    if light.in_system(m):
+    if light.in_system(m) or key in GONE and scenarios.stuck_agent(key) == name:
         return True
     needs = {k: v for k, v in (agent.get("applies_when") or {}).items() if not k.startswith("model_types")}
     return roster.why_not(dict(agent, applies_when=needs), roster.facts(m)) is None
+
+
+def may_be_asked(m: Mission, name: str) -> bool:
+    """For the hook: an agent that fits, or that a guide read here names."""
+    return fits(m, name) or any(fits(m, name, g) for g in light.guided(m, ever=True))
 
 
 def words_count(m: Mission) -> bool:
@@ -56,16 +65,16 @@ def calls(m: Mission) -> list[dict]:
 
 
 def card(m: Mission, part: str) -> str | None:
-    """The guide for this part: the one Claude read since the best version is in place, because it was chosen after a look at the numbers; the one that the part's name
-    clearly points to; then any earlier one. A guide whose agent was asked already gives way to the part's own name."""
+    """The guide for this part, when there is a reason for it: Claude read it since the best version is in place, so after a look at the numbers; the part's name clearly
+    points to it; or Claude chose it earlier. None when only words of the goal speak for one: then `due` lets Claude choose."""
     names = {r["agent"] for r in calls(m)}
     read = [g for g in light.guided(m, shown=False) if g != scenarios.GENERAL and scenarios.exists(g)]
     if read and scenarios.stuck_agent(read[-1]) not in names:
         return read[-1]
-    near = scenarios.closest(part, scenarios.CLEAR, m.mission()["title"], failures=False) if words_count(m) else None
+    near = scenarios.sure(part, m.mission()["title"]) if part and words_count(m) else None
     if near:
         return near
-    ever = [g for shown in (True, False) for g in light.guided(m, ever=True, shown=shown) if scenarios.exists(g)]
+    ever = [g for g in light.guided(m, ever=True, shown=False) if scenarios.exists(g)] or [g for g in light.guided(m, ever=True) if g in ALONE]
     return next((g for g in reversed(ever) if g != scenarios.GENERAL), ever[-1] if ever else None)
 
 
@@ -76,7 +85,7 @@ def _missed_since(m: Mission, at: str) -> bool:
 
 
 def due(m: Mission) -> dict | None:
-    """{agent, card, part, why} when a specialist is the next step, None when there is none."""
+    """{agent, card, part, why} when a specialist is the next step; {choose, part, why} when Claude has to pick the guide first; None when there is none."""
     if not m.exists() or not light.on(m) or not m.baseline() or m.mission().get("status") != "active":
         return None
     asked, auto = calls(m), flags.on("specialists")
@@ -84,29 +93,40 @@ def due(m: Mission) -> dict | None:
     if len(asked) >= (MOST if auto else 1):
         return None
 
-    def first(chain, **more):
-        name = next((a for a in chain if a not in names and fits(m, a)), None)
-        return dict(more, agent=name) if name else None
+    def first(chain, key, **more):
+        name = next((a for a in chain if a not in names and fits(m, a, key)), None)
+        return dict(more, card=key, agent=name) if name else None
+
+    doc, p = light.leftovers(m), light.next_open(m)
+    named = doc and doc["unexplained"] < max(UNEXPLAINED, p["share"] if p else 0)
+
+    def field():
+        """The field of the largest open part, once."""
+        if not auto or not named or not p or p["share"] < WORTH:
+            return None
+        key, why = card(m, p["name"]), dict(part=p["name"], why=f"{p['name']} is the largest part ({p['share']:.0%})")
+        if key in ALONE - {scenarios.GENERAL} or not key and not words_count(m):
+            return None
+        if not key or key == scenarios.GENERAL:
+            return None if asked else dict(why, choose=scenarios.candidates(p["name"], m.mission()["title"]))
+        return first((scenarios.stuck_agent(key),), key, **why)
 
     tries = light.failed_tries(m)
     part = max(tries, key=tries.get, default=None)
     if part and tries[part] and _missed_since(m, max((r["at"] for r in asked), default="")):
-        key = card(m, part)
-        if key and key != scenarios.GENERAL and tries[part] >= (light.FAILED_TRIES if key in ALONE or not auto else 1):
-            n = tries[part]
-            return first((scenarios.stuck_agent(key), *NEXT), card=key, part=part, why=f"{n} {'try' if n == 1 else 'tries'} at {part} gained nothing")
-    doc, p = light.leftovers(m), light.next_open(m)
-    if not auto or not doc:
-        return None
-    if doc["unexplained"] >= max(UNEXPLAINED, p["share"] if p else 0):
-        key = card(m, p["name"]) if p else card(m, "")
-        return first(("profiling-triage",), card=key, part=light.REST, why=f"{doc['unexplained']:.0%} of the time has no name") if key and key not in ALONE else None
-    if not p or p["share"] < WORTH:
-        return None
-    key = card(m, p["name"])
-    if not key or key in ALONE:
-        return None
-    return first((scenarios.stuck_agent(key),), card=key, part=p["name"], why=f"{p['name']} is the largest part ({p['share']:.0%})")
+        shares = {x["name"].lower(): x["share"] for x in (doc or {}).get("parts") or []}
+        share = shares.get(part, 1.0)  # not in the list any more: it was worth a try
+        ahead = field() if p and p["share"] > share else None
+        if ahead:
+            return ahead
+        key, n = card(m, part), tries[part]
+        if key and key != scenarios.GENERAL and n >= (light.FAILED_TRIES if key in ALONE or not auto else 1) and (share >= WORTH or n >= light.FAILED_TRIES and key in ALONE):
+            view = first((scenarios.stuck_agent(key), *NEXT), key, part=part, why=f"{n} {'try' if n == 1 else 'tries'} at {part} gained nothing")
+            if view:
+                return view
+    if auto and doc and not named and (words_count(m) or p and card(m, p["name"]) != "ordinary-program"):
+        return first(("profiling-triage",), card(m, p["name"] if p else ""), part=light.REST, why=f"{doc['unexplained']:.0%} of the time has no name")
+    return field()
 
 
 def call(m: Mission) -> str | None:
@@ -114,10 +134,13 @@ def call(m: Mission) -> str | None:
     d = due(m)
     if not d:
         return None
+    if "choose" in d:
+        return (f"{d['why'][0].upper() + d['why'][1:]}. Which guide fits what you measured there (what it waits for or computes, on which device)? " + ("; ".join(f"{c['id']} ({c['title'][0].lower() + c['title'][1:]})" for c in d["choose"])
+                + ". Read that one, or another of the list: `perfctl scenario <id>`." if d["choose"] else "No name is near: `perfctl scenario` lists them, then `perfctl scenario <id>`.") + " After it `next` names its specialist")
     other = f" (by the guide {d['card']}; if another guide fits better, read that one first and `next` names its agent)" if d["card"] else ""
-    return (f"{d['why'][0].upper() + d['why'][1:]}{other}: before the next change call the Agent tool once with subagent_type \"aiperf:{d['agent']}\" and prompt \"Run `python3 {HARNESS / 'scripts' / 'perfctl.py'} "
-            f"--perf-dir {m.root.resolve()} brief {d['agent']}` and answer as it says.\" It reads in its own context and answers in a few lines with the cause, the proof and the change to try. You make that change and "
-            "check it, or say what you measured against it")
+    run = f"python3 {shlex.quote(str(HARNESS / 'scripts' / 'perfctl.py'))} --perf-dir {shlex.quote(str(m.root.resolve()))} brief {d['agent']}"
+    return (f"{d['why'][0].upper() + d['why'][1:]}{other}: before the next change call the Agent tool once with subagent_type \"aiperf:{d['agent']}\" and prompt \"Run `{run}` and answer as it says.\" "
+            "It reads in its own context and answers in a few lines with the cause, the proof and the change to try. You make that change and check it, or say what you measured against it")
 
 
 def _machine(m: Mission) -> str:
@@ -138,12 +161,12 @@ def brief(m: Mission, name: str) -> str:
     """What the specialist needs, from the record: measured parts, the place, what was tried, its guide and the form of its answer."""
     d = due(m)
     p = light.next_open(m)
-    part = d["part"] if d and d["agent"] == name else p["name"] if p else ""
+    part = d["part"] if d and d.get("agent") == name else p["name"] if p else ""
     tries = light.failed_tries(m)
-    if not (d and d["agent"] == name) and _missed_since(m, (calls(m) or [{"at": ""}])[-1]["at"]) and tries:
+    if not (d and d.get("agent") == name) and _missed_since(m, (calls(m) or [{"at": ""}])[-1]["at"]) and tries:
         part = max(tries, key=tries.get)
     own = [s["id"] for s in scenarios.load()["scenarios"] if s["stuck"] == name]
-    key = d["card"] if d and d["agent"] == name else card(m, part)
+    key = d["card"] if d and d.get("agent") == name else card(m, part)
     key = key if key in own or name in NEXT + ("profiling-triage",) or not own else next((g for g in reversed(light.guided(m, ever=True)) if g in own), None)
     base, slo, mi = m.baseline() or {}, m.mission().get("slo") or {}, m.mission()
     unit = base.get("unit") or ""
@@ -163,7 +186,9 @@ def brief(m: Mission, name: str) -> str:
     reports = sorted((m.root / "outputs").glob("report-*.txt"), key=lambda f: f.stat().st_mtime)[-3:]
     L += ["What the system printed: " + ", ".join(str(f.resolve()) for f in reports) + "."] if reports else []
     L += [f"Your question: why does {part or 'the largest part'} take this long, and which one change is likely to cut it most?"]
-    done = [f"- {'kept' if r['verdict'] == 'accept' else 'not kept'} ({r['gain_pct']:+.0f}%, {r['bottleneck']}): {r['change']}" for r in m.ledger()[-8:]]
+    old = [r["change"][:80] for r in m.ledger()[:-8] if r["verdict"] != "accept"] + [r["attempt"][:80] for r in light.attempts(m)[:-5]]
+    done = [f"- earlier, not kept: {'; '.join(old)}"] if old else []
+    done += [f"- {'kept' if r['verdict'] == 'accept' else 'not kept'} ({r['gain_pct']:+.0f}%, {r['bottleneck']}): {r['change']}" for r in m.ledger()[-8:]]
     done += [f"- in a copy, {'faster' if any(x['faster'] for x in r['parts']) else 'not faster'} ({', '.join(x['part'] for x in r['parts'])}): {r['attempt']}" for r in light.attempts(m)[-5:]]
     L += ["Tried in this mission (do not propose a rejected one again):", *done] if done else ["Nothing was tried yet."]
     try:

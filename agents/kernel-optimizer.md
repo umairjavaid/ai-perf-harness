@@ -111,7 +111,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 
 ## When you apply
 
-Only when the machine and task match: . `perfctl roster --applicable` decides, and the hook blocks a delegation to you in a mission where you do not apply. If you were called anyway, say so and stop.
+Only when the machine and task match: needs one of nvidia_gpu, tpu, amd_gpu. `perfctl roster --applicable` decides, and the hook blocks a delegation to you in a mission where you do not apply. If you were called anyway, say so and stop.
 
 ## Harness skills
 
