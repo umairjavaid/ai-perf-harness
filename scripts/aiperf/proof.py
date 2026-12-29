@@ -401,15 +401,20 @@ def parts(text: str, values: dict, metric: str | None) -> list[dict]:
     if sum(shares) > 110:  # more than one whole: how busy or full several things are
         rows = [x for x in rows if "s" in x or x["name"] not in values]
     rows = once(rows)
-    big = max((x for x in rows if "s" in x), key=lambda x: x["s"], default=None)
-    rest = [x["s"] for x in rows if "s" in x and x is not big]
-    if len(rest) > 1 and WHOLE_NAME.search(re.sub(r"\W+", "_", big["name"])) and abs(sum(rest) - big["s"]) <= 0.05 * big["s"]:
-        rows.remove(big)  # `step_ms` beside the parts that add up to it
+    rows = without_the_sum(rows)
     return order(rows, whole[1] if whole[0] == "time" else None)[:15] if len(rows) > 1 else rows
 
 
 NO_WHOLE = re.compile(r"(?:^|_)(?:total|wall|elapsed|working)(?:_|$)", re.I)  # the name of a whole, not of a part
 WHOLE_NAME = re.compile(r"(?:^|_)(?:step|iter(?:ation)?|epoch|batch|request|latency|e2e|end_to_end|total|wall)(?:_(?:time|total))?(?:_(?:ns|us|ms|s|sec|seconds))?$", re.I)
+
+
+def without_the_sum(rows: list[dict]) -> list[dict]:
+    """Without `step_ms`, when the other times printed beside it add up to it: it is the whole, and would always be the largest part."""
+    big = max((x for x in rows if "s" in x), key=lambda x: x["s"], default=None)
+    rest = [x["s"] for x in rows if "s" in x and x is not big]
+    whole = len(rest) > 1 and WHOLE_NAME.search(re.sub(r"\W+", "_", big["name"])) and abs(sum(rest) - big["s"]) <= 0.05 * big["s"]
+    return [x for x in rows if x is not big] if whole else rows
 
 
 def _named(name: str, text: str) -> bool:

@@ -724,7 +724,7 @@ def after(m: Mission, data: dict) -> str | None:
     if row.get("ms") and not change:  # `load=0.03` without a unit: seconds, when the lines add up to about the time that the command took
         timed = light.read_times(shown, row["ms"] / 1000)
         if len(timed) > max(1, len(sizes)) and 0.3 * row["ms"] <= 1000 * sum(timed.values()) <= 1.05 * row["ms"] and not any(proof.NO_PART.search(re.sub(r"[^A-Za-z\d]+", "_", k)) and not STARTS.match(k) for k in timed):
-            sizes = proof.order([{"name": k, "s": v} for k, v in timed.items() if v > 0])[:15]
+            sizes = proof.order(proof.without_the_sum([{"name": k, "s": v} for k, v in timed.items() if v > 0]))[:15]
     row.update(**({"parts": sizes} if sizes else {}), **({"spread": spread} if spread else {}), **({"results": same} if same else {}), **({"quantities": sizes_of} if sizes_of else {}), **({"whole": of[1]} if of[0] == "time" and of[1] > 0 else {}), **({"cwd": where.as_posix()} if where is not None and where.as_posix() != "." else {}))
     past = rows(d)
     here = _beside(cmd, result) if change and not own else None

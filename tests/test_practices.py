@@ -7,7 +7,7 @@ from pathlib import Path
 from test_proof import LAST, ProofBase
 from test_trace import p95
 
-from aiperf import checklist, practices, settings, steps
+from aiperf import checklist, practices, proof, settings, steps
 
 WHY = "The queue wait is the largest part, 300 of 400 ms, because requests wait for a free slot, so I raise the batch limit first. The tokenizer (40 ms) stays for later."
 SPLIT = "queue wait: 300 ms\ntokenizer: 40 ms\ndecode: 60 ms"
@@ -240,6 +240,13 @@ class SettingsTest(PracticeBase):
         (self.p / "main.py").write_text("print(1)\n")
         self.perf("python3 main.py is slow")
         self.assertNotIn("worth a check", self.said(self.bash("python3 main.py", "load: 300 ms\nparse: 40 ms\nwrite: 60 ms")))
+
+    def test_the_sum_of_the_parts_is_no_part_however_it_is_read(self):
+        rows = lambda **k: [{"name": n, "s": s} for n, s in k.items()]  # noqa: E731
+        names = lambda r: [x["name"] for x in proof.without_the_sum(r)]  # noqa: E731
+        self.assertEqual(names(rows(step_ms=0.1, data_wait=0.06, forward=0.04)), ["data_wait", "forward"])
+        self.assertEqual(names(rows(step_ms=0.1, data_wait=0.03, forward=0.02)), ["step_ms", "data_wait", "forward"])
+        self.assertEqual(names(rows(decode=0.1, prefill=0.06, queue=0.04)), ["decode", "prefill", "queue"])
 
     def test_the_field_of_a_part(self):
         for name, want in {"data_wait_ms": "data", "h2d_copy": "copy", "all_reduce": "network", "tokenizer": "cpu", "queue_wait": "queue", "forward": "compute", "load weights": "start", "grandchild": None}.items():
