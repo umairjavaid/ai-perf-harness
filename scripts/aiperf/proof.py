@@ -11,7 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import fields, figures, nudge, shellwrite, snapshot
+from . import fields, figures, flags, nudge, shellwrite, snapshot
 from .redact import GONE, likely
 from .state import Mission, append_jsonl, read_json, read_jsonl, write_json
 
@@ -119,7 +119,7 @@ def reason(d: Path, data: dict, state: tuple[int, int], kind: str, what: str, la
         write_json(d / "why-asked.json", [*asked, me])
         return ("aiperf: before this change, " + (f"the record still lacks: {first}. Measure it now if a command can, since after the change it is too late, and otherwise write such a line with the reason why it could not be measured or does not apply. " if first else "")
                 + ("No reason for the change is on record either, and one that is written after the result proves nothing" if first else "the record lacks the reason, and one that is written after the result proves nothing") * silent
-                + (". Say in one or two sentences which measured part it goes after and how large that is, why it comes before the others, and what you leave for later. " if silent else "") + NOTHING_RAN)
+                + (". Say in one or two sentences which measured part it goes after and how large that is, " + "what limits it (computing, memory, data, network, waiting or overhead), " * flags.on("practices") + "why it comes before the others, and what you leave for later. " if silent else "") + NOTHING_RAN)
     text = likely("\n".join(texts[-3:]))[-1500:] if texts else None
     words = next((likely(t)[-600:] for k, t in reversed(new) if k == "text" and len(t.split()) >= 8), None) if not text else None
     if same and not text:
@@ -401,7 +401,14 @@ def parts(text: str, values: dict, metric: str | None) -> list[dict]:
     if sum(shares) > 110:  # more than one whole: how busy or full several things are
         rows = [x for x in rows if "s" in x or x["name"] not in values]
     rows = once(rows)
+    big = max((x for x in rows if "s" in x), key=lambda x: x["s"], default=None)
+    rest = [x["s"] for x in rows if "s" in x and x is not big]
+    if len(rest) > 1 and WHOLE_NAME.search(re.sub(r"\W+", "_", big["name"])) and abs(sum(rest) - big["s"]) <= 0.05 * big["s"]:
+        rows.remove(big)  # `step_ms` beside the parts that add up to it
     return order(rows, whole[1] if whole[0] == "time" else None)[:15] if len(rows) > 1 else rows
+
+
+WHOLE_NAME = re.compile(r"(?:^|_)(?:step|iter(?:ation)?|epoch|batch|request|latency|e2e|end_to_end|total|wall)(?:_(?:time|total))?(?:_(?:ns|us|ms|s|sec|seconds))?$", re.I)
 
 
 def _named(name: str, text: str) -> bool:

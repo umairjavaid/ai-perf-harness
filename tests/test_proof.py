@@ -95,7 +95,7 @@ class ReasonTest(ProofBase):
         self.assertIn("**Nothing recognised about**", t)
         self.assertIn("The user named a price of $2.50 per hour", t)
         self.assertIn("completed 200 and then 200", t)
-        self.assertNotIn("missing", t)
+        self.assertEqual([x.split("|")[1].strip() for x in t.splitlines() if "missing" in x], ["The part that a change went after was measured again"])
 
     def test_a_change_without_a_reason_is_sent_back_once_and_shown_as_missing_if_none_comes(self):
         self.perf("p95 must be under 200 ms")

@@ -170,7 +170,7 @@ There are two ways to work. Both use the same `perfctl`, hooks and record.
 | Agents | 39, and 4 division leads, all called through one entry, `specialist` | `roles/`, generated from `spec/roster.json` |
 | Skills: the method and the domain playbooks | 45 | `skills/` |
 | Scenario guides | 56, and a method for any other problem | `spec/scenarios.json` |
-| Quick-win checklist | 36 items | `spec/checklist.json` |
+| Quick-win checklist | 43 items | `spec/checklist.json` |
 | Slash commands | 11 | `commands/` |
 | Hooks | 11 scripts on 8 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules | 8 files | `rules/aiperf/` |
@@ -197,6 +197,7 @@ These rules are code in `perfctl` and the hooks, not advice in a prompt. "Team" 
 | Before and after use the same command and benchmark script | yes | yes | `perfctl check` and `verdict` compare a hash |
 | The gain must be larger than the noise. On `/perf` every gain also needs at least one round in which both versions run in turn, if they can be swapped; on the team route small ones do | yes | yes | `perfctl check`, `try` |
 | Each change has a reason, written before its result, or the record shows it as missing | asked for once, never made up | in the contract | `pre_bash`, `pre_edit` hooks; code cannot tell whether a reason is true |
+| Where they apply, eight practices of the book are looked for, such as accuracy after lower precision or slow requests beside the average, and a gap shows as missing | asked for at the end, never made up | no | `perfctl steps` and the hooks; what applies is found by words |
 | A different answer is dropped, however fast it is | yes | yes | `perfctl check` and `verdict`; only you can waive the check, on the team route |
 | Work that has to stay is accounted for: before a version is timed, `check` asks for times of the parts and where the new code still does that work. The answers are Claude's word | only with `perfctl start` | no | `perfctl check` |
 | A dropped change to your project's files is undone, and your own edits stay | yes | yes | file copies in `.perf/snapshots/` |

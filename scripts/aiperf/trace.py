@@ -426,6 +426,8 @@ def _first_steps(m: Mission, d: Path, data: dict):
         names = steps.lacking(m, steps.FIRST, data.get("session_id"))
         if not re.search(r"\b(?:gpus?|cuda|nvidia\w*|vram|torch|vllm|tpus?|rocm\w*)\b", " ".join([str((read_json(d / "begun.json") or {}).get("goal")), *(r["cmd"] for r in rows(d))]), re.I):
             names = [k for k in names if k != "goodput"]  # without an accelerator there is no trace to take now: the line at the end is enough
+        if names and flags.on("practices") and "limit" not in steps.lines(texts):
+            names.append("limit")
         return steps.request(names) if names else None
     return lacking
 
@@ -733,10 +735,15 @@ def after(m: Mission, data: dict) -> str | None:
             append_jsonl(d / "log.jsonl", r)
         _name_the_number(m, d, data.get("session_id"), told)
         return None
+    slow = None
+    if flags.on("proof") and flags.on("practices") and not change:
+        from . import practices
+        slow = practices.notice(d, row, told)
     append_jsonl(d / "log.jsonl", row)
     _name_the_number(m, d, data.get("session_id"), row)
     remark = _remark(d, data.get("session_id"), past, row)
-    return remark if not flags.on("quiet") else None if data.get("agent_id") or not flags.on("proof") else _from_the_book(m, d, row, "gained nothing" in (remark or ""))
+    more = remark if not flags.on("quiet") else None if data.get("agent_id") or not flags.on("proof") else _from_the_book(m, d, row, "gained nothing" in (remark or ""))
+    return "\n".join(x for x in (slow if not data.get("agent_id") else None, more) if x) or None
 
 
 def _read_a_profile(m: Mission, d: Path, data: dict, cmd: str) -> None:
@@ -782,11 +789,15 @@ def _from_the_book(m: Mission, d: Path, row: dict, stuck: bool) -> str | None:
     else:
         name = parts[0]["name"]
         near = scenarios.candidates(re.sub(r"_(?:ns|us|ms|s|pct)$", "", name).replace("_", " "), (read_json(d / "begun.json") or {}).get("goal") or "", 2)
+    more = None
+    if flags.on("practices"):
+        from . import settings
+        more = settings.show(m, d, name)
     if not near:
-        return None
+        return more
     write_json(d / "shown.json", [*shown, {"why": "split", "part": name, "guides": [s["id"] for s in near], "agent": near[0]["stuck"], "at": now_iso()}])
     return (f"aiperf: the largest measured part is {name}, {proof._size(parts[0])}. Guides near it by name: " + "; ".join(f"`{s['id']}` ({s['title']}, specialist {s['stuck']})" for s in near)
-            + f". Read one only if it fits what you measured: `python3 {nudge.PERFCTL} scenario <id>`.")
+            + f". Read one only if it fits what you measured: `python3 {nudge.PERFCTL} scenario <id>`." + (f"\n{more}" if more else ""))
 
 
 def _beside(cmd: str, result) -> tuple[bool, str, dict] | None:
@@ -1723,9 +1734,10 @@ def trail(m: Mission) -> list[str]:
     if not d.is_dir():
         return []
     look = d / "second-look.md"
-    from . import steps
+    from . import practices, settings, steps
     split = proof.without_the_whole(m, d, rows(d))
-    L = steps.table(steps.evaluate(m)) + proof.trust(m, d, split) + proof.section(d, split) + proof.six(m, d, split) + proof.account(d) if flags.on("proof") else []
+    doc = steps.evaluate(m) if flags.on("proof") else {}
+    L = steps.table(doc) + practices.table(doc) + (settings.section(d) if flags.on("practices") else []) + proof.trust(m, d, split) + proof.section(d, split) + proof.six(m, d, split) + proof.account(d) if flags.on("proof") else []
     L += ["## Second look, by an agent that did not do the work", "", look.read_text(encoding="utf-8").strip(), ""] if look.is_file() else []
     all_ = rows(d)
     L += ["## What ran", "", *([f"The last 60 of {len(all_)} commands.", ""] if len(all_) > 60 else []), "| Version | Command | Took | Printed |", "| --- | --- | --- | --- |"]
@@ -1936,7 +1948,7 @@ def stop(m: Mission, session: str | None, text: str, again: bool, transcript: st
     (d / "lines-asked.json").unlink(missing_ok=True)
     ask = None
     if flags.on("proof"):
-        from . import steps
+        from . import practices, steps
         proof.at_the_end(m, d, transcript, text)
         steps.note_lines(d, [t for k, t in proof.said(transcript, None, 0.3, (read_json(d / "begun.json") or {}).get("at")) or [] if k == "text"] + [text])
         if not _program(d):
@@ -1944,6 +1956,8 @@ def stop(m: Mission, session: str | None, text: str, again: bool, transcript: st
         worked = _program(d) or any(r.get("change") or r.get("values") or r.get("parts") for r in rows(d))
         had = steps.FIRST if (d / "why-asked.json").exists() else ()  # asked before the first change: once is enough
         names = [k for k in steps.lacking(m, steps.LAST, session) if not (k == "keep" and _program(d)) and k not in had] if worked and not again else []
+        if worked and not again and flags.on("practices"):
+            names += [k for k in practices.lacking(m, session, bool(names)) if not (k == "limit" and had)]
         if names and _once(d, "steps"):
             whole = os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk")  # a program that called Claude Code gets only the last message
             ask = ("aiperf: the record of this job still lacks steps that only you can tell. Write one line for each, true and specific to this job, also when it does not apply or could not be measured, with the reason: "

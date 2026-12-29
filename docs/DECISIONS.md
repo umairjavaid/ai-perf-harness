@@ -2,6 +2,22 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-041 The practices behind the book's key takeaways are checked in every job (in a draft on top of D-040, 2026-12-30)
+
+**Class.** Open source core: it is how one job is done and explained.
+
+**Problem.** The owner asked to read the key takeaways of all 20 chapters again and to enforce the practices in them. Most name a technique for one kind of work, and stay in the guides, because a technique forced on every job is wrong for most. The others say how to work, and come back in chapter after chapter. The steps of D-040 cover the most frequent ones (measure, split, largest first, reason, all layers, software first, small gains, sources). Eight had no check on `/perf`: what limits the part, measuring that part again after the change, a quiet fallback to a slow path, accuracy after lower precision, a clock that waits for the GPU, slow requests and not only the average, the built-in version before an own kernel, and communication and the slowest GPU.
+
+**Decision.**
+- **Eight practices with the states of the steps** (`spec/practices.json`, `aiperf/practices.py`, flag `practices`, on by the owner's request). Code decides which apply. The report and `perfctl steps` show the state. The 16 steps and `steps.jsonl` stay as they are.
+- **What to know, never what to do.** No practice names a fix or refuses a step.
+- **No new moment to ask.** `limit` comes with the question before the first change, if there is one. At the end a practice that applies and is missing is asked for in the one question of D-040. That question now also comes when only a practice is missing, except for `limit` and `confirmed`.
+- **A message about a slower path is told at once**, once each, because everything measured on that path may be about the wrong thing. The list holds messages that tools print, and those about a GPU count only where a GPU is part of the job.
+
+**Trade-offs.** What applies is found by words, so an unusual name is missed and a common one may match by chance; the report says so. A practice can cost one more answer at the end of a job with lower precision, a service, an own kernel or several GPUs. `timing` sees that a line waits for the GPU, not that it stands in the right place. That the measured part is measured again is shown, and asked for only beside something else, because a second profile costs time.
+
+**Status.** Implemented. Tested by script only: no model session and no GPU. It needs a round with and without the flag before a claim about its use. `AIPERF_FLAG_PRACTICES=off` switches it off.
+
 ## D-040 The record is the engineer's proof, and every job goes through the same steps (in the draft, 2026-12-29)
 
 **Class.** Open source core: it is how one job is done, explained and repeated. Loops that run unattended, a protected record and learning across jobs are not part of it and are not built here.

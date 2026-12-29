@@ -37,6 +37,26 @@ Every `/perf` job goes through the same steps. Code decides the state of each st
 | `repeat` | the record | the steps as a list and a script, which works on a copy | `perfctl reproduce` | Exists. A system has to be brought back to its first state by hand |
 | `next` | states, limits, target, what is left | the next step, or the reason to stop | `perfctl next`, `perfctl stop-check` | Exists |
 
+## The book's working practices
+
+Beside the steps, `spec/practices.json` holds nine practices that come back in the key takeaways of the book and that a step does not cover. `scripts/aiperf/practices.py` decides for each job which of them apply and what the record shows, with the same states. They stand under `practices` in `perfctl --json steps` and in `.perf/steps.json`, and in a table of the report. None names a fix, and none refuses a step. `AIPERF_FLAG_PRACTICES=off` switches them off.
+
+| Practice | Applies when | `done` or `stated` when | Limit |
+| --- | --- | --- | --- |
+| `limit` | something was changed | Claude's reasons, or a line of its own, say whether computing, memory, data, network, waiting or overhead holds the part back | Claude's words, by a list of words; that they are true is not checked |
+| `confirmed` | a change names a measured part | the same part was printed again after the change. One that did not get smaller is named | by the name of the part; a renamed part counts as not measured |
+| `fallback` | always | no command printed a message that is known to mean a slower path, or it was gone the next time the same command ran. A new one is told to Claude at once | only the messages in the list, in what a command printed and not in a log file that was only read; without such a message nothing is known |
+| `precision` | a change lowers the precision | an accuracy, a loss or a checksum was printed before and after, or AIPERF compared the answers | by names such as `fp8` or `autocast` |
+| `timing` | a program that ran here times GPU work itself | its code has a line that waits for the GPU | not whether that line stands in the right place, nor whether warm-up is left out |
+| `tail` | a service answers requests | p95 or p99 was printed, and for a language model the first and the later tokens apart | by the names of the numbers |
+| `kernel` | a change adds a GPU kernel | the built-in or compiled version was tried or named before | that it was named does not show that it was measured |
+| `scaling` | several GPUs work together | the time for communication and numbers for single GPUs or ranks were printed | by the names of the numbers |
+| `checks` | AIPERF showed findings of this machine, or items of the checklist, for the largest part | each one shown was tried, is already set, does not apply, or was left with a reason | "tried" is found by the setting's name in a change; the rest are Claude's words. At most four are shown, chosen by the name of the part |
+
+### The machine and the well-known settings
+
+When a job's time is split for the first time, `scripts/aiperf/settings.py` reads the machine once (`hwprobe.py`, only reading) and keeps the result in the record. Together with the guides it then shows Claude the findings and the items of `spec/checklist.json` that belong to the field of the largest part: NUMA nodes, locked memory and pinned transfers for copies, storage and prefetching for data, MTU and interrupts for the network, and so on. Each is something to check, not a change. Those marked as needing the user's yes alter the host or the accuracy. What the code or a command already sets is not shown and stands in the report. For a program without a GPU or a known AI library nothing is read or shown. On a system reached through commands, the machine here is not the one that matters, so only the checklist is used.
+
 ## For a program that drives the steps
 
 | Need | How | State |
@@ -56,4 +76,4 @@ Once a command printed the sizes of parts, code names one or two guides near the
 
 ## Where a job is asked
 
-Code asks at most twice, and only for what is missing: before the first change (`goodput`, `baseline`, `split` and the reason), and when Claude ends its turn (`keep`, `hardware`, `sources`, `next`; `goodput` and `split` only if they were not asked before). A sentence in Claude's answer that says what is left counts as `next`. The user has the answer by then, so Claude replies with the missing lines only, unless a program called Claude Code and reads just the last message. In 100 simulated jobs, by script and with a last answer that says what is left, the question at the end came in 9. Each change without a reason is sent back once. What does not come stays `missing` in the record.
+Code asks at most twice, and only for what is missing: before the first change (`goodput`, `baseline`, `split` and the reason), and when Claude ends its turn (`keep`, `hardware`, `sources`, `next`; `goodput` and `split` only if they were not asked before). A practice that applies and is missing is asked for in the same question at the end; `limit` and `confirmed` only together with something else, and `limit` also in the question before the first change. A sentence in Claude's answer that says what is left counts as `next`. The user has the answer by then, so Claude replies with the missing lines only, unless a program called Claude Code and reads just the last message. In 100 simulated jobs, by script and with a last answer that says what is left, the question at the end came in 9. Each change without a reason is sent back once. What does not come stays `missing` in the record.

@@ -8,7 +8,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import nudge, proof, trace
+from . import flags, nudge, practices, proof, trace
 from .redact import likely
 from .state import Mission, append_jsonl, now_iso, read_json, read_jsonl, write_json
 
@@ -20,7 +20,7 @@ LAST = ("goodput", "split", "keep", "hardware", "sources", "next")  # asked for 
 ASK = {"goodput": f"the useful share of the time and what the rest waits for (a GPU: from a trace of the PyTorch profiler or Nsight Systems, which `python3 {nudge.PERFCTL} goodput <file>` reads; not from nvidia-smi)", "baseline": "the number of now, from a command", "split": f"a measured split of the time into parts (a Python program: `python3 {nudge.PERFCTL} profile -- <command>`, with nothing to set up; another one: its own profiler or timers)",
        "layers": "which layers you looked at and which not (GPU, CPU, memory, storage, network, libraries, algorithm, scheduling)", "keep": "whether each change that did not help was taken back",
        "hardware": "the numbers that show why software was not enough", "sources": "the current source for what you said about a version, or why none was needed", "next": "what is left, largest first, and why you stop here"}
-LINE = re.compile(rf"^[\s>*_`|#-]*({'|'.join(NAMES)})[\s*_`|]*(?::|\||\u2014|-\s)[\s*_`|]*(\S.*?)[\s|]*$", re.I | re.M)
+LINE = re.compile(rf"^[\s>*_`|#-]*({'|'.join(NAMES + practices.NAMES)})[\s*_`|]*(?::|\||\u2014|-\s)[\s*_`|]*(\S.*?)[\s|]*$", re.I | re.M)
 NOT_HERE = re.compile(r"\b(?:does(?:n't| not) apply|not applicable|n/a|not needed|no need|none (?:was |were )?needed|not relevant)\b", re.I)
 NOT_MEASURED = re.compile(r"\b(?:not (?:be )?measur\w*|(?:could|can)(?:not|n't| not)|unable|no (?:tool|profiler|counter|command|number)\w*|not available|not exposed|unmeasured)\b", re.I)
 
@@ -39,7 +39,7 @@ def _told(d: Path, name: str) -> dict | None:
     says = (read_json(d / "lines.json") or {}).get(name)
     if not says:
         return None
-    how = says.get("as") or ("not_applicable" if NOT_HERE.search(says["text"]) else "not_measured" if name in ("goodput", "baseline", "split") and NOT_MEASURED.search(says["text"]) else "stated")
+    how = says.get("as") or ("not_applicable" if NOT_HERE.search(says["text"]) else "not_measured" if name in ("goodput", "baseline", "split", *practices.NAMES) and NOT_MEASURED.search(says["text"]) else "stated")
     return {"state": how, "by": says.get("by", "claude"), "reason": says["text"], **proof._figures(d, says["text"])}
 
 
@@ -218,7 +218,8 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
         put("next", "stated", left, "claude", **proof._figures(d, left))
     else:
         else_told("next", "AIPERF recognised no sentence that says what is left and why the work stops")
-    return {"schema": SCHEMA, "mission": raw.get("title"), "status": m.status(), "closed": (d / "closed.json").exists(), "steps": [out[k] for k in NAMES], "missing": [k for k in NAMES if out[k]["state"] == "missing"]}
+    more = {"practices": practices.evaluate(m, d, rows, lambda name: _told(d, name))} if flags.on("practices") else {}
+    return {"schema": SCHEMA, "mission": raw.get("title"), "status": m.status(), "closed": (d / "closed.json").exists(), "steps": [out[k] for k in NAMES], "missing": [k for k in NAMES if out[k]["state"] == "missing"], **more}
 
 
 def write(m: Mission, session: str | None = None) -> dict:
@@ -257,7 +258,7 @@ def lacking(m: Mission, names: tuple, session: str | None = None) -> list[str]:
 
 def request(names: list[str]) -> str:
     """The question for what is missing."""
-    return "; ".join(f"`{k}:` {ASK[k]}" for k in names)
+    return "; ".join(f"`{k}:` {ASK.get(k) or practices.ASK[k]}" for k in names)
 
 
 def following(m: Mission) -> dict:

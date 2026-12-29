@@ -13,7 +13,7 @@ As a plugin, the commands carry its name: `/aiperf:perf`, `/aiperf:perf-status` 
 | Slash commands | 11 commands | `commands/` |
 | Hooks | 11 hook scripts on 8 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules | 8 rule files; only `always.md` is loaded in every session, the team routes read the others | `rules/aiperf/` |
-| Quick-win checklist | 36 items | `spec/checklist.json` |
+| Quick-win checklist | 43 items | `spec/checklist.json` |
 | Scenario cards | 56 scenarios and a general method | `spec/scenarios.json` |
 | State engine | `perfctl` | `scripts/perfctl.py`, `scripts/aiperf/` |
 | Hand-off and recipe schemas | 8 | `schemas/` |
@@ -37,6 +37,8 @@ As a plugin, the commands carry its name: `/aiperf:perf`, `/aiperf:perf-status` 
 The list lies in `.perf/trace/NNN/`, the verdicts, ledger and report where the other modes keep them. Write that you want no record, and none is kept; Claude cannot decide that. AIPERF says nothing about how to work (flag `quiet`, on; D-039); with `quiet` off it prints principles, names near guides and remarks on numbers. A small change of rounding needs your yes before it is tried, or with the flag `try_inexact` before it stays. With the flag `checker` (off), an agent that did not do the work reads the finished record (`perfctl review`), and its answer goes into the report. Set flags in `config/flags.json` or with `AIPERF_FLAG_<NAME>`.
 
 **The steps and the proof** (D-040, flag `proof`, on). Every job has the same 16 steps, and `perfctl steps` shows the state of each: done, stated, not applicable, not measured, or missing. [COMPONENTS.md](COMPONENTS.md) lists what goes into each and what comes out. Before the first change Claude is sent back once when the useful share of the time, the start, a split into parts or the reason is missing, and at the end once for what is still missing: a change that did not help and was not taken back, the source of a statement about a version, what is left. What AIPERF could not find in the output is called "not recognised", because the output may hold it in a form that it does not read. The report quotes the reasons as they were written before each change, beside the sizes that were measured, and shows a missing one as missing.
+
+**The book's working practices** (D-041, flag `practices`, on). Beside the steps the record shows eight practices from the book's key takeaways, where they apply: what limits the largest part, whether that part was measured again after the change, no quiet fallback to a slow path, accuracy after lower precision, a clock that waits for the GPU, slow requests and not only the average, the built-in version before an own GPU kernel, and communication and the slowest GPU. A known message about a slower path is told to Claude once, when it is printed. What is missing is asked for with the question at the end. [COMPONENTS.md](COMPONENTS.md) says when each applies and what code cannot see.
 
 | Command | What it does |
 | --- | --- |

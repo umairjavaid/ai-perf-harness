@@ -1211,9 +1211,9 @@ def cmd_memory(a, m: Mission):
 
 def cmd_steps(a, m: Mission):
     """The state of each step of the job (docs/COMPONENTS.md)."""
-    from aiperf import steps
+    from aiperf import practices, steps
     doc = steps.evaluate(m) if m.exists() else {"schema": steps.SCHEMA, "steps": [], "note": "there is no mission here"}
-    out(doc if a.json else "\n".join(steps.table(doc)) if doc["steps"] else doc["note"], a.json)
+    out(doc if a.json else "\n".join(steps.table(doc) + practices.table(doc)) if doc["steps"] else doc["note"], a.json)
 
 
 def cmd_step(a, m: Mission):
@@ -1226,7 +1226,8 @@ def cmd_step(a, m: Mission):
     if not steps.lines([f"{a.name}: {text}"]):
         sys.exit("perfctl: refused: give the reason in at least four words")
     steps.tell(d, a.name, " ".join(redact.likely(text).split())[:600], how, "command")
-    row = next(x for x in steps.write(m)["steps"] if x["step"] == a.name)
+    doc = steps.write(m)
+    row = next((x for x in [*doc["steps"], *(doc.get("practices") or [])] if a.name in (x.get("step"), x.get("practice"))), None) or sys.exit("perfctl: noted, but the flag `practices` is off, so nothing shows it")
     out(row if a.json else f"{a.name}: {row['state']}" + (", because a command printed it or code did it, which goes before words" if row["by"] == "code" and row["state"] == "done" else ""), a.json)
 
 
@@ -4066,7 +4067,8 @@ def main(argv=None):
     s.add_argument("--by"); s.add_argument("--reason"); s.set_defaults(f=cmd_verify)
     s = sub.add_parser("steps", help="the steps of the job and the state of each; with --json for a program"); s.set_defaults(f=cmd_steps)
     s = sub.add_parser("step", help="say why a step was left out, or what was found, in words")
-    s.add_argument("name", choices=("goal", "goodput", "baseline", "split", "layers", "keep", "hardware", "sources", "next"))
+    from aiperf import practices
+    s.add_argument("name", choices=("goal", "goodput", "baseline", "split", "layers", "keep", "hardware", "sources", "next", *practices.NAMES))
     g = s.add_mutually_exclusive_group(required=True)
     for k in ("--not-measured", "--not-applicable", "--says"):
         g.add_argument(k, metavar="WHY" if k != "--says" else "WORDS")
