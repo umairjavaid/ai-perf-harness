@@ -199,6 +199,8 @@ def begin(m: Mission, session: str | None, goal: str = "", after: Path | None = 
     old, words = read_json(after / "begun.json") or {} if after else {}, nudge.wanted(goal)
     goal, words = (old.get("goal") or "", old.get("wanted")) if after else (likely(goal)[:1200], likely(words) if words else None)
     doc = {"goal": goal, "at": now_iso(), "session": session, "round": old.get("round", 0) + 1 if after else 1, **({"wanted": words} if words else {})}
+    if after and (had := m.raw().get("final_check") or old.get("proven")) and had.get("times_better"):
+        doc["proven"] = had if "metric" in had else {**{k: had.get(k) for k in ("original", "best", "times_better")}, "metric": (m.raw().get("slo") or {}).get("outcome_metric"), "unit": (m.raw().get("slo") or {}).get("unit") or ""}
     try:
         files = files or _files(m, d)
         if after and versions(after):
@@ -706,13 +708,13 @@ def after(m: Mission, data: dict) -> str | None:
         if flags.on("proof"):
             mine = {Path(p).name for p in read_json(d / "written.json") or []}
             if not any(t.name in mine or t.suffix in shellwrite.CODE_SUFFIXES | {".md"} for t in map(Path, re.findall(r"[^\s'\"=;&|<>()]+", cmd))):  # code and Claude's own notes measure nothing
-                _measured_only(d, typed, cmd, data.get("tool_response"), data.get("cwd"))
+                _measured_only(d, typed, cmd, without_own_lines(data.get("tool_response")), data.get("cwd"))
         return _read_a_profile(m, d, data, cmd) if flags.on("proof") else None
     began = read_json(_running(d, data)) or {}
     _running(d, data).unlink(missing_ok=True)
     mine = began.get("id") == data.get("tool_use_id")
     state = tuple(began["state"]) if mine and began.get("state") else _state(d)
-    result = not_ours(m, typed, data.get("tool_response"))
+    result = without_own_lines(not_ours(m, typed, data.get("tool_response")))
     asks = lambda p: ONLY_ASKS.search(p) or LISTS.match(p)  # noqa: E731
     only_asks = any(asks(p) for p in nudge._pieces(cmd)) and all(asks(p) or livecheck.only_reads(p) for p in nudge._pieces(cmd))
     broke = _broke(nudge.said(result)) if data.get("hook_event_name") == "PostToolUseFailure" else bool(re.search(r"[|;]", nudge.programs(cmd)) and HIDDEN.search(nudge.said(result)))
@@ -1019,6 +1021,16 @@ def _spelled_out(cmd: str) -> str:
     return cmd
 
 
+OWN_LINES = re.compile(r"^\s*(?:perfctl(?: [\w-]+)?: |.*\bGB free: model downloads and caches may fill it\b).*(?:\n|$)", re.M)
+
+
+def without_own_lines(result):
+    """The output without the messages of perfctl itself, whatever command they came through: `perfctl: preflight warning: ... 16 GB free` is no measurement."""
+    if isinstance(result, dict):
+        return {**result, **{k: OWN_LINES.sub("", str(result[k])) for k in ("stdout", "stderr") if result.get(k)}}
+    return OWN_LINES.sub("", result) if isinstance(result, str) else result
+
+
 def not_ours(m: Mission, cmd: str, result):
     """The result without the lines that AIPERF itself printed there: an example in a guide is no measurement. None when nobody can tell which lines those are."""
     if "perfctl" not in cmd or without_perfctl(cmd) == cmd:
@@ -1217,11 +1229,16 @@ def per_run(m: Mission, d: Path, cmd: str | None) -> tuple[str, str | None, bool
     ends = [r for r in mine if r["version"] in (0, last)]
     if not last or not any(not r["version"] for r in mine):
         return None
-    both = {k: v for k, v in (ends[0].get("values") or {}).items() if k not in ("real", "user", "sys", "median_wall_s") and not fields.PAST.search(k) and all((r.get("values") or {}).get(k, {}).get("value", 0) > 0 for r in ends)}
+    has = lambda r, k: (r.get("values") or {}).get(k, {}).get("value", 0) > 0  # noqa: E731
+    both = {}
+    for r in ends:
+        for k, v in (r.get("values") or {}).items():  # a run that did not print it, such as one that was refused, says nothing about the others
+            if k not in both and k not in ("real", "user", "sys", "median_wall_s") and not fields.PAST.search(k) and {x["version"] for x in ends if has(x, k)} == {0, last}:
+                both[k] = v
     timed = {}
     for k, v in both.items():
         of, s = fields._size(v["value"], k, v.get("unit"))
-        if of == "time" and all((x := fields._size(r["values"][k]["value"], k, v.get("unit"))[1]) <= 1.05 * (r.get("ms") or r.get("line_ms") or 1e12) / 1000 for r in ends):
+        if of == "time" and all((x := fields._size(r["values"][k]["value"], k, v.get("unit"))[1]) <= 1.05 * (r.get("ms") or r.get("line_ms") or 1e12) / 1000 for r in ends if has(r, k)):
             timed[k] = v
     named = _number(d, None, dict(ends[0], values=both))
     words = set(fields.tokens(fields.A_FILE.sub(" ", (read_json(d / "begun.json") or {}).get("goal") or "")))
@@ -1378,7 +1395,7 @@ def _counting(d: Path, metric: str | None = None) -> list[dict]:
     off = [r for r, _ in not_the_same(d, metric)]
     all_, at = rows(d), lambda r: (one(r), r["version"], r["changes"])
     well = {at(r) for r in all_ if not r.get("failed") and r.get("values")}
-    return [r for r in all_ if (not r.get("failed") or r.get("change") or at(r) not in well) and r not in off]
+    return [r for r in all_ if (not r.get("failed") or r.get("change") or at(r) not in well and metric != WALL) and r not in off]  # how long a failed run took says nothing
 
 
 def _same_command(d: Path, metric: str | None) -> str | None:
@@ -1395,7 +1412,8 @@ def _same_run(d: Path, metric: str | None) -> tuple[str, str] | None:
     for r in rows(d):
         if metric and metric in _vals(r, metric) and not r.get("change") and (not of or r["key"] == of):
             by.setdefault(one(r), []).append((r["version"], r["changes"]))
-    return max(by, key=lambda k: (len(set(by[k])), len(by[k])), default=None)
+    end = max((at for v in by.values() for at in v), default=None)
+    return max(by, key=lambda k: ((0, 0) in by[k], end in by[k], len(set(by[k])), len(by[k])), default=None)  # one that never measured the original cannot say what was gained
 
 
 def _readings(d: Path, metric: str | None) -> list[tuple[tuple, list[float], list[dict]]]:
@@ -1489,8 +1507,8 @@ def _taken_back(r: dict, p: tuple, lower: bool) -> bool:
     return bool(r.get("undone")) and bool(p[0]) and (p[0] - p[1] if lower else p[1] - p[0]) / abs(p[0]) < GAINED
 
 
-def _course(d: Path, metric: str | None, unit: str | None, lower: bool, also: str | None = None) -> list[float]:
-    """The metric over time, one value for each state: what a change said of itself, as its verdict has it, and where no change said anything what a measuring command printed."""
+def _course(d: Path, metric: str | None, unit: str | None, lower: bool, also: str | None = None) -> dict:
+    """{state: the metric}, in order: what a change said of itself, as its verdict has it, and where no change said anything what a measuring command printed."""
     out: dict = {}
     said: set = set()
     run, own, i = _same_run(d, metric), _own(d, metric, unit), -1
@@ -1513,19 +1531,34 @@ def _course(d: Path, metric: str | None, unit: str | None, lower: bool, also: st
     for at, v, _ in _readings(d, also) if out and also and not run else []:
         if at not in said and at > min(out):
             out[at] = v
-    return [statistics.median(out[k]) for k in sorted(out)]
+    return {k: statistics.median(out[k]) for k in sorted(out)}
 
 
 def course(m: Mission, session: str | None = None) -> list[float]:
+    return list(_states(m, session).values())
+
+
+def from_the_start(m: Mission) -> bool:
+    """Does the course begin with the original, before the first change? Only then may a total be named. A comparison in turn that measured the original before must say the same."""
+    states, d = _states(m), folder_of(m)
+    if (0, 0) not in states or _program(d) and not (d / "as-printed.json").exists():  # versions of a program that nothing compared have no total
+        return False
+    base, was = next(iter(read_jsonl(m.baselines_history_path)), None), states[(0, 0)]
+    slo, first = m.raw().get("slo") or {}, (m.raw().get("final_check") or {}).get("original") or 0
+    said = [x for x in (base["median"] if base and base.get("metric") == slo.get("outcome_metric") else 0, first if base and base.get("metric") == slo.get("outcome_metric") else 0) if x]
+    return all(was and max(x, was) <= 1.5 * min(x, was) for x in said)
+
+
+def _states(m: Mission, session: str | None = None) -> dict:
     raw = m.raw()
     d, slo = top(m) / str(raw.get("trace") or "none"), raw.get("slo") or {}
-    return _course(d, _metric_of(m, d, session), slo.get("unit"), slo.get("direction") != "higher", slo.get("also")) if d.is_dir() else []
+    return _course(d, _metric_of(m, d, session), slo.get("unit"), slo.get("direction") != "higher", slo.get("also")) if d.is_dir() else {}
 
 
 def gain(m: Mission) -> float | None:
     """How many times better the user's number is now than at the start, by what the system printed."""
     got = course(m)
-    if _unsure(m, folder_of(m)):
+    if _unsure(m, folder_of(m)) or not from_the_start(m):
         return None
     return light.times(got[0], got[-1], (m.raw().get("slo") or {}).get("direction") or "lower") if len(got) > 1 else None
 
@@ -1650,7 +1683,7 @@ def as_printed(m: Mission, d: Path, session: str | None, why: str) -> bool:
     while last > 1 and only_built(d, last):  # what a compiler wrote is no version of its own
         last -= 1
     for r in rows(d):
-        if not r.get("change") and not r.get("broke") and not ACTS.search(r["key"]):
+        if not r.get("change") and not r.get("broke") and not r.get("failed") and not ACTS.search(r["key"]):
             by.setdefault(one(r), {}).setdefault(min(r["version"], last), []).append(r)
     both = [k for k, v in by.items() if 0 in v and last in v]
     name = lambda k, n: all(any(n in _vals(r, n) for r in by[k][v]) for v in (0, last))  # noqa: E731
@@ -1662,6 +1695,8 @@ def as_printed(m: Mission, d: Path, session: str | None, why: str) -> bool:
         return False  # the time of a call is another number than the one that the benchmark prints
     if not metric:
         cmd = next((k for k in both if k[0] == command(d)[0]), None)
+        if cmd and any(fields.kind(k, v.get("unit")) == "time" and not fields.PAST.search(k) and k not in ("real", "user", "sys") for r in by[cmd][0] for k, v in (r.get("values") or {}).items()) and not per_run(m, d, cmd[0]):
+            return False  # it printed a time of its own for the original and none now: the time of the call is no stand-in for it
         alone = cmd in both and all(r.get("ms") for r in by[cmd][0] + by[cmd][last])  # a line that also compiles has no time of its own
         if not alone or not name(cmd, WALL):
             return False
@@ -1752,15 +1787,21 @@ def report(m: Mission) -> str:
     hist, now = read_jsonl(m.baselines_history_path), course(m)
     L = [f"# {raw.get('title') or 'Performance record'}", "", "## Result", "", f"- **Goal, in the user's words**: {_cell(raw.get('goal_in_the_users_words') or 'not named', 1200)}. Nobody confirmed it."]
     unit = unit or (u.group(1) if (u := re.search(r"(?<!per)_(ns|us|ms|s)$", slo.get("outcome_metric") or "")) else "")
-    name = slo.get("outcome_metric") or ""
+    name = slo.get("outcome_metric") or _metric_of(m, d, None) or ""
+    unit = unit or next((u for r in reversed(rows(d)) if (u := ((r.get("values") or {}).get(name) or {}).get("unit"))), "") if now else unit
     by = _same_command(d, name) if name.replace(".", "_") in fields.ANY_NAME and d.is_dir() else None  # `benchmark: 298 ms`: the word says nothing about what was measured
     name += f" (as `{_cell(re.sub(r'[$][{]?[A-Za-z_0-9]+[}]?', '...', by), 80)}` printed it)" if by else ""
-    if len(now) > 1:
+    if len(now) > 1 and not from_the_start(m):
+        L.append(f"- **{name}**: {_num(now[-1], unit)} at the end. No total gain is named, because the original was not measured in the same way in this part of the work, or the two could not be compared. What is known about each change is below.")
+    elif len(now) > 1:
         L.append(f"- **{name}**: {_num(now[0], unit)} at the start, {_num(now[-1], unit)} at the end.{proof.started_by(d, slo.get('outcome_metric'))}")
     elif hist:
         L.append(f"- **{name}**: {_num(hist[0]['median'], unit)}.{proof.started_by(d, slo.get('outcome_metric'))}")
     else:
         L.append("- No number that the goal names was printed, so there is no before and after.")
+    was = (read_json(d / "begun.json") or {}).get("proven")
+    if was and was.get("original") and was.get("best"):
+        L.append(f"- **Compared in turn earlier in this job**: {was['metric']} {_num(was['original'], was['unit'])} before, {_num(was['best'], was['unit'])} after, {was['times_better']:.3g} times better. The changes below came after that and are not in this number.")
     if slo.get("target") is not None:
         L.append(f"- **Target**: {slo['target']:g} {unit}".rstrip() + (f" (the user wrote \"{slo['user_wrote']}\")." if slo.get("user_wrote") else "."))
     elif slo.get("target_not_compared"):
