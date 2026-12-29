@@ -29,7 +29,7 @@ NEGATED = re.compile(r"\b(?:no|not|without|never|cannot|\w+n['’]t)\b", re.I)  
 CLAUSE = re.compile(r"[,:]|\b(?:because|since|but|so|as)\b", re.I)
 TOOLS = {"wrk", "wrk2", "hey", "ab", "locust", "k6", "vegeta", "siege", "artillery", "jmeter", "gatling", "oha", "bombardier", "ghz", "drill", "tsung", "fortio", "genai-perf", "guidellm", "aiperf-load"}
 WORDS = re.compile(r"^(?:\w+[-_])?(?:load[-_]?(?:test|gen|generate|run)\w*|bench(?:mark)?|stress(?:[-_]?test)?|soak|flood|hammer)$|^(?:(?:run|gen\w*|apply|start|put|send|add)[-_])?load$", re.I)  # `cpu-load` is a statistic
-READING = {"metrics", "metric", "stats", "stat", "show", "get", "status", "list", "ls", "describe", "logs", "log", "top", "history", "report", "query", "info", "view", "inspect", "help"}
+READING = {"metrics", "metric", "stats", "stat", "show", "get", "status", "list", "ls", "describe", "logs", "log", "top", "history", "report", "query", "info", "view", "inspect", "help", "causes", "hypotheses", "candidates", "explain", "docs", "guide", "catalog"}
 OF_A_STATISTIC = re.compile(r"^--?(?:metrics?|fields?|names?|stats?|panels?|query|series|columns?|sort(?:-by)?|filter)$", re.I)
 LAUNCHERS = {"npx", "uvx", "uv", "bunx", "pipx", "poetry"}
 OPTIONS = re.compile(r"^--?(?:rps|qps|request-rate|rate|concurrency|max-concurrency|users|num-prompts|arrival-rate|connections)(?:=|$)", re.I)
@@ -69,8 +69,8 @@ def shows_live(cmd: str, text: str) -> str | None:
 def hint(text: str) -> str | None:
     """What to tell Claude when the user speaks of real traffic, without saying that the system to be measured serves it."""
     found = None if says_live(text) else HINT.search(text)
-    return found and (f"aiperf: the user speaks of \"{' '.join(found.group().split())}\". If the system that you are about to measure is the one that serves it, ask them before you put any load on it; "
-                      "a benchmark on another system or of a job of its own needs no question.")
+    return found and (f"aiperf: the user speaks of \"{' '.join(found.group().split())}\". If the system that you are about to measure is the one that serves it, a load test there needs their yes. "
+                      "Nothing else waits for that: read what the system has recorded, find the cause, and make the change they asked for if a command can undo it. A benchmark on another system or of a job of its own needs no question.")
 
 
 def _starts_a_tool(toks: list[str], i: int) -> bool:

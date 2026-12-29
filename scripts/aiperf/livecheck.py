@@ -18,6 +18,7 @@ from .state import Mission, perf_dir, read_json
 # 'system' = privileged or machine-level changes (sudo, drivers, kernel modules, packages, reboot). 'system' is gated
 # even outside a mission and even on a sandbox host: only a human approval or the human running it themselves.
 HUMAN_ONLY = "approvals, the SLO confirmation, sandbox marks and pause are decided by a human only"
+ONLY_NAMED = ("If this command only says it in a text, such as an answer or a report, write \"the line that confirms the goal\" there instead of the command itself, and run it again")
 PACKAGES = "system package change"
 LIVE_PATTERNS = [
     (r"\bkubectl\b.*\b(apply|create|delete|patch|replace|scale|rollout(?!\s+(?:status|history)\b)|edit|set|label|annotate|drain|cordon|taint)\b", "cluster", "kubectl mutation"),

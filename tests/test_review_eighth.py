@@ -215,6 +215,31 @@ class ReviewEighthTest(unittest.TestCase):
                            ("The status is not live", False), ("It's slow when real traffic is hitting the service", False)):
             self.assertEqual(bool(liveload.says_live(text)), live, text)
 
+    # --- general faults of the third round of model sessions ---
+
+    def test_a_list_of_causes_is_read_and_a_run_still_puts_load(self):
+        self.assertIsNone(liveload.puts_load("./svc causes load"))
+        self.assertTrue(liveload.puts_load("./svc run causes load"))
+        hint = liveload.hint("It is slow under real traffic. Fix it")
+        self.assertIn("make the change they asked for", hint)
+        self.assertIn("needs their yes", hint)
+
+    def test_a_reason_says_whether_the_gain_was_small_or_the_rounds_uneven(self):
+        def why(rounds):
+            runs = [{"outcome": {"values": [r[k] for r in rounds]}, "rounds": [{"before": b, "after": a} for b, a in rounds]} for k in (0, 1)]
+            res = light.judge(*runs, {"noise_multiple": 2, "min_effect_pct": 5}, "lower", [], None)
+            self.assertEqual(res["verdict"], "reject")
+            return res["reason"]
+        self.assertIn("rounds differ too much", why([(100, 60), (100, 110), (100, 70), (100, 108)]))
+        self.assertIn("under the smallest one", why([(100, 98), (100, 97), (100, 98), (100, 97)]))
+
+    def test_an_earlier_mission_can_be_looked_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            perf = Path(tmp) / ".perf"
+            (perf / "history/001/reports").mkdir(parents=True)
+            (perf / "history/001/reports/report.md").write_text("x")
+            self.assertEqual(light.earlier_records(Mission(perf)), [str(perf / "history/001/reports/report.md")])
+
 
 if __name__ == "__main__":
     unittest.main()
