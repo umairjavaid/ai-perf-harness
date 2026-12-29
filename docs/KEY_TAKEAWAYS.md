@@ -13,7 +13,7 @@ Of the 162 takeaways of the 20 chapters, 40 are ensured, 117 shown, 0 only known
 
 **What was tested.** That the right lines come up and wrong ones stay away: by script, with made-up output, at least one case for each chapter (tests/test_takeaways.py). The steps were also in sessions with Claude, on CPU programs and simulated systems. That Claude makes good use of what is shown was not tested yet, and nothing here ran on a GPU. The last column says which hardware a real test needs; the project has single GPUs only.
 
-**Profilers.** The step `split` accepts any printed sizes of parts, also from timers. That a GPU job has one real profile before its first change is built separately (PR 50) and is not part of this table.
+**Profilers.** The step `split` accepts any printed sizes of parts, also from timers. After `/perf` a program that uses a GPU gets one real profile before its first change (D-040, `gpuprofile.py`), and that profile also decides which checks are shown first.
 
 Where it is in the code: steps in scripts/aiperf/steps.py, practices in scripts/aiperf/practices.py, checks in spec/checklist.json shown by scripts/aiperf/settings.py, findings in scripts/aiperf/hwprobe.py, guides in SCENARIOS.md.
 

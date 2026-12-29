@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from test_practices import PracticeBase
+from test_proof import GpuProfileTest as _Gpu
 
 from aiperf import checklist, hwprobe, practices, scenarios, settings, steps, takeaways
 
@@ -90,6 +91,39 @@ class MomentsTest(PracticeBase):
         self.assertFalse(list((self.p / ".perf/trace").glob("0*/machine.json")))
 
 
+class GpuProfileMomentTest(_Gpu):
+    """The one GPU profile that every job on a GPU program gets decides which checks come up."""
+    def sql(self, kernel, host, busy):
+        return (f"create table StringIds(id, value); insert into StringIds values (1, '{kernel}'), (2, '{host}'); create table CUPTI_ACTIVITY_KIND_KERNEL(deviceId, start, end, shortName);"
+                f"insert into CUPTI_ACTIVITY_KIND_KERNEL values (0, {1000 - busy}000000, 1000000000, 1); create table OSRT_API(nameId, start, end); insert into OSRT_API values (2, 0, {1000 - busy}000000);")
+
+    def shown(self, *args):
+        self.nsys(self.sql(*args))
+        (self.p / "model.py").write_text(self.MODEL.replace("import time", "import time\ntry:\n    import torch\n    from torch.utils.data import DataLoader\nexcept ImportError:\n    pass"))
+        self.perf("training with train.py is slow")
+        out = self.perfctl("profile", "--device", "gpu", "--", "python3", "train.py").stdout
+        r = self.hook("post_bash", tool_name="Bash", tool_use_id="9", tool_input={"command": f"python3 {ROOT}/scripts/perfctl.py profile --device gpu -- python3 train.py"}, tool_response={"stdout": out, "stderr": ""})
+        doc = json.loads(next((self.p / ".perf/trace").glob("0*/settings.json")).read_text())
+        self.assertIn("worth a check", r.stdout, (out, doc))
+        return doc["part"], [x["id"] for x in doc["shown"]]
+
+    def test_the_gpu_waits_for_the_loader(self):
+        part, got = self.shown("conv2d", "read", 200)
+        self.assertIn("the GPU waits", part)
+        self.assertIn("dataloader-workers", got)
+        self.assertNotIn("mixed-precision", got)
+
+    def test_the_kernels_take_the_time(self):
+        part, got = self.shown("conv2d", "read", 900)
+        self.assertIn("conv2d", part)
+        self.assertIn("mixed-precision", got)
+        self.assertNotIn("dataloader-workers", got)
+
+
+for _k in [k for k in dir(_Gpu) if k.startswith("test_")]:  # they run in test_proof
+    setattr(GpuProfileMomentTest, _k, None)
+
+
 class MapTest(unittest.TestCase):
     def test_every_name_exists(self):
         have = {"item": {x["id"] for x in checklist.items()}, "practice": set(practices.NAMES), "step": set(steps.NAMES), "guide": {x["id"] for x in scenarios.load()["scenarios"]},
@@ -123,6 +157,9 @@ class MapTest(unittest.TestCase):
 
     def test_the_table_is_current(self):
         self.assertEqual((ROOT / "docs/KEY_TAKEAWAYS.md").read_text(), takeaways.markdown() + "\n", "run: python3 scripts/perfctl.py takeaways --markdown > docs/KEY_TAKEAWAYS.md")
+
+
+del _Gpu  # or its tests would run here a second time
 
 
 if __name__ == "__main__":

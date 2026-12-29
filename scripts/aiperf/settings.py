@@ -74,6 +74,22 @@ def field(part: str) -> set[str]:
     return got - {"wait"} or got
 
 
+def of_a_gpu_profile(text: str) -> tuple[str, set[str]] | None:
+    """(the largest part, its fields) in what `perfctl goodput` and `perfctl profile --device gpu` print: the kernels, the copies, or what the host does while the GPU waits."""
+    share = {k: float(m.group(1)) for k in ("working", "copy", "idle") if (m := re.search(rf"^gpu_{k}_share_pct=([\d.]+)", text, re.M))}
+    if len(share) < 3:
+        return None
+    most = max(share, key=share.get)
+    if most == "copy":
+        return "the copies to and from the GPU", {"copy"}
+    if most == "idle":
+        host = re.search(r"On the host while the GPU waits[^\n]*\n\s+[\d.]+%\s+([^\n]+)", text)
+        fits = field(host.group(1)) - {"compute", "kernel"} if host else set()
+        return f"the time in which the GPU waits{f' ({host.group(1).strip()[:60]})' if host else ''}", fits or {"wait", "data"}
+    top = re.search(r"Largest kernels, time on the GPU:\n([^\n:]+):", text)
+    return f"the kernels on the GPU{f' (first {top.group(1)[:60]})' if top else ''}", {"compute"} | (field(top.group(1)) & {"network"} if top else set())
+
+
 def _source(d: Path) -> str:
     """The code of the project, for what it already sets."""
     from . import practices
@@ -121,7 +137,8 @@ def pick(fits: set[str], facts: dict, codes: set[str], here: bool, code: str, cm
 
 def show(m: Mission, d: Path, row: dict, part: str | None, text: str = "") -> str | None:
     """When the time is split for the first time: note the machine, and say what is worth a check for this part. Later again when another field becomes the largest, or a tool prints a sign of something new. TIMES at most."""
-    doc = read_json(d / SHOWN) or {}
+    doc, of_gpu = read_json(d / SHOWN) or {}, of_a_gpu_profile(text)
+    part = of_gpu[0] if of_gpu else part
     if doc.get("off") or len(doc.get("moments") or []) >= TIMES or not part and not (doc and row.get("values")):
         return None
     here, rows = not nudge._no_program(m), trace.rows(d)
@@ -131,7 +148,7 @@ def show(m: Mission, d: Path, row: dict, part: str | None, text: str = "") -> st
     if not AI.search(f"{goal} {' '.join(r['cmd'] for r in rows)} {code}"):
         write_json(d / SHOWN, {"at": now_iso(), "off": "no GPU and no AI library is named", "shown": [], "already": []})
         return None
-    fits = field(part) if part else set()
+    fits = of_gpu[1] if of_gpu else field(part) if part else set()
     if doc and not fits:  # a tool's own numbers, not a part of the time
         part = None
     if KERNEL.search(code) and fits & {"compute"}:
