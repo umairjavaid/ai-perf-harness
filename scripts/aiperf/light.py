@@ -1315,9 +1315,9 @@ def note_guide(m: Mission, key: str, shown: bool = False) -> None:
 
 
 def guided(m: Mission, ever: bool = False, shown: bool = True) -> list[str]:
-    """The guides read since the best version is in place, or in the whole mission; without `shown` only those Claude asked for. One chosen before the first measurement is about the original."""
+    """The guides read since the best version is in place, or in the whole mission; without `shown` only those Claude asked for."""
     now = (m.baseline() or {}).get("iteration")
-    return [r["guide"] for r in read_jsonl(m.root / "timings.jsonl") if r.get("guide") and (shown or not r.get("shown")) and (ever or r["version"] == now or now == 0 and r["version"] is None)]
+    return [r["guide"] for r in read_jsonl(m.root / "timings.jsonl") if r.get("guide") and (shown or not r.get("shown")) and (ever or r["version"] == now)]
 
 
 def unguarded(m: Mission) -> str | None:

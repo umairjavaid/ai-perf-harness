@@ -136,7 +136,7 @@ def due(m: Mission) -> dict | None:
 def _unsplit(m: Mission, asked: list, first) -> dict | None:
     """A system that was measured, and nothing says where the number comes from. The goal's words name a symptom, not a cause (in open training goals one
     guide was the nearest for very different causes), so the agent that finds the largest part looks first, in its own context. A guide that Claude chose names its own agent."""
-    b, chosen = m.baseline(), [g for g in light.guided(m, shown=False) if g not in ALONE and scenarios.exists(g)]
+    b, chosen = m.baseline(), [g for g in light.guided(m, ever=True, shown=False) if g not in ALONE and scenarios.exists(g)]
     why = dict(part="", why=f"nothing says yet where the {b['median']:.4g} {b.get('unit') or ''}".rstrip() + " come from")
     return chosen and first((scenarios.stuck_agent(chosen[-1]),), chosen[-1], **why) or (None if asked else first(("profiling-triage",), None, **why))
 
