@@ -568,13 +568,15 @@ class ClosedTest(ProofBase):
 
     REASON = "The loop takes most of the time because it adds in Python, so it goes first."
 
+    CLOSED = "print(3000000 * 2999999 // 2)\n"  # FAST still adds in a loop: its gain is near the limit below, and a busy machine decides
+
     def one_command(self, change, folder=".", measured=True):
         """A whole job in which one Bash call changes the program and times it: the change, the start and the end must be right."""
         w = self.p / folder
         w.mkdir(exist_ok=True)
         (w / "app.py").write_text(SLOW)
-        (w / "fast.txt").write_text(FAST)
-        (w / "p.diff").write_text("--- a/app.py\n+++ b/app.py\n@@ -1,%d +1,%d @@\n" % (len(SLOW.splitlines()), len(FAST.splitlines())) + "".join(f"-{x}\n" for x in SLOW.splitlines()) + "".join(f"+{x}\n" for x in FAST.splitlines()))
+        (w / "fast.txt").write_text(self.CLOSED)
+        (w / "p.diff").write_text("--- a/app.py\n+++ b/app.py\n@@ -1,%d +1,%d @@\n" % (len(SLOW.splitlines()), len(self.CLOSED.splitlines())) + "".join(f"-{x}\n" for x in SLOW.splitlines()) + "".join(f"+{x}\n" for x in self.CLOSED.splitlines()))
         self.perf("make app.py faster")
         if measured:
             self.in_folder(w, "python3 app.py")
@@ -591,7 +593,7 @@ class ClosedTest(ProofBase):
         self.assertGreater(got["times_better"], 1.6)
 
     def test_a_change_and_its_measurement_in_one_command(self):
-        for name, change in {"heredoc": "cat > app.py <<'EOF'\n" + FAST + "\nEOF\npython3 app.py", "sed": "sed -i -e 1,3d -e 's/print(n)/print(sum(range(3000000)))/' app.py && python3 app.py",
+        for name, change in {"heredoc": "cat > app.py <<'EOF'\n" + self.CLOSED + "\nEOF\npython3 app.py", "sed": "sed -i -e 1,3d -e 's/print(n)/print(3000000 * 2999999 \\/\\/ 2)/' app.py && python3 app.py",
                              "python": "python3 - <<'EOF'\nopen('app.py', 'w').write(open('fast.txt').read())\nEOF\npython3 app.py", "git apply": "git apply p.diff && time python3 app.py"}.items():
             for folder, measured in ((".", False), ("work", True)):
                 with self.subTest(name, folder=folder):
