@@ -184,6 +184,20 @@ def by_build_tool(files) -> set[str]:
             or p.parent in inside and p.name in own or any(t / "CMakeFiles" in p.parents for t in inside)} if trees else set()
 
 
+def compiled(m: Mission, files) -> set[str]:
+    """Those of these files that a compiler wrote: a program, an object or a library, by its name and its content."""
+    out = set()
+    for f in files:
+        if Path(f).suffix in ("", ".o", ".a", ".d", ".exe", ".class"):
+            try:
+                with open(project(m) / f, "rb") as h:
+                    if b"\0" in h.read(4096):
+                        out.add(f)
+            except OSError:
+                pass
+    return out
+
+
 def scan(m: Mission, n: int, keep: bool = True, deadline_s: float | None = None, known: dict | None = None, objects: Path | None = None) -> dict:
     """{path: {sha, size, mode, stamp}} for the project now; with keep, contents go into the store, or into `objects` with `known` as the last look at the files."""
     own, root, objects = objects is not None, project(m), objects or store(m) / "objects"

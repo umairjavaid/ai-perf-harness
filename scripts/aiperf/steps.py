@@ -40,7 +40,7 @@ def _told(d: Path, name: str) -> dict | None:
     if not says:
         return None
     how = says.get("as") or ("not_applicable" if NOT_HERE.search(says["text"]) else "not_measured" if name in ("goodput", "baseline", "split") and NOT_MEASURED.search(says["text"]) else "stated")
-    return {"state": how, "by": says.get("by", "claude"), "reason": says["text"]}
+    return {"state": how, "by": says.get("by", "claude"), "reason": says["text"], **proof._figures(d, says["text"])}
 
 
 def tell(d: Path, name: str, text: str, how: str | None, by: str) -> None:
@@ -127,17 +127,17 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
     start = proof._start(d, metric)
     if any(metric in (r.get("values") or {}) for r in before) or own or timed or start and start[2] == "user":
         history = read_jsonl(m.baselines_history_path) if m.baselines_history_path.is_file() else []
-        put("baseline", "done", metric=metric, value=(history or [base or {}])[0].get("median") if not start or start[3] is None else f"{start[3]:.5g} (in seconds, or as a rate; near what the user named)", runs=len((history or [{}])[0].get("values") or []) or (start or (0, None))[1], measured_with=(start or [(raw.get("started_with") or {}).get("command") or trace.command(d)[0]])[0])
+        put("baseline", "done", metric=metric, value=(raw["final_check"]["original"] if raw.get("final_check") and raw.get("trace") else (history or [base or {}])[0].get("median")) if not start or start[3] is None else f"{start[3]:.5g} (in seconds, or as a rate; near what the user named)", runs=len((history or [{}])[0].get("values") or []) or (start or (0, None))[1], measured_with=(start or [(raw.get("started_with") or {}).get("command") or trace.command(d)[0]])[0])
     else:
         else_told("baseline", "AIPERF recognised no measurement of the number before the first change" + ("; what the user said about it is no measurement" if re.search(r"\d", str(raw.get("goal_in_the_users_words") or "")) else ""))
     got, by = proof._sized(rows, first, 0)
     if any(proof.says_larger(got, x["text"]) for x in todo[:1]):
         got, by = [], []
     if len(got) > 1 or got and proof.CODE.search(got[0]["name"]):  # a profile may show one function alone
-        put("split", "done", parts=[{"part": p["name"], "size": proof._size(p)} for p in got[:10]], printed_by=by[:4])
+        put("split", "done", parts=[{"part": p["name"], "size": proof._size(p)} for p in got[:10]], printed_by=by[:4], **({"written_during_the_job": mine} if (mine := [x for c in by if (x := proof.written_here(d, c))]) else {}))
         put("ranking", "done", largest=got[0]["name"], candidates=candidates(d, rows)[:10])
     elif todo and not _told(d, "split") and (said := next((x["text"] for x in todo if x["text"] and SHARE.search(x["text"])), None)):
-        put("split", "stated", "no command printed it. In the reason for a change: " + " ".join(said.split())[:400], by="claude")
+        put("split", "stated", "no command printed it. In the reason for a change: " + " ".join(said.split())[:400], by="claude", **proof._figures(d, said))
         put("ranking", "stated", "by the same words; code could not compare it with a measurement", by="claude")
     else:
         else_told("split", "AIPERF recognised no sizes of parts in what was printed before the first change")
@@ -198,7 +198,7 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
     if met and not trace._program(d):
         put("next", "done", stop="target_met")
     elif left and not _told(d, "next"):
-        put("next", "stated", left, "claude")
+        put("next", "stated", left, "claude", **proof._figures(d, left))
     else:
         else_told("next", "AIPERF recognised no sentence that says what is left and why the work stops")
     return {"schema": SCHEMA, "mission": raw.get("title"), "status": m.status(), "closed": (d / "closed.json").exists(), "steps": [out[k] for k in NAMES], "missing": [k for k in NAMES if out[k]["state"] == "missing"]}
@@ -280,5 +280,7 @@ def table(doc: dict) -> list[str]:
         shown = x.get("reason") or ev.get("numbers") or ev.get("how") or "; ".join(f"{k.replace('_', ' ')}: {v}" for k, v in ev.items() if isinstance(v, (str, int, float)) and not isinstance(v, bool))
         shown = "; ".join(f"{p['part']} {p['size']}" for p in ev["parts"][:5]) if ev.get("parts") else "; ".join(proof.short(c, 120) for c in ev["changes"][:5]) if isinstance(ev.get("changes"), list) else shown
         shown += f" ({ev['not_seen']})" if ev.get("not_seen") else ""
-        L.append(f"| {x['step']} | {'**missing**' if x['state'] == 'missing' else x['state'].replace('_', ' ')} | {x['by']} | {proof._cell(shown, 400)} |")
+        loose = (ev.get("figures") or {}).get("not_measured")
+        shown = proof._cell(shown, 280 if loose else 400) + (f" **Not backed by a measurement: {', '.join(loose[:6])}**" if loose else "")
+        L.append(f"| {x['step']} | {'**missing**' if x['state'] == 'missing' else x['state'].replace('_', ' ')} | {x['by']} | {shown} |")
     return L + [""]

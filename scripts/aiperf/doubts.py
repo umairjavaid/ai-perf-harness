@@ -106,7 +106,7 @@ def per_start(run: dict) -> float | None:
 
 
 def find(original: dict, best: dict, after: dict, lower: bool = True, added: str = "", removed: str = "", new_data=(),
-         asked: bool = False) -> list[str]:
+         asked: bool = False, whole: bool = False) -> list[str]:
     """The first three are run captures; `new_data` names data files that came with the version. `asked`: the command only asks another system
     for its number, so how long the command takes says nothing about the work. What was already so in the best version, and
     accepted with a reason, is not asked again."""
@@ -140,7 +140,9 @@ def find(original: dict, best: dict, after: dict, lower: bool = True, added: str
         says.append(f"the new code uses a place outside the project or a store ({', '.join(away[:3])}), where a result can stay from run to run")
     if printed:
         says += moved(best, after, lower, asked)
-        if CLOCK.search(added) or CLOCK.search(removed):
+        x, y, wx, wy = *(stats.median(k["outcome"]["values"]) for k in (best, after)), per_start(best), per_start(after)
+        shown = whole and lower and min(x, y) > 0 and wx and wy and wx / wy - 1 >= 0.5 * (x / y - 1)  # `whole`, a record that code kept: the whole run became faster as well
+        if not shown and (CLOCK.search(added) or CLOCK.search(removed)):
             says.append("it changes the lines that take the time, so the two versions may not measure the same work")
     return says
 

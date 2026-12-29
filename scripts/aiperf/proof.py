@@ -11,7 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import fields, nudge, snapshot
+from . import fields, figures, nudge, snapshot
 from .redact import GONE, likely
 from .state import Mission, append_jsonl, read_json, read_jsonl, write_json
 
@@ -74,6 +74,18 @@ def _whys(d: Path) -> list[dict]:
     return read_jsonl(d / "why.jsonl") if (d / "why.jsonl").is_file() else []
 
 
+def _figures(d: Path, text: str | None) -> dict:
+    """Which figures in these words a command printed before, and which none did."""
+    found = figures.check(d, text, str((read_json(d / "begun.json") or {}).get("goal") or ""))
+    return {"figures": found} if found else {}
+
+
+def _together(whys: list[dict]) -> dict:
+    out = {"printed": {k: v for w in whys for k, v in ((w.get("figures") or {}).get("printed") or {}).items()},
+           "not_measured": list(dict.fromkeys(x for w in whys for x in (w.get("figures") or {}).get("not_measured") or []))}
+    return {k: v for k, v in out.items() if v}
+
+
 NOTHING_RAN = f"Nothing in this command ran, a backup or a measurement in it neither; the original files are stored (`python3 {nudge.PERFCTL} reproduce --to <new folder>` writes them). Then send it again; this comes once"
 
 
@@ -113,7 +125,7 @@ def reason(d: Path, data: dict, state: tuple[int, int], kind: str, what: str, la
     if same and not text:
         append_jsonl(d / "why.jsonl", dict(past[-1], what=what, tool=me, text=None, more=True))
         return None
-    append_jsonl(d / "why.jsonl", {"at": list(state), "kind": kind, "what": what, "tool": me, "text": text, **({"words": words} if words else {}), **({"asked": True} if text and after is not None else {}), **({"more": True} if same else {})})
+    append_jsonl(d / "why.jsonl", {"at": list(state), "kind": kind, "what": what, "tool": me, "text": text, **_figures(d, text or words), **({"words": words} if words else {}), **({"asked": True} if text and after is not None else {}), **({"more": True} if same else {})})
     return None
 
 
@@ -130,7 +142,7 @@ def late(d: Path, data: dict, state: tuple[int, int], what: str) -> None:
     last = max((i for i, (k, v) in enumerate(all_) if k == "tool" and v in {w["tool"] for w in past if w["tool"] != me}), default=-1)
     texts = [t for k, t in all_[last + 1:] if k == "text" and is_reason(t)]
     if texts:
-        append_jsonl(d / "why.jsonl", {"at": list(state), "kind": "file", "what": what, "tool": me, "text": likely("\n".join(texts[-3:]))[-1500:]})
+        append_jsonl(d / "why.jsonl", {"at": list(state), "kind": "file", "what": what, "tool": me, "text": likely("\n".join(texts[-3:]))[-1500:], **_figures(d, "\n".join(texts[-3:]))})
 
 
 # ---- sizes
@@ -321,7 +333,22 @@ def profiler_parts(text: str) -> list[dict]:
         while len(rows) > 2 and rows[0].get("share", 0) >= 95:
             rows = rows[1:]
         seen = {p["name"]: p for p in rows}
-    return list(seen.values()) if len(seen) > 1 or seen and kind else []
+    return once(list(seen.values())) if len(seen) > 1 or seen and kind else []
+
+
+def once(rows: list[dict]) -> list[dict]:
+    """A function that a profile names on several lines, or that was printed again cut to another width, each time with the same size, is one part."""
+    out: list = []
+    plain = lambda p: re.sub(r"\s*\(\S*\)$|\s*\[[^\]]*\]", "", p["name"]).strip()  # noqa: E731  without the file
+    core = lambda p: max(re.sub(r"[(<].*|\.(?:constprop|part|isra|cold)[.\d]*|@.*", " ", plain(p)).split() or [""], key=len).rsplit("::", 1)[-1]  # noqa: E731
+    for p in rows:
+        size = (p.get("share"), p.get("s"))
+        a, one = plain(p), next((q for q in out if (q.get("share"), q.get("s")) == size and (plain(q)[:16] == plain(p)[:16] and len(plain(p)) > 16 or core(q) == core(p) and core(p))), None)
+        if one is None:
+            out.append(p)
+        elif len(a) > len(plain(one)):
+            out[out.index(one)] = p
+    return out
 
 
 def parts(text: str, values: dict, metric: str | None) -> list[dict]:
@@ -360,6 +387,7 @@ def parts(text: str, values: dict, metric: str | None) -> list[dict]:
     shares = [x["share"] for x in rows if "share" in x and "s" not in x and x["name"] in values]
     if sum(shares) > 110:  # more than one whole: how busy or full several things are
         rows = [x for x in rows if "s" in x or x["name"] not in values]
+    rows = once(rows)
     return order(rows, whole[1] if whole[0] == "time" else None)[:15] if len(rows) > 1 else rows
 
 
@@ -405,7 +433,7 @@ def _sized(rows: list[dict], upto: int, since: int) -> tuple[list[dict], list[st
     for r in rows[since:upto]:
         if r.get("parts"):
             seen[r["key"]] = r
-    got = order([p for r in seen.values() for p in r["parts"]], _whole(rows, upto))
+    got = order(once([p for r in seen.values() for p in r["parts"]]), _whole(rows, upto))
     return ([], []) if _too_little(got, _whole(rows, upto)) else (got, [r["key"] for r in seen.values()])
 
 
@@ -469,22 +497,22 @@ def changes(d: Path, rows: list[dict]) -> list[dict]:
 def section(d: Path, rows: list[dict]) -> list[str]:
     """Bottlenecks with their sizes, the order, the reason for each change and what was left."""
     todo = changes(d, rows)
-    L = ["## What was slow, and why each change was made", "", "The sizes are what the commands printed; parts may overlap. The reasons are Claude's own words from before the change. Code compared them only by name with what was measured.", ""]
+    L = ["## What was slow, and why each change was made", "", "The sizes are what the commands printed; parts may overlap. The reasons are Claude's own words from before the change. Code compares them by name with what was measured, and says below each which of its figures a command had printed. No figure from them is used for a size, a gain or a verdict.", ""]
     if not todo:
         got, by = _sized(rows, len(rows), 0)
-        return L + (_table(got, by) if got else ["AIPERF recognised no sizes of parts in what was printed.", ""])
+        return L + (_table(got, by, d) if got else ["AIPERF recognised no sizes of parts in what was printed.", ""])
     named: list = []
     have: list = []
     for n, x in enumerate(todo, 1):
         if x["parts"]:
             have = x["parts"]
-            L += [f"### Measured before change {n}", "", *_table(have, x["by"])]
+            L += [f"### Measured before change {n}", "", *_table(have, x["by"], d)]
         L += [f"### Change {n}: {short(x['what'], 400)}", ""]
         if x["text"]:
             when = ", given when it was asked for" if any(w.get("asked") for w in x["why"]) else f", given before change {x['before']}, where it names this file" if x.get("before") else ""
-            L += [f"Reason{when}:", "", *_quote(x["text"]), ""]
+            L += [f"Reason{when}:", "", *_quote(x["text"]), "", *figures.note(_together(todo[x["before"] - 1]["why"] if x.get("before") else x["why"]))]
         elif words := next((w["words"] for w in x["why"] if w.get("words")), None):
-            L += ["**Reason: missing.** Claude wrote this before it, which names no cause and no size:", "", *_quote(words), ""]
+            L += ["**Reason: missing.** Claude wrote this before it, which names no cause and no size:", "", *_quote(words), "", *figures.note(_together(x["why"]))]
         elif x.get("new"):
             L += ["It only adds files, so no reason was asked for.", ""]
         else:
@@ -508,8 +536,10 @@ def section(d: Path, rows: list[dict]) -> list[str]:
     return L
 
 
-def _table(got: list[dict], by: list[str]) -> list[str]:
-    return ["| Part, largest first | Size |", "| --- | --- |", *[f"| {_cell(p['name'], 100)} | {_size(p)} |" for p in got[:10]], "", f"Printed by {', '.join(f'`{short(c, 240)}`' for c in by[:4])}.", ""]
+def _table(got: list[dict], by: list[str], d: Path) -> list[str]:
+    mine = list(dict.fromkeys(x for c in by if (x := written_here(d, c))))
+    care = f" Written during the job: {', '.join(mine[:4])}. Sizes that such code prints itself are only as good as that code." if mine else ""
+    return ["| Part, largest first | Size |", "| --- | --- |", *[f"| {_cell(p['name'], 100)} | {_size(p)} |" for p in got[:10]], "", f"Printed by {', '.join(f'`{short(c, 240)}`' for c in by[:4])}.{care}", ""]
 
 
 # ---- the six responsibilities
@@ -645,6 +675,7 @@ def at_the_end(m: Mission, d: Path, path: str | None, last_words: str) -> None:
             text = [t for k, t in all_[begin + 1:] if k == "text" and is_reason(t)]
             w.pop("unread")
             w["text"] = likely("\n".join(text[-3:]))[-1500:] or None
+            w.update(_figures(d, w["text"]))
     if late:
         (d / "why.jsonl").write_text("".join(json.dumps(w, ensure_ascii=False) + "\n" for w in whys), encoding="utf-8")
     write_json(d / "opened.json", opened(path, (read_json(d / "begun.json") or {}).get("at")))
@@ -685,7 +716,7 @@ def beside(m: Mission, d: Path) -> list[str]:
     until = str((read_json(d / "closed.json") or {}).get("at") or "9")
     no = [r for r in read_jsonl(m.root / "audit.jsonl") if since[:19] <= str(r.get("at"))[:19] <= until[:19] and str(r.get("hook")).startswith("pre_") and not str(r.get("reason")).startswith("aiperf: before this change")] if (m.root / "audit.jsonl").is_file() else []
     asked = {str(r.get("agent_type") or r.get("subagent_type") or "").split(":")[-1] for r in m.delegations()}
-    L = ["", f"Guides and agents of AIPERF that were opened: {', '.join(got) or 'none'}."]
+    L = ["", f"Guides and agents of AIPERF that were opened beside /perf itself: {', '.join(got) or 'none'}."]
     for x in read_json(d / "shown.json") or []:
         used = [g for g in x["guides"] if f"scenario {g}" in got] + [a for a in [x.get("agent")] if a and (f"agent {a}" in got or a in asked)]
         L.append(f"Shown by AIPERF {'for the largest part, ' + x['part'] if x['part'] else 'after two changes without a gain'}: {', '.join([*x['guides'], *([x['agent'] + ' (specialist)'] if x.get('agent') else [])])}. Used: {', '.join(used) or 'none of them'}.")
@@ -702,7 +733,7 @@ def _start(d: Path, metric: str | None) -> tuple[str, int, str | None, float | N
     from . import trace
     rows = trace.rows(d) if d.is_dir() else []
     first = next((i for i, r in enumerate(rows) if r.get("change") or r["version"]), len(rows))
-    had = [r for r in rows[:first] if metric in (r.get("values") or {})]
+    had = [r for r in rows[:first] if metric in (r.get("values") or {}) or metric == trace.WALL and "ms" in r and r["key"] == trace.command(d)[0]]
     if had:
         one = trace._same_command(d, metric)
         same = [r for r in had if r["key"] == one] or had
@@ -774,6 +805,32 @@ def _results(rows: list[dict]) -> str | None:
     return "; ".join(f"{k} {a[k][:16]} before and {b[k][:16]} after" for k in a if k in b) or "; ".join(f"{k} {v[:16]} after, not printed before" for k, v in b.items()) or None
 
 
+def written_here(d: Path, cmd: str | None) -> str | None:
+    """The code in this command that was written during the job: a script that the original did not have, or lines typed into the command. What it prints is only as good as it is."""
+    old, wrote = {Path(f).name for f in (read_json(d / "v000.json") or {}).get("files") or {}}, set(read_json(d / "written.json") or [])
+    top_ = (d.parent.parent.parent).resolve()
+    for t in re.findall(r"[^\s'\"=;&|<>()]+\.(?:py|sh|js|rb|pl)\b", cmd or ""):
+        p = Path(t)
+        if p.name not in old and (not p.is_absolute() or str(p.resolve()) in wrote or top_ in p.resolve().parents or Path("/tmp") in p.parents):
+            return f"`{_cell(p.name, 80)}`"
+    return "code typed into the command" if re.search(r"\bpython[\d.]*\s+(?:-\w\s+)*-c\b|\bpython[\d.]*[^|;&\n]*<<", cmd or "") else None
+
+
+def _its_own_times(d: Path, run: str | None) -> str:
+    """The recorded time is that of the whole command. What it printed about single runs stands beside it."""
+    from . import trace
+    mine = [r for r in trace.rows(d) if run and r["key"] == trace.key(run)]
+    a, b = (next((r["values"] for r in x if r.get("values")), {}) for x in ([r for r in mine if not r["version"]], [r for r in reversed(mine) if r["version"]]))
+    both = [k for k in a if k in b and k not in ("real", "user", "sys", "wall_seconds", "median_wall_s") and fields.kind(k, a[k].get("unit")) == "time"][:3]
+    return (". That is the time of the whole command. It printed times of its own: " + ", ".join(f"{k} {a[k]['value']:.4g} at the start and {b[k]['value']:.4g} at the end" for k in both)) if both else ""
+
+
+def _by_a_script_of_claude(d: Path, cmd: str | None, metric: str | None) -> str:
+    """For the start number. AIPERF's own timing does not depend on a script."""
+    mine = written_here(d, cmd) if (d / "v000.json").exists() and metric and metric != "wall_seconds" else None
+    return f". The number is printed by {mine}, which was not there at the start: it is only as good as that code" if mine else ""
+
+
 def sure(m: Mission, d: Path) -> tuple[str, str, str]:
     raw = m.raw()
     slo = raw.get("slo") or {}
@@ -782,8 +839,12 @@ def sure(m: Mission, d: Path) -> tuple[str, str, str]:
     if raw.get("mode") != "trace":  # perfctl ran the versions itself
         run = (raw.get("started_with") or {}).get("command")
         start = f"measured by perfctl with `{short(run, 300)}`" if run else "measured by perfctl, see the recipe in the record"
+        start += _by_a_script_of_claude(d, run, slo.get("outcome_metric"))
+        start += _its_own_times(d, run) if slo.get("outcome_metric") == "wall_seconds" else ""
         if doubt := read_json(d / "start-doubt.json"):
             start += f". **Doubt**: {doubt}"
+        if ended := read_json(d / "end-run.json"):
+            start += f". Claude ran its last version as `{short(ended, 300)}`: what only that sets (another interpreter, a variable, an environment) is not in this number"
         one = next((v["outcome"]["before"] for v in found if v.get("outcome")), None)
         noise = f"{one['n']} runs of the original lay between {num(one['min'])} and {num(one['max'])}, the median was {num(one['median'])}" if one else "not known, no pair of versions was timed"
         checks = [g for v in found for g in v.get("guards") or []]
@@ -791,6 +852,7 @@ def sure(m: Mission, d: Path) -> tuple[str, str, str]:
         return noise, same, start
     got = _start(d, slo.get("outcome_metric"))
     start = f"{'a value within 5% of what the user named was printed by' if got[2] == 'user' else 'a value within 5% of it was printed by' if got[2] else 'measured with'} `{short(got[0], 300)}`, {'once' if got[1] == 1 else '%d times' % got[1]}" if got else "AIPERF recognised **no measurement** of it before the first change"
+    start += _by_a_script_of_claude(d, got[0] if got else None, slo.get("outcome_metric"))
     from . import trace
     many = [vals for _, vals, _ in trace._readings(d, slo.get("outcome_metric")) if len(vals) > 1]
     rows = trace.rows(d) if d.is_dir() else []
@@ -805,7 +867,7 @@ def sure(m: Mission, d: Path) -> tuple[str, str, str]:
 
 def account(d: Path) -> list[str]:
     text = read_json(d / "last-words.json")
-    return ["## What Claude told the user at the end", "", "Its own words. Code checked only the numbers in the sections above.", "", *_quote(text), ""] if isinstance(text, str) and text else []
+    return ["## What Claude told the user at the end", "", "Its own words. The numbers of the record are in the sections above.", "", *_quote(text), "", *figures.note(_figures(d, text).get("figures"))] if isinstance(text, str) and text else []
 
 
 # ---- once more
@@ -843,7 +905,10 @@ def again(m: Mission, d: Path, rows: list[dict], n: int | None = None) -> tuple[
                 break
             out.append({"change": done, "run": r["cmd"], "cwd": r.get("cwd"), "gave": r.get("pairs") or {}, "undone": r.get("undone")})
         elif not trace.ACTS.search(r["cmd"]) and (r.get("values") or r.get("parts") or r.get("quantities")) or ("ms" in r or "line_ms" in r) and versions_of(d) and r["key"] == best:
-            out.append({"run": r.get("again") or r["cmd"], "cwd": r.get("cwd"), "gave": r.get("values") or {}, "ms": r.get("ms")})
+            out.append({"run": r.get("again") or r["cmd"], "cwd": r.get("cwd"), "gave": r.get("values") or {}, "ms": r.get("ms"), "of_best": r["key"] == best})
+    ran = [i for i, x in enumerate(out) if x.get("of_best")]
+    if n is None and ran and any("files" in x for x in out[ran[-1]:]):  # a change that was taken back came last: end with the time of the final version
+        out.append(dict(out[ran[-1]], gave={}, ms=None, last=True))
     if any(x.get("run") and GONE in x["run"] for x in out):
         stop.append("a command held a password or key, which is not stored: put yours in its place")
     if any(len(x.get("run") or "") >= 3990 for x in out):
@@ -866,28 +931,30 @@ def _gave(x: dict) -> str:
 
 def script(m: Mission, d: Path, steps: list[dict]) -> str:
     """The same steps as a shell script. It asks for a yes, because it makes the changes."""
-    root = snapshot.project(m)
+    root, k = snapshot.project(m), 0
     L = ["#!/usr/bin/env bash", "# Written by perfctl reproduce. It runs the measurements and MAKES THE CHANGES below. Read it first, then: bash steps.sh yes [folder with the program]",
          '[ "${1:-}" = yes ] || { echo "read this file first, then run: bash steps.sh yes [folder]"; exit 1; }', 'here="$(cd "$(dirname "$0")" && pwd)"', f'work="${{2:-{"$here/work" if versions_of(d) else root}}}"', ""]
     if versions_of(d):
         L += ['mkdir -p "$work" && cp -R "$here/versions/original/." "$work/"', ""]
+    L.append('failed=""')
     for x in steps:
         if "files" in x:
             gone = [f for f, how in (read_json(d / f"v{x['files']:03d}.json") or {}).get("changed", {}).items() if how in ("deleted", "removed")]
             L += [f"echo {shlex.quote('== change %d: %s' % (x['change'], ' '.join(x['what'].split())[:160]))}", f'cp -R "$here/versions/{x["files"]:03d}/." "$work/"', *[f'rm -f "$work"/{shlex.quote(f)}' for f in gone], ""]
             continue
-        head = f"== change {x['change']}" if "change" in x else "== measure"
+        k += 1
+        head = f"== step {k}, change {x['change']}" if "change" in x else f"== step {k}, measure" + (", the final version" if x.get("last") else "")
         gave = _gave(x)
         L.append(f"echo {shlex.quote(head + (': printed then: ' + gave if gave else ''))}")
         at = f'cd "$work{"/" + x["cwd"] if x.get("cwd") else ""}"'
-        ends = ' || echo "   ended with code $?"'
+        ends = f' || {{ echo "   ended with code $?"; failed="$failed, {k}"; }}'
         if not _whole_command(x["run"]):
             L += ["echo '   left out: the record does not hold this command whole'", *["# " + t for t in x["run"].splitlines()], ""]
         elif str(root) in x["run"]:
             L += [f'( {at} && from={shlex.quote(str(root))} && run={shlex.quote(x["run"])} && bash -c "${{run//"$from"/"$work"}}" ){ends}  # the folder of then is replaced by the one of now', ""]
         else:
             L += [f'( {at} && bash -c {shlex.quote(x["run"])} ){ends}', ""]
-    return "\n".join([*L, "exit 0"]) + "\n"
+    return "\n".join([*L, '[ -z "$failed" ] || echo "These steps ended with an error, see above: ${failed#, }"', "exit 0"]) + "\n"
 
 
 def _whole_command(cmd: str) -> bool:

@@ -130,7 +130,7 @@
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/stop_gate.py\"",
             "timeout": 600,
-            "statusMessage": "AIPERF compares the versions and closes the record"
+            "statusMessage": "AIPERF runs the original and the new version in turn, up to 9 minutes for a slow program"
           }
         ]
       }

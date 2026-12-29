@@ -9,7 +9,7 @@ Every `/perf` job goes through the same steps. Code decides the state of each st
 | State | Meaning |
 | --- | --- |
 | `done` | A command printed it, or code did it. `evidence` says what |
-| `stated` | Claude's own words, and no command printed it |
+| `stated` | Claude's own words, and no command printed it. `evidence.figures` lists which figures in them a command printed (`printed`, with the command) and which nothing measured (`not_measured`) |
 | `not_applicable` | It does not apply to this job; `reason` says why |
 | `not_measured` | It could not be measured; `reason` says why |
 | `missing` | Nobody did it or said why not. Never filled in |

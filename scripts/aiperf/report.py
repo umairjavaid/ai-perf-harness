@@ -154,7 +154,9 @@ def build(m: Mission) -> str:
     if first and base:
         d = slo.get("direction", "lower")
         change = (first["median"] - base["median"]) / first["median"] * 100 if d == "lower" else (base["median"] - first["median"]) / first["median"] * 100
-        L.append(f"- **{slo.get('outcome_metric') or base.get('metric')}**: {_fmt(first['median'], unit)} before, "
+        both = mi.get("final_check") if mi.get("trace") else None
+        L.append(f"- **{slo.get('outcome_metric') or base.get('metric')}**: {_fmt(both['original'], unit)} before, {_fmt(both['best'], unit)} after, {both['times_better']} times better, when the original and the final version ran in turn at the end."
+                 if both else f"- **{slo.get('outcome_metric') or base.get('metric')}**: {_fmt(first['median'], unit)} before, "
                  f"{_fmt(base['median'], unit)} after ({change:+.1f}% {'better' if change >= 0 else 'worse'}; "
                  f"run-to-run noise {first.get('noise_pct', 0):.1f}% before, {base.get('noise_pct', 0):.1f}% after).")
         if slo.get("nobody_named_a_number"):
@@ -176,8 +178,8 @@ def build(m: Mission) -> str:
         c = check.get("cores")
         seen = (f" There the program saw {c[0]} of the {c[1]} CPU cores that it sees by hand (the rest stay free for the system), so one that starts as many threads as it sees cores can run "
                 "at another speed by hand, faster or slower.") if c else ""
-        L.append(f"- **Closing comparison**: the original and the final version ran once more in turn: {_fmt(check['original'], unit)} and "
-                 f"{_fmt(check['best'], unit)}, {check['times_better']} times better. This is the total of the record: both ran under perfctl's limits and at low priority, so a run by hand can take less time.{seen}")
+        L.append(("- **What that number is**: " if mi.get("trace") else f"- **Closing comparison**: the original and the final version ran once more in turn: {_fmt(check['original'], unit)} and "
+                 f"{_fmt(check['best'], unit)}, {check['times_better']} times better. ") + f"This is the total of the record: both ran under perfctl's limits and at low priority, so a run by hand can take less time.{seen}")
     recipe = read_json(m.root / "recipes" / "main.json", {}) or {}
     if mi.get("mode") == "light" and light.answer_changed(m, recipe):
         L.append(f"- **Answer check**: {light.answer_changed(m, recipe).split('. Say ')[0]}.")

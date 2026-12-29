@@ -8,7 +8,7 @@ from pathlib import Path
 
 from test_trace import FAST, ROOT, SLOW, Base, p95
 
-from aiperf import fields, nudge, proof, steps, trace
+from aiperf import fields, nudge, outputs, proof, steps, trace
 from aiperf.state import read_json
 
 PROFILE = """         1200 function calls in 3.200 seconds
@@ -180,7 +180,7 @@ class StepsTest(ProofBase):
         r = self.bash("./ctl set batch 8", "ok", why="Batching should reduce the wait, because requests queue one by one.")
         self.assertEqual(r.returncode, 2)
         for k in steps.FIRST:
-            self.assertIn(f"`{k}:`", r.stderr)
+            (self.assertNotIn if k == "goodput" else self.assertIn)(f"`{k}:`", r.stderr)  # no GPU in this job
         self.assertNotIn("No reason for the change", r.stderr)
         self.assertEqual(self.bash("./ctl set batch 8", "ok").returncode, 0)
         self.assertEqual(self.bash("./ctl set batch 16", "ok", why="Batching should reduce the wait further, because requests queue.").returncode, 0)
@@ -542,7 +542,7 @@ class ClosedTest(ProofBase):
             self.bash("cd src && gcc -O2 -o app app.c 2>&1")
             self.bash("cd src && ./app")
         out = self.stop("done", again=True)
-        self.assertIn("times better, the same answer", out.stdout + out.stderr)
+        self.assertRegex(out.stdout + out.stderr, r"(?s)times better, the same answer|times better.*(?:answer|compared output) is the same")
         self.assertEqual(len(list((self.p / ".perf/history").glob("*"))), 1)
 
     def in_folder(self, folder, cmd, says=None):
@@ -577,7 +577,7 @@ class ClosedTest(ProofBase):
         self.assertEqual((list(trace.changed_here(d)), trace.versions(d)), ([name], 1))
         self.assertEqual([(r["key"], r["version"]) for r in trace.rows(d)], [("python3 app.py", 0)] * measured + [("python3 app.py", 1)])
         out = self.stop("done", again=True)
-        self.assertIn("times better, the same answer", out.stdout + out.stderr)
+        self.assertRegex(out.stdout + out.stderr, r"(?s)times better, the same answer|times better.*(?:answer|compared output) is the same")
         got = json.loads(sorted((self.p / ".perf").glob("mission.json"))[0].read_text())["final_check"]
         self.assertGreater(got["times_better"], 1.6)
 
@@ -715,6 +715,157 @@ class ClosedTest(ProofBase):
         self.assertIn("adds in Python", got[0]["text"])
         self.assertFalse(got[1]["text"])
 
+    def test_a_comparison_outside_the_environment_of_the_last_version_says_so(self):
+        """Claude sets a variable with its change and names the bare command at the end: the number leaves the variable out."""
+        (self.p / "app.py").write_text(SLOW)
+        self.perf("make app.py faster")
+        self.bash("python3 app.py")
+        self.edit("app.py", FAST, why=self.REASON)
+        self.edit("app.py", FAST)
+        self.bash("export FASTER=1 && python3 app.py")
+        d = trace.folder(self.m)
+        self.assertIn("FASTER=1", trace.end_with(d, "python3 app.py"))
+        self.assertIsNone(trace.end_with(d, "python3 other.py"))
+        r = self.perfctl("finish", "sum", "--run", "python3 app.py")
+        self.assertIn("is not in this number", r.stdout, r.stderr)
+        self.assertIn("is not in this number", (self.p / ".perf/reports/report.md").read_text())
+
+    def test_a_figure_that_nothing_measured_is_marked_and_used_for_nothing(self):
+        (self.p / "app.py").write_text(SLOW)
+        self.perf("make app.py faster")
+        self.bash("python3 app.py; echo done", "sum 1\nparse 5.216 s\nwrite 0.9 s\ndone")
+        self.bash("echo 'parse 77.7 s'")
+        self.bash("python3 -c \"print('latency_ms: 4.25')\"")
+        why = "Parse goes first because it is the largest: 5.2 s, then 77.7 s, which is 64% of the time."
+        self.edit("app.py", FAST, why=why)
+        self.edit("app.py", FAST)
+        self.bash("python3 app.py")
+        self.stop("The program is 31 times faster now and takes 12.5 GB.\n\nnext: nothing is left that is worth it, the rest is 8.8 s of start time.", again=True)
+        d = trace.folder(self.m) or self.p / ".perf/trace/001"
+        self.assertFalse([r for r in trace.rows(d) if "latency_ms" in (r.get("values") or {})])
+        text = (self.p / ".perf/reports/report.md").read_text()
+        reason = text.split("Reason")[1].split("- Order")[0]
+        self.assertNotIn("31 times", text.split("## What Claude told")[0])
+        self.assertIn("**Not backed by a measurement: 8.8 s**", text)
+        self.assertIn("Printed by a command: 5.2 s (`python3 app.py", reason)
+        self.assertIn("**Not backed by a measurement**: 77.7 s, 64%.", reason)
+        end = text.split("## What Claude told the user at the end")[1]
+        for x in ("31 times", "12.5 GB", "8.8 s"):
+            self.assertIn(x, end.split("**Not backed by a measurement**")[1])
+        step = next(x for x in json.loads((self.p / ".perf/steps.json").read_text())["steps"] if x["step"] == "next")
+        self.assertEqual((step["by"], step["evidence"]["figures"]), ("claude", {"not_measured": ["8.8 s"]}))
+
+    def test_sizes_that_a_script_of_the_job_prints_say_so(self):
+        (self.p / "app.py").write_text(SLOW)
+        self.perf("make app.py faster")
+        self.bash("python3 app.py", "parse 5.216 s\nwrite 0.9 s")
+        d = trace.folder(self.m)
+        self.assertNotIn("Written during", "\n".join(proof.section(d, trace.rows(d))))
+        self.edit("split.py", "print(1)")
+        self.bash("python3 split.py", "parse 5.216 s\nwrite 0.9 s")
+        self.edit("app.py", FAST, why=self.REASON)
+        self.edit("app.py", FAST)
+        self.bash("python3 app.py")
+        self.assertIn("Written during the job: `split.py`", "\n".join(proof.section(d, trace.rows(d))))
+        self.bash("python3 -c 'import app'", "parse 5.216 s\nwrite 0.9 s")
+        self.assertEqual(proof.written_here(d, "python3 -c 'import app'"), "code typed into the command")
+        self.assertIsNone(proof.written_here(d, "perf stat python3 app.py"))
+
+    def test_the_whole_program_is_the_goal_and_not_a_part_with_its_name(self):
+        """A run beside `cp` and `cmp` is the measuring command, `generate.py is slow` does not mean the part `generate`, and parts without a unit are seconds."""
+        code = "import json,time\ntime.sleep(%s)\njson.dump([1], open('out.json', 'w'))\n"
+        first = self.p.parent / "first.json"
+        (self.p / "generate.py").write_text(code % 0.5)
+        self.perf("python3 generate.py is slow, make it faster, out.json must stay the same")
+        self.bash(f"python3 generate.py && cp out.json {first}")
+        (self.p.parent / "parts.py").write_text("import time\nt = time.perf_counter()\ntime.sleep(.5)\na = time.perf_counter()\ntime.sleep(.1)\nb = time.perf_counter()\nfor k, v in (('start-up', b - a), ('generate', a - t), ('load', .001)):\n    print(f'{k}={v:.4f}')\n")
+        self.bash(f"python3 {self.p.parent}/parts.py")
+        why = "generate goes first because it is the largest part by far."
+        self.edit("generate.py", code % 0.1, why=why)
+        self.edit("generate.py", code % 0.1)
+        self.bash(f"python3 generate.py; cmp out.json {first} && echo same")
+        d = trace.folder(self.m)
+        self.assertEqual(trace.command(d)[0], "python3 generate.py")
+        got = trace.rows(d)
+        self.assertEqual([p["name"] for p in got[1]["parts"]], ["generate", "start-up", "load"])
+        self.assertEqual(got[-1]["results"], {"compared with first.json": "identical"})
+        self.stop("It is faster now.", again=True)
+        text = (self.p / ".perf/reports/report.md").read_text()
+        self.assertIn("ran in turn at the end", text)
+        self.assertIn("| goal | done | code | metric: wall_seconds", text)
+
+    def test_an_answer_that_differs_and_a_time_in_minutes(self):
+        self.assertEqual(trace._compared("./x; cmp a.txt b.txt && echo same", "a.txt b.txt differ: byte 1, line 1", True), {"compared with b.txt": "different"})
+        self.assertEqual(trace._compared("./x; cmp a.txt b.txt", "", False), {"compared with b.txt": "identical"})
+        self.assertEqual(trace._compared("./x; cmp a.txt b.txt; echo done", "done", False), {})
+        self.assertAlmostEqual(fields.read("real\t1m8.121s\nuser\t0m1.5s")["real"]["value"], 68.121)
+        self.assertEqual(trace._short_error("perfctl: warning: x\nperfctl: refused: it is empty"), "refused: it is empty")
+
+    @unittest.skipUnless(shutil.which("gcc") and shutil.which("make"), "needs gcc and make")
+    def test_a_program_that_make_builds_into_a_folder_is_compared_without_a_question(self):
+        code = "#include <stdio.h>\nint main(){double x=0;for(long i=0;i<%s;i++){volatile double y=i%%7;x+=y;}printf(\"%%d\\n\",(int)(x>0));}\n"
+        (self.p / "src").mkdir()
+        (self.p / "src/app.c").write_text(code % "200000000L")
+        (self.p / "Makefile").write_text("bin/app: src/app.c\n\tmkdir -p bin\n\tgcc -O2 -o bin/app src/app.c\n")
+        self.perf("make the program faster")
+        self.bash("make")
+        self.bash("./bin/app")
+        self.edit("src/app.c", code % "2000L", why=self.REASON)
+        self.edit("src/app.c", code % "2000L")
+        self.bash("make")
+        self.bash("./bin/app")
+        r = self.stop("done", again=True)
+        self.assertIn("ran in turn", r.stdout, r.stderr)
+        self.assertEqual(trace._same_command(trace.folder(self.m) or self.p / ".perf/trace/001", trace.WALL), "./bin/app")
+
+    def test_a_function_on_several_lines_of_a_profile_is_one_part(self):
+        rows = [{"name": "scan(char const*)", "share": 27.8}, {"name": "app::scan", "share": 27.8}, {"name": "scan.constprop.0", "share": 27.8}, {"name": "load", "share": 27.8}, {"name": "scan", "share": 3.0}]
+        self.assertEqual([p["name"] for p in proof.once(rows)], ["scan(char const*)", "load", "scan"])
+
+    def test_a_benchmark_that_prints_its_time_beside_the_answer_is_compared(self):
+        """Typed in a subfolder with `../`, and the answer check leaves the times out."""
+        w = self.p / "work/app"
+        w.mkdir(parents=True)
+        (w / "prog.py").write_text(SLOW)
+        (self.p / "work/timer.py").write_text("import json, subprocess, sys, time\nt = time.time()\nout = subprocess.run([sys.executable, 'prog.py'], capture_output=True, text=True).stdout\n"
+                                              "print(json.dumps({'seconds': time.time() - t, 'answer': out.strip()}))\n")
+        self.perf("make the program in work/app faster")
+        self.in_folder(w, "python3 ../timer.py")
+        self.edit("work/app/prog.py", FAST, why=self.REASON)
+        self.edit("work/app/prog.py", FAST)
+        self.in_folder(w, "python3 ../timer.py")
+        r = self.stop("done", again=True)
+        self.assertIn("ran in turn", r.stdout, r.stderr)
+        text = (self.p / ".perf/reports/report.md").read_text()
+        self.assertIn("apart from the times it prints", text)
+        self.assertIn("It printed times of its own: seconds", text)
+
+    def test_times_are_left_out_of_an_answer_and_nothing_else(self):
+        self.assertEqual(outputs.timeless('{"seconds": 1.2, "loss": 0.5}\n'), '{"loss": 0.5}\n')
+        self.assertEqual(outputs.timeless("sum 5\ntook 1.23 s, 40 MB\n"), "sum 5\ntook <time>, 40 MB\n")
+        self.assertEqual(outputs.timeless("elapsed: 1.23\n"), "")  # nothing is left to compare
+        self.assertEqual(outputs.problems({"file": "a.txt", "leave_times": True})[0][:19], "outputs.leave_times")
+
+    def test_a_printed_file_is_no_measurement(self):
+        self.assertTrue(trace._only_shows("cat a.json && sed -n 1,400p bench.py | head -20"))
+        for cmd in ("sed -i s/1/2/ a.py", "sed -n 1,5p a > b", "cat a; python3 bench.py", "echo 5 ms", "cat a | python3 b.py"):
+            self.assertFalse(trace._only_shows(cmd), cmd)
+        (self.p / "app.py").write_text(SLOW)
+        (self.p / "bench.py").write_text("# first_run_s: 5.2 s, parse 3.1 s, load 2.0 s\nprint(1)\n")
+        self.perf("make app.py faster")
+        self.bash("cat app.py && sed -n 1,400p bench.py")
+        self.bash("cat bench.py; python3 app.py")
+        d = trace.folder(self.m)
+        self.assertFalse([r for r in trace.rows(d) if r.get("values") or r.get("parts")])
+        self.assertEqual(trace.command(d)[0], "python3 app.py")
+
+    def test_a_build_that_failed_is_not_used_again(self):
+        (self.p / "app.c").write_text("int main(){return 0;}\n")
+        self.perf("make app.c faster")
+        self.bash("gcc -O2 -o app app.c", "")
+        self.bash("g++ -O2 -o app app.c && ls", "bash: line 1: g++: command not found")
+        self.assertEqual(trace.built_by(self.m, trace.folder(self.m)), ("gcc -O2 -o app app.c", "."))
+
     def test_a_list_is_never_the_measuring_command(self):
         (self.p / "app.py").write_text(SLOW)
         self.perf("make app.py faster")
@@ -826,7 +977,7 @@ class ClosedTest(ProofBase):
         self.edit("work/app.py", FAST)
         self.in_folder(w, "python3 app.py")
         out = self.stop("done", again=True)
-        self.assertIn("times better, the same answer", out.stdout + out.stderr)
+        self.assertRegex(out.stdout + out.stderr, r"(?s)times better, the same answer|times better.*(?:answer|compared output) is the same")
         for c in ("python3 -c \"open('result.json','w').write('{}')\"", "ls"):
             self.in_folder(w, c)
             self.stop("The result is in result.json.")

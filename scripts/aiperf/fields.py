@@ -77,6 +77,7 @@ def in_words(text: str) -> dict:
         if line.lstrip().startswith("#"):  # a comment, as in what a metrics endpoint prints
             continue
         line = ASIDE.sub("", line[:LONGEST])
+        line = re.sub(r"(?<![\w.])(\d+)m(\d+(?:\.\d+)?)s\b", lambda x: f"{int(x.group(1)) * 60 + float(x.group(2)):.6g} s", line)  # `real 0m8.121s`, as `time` prints it
         big = not re.search(r"mem|rss|disk|size|cache|buffer|heap", line, re.I)  # `512M` of memory stays as printed
         line = THOUSANDS.sub(lambda x: f"{float(x.group(1)) * {'k': 1e3, 'M': 1e6, 'G': 1e9}[x.group(2).replace('K', 'k')]:.12g}" if big or x.group(2) in "kK" else x.group(), line)
         top = TOP.match(line)
@@ -253,13 +254,16 @@ def _stated(goal: str, wanted: str | None) -> list:
     return [s for n, u in re.findall(rf"(?<![\w.])({_NUM})\s?({_UNIT})(?![\w/])", rest) if (s := _size(float(n.replace(",", "")), "", u))[0] in ("time", "rate") and s[1] > 0]
 
 
+A_FILE = re.compile(r"[\w./~-]+\.(?:py|sh|js|ts|rb|pl|R|jl|c|cc|cpp|rs|go|java|ipynb|jar)\b")
+
+
 def pick(goal: str, wanted: str | None, found: dict, leave: list) -> tuple[str | None, list]:
     """(the field that the user means, others that would fit as well). `leave`: fields that say whether the work is still done.
 
     The unit of the wanted number rules fields out: "under 300 ms" is about no field in items/s. None when the words say nothing about any field."""
     unit = re.search(rf"\d\s?({_UNIT})", wanted or "")
     aim = kind(unit=unit.group(1)) if unit else None
-    words, points = set(tokens(goal)), {}
+    words, points = set(tokens(A_FILE.sub(" ", goal))), {}  # "generate.py is slow" is about the program, not about a part of it that is called `generate`
     percentile = lambda ws: {w for w in ws if re.fullmatch(r"p\d\d", w)}  # noqa: E731
     asked = percentile(words)
     can = [k for k in found if k not in leave and not PAST.search(k) and (not aim or kind(k, found[k]["unit"]) in (aim, None))]

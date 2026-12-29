@@ -63,6 +63,8 @@
     "ca-wrong-answer",
     "d-asked",
     "d-clock-edited",
+    "d-clock-edited-whole-not",
+    "d-clock-edited-whole-too",
     "d-clock-not-used",
     "d-first-run-a-bit-slow",
     "d-first-run-cold-start",

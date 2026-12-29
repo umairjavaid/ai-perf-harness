@@ -381,7 +381,7 @@ def solve_doubt(tmp: Path, case: dict) -> str:
                 "wall_seconds": d.get("whole", sum(d["values"])), "wrote": {"same": d.get("wrote") or {}, "differs": d.get("differs") or [], "new_names": d.get("new_names") or []}}
     original, after = run(case["original"]), run(case["after"])
     best = run(case["best"]) if case.get("best") else original
-    return "ask" if doubts.find(original, best, after, case.get("better", "lower") == "lower", case.get("added", ""), case.get("removed", ""), case.get("new_data") or [], case.get("asked", False)) else "clear"
+    return "ask" if doubts.find(original, best, after, case.get("better", "lower") == "lower", case.get("added", ""), case.get("removed", ""), case.get("new_data") or [], case.get("asked", False), case.get("whole", False)) else "clear"
 
 
 def _mission_with_tries(tmp: Path, case: dict) -> Mission:

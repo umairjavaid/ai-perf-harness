@@ -2692,6 +2692,10 @@ def _light_capture(m: Mission, name: str, label: str) -> str:
         if stamp == just_before[f]:
             run["wrote"]["same"].pop(f, None)
     run["left_by_earlier_runs"] = [f for f in earlier if (top / f).is_file()]
+    if m.raw().get("trace"):  # a script that builds the program leaves it there: no stored result
+        made = snapshot.compiled(m, [*run["wrote"]["same"], *run["left_by_earlier_runs"]])
+        run["wrote"]["same"] = {f: x for f, x in run["wrote"]["same"].items() if f not in made}
+        run["left_by_earlier_runs"] = [f for f in run["left_by_earlier_runs"] if f not in made]
     _log_run(m, path, run, pooled=True)
     kept = run.get("outputs")
     if first and kept:
@@ -3010,7 +3014,7 @@ def _check(a, m: Mission):
     res = {"verdict": "turns"} if going else alone
     if not going and res["verdict"] in ("accept", "turns"):
         text = doubts.lines_changed(m, n, files)
-        seen = {"doubts": doubts.find(original, best, after, d == "lower", *text, new_data, light.in_system(m)), "because": a.because, "beside": {k: after[k] for k in ("wrote", "left_by_earlier_runs") if k in after}}
+        seen = {"doubts": doubts.find(original, best, after, d == "lower", *text, new_data, light.in_system(m), bool(m.raw().get("trace"))), "because": a.because, "beside": {k: after[k] for k in ("wrote", "left_by_earlier_runs") if k in after}}
         if seen["doubts"] and not (a.because or "").strip():
             sys.exit(_ask_about(seen["doubts"]))
         if base.get("second") and files and not a.outside:
@@ -3547,6 +3551,15 @@ def cmd_skill(a, m: Mission):
     print("\n\n".join(_text(f"skills/{x}/SKILL.md") for x in names))
 
 
+def _leave_times(m: Mission) -> bool:
+    path = m.root / "recipes" / "main.json"
+    doc = read_json(path) or {}
+    if (doc.get("outputs") or {}).get("file") != outputs.PRINTED:
+        return False
+    write_json(path, dict(doc, outputs=dict(doc["outputs"], leave_times=True)))
+    return True
+
+
 def cmd_finish(a, m: Mission):
     """Everything that a mission does step by step, done once after the work, from the copies that code kept (aiperf/trace.py)."""
     back = trace.mended(m)
@@ -3570,6 +3583,7 @@ def cmd_finish(a, m: Mission):
     _refuse_live(m, cmd, "--run")
     other = trace.start_with(d, a.run) if a.run else None
     write_json(d / "start-run.json", other)
+    write_json(d / "end-run.json", trace.end_with(d, cmd))
     if re.match(r"[A-Za-z_]\w*=\S*\s", cmd):
         cmd = "env " + cmd
     writes = {f for v in (read_json(d / "results.json") or {}).values() for f in v}
@@ -3578,6 +3592,8 @@ def cmd_finish(a, m: Mission):
         a.output = None
     compiled = sorted(f for f in trace.changed_here(d) if snapshot.needs_build(f))
     where = trace.ran_in(m, d, cmd)
+    if compiled and not a.build and trace._builds_itself(m, d, cmd):
+        a.build = "none"
     build, at = (a.build, trace.ran_in(m, d, a.build)) if a.build and a.build != "none" else (trace.built_by(m, d) or (None, ".")) if compiled and not a.build else (None, ".")
     if build:
         a.build = build if at == "." and "&&" not in build else f"bash -c {shlex.quote(f'cd {shlex.quote(at)} && {build}')}"
@@ -3588,6 +3604,9 @@ def cmd_finish(a, m: Mission):
         sys.exit(f"perfctl: {compiled[0]} takes effect only after a build, so add --build \"<command that compiles it>\", or --build none if the measured command compiles it itself")
     last, doc = trace.versions(d), read_json(d / "begun.json") or {}
     todo = trace.judged(d, trace.key(cmd))
+    if a.build:  # each version is built anew, so what a compiler wrote is no version of its own
+        made = [n for n in range(1, last + 1) if trace.only_built(d, n)]
+        todo = sorted({max((k for k in range(1, n + 1) if k not in made), default=n) for n in todo})
     leave = trace.only_new(d, cmd)
     goal = doc.get("goal") or a.did or "make it faster"
     timed = any(r.get("parts") for r in trace.rows(d))
@@ -3605,14 +3624,22 @@ def cmd_finish(a, m: Mission):
         write_json(m.mission_path, dict(read_json(m.mission_path), trace=d.name))
         if a.build and a.build != "none":
             _build(m, a.build, str(m.root / "recipes" / "main.json"))
-        _step(m, "measure")
+        own_times = trace.prints_other_times(d, cmd)
+        if own_times:
+            _leave_times(m)
+        try:
+            _step(m, "measure")
+        except SystemExit as e:  # its answer stands beside its times
+            if own_times or "same answer twice" not in str(e.code) or not _leave_times(m):
+                raise
+            _step(m, "measure")
         base = m.baseline() or {}
         doubt = trace.off_start(d, cmd, base["median"]) if base.get("median") and not a.metric and (m.raw().get("slo") or {}).get("outcome_metric") == trace.WALL else None
         write_json(d / "start-doubt.json", doubt)
         for n in todo:
             trace.put(m, d, n, leave)
             files = ", ".join(trace.changed_up_to(d, n))
-            what = (a.did if n == last and a.did else f"the program as it was after change {n}" if n != last else "the program at the end") + f" ({files})"
+            what = (f"in Claude's words: {a.did}" if n == todo[-1] and a.did and not proof._figures(d, a.did).get("figures", {}).get("not_measured") else f"the program as it was after change {n}" if n != todo[-1] else "the program at the end") + f" ({files})"
             for _ in range(4):  # an undecided pair goes on in the next call
                 _step(m, "check", what[:400], "--part", light.EVERYTHING, "--less", "none", "--from-record", "--untimed", "compared after the work; " + ("the commands that timed parts are listed in the report" if timed else "no part was timed"),
                       "--does", stated, "--because", "not asked: compared after the work", *build)
@@ -3675,6 +3702,8 @@ def _finished(a, m: Mission, d: Path, last: int, todo: list, cmd: str) -> None:
         steps.write(m)
     if other := read_json(d / "start-run.json"):
         L.append(f"- The start was first measured with `{other}`; this compares with `{cmd}`, as you asked. If a part of the change shows only in the first, run `finish --run {shlex.quote(other)}` in its place next time and tell the user")
+    if ended := read_json(d / "end-run.json"):
+        L.append(f"- Your last version ran as `{proof.short(ended, 300)}`, and this comparison ran `{proof.short(cmd, 200)}`. What only the first one sets (another interpreter, a variable, an environment) is not in this number: tell the user")
     if not a.at_stop and not a.less:
         L.append("- Does the new version skip, shorten, sample or store work that the original did? If so, tell the user")
     text = "\n".join([f"Result: {head}.", *([f"Doubt, tell the user: {doubt}."] if doubt else []), *L, *[f"{x}." for x in (met, where) if x], f"Report: {m.root / 'reports' / 'report.md'}"])

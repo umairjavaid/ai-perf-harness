@@ -5,6 +5,7 @@ Recipe: "outputs": {"file": "out/preds.jsonl", "compare": "exact" | "text" | "js
   text   min_match is the share of lines that must be equal (1.0 = all)
   json   JSON or JSON lines: numbers within rtol/atol, everything else equal; min_match is the share of values that agree
   leave_out  fields of a printed JSON line that are not compared: the number that the mission measures differs from run to run
+  leave_times  true: no time or rate that the command prints is compared. Set by `perfctl finish` when the original printed other times on each run
 The rule is part of the recipe, so it is fixed by the recipe hash before the change runs.
 """
 from __future__ import annotations
@@ -40,7 +41,9 @@ def problems(cfg) -> list[str]:
         errs.append("outputs.leave_out must be a list of field names")
     elif cfg.get("leave_out") and cfg["file"] != PRINTED:
         errs.append("outputs.leave_out is for what the command prints (file \"-\")")
-    unknown = set(cfg) - {"file", "compare", "rtol", "atol", "min_match", "leave_out"}
+    if not isinstance(cfg.get("leave_times", False), bool) or cfg.get("leave_times") and cfg["file"] != PRINTED:
+        errs.append("outputs.leave_times must be true or false, and is for what the command prints (file \"-\")")
+    unknown = set(cfg) - {"file", "compare", "rtol", "atol", "min_match", "leave_out", "leave_times"}
     if unknown:
         errs.append(f"outputs has unknown keys: {', '.join(sorted(unknown))}")
     return errs
@@ -99,8 +102,48 @@ def keep(root: Path, cfg: dict, cwd: Path, was: tuple | None, name: str, printed
     return {"sha256": sha, "copy": f"outputs/{dest.name}", "bytes": p.stat().st_size, "rule": cfg}
 
 
+def _is_time(name: str) -> bool:
+    from . import fields
+    return fields.kind(name) in ("time", "rate") or bool(re.search(r"(?:^|[_.\s-])(?:elapsed|took|wall|real|user|sys|run_?time|walltime|speedup)$", name, re.I))
+
+
+def _no_times(x):
+    if isinstance(x, dict):
+        return {k: _no_times(v) for k, v in x.items() if not (_is_time(str(k)) and _only_numbers(v))}
+    return [_no_times(v) for v in x] if isinstance(x, list) else x
+
+
+def _only_numbers(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) or isinstance(v, list) and bool(v) and all(map(_only_numbers, v)) or isinstance(v, dict) and bool(v) and all(map(_only_numbers, v.values()))
+
+
+def timeless(text: str) -> str:
+    """What was printed without its times and rates. Empty when nothing else was printed that could be compared."""
+    from . import fields
+    out, left = [], False
+    for line in text.splitlines():
+        try:
+            doc = json.loads(line) if line.lstrip().startswith(("{", "[")) else None
+        except ValueError:
+            doc = None
+        if isinstance(doc, (dict, list)):
+            new = _no_times(doc)
+            left = left or bool(new)
+            line = json.dumps(new)
+        else:
+            new = re.sub(r"\b\d+m\d+(?:\.\d+)?s\b", "<time>", line)
+            new = re.sub(rf"(?<![\w.])[-+]?\d[\d,]*(?:\.\d+)?(?:e[-+]?\d+)?\s?(?:{fields._UNIT})(?![\w])", lambda m: "<time>" if fields.kind(unit=re.sub(r"^[-+\d.,e\s]+", "", m.group())) in ("time", "rate") else m.group(), new)
+            new = re.sub(r"([A-Za-z][\w./-]*)(\s*[:=]\s*)[-+]?\d[\d,]*(?:\.\d+)?(?:e[-+]?\d+)?(?![\w.])", lambda m: f"{m.group(1)}{m.group(2)}<time>" if _is_time(m.group(1)) else m.group(), new)
+            left = left or bool(new.strip()) and new == line
+            line = new
+        out.append(line)
+    return "\n".join(out) + "\n" if left else ""
+
+
 def without(text: str, rule: dict) -> str:
     """What was printed, without the fields that the rule leaves out. Lines that are no JSON objects stay as they are."""
+    if rule.get("leave_times"):
+        text = timeless(text)
     if not rule.get("leave_out"):
         return text
     out = []
@@ -156,7 +199,7 @@ def compare(rule: dict, before: Path, after: Path) -> tuple[bool, float, str]:
     kind, need = rule.get("compare", "exact"), float(rule.get("min_match", 1.0))
     a, b = before.read_bytes(), after.read_bytes()
     if kind == "exact":
-        return a == b, float(a == b), "identical bytes" if a == b else "the bytes differ"
+        return a == b, float(a == b), ("identical bytes" if a == b else "the bytes differ") + (", apart from the times it prints" if rule.get("leave_times") else "")
     if max(len(a), len(b)) > MAX_COMPARE:
         return False, 0.0, f"larger than {MAX_COMPARE // 2**20} MB: use compare exact or write a summary file"
     ta, tb = a.decode(errors="replace"), b.decode(errors="replace")
