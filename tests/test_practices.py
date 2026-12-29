@@ -234,7 +234,7 @@ class SettingsTest(PracticeBase):
         got = self.now()["checks"]
         self.assertEqual(got["state"], "stated", got)
         self.assertEqual({x["state"] for x in got["evidence"]["settings"]}, {"tried", "left"} if len(ids) > 1 else {"tried"})
-        self.assertIn("## The machine", self.report())
+        self.assertIn("## The machine", settings.section(next((self.p / ".perf/trace").glob("0*"))))
 
     def test_an_ordinary_program_is_shown_nothing(self):
         (self.p / "main.py").write_text("print(1)\n")

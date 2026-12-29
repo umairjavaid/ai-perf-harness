@@ -68,6 +68,11 @@ class ProofBase(Base):
     def report(self):
         return (self.m.root / "reports/report.md").read_text()
 
+    def checks(self):
+        """The line on what AIPERF showed for the largest part (D-041)."""
+        got = [x["id"] for p in (self.m.root / "trace").glob("0*/settings.json") for x in read_json(p)["shown"]]
+        return "\nchecks: " + "; ".join(f"{x}: left, because nothing measured points to it" for x in got) if got else ""
+
     def perfctl(self, *argv):
         return subprocess.run([sys.executable, str(ROOT / "scripts/perfctl.py"), *argv], cwd=self.p, env=self.env, capture_output=True, text=True)
 
@@ -85,7 +90,7 @@ class ReasonTest(ProofBase):
 
     def test_the_report_holds_sizes_reason_order_and_what_was_left(self):
         self.job()
-        self.stop("p95 fell from 400 ms to 150 ms." + LAST)
+        self.stop("p95 fell from 400 ms to 150 ms." + LAST + self.checks())
         t = self.report()
         self.assertLess(t.index("| queue_wait | 300 ms"), t.index("| decode | 60 ms"))
         self.assertIn("> " + self.WHY, t)
@@ -206,7 +211,7 @@ class StepsTest(ProofBase):
         seen = self.p.parent / "seen"
         self.env["AIPERF_ON_STEP"] = f"tee -a {seen}"
         ReasonTest.job(self)
-        self.stop("done" + LAST)
+        self.stop("done" + LAST + self.checks())
         doc = read_json(self.m.root / "steps.json")
         self.assertEqual((doc["schema"], doc["missing"]), ("aiperf.steps/1", []))
         rows = [json.loads(x) for x in (self.m.root / "steps.jsonl").read_text().splitlines()]
