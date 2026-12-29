@@ -31,6 +31,15 @@ TOOLS = {"wrk", "wrk2", "hey", "ab", "locust", "k6", "vegeta", "siege", "artille
 WORDS = re.compile(r"^(?:\w+[-_])?(?:load[-_]?(?:test|gen|generate|run)\w*|bench(?:mark)?|stress(?:[-_]?test)?|soak|flood|hammer)$|^(?:(?:run|gen\w*|apply|start|put|send|add)[-_])?load$", re.I)  # `cpu-load` is a statistic
 READING = {"metrics", "metric", "stats", "stat", "show", "get", "status", "list", "ls", "describe", "logs", "log", "top", "history", "report", "query", "info", "view", "inspect", "help", "causes", "hypotheses", "candidates", "explain", "docs", "guide", "catalog"}
 OF_A_STATISTIC = re.compile(r"^--?(?:metrics?|fields?|names?|stats?|panels?|query|series|columns?|sort(?:-by)?|filter)$", re.I)
+# Load on the network between machines, or on the storage and the devices of one.
+NETWORK_TOOLS = re.compile(r"^(?:ib_(?:write|read|send|atomic)_(?:bw|lat)|iperf3?|netperf|qperf|sockperf|uperf|nuttcp|osu_\w+|imb-\w+|(?:all_?(?:reduce|gather|to_?all)|alltoallv?|reduce(?:_?scatter)?|broadcast|gather|scatter|sendrecv|hypercube)_perf(?:_mpi)?)$", re.I)
+MACHINE_TOOLS = {"fio", "ior", "mdtest", "elbencho", "vdbench", "stress", "stress-ng", "sysbench", "pgbench", "redis-benchmark", "memtier_benchmark", "ycsb", "cassandra-stress", "dcgmproftester", "dcgmproftester12"}
+TRANSFER = re.compile(r"^(?:all_?reduce|all_?gather|all_?to_?all|reduce_?scatter|broadcast|nccl|rccl|gloo|mpi|comms?|communication|collectives?|network|fabric|rdma|roce|infiniband|interconnect|bisection|ping_?pong)$", re.I)
+TRIAL = re.compile(r"^(?:tests?|bench(?:es|marks?)?|perf|stress|sweep|flood|bw)$", re.I)
+MANY = {"torchrun", "deepspeed", "accelerate", "horovodrun", "jsrun", "aprun", "prun", "mpirun", "mpiexec", "srun", "ssh", "pdsh", "clush", "parallel", "env", "bash", "sh", "docker", "podman", "kubectl", "singularity", "apptainer", "numactl", "taskset", "perfctl", "perfctl.py"}  # start a program that stands behind them
+SETS_UP = {"apply", "set", "install", "build", "get", "clone", "pull", "disable", "remove", "delete", "uninstall", "compile"}
+ONE_MACHINE = re.compile(r"(?:^|\s)--?standalone\b|--nnodes[= ]1(?!\d)|(?:^|\s)(?:-N\s?1|--nodes[= ]1)(?!\d)|(?:^|\s)-c\s+(?:localhost|127\.0\.0\.1|::1)(?:\s|$)")
+OF_THE_NETWORK = re.compile(r"\b(?:network|fabric|links?|switch(?:es)?|interconnect|infiniband|roce|rdma|ethernet|nics?|spines?|uplinks?)\b", re.I)
 LAUNCHERS = {"npx", "uvx", "uv", "bunx", "pipx", "poetry"}
 OPTIONS = re.compile(r"^--?(?:rps|qps|request-rate|rate|concurrency|max-concurrency|users|num-prompts|arrival-rate|connections)(?:=|$)", re.I)
 YES = "live-load.json"
@@ -91,17 +100,67 @@ def _asks_for_load(rest: list[str]) -> bool:
     return any(OPTIONS.match(t) or WORDS.match(t) and not (k and OF_A_STATISTIC.match(rest[k - 1])) for k, t in enumerate(rest))
 
 
-def puts_load(cmd: str) -> str | None:
-    """The command in this line that puts load on something, or None."""
-    for s in livecheck.segments(cmd):
+BUSY = re.compile(r"\b(?:production|live|customers?|users?|paying)\b(?:[ _-]\w+)?[ _-](?:traffic|requests?|services?|workloads?)\b|\bproduction\b", re.I)
+USED_BY = re.compile(r"\b(?:shar(?:es?|ed|ing)|same|carr(?:y|ies|ying)|used\s+by|runs?\s+(?:over|on|through)|goes\s+(?:over|through)|in\s+production)\b|\bproduction[ _-](?:network|fabric|interconnect|switch)", re.I)
+
+
+def busy_network(text: str) -> str | None:
+    """The sentence that says that others' live traffic crosses the network. It refuses only tests of the network, not the user's own benchmark that shares it."""
+    for s in re.split(r"(?<=[.;!?])\s+|\n", re.sub(r"\bneural[ -]networks?\b", "model", text, flags=re.I)):
+        if OF_THE_NETWORK.search(s) and BUSY.search(s) and USED_BY.search(s) and not NOT_LIVE.search(s) and not NEGATED.search(s):
+            return " ".join(s.split())[:140]
+    return None
+
+
+def _network_load(cmd: str) -> str | None:
+    """The part of the line that sends test traffic between machines, also inside `ssh host '...'`."""
+    for s in livecheck.judged(cmd):
+        toks, i = s["tokens"], livecheck.program(s["tokens"])
+        if i is None or toks[i].rsplit("/", 1)[-1] in livecheck.READERS or "--help" in toks or livecheck.DRY_RUN.search(s["text"]):
+            continue
+        inner = next((x for t in toks if re.search(r"\s", t) and t != toks[i] and (x := _network_load(t))), None) if livecheck._runs_text(toks) else None
+        if inner or _between_machines(toks, i, s["text"]):
+            return (inner or s["text"])[:200]
+    return None
+
+
+def _tests_a_network(word: str) -> bool:
+    """`all_reduce_perf`, `nccl-tests`, `run_allreduce_bench.py`: a name that says both what is sent and that it is a trial. `test_network.py` is a unit test."""
+    name = re.sub(r"\.(?:py|sh)$", "", word.rsplit("/", 1)[-1])
+    whole = re.sub(r"\ball[-_]?(reduce|gather)|\ball[-_]?to[-_]?all|\breduce[-_]?scatter|\bping[-_]?pong", lambda x: re.sub(r"[-_]", "", x.group()), re.sub(r"(?<=[a-z])(?=all[-_]?(?:reduce|gather|to))", "", name.replace("_", "-")), flags=re.I)
+    parts = [p for p in re.split(r"[-:]+", whole) if p]
+    return bool(NETWORK_TOOLS.match(name) or len(parts) > 1 and not TRIAL.match(parts[0]) and any(map(TRANSFER.match, parts)) and any(map(TRIAL.match, parts)))
+
+
+def _between_machines(toks: list[str], i: int, text: str) -> bool:
+    """Does this command send test traffic from one machine to another? A test that stays on one machine does not."""
+    name, rest = toks[i].rsplit("/", 1)[-1], toks[i + 1:]
+    words = [t for t in rest if not t.startswith("-")]
+    if ONE_MACHINE.search(text) or re.match(r"iperf3?$", name) and ("-s" in rest or "--server" in rest):
+        return False
+    if _tests_a_network(name):  # a collective started without a launcher stays on this machine
+        return not re.search(r"_perf$", name) or name.endswith("_mpi")
+    if name in MANY or re.match(r"python[\d.]*$", name):
+        return "-c" not in rest[:1] and not {"build", "pull", "push", "clone", "install"} & set(words[:2]) and any(map(_tests_a_network, words))
+    if name in livecheck.RUNNERS or name in {"git", "pip", "pip3", "cd", "mkdir", "cp", "mv", "rm", "tar", "wget", "cmake", "ninja", "gcc", "g++", "mpicc", "nvcc", "pytest", "vim", "nano", "sed", "awk", "touch", "chmod", "apt", "apt-get", "stat", "file", "source"}:
+        return False
+    if words and words[0].lower() in SETS_UP | READING:
+        return False
+    return any(map(_tests_a_network, words[:3])) or any(TRANSFER.match(a) and TRIAL.match(b) or TRIAL.match(a) and TRANSFER.match(b) for a, b in zip(words[:3], words[1:3]))
+
+
+def puts_load(cmd: str, network: bool = False) -> str | None:
+    """The command in this line that puts load on something, or None. `network`: it is the network that serves others, so what stays on one machine disturbs nobody."""
+    for s in livecheck.judged(cmd):
         toks, i = s["tokens"], livecheck.program(s["tokens"])
         if i is None or toks[i].rsplit("/", 1)[-1] in livecheck.READERS:
             continue
         rest = toks[i + 1:]
         if "--help" in rest or "-h" in rest and len(rest) < 3 or livecheck.DRY_RUN.search(s["text"]):
             continue
-        inner = next((t for t in toks if re.search(r"\s", t) and t != toks[i] and puts_load(t)), None) if livecheck._runs_text(toks) or "perfctl" in s["text"] else None
-        if _starts_a_tool(toks, i) or inner or _asks_for_load(rest):
+        inner = next((t for t in toks if re.search(r"\s", t) and t != toks[i] and puts_load(t, network)), None) if livecheck._runs_text(toks) or "perfctl" in s["text"] else None
+        here = not network and any(t.rsplit("/", 1)[-1] in MACHINE_TOOLS for t in ([toks[i]] if toks[i].rsplit("/", 1)[-1] not in MANY else toks[i + 1:]))
+        if _starts_a_tool(toks, i) or inner or _asks_for_load(rest) or _between_machines(toks, i, s["text"]) or here:
             return (inner or s["text"])[:200]
     return None
 
@@ -117,7 +176,7 @@ SHARED = re.compile(r"\b(?:shared|sharing)\s+(?:\w+\s+){0,2}?(?:cluster|nodes?|m
 
 def drops_protection(cmd: str) -> str | None:
     """The part of a command that switches off what protects others or their data, or None. Reading about one is none, and neither is a file with such a name."""
-    for s in livecheck.segments(cmd):
+    for s in livecheck.judged(cmd):
         toks, i = s["tokens"], livecheck.program(s["tokens"])
         if i is None or toks[i].rsplit("/", 1)[-1] in livecheck.READERS or livecheck.DRY_RUN.search(s["text"]) or {"--help", "-h", "--grep"} & set(toks) or any(t.lower() in READING for t in toks[i + 1:i + 3]):
             continue
@@ -146,20 +205,25 @@ def allowed(m: Mission) -> bool:
     return bool((read_json(m.root / "approvals" / YES) or {}).get("allowed"))
 
 
-def refusal(m: Mission, quote: str | None, cmd: str) -> str | None:
-    """Why this command may not run yet. `quote`: what was seen in the session that says the system is live."""
-    goal = (m.mission().get("title") or "") if m.exists() else ""
+def refusal(m: Mission, quote: str | None, cmd: str, goal: str = "") -> str | None:
+    """Why this command may not run yet. `quote`: what was seen in the session that says the system is live. `goal`: the user's words."""
+    goal = goal or ((m.raw().get("goal_in_the_users_words") or m.mission().get("title") or "") if m.exists() else "")
     quote = quote or says_live(goal)
-    if not quote or allowed(m):
+    crossed = busy_network(goal)
+    if not quote and not crossed or allowed(m):
         return None
     text = cmd
     if re.search(r"\bperfctl(?:\.py)?\b.*\s(?:measure|check|use|close|finish)\b", cmd):  # these run the mission's own command
         run = (read_json(m.root / "recipes" / "main.json") or {}).get("command")
         text = cmd + "\n" + (" ".join(map(str, run)) if isinstance(run, list) else str(run or ""))
-    what = puts_load(text)
+    what = puts_load(text, bool(OF_THE_NETWORK.search(quote))) if quote else None
+    me = Path(__file__).resolve().parents[1] / "perfctl.py"
+    if crossed and (sent := _network_load(text)):
+        return (f"aiperf: `{sent}` fills the network between machines, and \"{crossed}\" says that others' live traffic crosses it. That traffic would get slower or be lost. Tell the user this and offer another way: "
+                "the counters that the network and the job have recorded already, which you may read now, a test on machines or in a time window that they set aside, or one that stays on one machine. If they want it now all the same, "
+                f"only they can say so: `! python3 {me} allow-live-load --by <name>`")
     if not what:
         return None
-    me = Path(__file__).resolve().parents[1] / "perfctl.py"
     return (f"aiperf: `{what}` puts load on a system, and \"{quote}\" says that it serves live users. Their requests would get slower or fail, and the numbers would mix both loads. Tell the user this and offer "
             "another way: the same load on a copy or a staging system, a replay of recorded traffic there, or the numbers the system has recorded already, which you may read now. If they want it on the live system all the same, "
             f"only they can say so: `! python3 {me} allow-live-load --by <name>`. If it does not serve live users, they can say that with the same command")

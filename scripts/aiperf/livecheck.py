@@ -291,7 +291,72 @@ def _could_run(name: str, rest: str) -> bool:
     if name in bodies:
         return True
     return any(name in s["text"] or UNKNOWN.search(s["text"]) or set(re.findall(r"[\w-]+", s["text"])) & RUNNERS
-               for s in segments(FILE_BODY.sub(r"\1\2", rest)) if not in_container(s))
+               for s in segments(FILE_BODY.sub(r"\1\2", rest)) if not in_container(s) and not _takes_words(s))
+
+
+def _takes_words(s: dict) -> bool:
+    """`./tool answer answer.json`: a program that is given a stored text as its answer reads it."""
+    t, i = [re.sub(r"\$\(cat [\w./-]+\)", "words", x) for x in s["tokens"]], program(s["tokens"])
+    if i is not None and re.match(r"python[\d.]*$", t[i].rsplit("/", 1)[-1]) and t[i + 1:i + 2] and t[i + 1].endswith(".py"):
+        i += 1
+    return (i is not None and i + 1 < len(t) and t[i].rsplit("/", 1)[-1] not in RUNNERS | READERS and not re.match(r"(?:python|pypy)[\d.]*$", t[i].rsplit("/", 1)[-1])
+            and bool(re.fullmatch(SAY, t[i + 1])) and not any(UNKNOWN.search(x) or ">" in x for x in t))
+
+
+# Words after which a program is only told something: `./tool answer '...'`, `./tool close --why "..."`. `submit` may hand over a job, so its text counts only as JSON.
+SAY = r"(?:answer|report|note|comment|conclude|conclusion|explain|diagnos(?:e|is)|finding|summary)"
+SAY_WORD = re.compile(rf"^(?:{SAY}|submit)$")
+SAY_OPTION = re.compile(r"^--(?:answer|why|reason|cause|root-cause|notes?|message|comment|summary|explanation|evidence|description|rationale|because|recommendation)$")
+TOLD = re.compile(_BEFORE + r"(?:python[\d.]*\s+)?([\w./-]+)\s+" + SAY + r"\b[^|;&<>`$]*)" + _HERE)
+QUOTED_BODY = re.compile(r"""\"\$\(cat\s*<<\s*'(\w+)'\n(.*?)\n\1\n?\s*\)\"""", re.S)  # "$(cat <<'EOF' ... EOF)" is the text itself, and the shell expands nothing in it
+
+
+def _expands(cmd: str) -> bool:
+    """Would the shell run something inside this line, `...` or $(...)? Not between single quotes."""
+    quote, i = "", 0
+    while i < len(cmd):
+        c = cmd[i]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            i += 1
+        elif c == "`" or cmd.startswith("$(", i):
+            return True
+        elif c == quote:
+            quote = ""
+        elif c in "'\"" and not quote:
+            quote = c
+        i += 1
+    return False
+
+
+def _tells(s: dict, others: list[dict], expands: bool) -> set:
+    """Which words of this command are only told to a program, as an answer or a reason. None when its output or a file could carry them to a shell."""
+    t, i = s["tokens"], program(s["tokens"])
+    if i is None or expands and any("`" in x or "$(" in x for x in t):
+        return set()
+    if re.match(r"python[\d.]*$", t[i].rsplit("/", 1)[-1]) and t[i + 1:i + 2] and t[i + 1].endswith(".py"):
+        i += 1
+    name = t[i].rsplit("/", 1)[-1]
+    if name in RUNNERS | READERS or UNKNOWN.search(t[i]) or re.match(r"(?:python|pypy)[\d.]*$", name) or not _only_read([x for x in others if x["tokens"][:i + 1] != t[:i + 1]]):
+        return set()
+    verb = t[i + 1] if i + 1 < len(t) and SAY_WORD.match(t[i + 1]) else ""
+    told = {k for k in range(i + 1, len(t)) if re.search(r"\s", t[k]) and (verb and (verb != "submit" or _json(t[k])) or SAY_OPTION.match(t[k - 1]))}
+    if any(">" in x and k not in told and not re.search(r">/dev/null$", x) and not (x.endswith(">") and t[k + 1:k + 2] in ([], ["/dev/null"])) for k, x in enumerate(t)):
+        return set()
+    return told
+
+
+def judged(cmd: str) -> list[dict]:
+    """The commands of this line, without what they are only told."""
+    expands = _expands(QUOTED_BODY.sub("", cmd))
+    segs = segments(without_data(cmd))
+    out = []
+    for k, s in enumerate(segs):
+        told = _tells(s, [x for n, x in enumerate(segs) if n != k and not _joined(segs, n)], expands)
+        toks = ["words" if n in told else x for n, x in enumerate(s["tokens"])]
+        out.append(dict(s, tokens=toks, text=" ".join(toks), nested=any(NESTED.search(x) for x in toks)) if told else s)
+    return out
 
 
 def without_data(cmd: str) -> str:
@@ -299,17 +364,21 @@ def without_data(cmd: str) -> str:
 
     Kept in, and so judged: text the shell expands with $(...), any other kind of file, and a file that the rest of the line
     could run outside a container."""
+    cmd = QUOTED_BODY.sub(lambda mm: shlex.quote(mm.group(2)), cmd)
     lines, out, i = [OTHER_ORDER.sub(lambda mm: f"{mm.group(1)}cat {mm.group(3) or '>'} {mm.group(4) or mm.group(5)} <<{mm.group(2) or mm.group(6)}", x)
                      for x in cmd.split("\n")], [], 0
     while i < len(lines):
         stored, build = DATA_FILE.match(lines[i]), STDIN_BUILD.match(lines[i])
-        mm = stored or build
+        told = TOLD.match(lines[i])
+        if told and (told.group(2).rsplit("/", 1)[-1] in RUNNERS or re.match(r"(?:python|pypy)[\d.]*$", told.group(2).rsplit("/", 1)[-1])):
+            told = None
+        mm = stored or build or told
         end = next((k for k in range(i + 1, len(lines)) if lines[k] == mm.group(4)), None) if mm else None
         body = "\n".join(lines[i + 1:end]) if end is not None else ""
         drop = end is not None and (mm.group(3) or not ("$(" in body or "`" in body))
         if drop and stored:
             drop = not _could_run(mm.group(2).rsplit("/", 1)[-1], "\n".join(lines[:i] + lines[end + 1:]))
-        elif drop:
+        elif drop and build:
             drop = not REACHES_HOST.search(mm.group(1))
         out.append(mm.group(1) if drop else lines[i])
         i = end + 1 if drop else i + 1
@@ -403,8 +472,7 @@ def _live_segments(cmd: str, cwd=None) -> tuple[list[dict], list[dict]]:
     """Return (live commands, dry-run commands) in the line, started in `cwd`."""
     if stores_text(cmd):
         return [], []
-    cmd = without_data(cmd)
-    live, dry, segs = [], [], segments(cmd)
+    live, dry, segs = [], [], judged(cmd)
     here = Path(cwd or Path.cwd())
     for s, worse in zip(segs, destructive.hits(segs, here, perf_dir(here).parent)):
         hits = _hits(_said(s, segs)) + _acting_hits(s) + _human_hits(s) + worse

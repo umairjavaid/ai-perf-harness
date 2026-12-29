@@ -323,12 +323,14 @@ def _name_the_number(m: Mission, d: Path, session: str | None, row: dict) -> Non
         new.update(title=doc["goal"][:200], goal_in_the_users_words=doc["goal"])
         if doc.get("wanted") and slo.get("target") is None:
             slo = dict({k: v for k, v in slo.items() if k != "nobody_named_a_number"}, target=_number_in(doc["wanted"]), user_wrote=doc["wanted"])
-    replaced = bool(row.get("pairs") and slo.get("outcome_metric") and not (slo.get("from_a_benchmark") and fields.kind(slo["outcome_metric"], slo.get("unit"))) and not fields.same_number(slo["outcome_metric"], slo.get("unit"), row["pairs"]))
+    # a number that only shares its kind, or a word, with what the changes print is another number: the size of a part beside the whole, for example
+    other = _is_another(d, slo.get("outcome_metric"), slo.get("unit"), row)
+    replaced = bool(other) or bool(row.get("pairs") and slo.get("outcome_metric") and not (slo.get("from_a_benchmark") and fields.kind(slo["outcome_metric"], slo.get("unit"))) and not fields.same_number(slo["outcome_metric"], slo.get("unit"), row["pairs"]))
     if row.get("pairs") and (replaced or not slo.get("outcome_metric")):  # a change that prints what it did to a number knows it better than a monitor's list
         row = dict(row, values={k: {"value": v["after"], "unit": v["unit"]} for k, v in row["pairs"].items()})
     bench = bool(nudge.BENCH.search(row["cmd"]))
     first = replaced or not slo.get("outcome_metric") or bench and not slo.get("from_a_benchmark") and not row["changes"] and not row["version"]  # what a benchmark prints goes before a monitor's number
-    if first and (name := _number(d, session, row) or (next(iter(row["pairs"])) if len(row.get("pairs") or {}) == 1 and not replaced else None)):
+    if first and (name := _number(d, session, row) or other or (next(iter(row["pairs"])) if len(row.get("pairs") or {}) == 1 and not replaced else None)):
         unit = row["values"][name].get("unit")
         lower = _lower(name, unit, doc.get("goal") or "")
         flag = fields.target(doc.get("wanted"), name, unit, not lower)
@@ -338,6 +340,20 @@ def _name_the_number(m: Mission, d: Path, session: str | None, row: dict) -> Non
             slo = dict(slo, target=None, target_not_compared=f"{name} does not say its unit")
     if new or slo != raw.get("slo"):
         write_json(m.mission_path, dict(raw, **new, slo=slo))
+
+
+def _far(a: float, b: float) -> bool:
+    """Too far apart to be two readings of one number in one state."""
+    return max(abs(a), abs(b)) > 1.5 * min(abs(a), abs(b)) or a * b < 0
+
+
+def _is_another(d: Path, metric: str | None, unit: str | None, row: dict) -> str | None:
+    """The name of the number that a change prints for itself, when it is not the one that was taken for the user's: their values do not meet. The first number that changes printed stays the one."""
+    p, past = _pair(row, metric, unit), rows(d)
+    if not p or p[2] == metric or any(metric in (r.get("pairs") or {}) for r in past):
+        return None
+    seen = [r["values"][metric]["value"] for r in past if not r.get("change") and metric in (r.get("values") or {})]
+    return p[2] if seen and _far(seen[-1], p[0]) else None
 
 
 BARE_START = re.compile(r"\s*(?:(?:python[\d.]*|bash|sh)\s+)?[^\s;|&]+\s+start\s*$")  # `./tool start`: it sets the work up and names nothing that it alters
@@ -559,11 +575,29 @@ def _metric_of(m: Mission, d: Path, session: str | None) -> str | None:
     return slo.get("outcome_metric") or next((n for r in reversed(rows(d)) if (n := _number(d, session, r))), None)
 
 
-def _pair(row: dict, metric: str | None, unit: str | None) -> tuple[float, float] | None:
-    """The metric before and after a change, where the output of the change itself says so."""
+def _pair(row: dict, metric: str | None, unit: str | None) -> tuple[float, float, str] | None:
+    """The metric before and after a change, and the name that it has there, where the output of the change itself says so."""
     got = row.get("pairs") or {}
     k = fields.same_number(metric, unit, got) if metric and got else None
-    return tuple(fields.in_unit(got[k][x], k, got[k].get("unit"), metric, unit) for x in ("before", "after")) if k else None
+    return tuple(fields.in_unit(got[k][x], k, got[k].get("unit"), metric, unit) for x in ("before", "after")) + (k,) if k else None
+
+
+def _own(d: Path, metric: str | None, unit: str | None) -> dict:
+    """{number of the change: (before, after, name)} where a change printed the metric itself. A number of another name counts only when it goes on from where the metric stood."""
+    out: dict = {}
+    now, fresh, i = None, False, -1
+    for r in rows(d):
+        if not r.get("change"):
+            if metric in (r.get("values") or {}):
+                now, fresh = r["values"][metric]["value"], True
+            continue
+        i += 1
+        p = _pair(r, metric, unit)
+        if p and (p[2] == metric or now is None or not fresh or not _far(now, p[0])):
+            out[i], now, fresh = p, p[1], True
+        else:
+            fresh = False
+    return out
 
 
 UNDONE = re.compile(r"\b(?:revert\w*|roll(?:ed|ing)?[ -]?back|undone|restored)\b", re.I)
@@ -577,9 +611,10 @@ def _taken_back(r: dict, p: tuple, lower: bool) -> bool:
 def _course(d: Path, metric: str | None, unit: str | None, lower: bool) -> list[float]:
     """The metric over time, from measuring commands and from what changes said themselves; one value for each state."""
     out: list = []
-    one = _same_command(d, metric)
+    one, own, i = _same_command(d, metric), _own(d, metric, unit), -1
     for r in rows(d):
-        if r.get("change") and (p := _pair(r, metric, unit)):
+        i += bool(r.get("change"))
+        if r.get("change") and (p := own.get(i)):
             out += [] if out else [((r["version"], r["changes"]), [p[0]])]
             out.append(((r["version"], r["changes"] + 1), [p[0] if _taken_back(r, p, lower) else p[1]]))
         elif not r.get("change") and r["key"] == one and metric in (r.get("values") or {}):
@@ -628,9 +663,9 @@ def enter(m: Mission, session: str | None) -> list[dict]:
     known = read_json(d / "entered.json") or []
     got = [] if _program(d) else _readings(d, metric)
     lower, changes = slo.get("direction") != "higher", [r for r in rows(d) if r.get("change")]
-    own = {} if _program(d) else {i: p for i, r in enumerate(changes) if (p := _pair(r, metric, slo.get("unit")))}
+    own = {} if _program(d) else _own(d, metric, slo.get("unit"))
     new = []
-    if (got or own) and not m.baseline():
+    if (got or own) and (not m.baseline() or m.baseline().get("metric") != metric):  # a later change may show that another number is the user's
         first = got[0][1] if got and (not own or got[0][0][1] <= min(own)) else [own[min(own)][0]]
         s = stats.summarize(first)
         base = {"metric": metric, "direction": slo.get("direction") or "lower", "unit": slo.get("unit"), "values": first, "median": s["median"], "noise_pct": s["noise_pct"], "source_run": None,
@@ -720,10 +755,13 @@ def report(m: Mission) -> str:
     hist, now = read_jsonl(m.baselines_history_path), course(m)
     L = [f"# {raw.get('title') or 'Performance record'}", "", "## Result", "", f"- **Goal, in the user's words**: {_cell(raw.get('goal_in_the_users_words') or 'not named', 1200)}. Nobody confirmed it."]
     unit = unit or (u.group(1) if (u := re.search(r"_(ns|us|ms|s)$", slo.get("outcome_metric") or "")) else "")
+    name = slo.get("outcome_metric") or ""
+    by = _same_command(d, name) if name.replace(".", "_") in fields.ANY_NAME and d.is_dir() else None  # `benchmark: 298 ms`: the word says nothing about what was measured
+    name += f" (as `{_cell(by, 80)}` printed it)" if by else ""
     if len(now) > 1:
-        L.append(f"- **{slo.get('outcome_metric')}**: {_num(now[0], unit)} at the start, {_num(now[-1], unit)} at the end.")
+        L.append(f"- **{name}**: {_num(now[0], unit)} at the start, {_num(now[-1], unit)} at the end.")
     elif hist:
-        L.append(f"- **{slo.get('outcome_metric')}**: {_num(hist[0]['median'], unit)}.")
+        L.append(f"- **{name}**: {_num(hist[0]['median'], unit)}.")
     else:
         L.append("- No number that the goal names was printed, so there is no before and after.")
     if slo.get("target") is not None:
@@ -845,7 +883,7 @@ def stop(m: Mission, session: str | None, text: str, again: bool) -> tuple[str |
     real = gain(m)
     high = ending.too_high(m, text, real) if real else None
     if high and not again and _once(d, "claim"):
-        return (f"aiperf: your message says {high:.3g} times better, and the numbers that the system printed say {real:.3g} times. Correct the message, or name what the higher number is about."), None
+        return (f"aiperf: your message says {high:.3g} times better, and the numbers that the system printed say {real:.3g} times. Write your whole answer to the user again, with what you did and found, and with the recorded number, or name what the higher one is about."), None
     path = settle(m, session, text)
     led = m.ledger()
     if flags.on("checker") and led and _once(d, "checker"):

@@ -63,7 +63,8 @@ def gates(cmd: str, data: dict) -> None:
     if not sysd["allow"]:
         gate = "human-only gate" if all(h["scope"] == "approval" for h in sysd["hits"]) else "system gate"
         block(f"aiperf {gate}: blocked ({', '.join(h['what'] for h in sysd['hits'])}). {sysd['reason']}." + (f" {livecheck.ONLY_NAMED}." if gate == "human-only gate" else ""))
-    why = liveload.refusal(m, (nudge.watched(data.get("session_id")) or {}).get("live"), cmd)
+    seen = nudge.watched(data.get("session_id")) or {}
+    why = liveload.refusal(m, seen.get("live"), cmd, seen.get("goal") or "")
     why = why or liveload.protects_others(m, nudge.watched(data.get("session_id")), cmd)
     if why:
         block(why)

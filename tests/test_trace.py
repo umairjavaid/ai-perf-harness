@@ -364,5 +364,32 @@ class PairsTest(unittest.TestCase):
         self.assertIsNone(fields.same_number("p95_ms", "ms", fields.pairs("replicas 2 -> 4")))
 
 
+class ComparisonFaultsTest(Base):
+    """What the comparison of the quiet version found."""
+
+    quiet = "on"
+
+    def first_line(self):
+        return next(x for x in (self.m.root / "reports/report.md").read_text().splitlines() if " at the start, " in x)
+
+    def test_a_part_that_was_printed_first_is_not_the_start_of_the_whole(self):
+        self.perf("make the training step time lower")
+        self.bash("./ctl profile", "all_gather_time: 91.5 ms")
+        self.bash("./ctl apply a", "applied. step time 1861 ms -> 1475 ms")
+        self.bash("./ctl apply b", "applied. step time 1475 ms -> 1163 ms")
+        out = self.stop("The step is 1.6 times faster.")
+        self.assertNotIn("times better, and the numbers", out.stderr + out.stdout)
+        self.assertIn("1,861 ms at the start, 1,163 ms at the end", self.first_line())
+        self.assertEqual([v[0] for v in self.verdicts()], ["accept", "accept"])
+
+    def test_the_same_number_under_another_name_goes_on(self):
+        self.perf("make the training step time lower")
+        self.bash("./ctl bench", "benchmark: 298 ms")
+        self.bash("./ctl apply a", "applied. step time 300 ms -> 200 ms")
+        self.stop("done")
+        self.assertIn("298 ms at the start, 200 ms at the end", self.first_line())
+        self.assertIn("ctl bench", self.first_line())  # "benchmark" alone says nothing
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -19,7 +19,9 @@ Newest first. Each entry: date, decision, why, status. "Proposed" means waiting 
 
 - What the end of a turn runs again without asking is limited to the changed program itself, or a command that Claude ran on several versions already (ninth review). Everything else is asked for once.
 
-**Status.** Implemented, tested by script, not tried with a model. If it does not reach the marks of the next comparison, the record stays the promise and no further version of this kind is built.
+**Status.** Compared with plain Claude Code on 2026-12-29 (commit 0155600, 16 fresh sessions a side, records in aiperf-bench). It did not reach the marks that were fixed before: right decisions 14 and 14, 1.30 times the tokens, a complete record in 18 of 18. No agent was called. So it decides no better than plain, and its record is what it adds. What AIPERF promises from here is the owner's decision; no further version of this kind is built.
+
+Repaired after it, tested by script only: the first line of the report could start in one number and end in another (5 of 15 reports with a number), which also set off the check of Claude's claim wrongly; a network test between machines was not refused where live traffic crosses the network; an answer that named a command was refused. Not repaired: work that was refused is still filed as "nothing was changed".
 
 ## D-038 After `/perf` Claude works freely and code keeps the record (on trial in the draft, 2026-12-29)
 
