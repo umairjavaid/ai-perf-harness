@@ -100,6 +100,9 @@ def decide(m: Mission) -> dict:
             res.update(_flag_hints(m))
         return res
 
+    if mission.get("tracing") and mission.get("status") == "active":
+        return step("trace", "work as you see fit: code writes down each command, its numbers and every version of the program. Time the parts first and take the largest; `perfctl scenario` lists the guides. "
+                             "A changed program is compared with the original when you end your turn, or now with `perfctl finish`")
     if not mission.get("may_work"):
         if mission.get("confirmation_stale"):
             return step("intake", "the SLO, guards, budget or thresholds changed after the user confirmed them: "

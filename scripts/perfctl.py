@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import __version__  # noqa: E402
 from aiperf import contract as C  # noqa: E402
-from aiperf import attended, doubts, failures, fields, flags, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, nudge, outputs, preflight, provenance, redact, snapshot, stats, stoprules, tools, window  # noqa: E402
+from aiperf import attended, doubts, failures, fields, flags, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, nudge, outputs, preflight, provenance, redact, snapshot, stats, stoprules, tools, trace, window  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, keep_out_of_git, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, stable_hash, write_json  # noqa: E402
 
@@ -87,6 +87,7 @@ def _parked(m: Mission) -> list:
 
 def cmd_init(a, m: Mission):
     from aiperf import doctor
+    trace.replaced(m)
     past = m.archive()
     fresh = not m.exists()
     m.init(a.title)
@@ -2428,6 +2429,7 @@ def cmd_start(a, m: Mission):
     if not a.keep:
         sys.exit("perfctl: add --keep \"<work the program must go on doing>\", from the user's words and the program's own description, such as --keep "
                  "\"reads and checks every row\". Repeat it for more. The answer check cannot see work that was left out")
+    trace.replaced(m)
     m.archive()
     old = m.mission() if m.exists() else {}
     unguarded = old.get("in_system") and not old.get("guards") and not m.ledger()  # measured, and nothing yet shows that the work is still done
@@ -2741,7 +2743,7 @@ def cmd_check(a, m: Mission):
         return
     if _time_too(a, m, began, "The part times of the kept version:", "the version is kept") and a.close and light.advise(m)["action"] == "close":
         print("Nothing big is left, so the mission ends:")
-        cmd_close(argparse.Namespace(stopped=None, left=None, build=a.build, why=None, json=a.json), m)
+        cmd_close(argparse.Namespace(stopped=None, left=None, from_record=False, build=a.build, why=None, json=a.json), m)
 
 
 def _time_too(a, m: Mission, began: float, title: str, done: str) -> bool:
@@ -2823,7 +2825,7 @@ def _check(a, m: Mission):
     if copied and not set(files) - strays and not a.outside:
         sys.exit("perfctl: no program file differs from the best version, so nothing was timed. For a change outside the project (a package, a setting) add --outside. For an "
                  "attempt in a scratch copy: `perfctl time --tried \"<what and why>\" --part \"<part>\" -- <command>`, or bring it into the project")
-    asks = None if going else light.before_judging(keep, a.does or [], bool(files) and not a.outside, bool(light.timings(m) or doc), a.untimed, not doc or all(v or k.lower() == light.EVERYTHING for k, v in parts.items()))
+    asks = None if going or a.from_record else light.before_judging(keep, a.does or [], bool(files) and not a.outside, bool(light.timings(m) or doc), a.untimed, not doc or all(v or k.lower() == light.EVERYTHING for k, v in parts.items()))
     if asks == "part":
         sys.exit(f"perfctl: not timed yet, and your files are as you left them. Not in the list of parts: {', '.join(k for k, v in parts.items() if not v)}. Run the same check with the --part "
                  f"it belongs to: {', '.join(p['name'] for p in doc['parts'])}. A change to the build, the image or the interpreter: --part \"{light.EVERYTHING}\". A part that is really new: --untimed \"<why it is not in the list>\"")
@@ -3306,8 +3308,8 @@ def _light_close(a, m: Mission):
             sys.exit(f"perfctl: --why needs the parts of the best version: {light.split(m)}")
         light.note_leftovers(m, {p["name"]: p["share"] for p in doc["parts"]}, {p["name"] for p in doc["parts"] if p["measured"]},
                              _reasons(a.why, [p["name"] for p in doc["parts"]], doc["unexplained"] > light.BIG_PART))
-    todo = light.unfinished(m) if base and not a.stopped else None
-    ask = light.asks(m) if base and not a.stopped else None
+    todo = light.unfinished(m) if base and not a.stopped and not a.from_record else None
+    ask = light.asks(m) if base and not a.stopped and not a.from_record else None
     todo = ". Also ".join(x for x in (ask, todo) if x) or None
     if todo and raw.get("sent_back", 0) < light.MOST_REFUSALS:
         write_json(m.mission_path, dict(raw, sent_back=raw.get("sent_back", 0) + 1))
@@ -3371,6 +3373,114 @@ def _light_close(a, m: Mission):
             res["warning"] = "the closing comparison shows much less than the runs before it: tell the user this lower number"
         res = {"claim": res.pop("claim"), **res}  # first, because the end of a long answer is often cut off
     out(res, True)
+
+
+def _text(name: str) -> str:
+    root = Path(__file__).resolve().parents[1]
+    text = (root / name).read_text(encoding="utf-8")
+    text = text.split("---\n", 2)[2] if text.startswith("---\n") else text
+    return text.replace("${CLAUDE_PLUGIN_ROOT}", str(root)).strip()
+
+
+def cmd_skill(a, m: Mission):
+    """A skill's text, when a guide or an agent names it: the 45 of them are not in every session's context."""
+    all_ = sorted(p.parent.name for p in (Path(__file__).resolve().parents[1] / "skills").glob("*/SKILL.md"))
+    names = [x.split(":")[-1] for x in a.name]
+    gone = [x for x in names if x not in all_]
+    if gone or not names:
+        (sys.exit if gone else print)((f"perfctl: there is no skill {gone[0]!r}. " if gone else "") + "Skills: " + ", ".join(all_))
+        return
+    print("\n\n".join(_text(f"skills/{x}/SKILL.md") for x in names))
+
+
+def cmd_finish(a, m: Mission):
+    """Everything that a mission does step by step, done once after the work, from the copies that code kept (aiperf/trace.py)."""
+    back = trace.mended(m)
+    if back:
+        print(f"perfctl: {back}", file=sys.stderr)
+    d = trace.folder(m) if m.tracing() else None
+    if d is None:
+        sys.exit("perfctl: no record of this kind is open. It opens with /perf; a mission from `perfctl start` ends with `perfctl close`")
+    trace.look(m, d)
+    if not trace.changed_here(d):
+        sys.exit("perfctl: no program file here differs from the original, so there is nothing to compare. The record of a system closes by itself when you end your turn")
+    if not a.at_stop and (a.less or "").strip().lower() != "none":
+        sys.exit("perfctl: does the new version skip, shorten, sample or store any work that the original did? If not, add --less none. If it does, put that work back, or ask the user: only they can drop it")
+    cmd = a.run or trace.command(d)[0]
+    if not cmd:
+        sys.exit("perfctl: name the command to make faster with --run")
+    _refuse_live(m, cmd, "--run")
+    compiled = sorted(f for f in trace.changed_here(d) if Path(f).suffix in snapshot.BUILT_FROM)
+    if compiled and not a.build:
+        sys.exit(f"perfctl: {compiled[0]} is compiled, so add --build \"<command that compiles it>\", or --build none if the measured command compiles it itself")
+    last, doc = trace.versions(d), read_json(d / "begun.json") or {}
+    todo = trace.judged(d, trace.key(cmd))
+    leave = trace.only_new(d, cmd)
+    goal = doc.get("goal") or a.did or "make it faster"
+    lower = a.better != "higher" and not (a.metric and not a.better and light.RATE.search(a.metric))
+    target = fields.target(doc.get("wanted"), a.metric or "wall_seconds", a.unit or (None if a.metric else "s"), not lower)
+    build = ["--build", a.build] if a.build else []
+    stated = "nobody stated it: perfctl compared the versions by itself, and only their answers show it" if a.at_stop else "stated by Claude with --less none"
+    write_json(d / "lent.json", {"back_to": last, "pid": os.getpid()})
+    try:
+        trace.give_way(m, "`perfctl finish` compares its versions in a mission of their own")
+        trace.put(m, d, 0, leave)
+        _step(m, "start", goal[:200], "--run", cmd, "--output", a.output or outputs.PRINTED, "--keep", "all the work that the original program did", *target,
+              *[x for k in ("compare", "rtol", "metric", "unit", "better") if getattr(a, k) is not None for x in (f"--{k}", str(getattr(a, k)))], *[x for g in a.guard or [] for x in ("--guard", g)])
+        write_json(m.mission_path, dict(read_json(m.mission_path), trace=d.name))
+        if a.build and a.build != "none":
+            _build(m, a.build, str(m.root / "recipes" / "main.json"))
+        _step(m, "measure")
+        for n in todo:
+            trace.put(m, d, n, leave)
+            files = ", ".join(trace.changed_up_to(d, n))
+            what = (a.did if n == last and a.did else f"the program as it was after change {n}" if n != last else "the program at the end") + f" ({files})"
+            for _ in range(4):  # an undecided pair goes on in the next call
+                _step(m, "check", what[:400], "--part", light.EVERYTHING, "--less", "none", "--from-record", "--untimed", "compared after the work; the commands that timed parts are listed in the report",
+                      "--does", stated, "--because", "not asked: compared after the work", *build)
+                if not light.open_rounds(m):
+                    break
+        _step(m, "close", "--from-record", "--left", "not listed: the parts were timed outside perfctl, see What ran", *build)
+    except BaseException as e:
+        if m.exists() and light.on(m) and m.status() not in ("done", "stopped"):
+            m.set_status(dict(read_json(m.mission_path), stopped_because=f"the comparison did not finish: {str(e)[:300]}"), "stopped")
+        trace.put(m, d, last)
+        trace.reopen(m, d)
+        raise
+    finally:
+        (d / "lent.json").unlink(missing_ok=True)
+    write_json(d / "closed.json", {"at": now_iso()})
+    _finished(a, m, d, last, todo, cmd)
+
+
+def _finished(a, m: Mission, d: Path, last: int, todo: list, cmd: str) -> None:
+    """The result, for Claude to pass on: every number from the record."""
+    mi, base, led = m.mission(), m.baseline(), m.ledger()
+    first, unit = read_jsonl(m.baselines_history_path)[0]["median"], base.get("unit") or ""
+    final, stand = mi.get("final_check") or {}, light.progress(m)
+    L = []
+    for p in sorted((m.root / "verdicts").glob("[0-9]*.json")):
+        v = read_json(p) or {}
+        o = v.get("outcome") or {}
+        L.append(f"- {v['change'][:160]}: {({'accept': 'faster, and the answer is the same', 'reject': 'not kept', 'void': 'not judged'})[v['verdict']]}"
+                 + (f"; {o['before']['median']:.4g} to {o['after']['median']:.4g} {unit} ({o['gain_pct']:+.1f}%)" if o else "") + ("" if v["verdict"] == "accept" else f". {v.get('reason')}")
+                 + "".join(f". Doubt, tell the user: {x}" for x in v.get("doubts") or []))
+    if final:
+        head = f"{final['times_better']:.3g} times better: {final['original']:.4g} {unit} for the original, {final['best']:.4g} {unit} for the best version. Both ran in turn with `{cmd}`"
+    elif any(r["verdict"] == "accept" for r in led):
+        head = f"{stand['times_better']:.3g} times better: {first:.4g} to {base['median']:.4g} {unit}, with `{cmd}`"
+    else:
+        head = f"no version was proven better than the original ({first:.4g} {unit} with `{cmd}`)"
+    kept = base["iteration"]
+    where = ("The original is back in the project" if not kept else "" if kept == len(todo) else f"Version {kept} is in the project now, not your last one") if led or not kept else ""
+    if where:
+        where += f". `perfctl use {len(todo)}` puts yours back, for a repair or when the user wants it for another reason than speed"
+    slo = mi.get("slo") or {}
+    met = "" if slo.get("target") is None or slo.get("nobody_named_a_number") else f"The target of {slo['target']:g} {unit} is {'met' if stand.get('target_met') else 'not met'}"
+    text = "\n".join([f"Result: {head}.", *L, *[f"{x}." for x in (met, where) if x], f"Report: {m.root / 'reports' / 'report.md'}"])
+    if flags.on("checker") and not a.at_stop:
+        text += "\n" + trace.check_call(m)
+    out({"result": text} if a.json else text, a.json)
 
 
 def cmd_session(a, m):
@@ -3449,7 +3559,7 @@ def cmd_status(a, m: Mission):
 
 ROUNDS_HELP = "run exactly this many rounds and look once (default: up to 12, with looks after 3, 5, 8 and 12; a slow program goes on in the next call)"
 # These read the mission's record, decide and write it, or swap the project's files.
-ONE_AT_A_TIME = {"baseline", "capture-pair", "check", "close", "confirm", "measure", "snapshot", "try", "use", "verdict"}
+ONE_AT_A_TIME = {"baseline", "capture-pair", "check", "close", "confirm", "measure", "snapshot", "try", "use", "verdict"}  # `finish` runs several of these, each with its own turn
 
 
 def main(argv=None):
@@ -3636,6 +3746,7 @@ def main(argv=None):
     s.add_argument("--because", metavar="REASON", help="answers the doubt that `check` named about this version; it goes on record as your statement")
     s.add_argument("--data", metavar="FILE", action="append", help="a changed data file that belongs to this version although no program file names it")
     s.add_argument("--time", metavar="COMMAND", help="when the version is kept, run this copy of it with timers and record its part times, as `perfctl time -- <command>` does")
+    s.add_argument("--from-record", action="store_true", help=argparse.SUPPRESS)  # `finish`: the work is over, so nothing is asked that had to be known before it
     s.add_argument("--close", action="store_true", help="with --time: end the mission in the same call when nothing big is left")
     s.set_defaults(f=cmd_check)
     s = sub.add_parser("use", help="light mission, also after its end: put the best version, the original or version N into the project")
@@ -3667,7 +3778,17 @@ def main(argv=None):
     s.add_argument("--stopped", metavar="REASON", help="the user ends it before a stop rule does, or the system gives no more measurements")
     s.add_argument("--left", metavar="TEXT", help="light mission: the largest part left, its time and why it stays"); s.add_argument("--build", help="light mission: as for `check`")
     s.add_argument("--why", action="append", metavar="PART=REASON", help="light mission: what you measured that shows a part cannot get faster; repeat for more")
-    s.set_defaults(f=cmd_close)
+    s.add_argument("--from-record", action="store_true", help=argparse.SUPPRESS); s.set_defaults(f=cmd_close)
+    s = sub.add_parser("finish", help="after /perf: run the original and the changed versions of the program in turn, compare their answers, keep the best and write the report")
+    s.add_argument("did", nargs="?", metavar="WHAT AND WHY", help="what you changed and why it helps, in one line"); s.add_argument("--run", help="the command to make faster (default: the one that ran on most versions)")
+    s.add_argument("--output", help="the result file that must stay the same, or - for what the command prints (default)"); s.add_argument("--compare", choices=outputs.KINDS); s.add_argument("--rtol", type=float)
+    s.add_argument("--less", metavar="none", help="none: no work is skipped, shortened, sampled or stored; it goes on record as your statement"); s.add_argument("--build", help="command that rebuilds a compiled program, or none")
+    s.add_argument("--metric", help="field that the command prints as JSON (default: perfctl times the command)"); s.add_argument("--unit"); s.add_argument("--better", choices=["lower", "higher"])
+    s.add_argument("--guard", action="append", metavar="NAME=KIND:LIMIT"); s.add_argument("--at-stop", action="store_true", help=argparse.SUPPRESS); s.set_defaults(f=cmd_finish)
+    s = sub.add_parser("review", help="what an agent that did not do the work reads to check the finished record"); s.set_defaults(f=lambda a, m: print(trace.review(m)))
+    s = sub.add_parser("skill", help="print the text of one or more skills; without a name, the list")
+    s.add_argument("name", nargs="*"); s.set_defaults(f=cmd_skill)
+    s = sub.add_parser("how", help="print how the light route's own commands work (start, measure, time, check, close), for work that you want to judge step by step"); s.set_defaults(f=lambda a, m: print(_text("contexts/light-route.md")))
     s = sub.add_parser("mechanism", help="set a run's mechanism metric from a registered profile (py-spy, callgrind, nsys or torch profiler kernel table): perfctl mechanism --run runs/001-before.json --name hot_share --iteration 1 --phase before --frame 'fn (file.py'")
     s.add_argument("--run", required=True); s.add_argument("--name", required=True)
     s.add_argument("--iteration", type=int, required=True); s.add_argument("--phase", choices=["before", "after"], required=True)
@@ -3717,7 +3838,7 @@ def main(argv=None):
     COMMAND = COMMAND or a.cmd  # the command that was typed, not the steps it runs
     tools.add_to_path()
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "allow-live-load", "decline") and not m.exists():
+    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "skill", "how", "allow-live-load", "decline") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     try:
         if (m.root / integrity.INTENT).exists() and a.cmd != "verify":

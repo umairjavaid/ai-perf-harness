@@ -1,15 +1,8 @@
 ---
 name: engine-tuning
 description: Tunes one serving engine on one node.
-tools: Read, Grep, Glob, Bash, Edit, Write, Skill
+tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
-skills:
-  - inference-serving-tuning
-  - kv-cache-engineering
-  - speculative-decoding
-  - numerical-correctness
-  - lora-serving
-  - structured-output-performance
 ---
 
 # Engine Tuning
@@ -99,14 +92,7 @@ Only when the machine and task match: models of the kind llm_serving; inference 
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `inference-serving-tuning`
-- `kv-cache-engineering`
-- `speculative-decoding`
-- `numerical-correctness`
-- `lora-serving`
-- `structured-output-performance`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill inference-serving-tuning kv-cache-engineering speculative-decoding numerical-correctness lora-serving structured-output-performance`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

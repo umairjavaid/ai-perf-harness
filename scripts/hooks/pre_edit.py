@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """PreToolUse(Write|Edit|MultiEdit|NotebookEdit): guard state files; with a mission open, no change without a confirmed goal and an open contract."""
+import contextlib
 import sys
 from pathlib import Path
 
 from _common import at_least, block, disabled, mission_for, read_input, rel_to_perf, stop_first_edit
 
-from aiperf import contract, delegation, light, redact, roster, shellwrite, snapshot
+from aiperf import contract, delegation, light, redact, roster, shellwrite, snapshot, trace
 
 
 def new_text(path: Path, ti: dict) -> str:
@@ -63,8 +64,11 @@ def check(data: dict, m, path, ti: dict) -> None:
             if v.exists():
                 block(f"aiperf: contract {n} already has a verdict; contracts are fixed once judged. Open a new iteration.")
         return
-    if m.exists() and light.on(m) and delegation.role_of(data.get("agent_type") or "", roster.agent_ids()) and shellwrite.is_project_code(Path(path), m):
-        block(f"aiperf: you are asked as an adviser, so {path} stays as it is: name the change in your answer. The main session makes it and `perfctl check` measures it.")
+    if m.exists() and (light.on(m) or m.tracing()) and delegation.role_of(data.get("agent_type") or "", roster.agent_ids()) and shellwrite.is_project_code(Path(path), m):
+        block(f"aiperf: you are asked as an adviser, so {path} stays as it is: name the change in your answer. The main session makes it and measures it.")
+    if not data.get("agent_id") and shellwrite.is_project_code(Path(path), m):
+        with contextlib.suppress(Exception):  # a record that fails must not disturb the work
+            trace.wake(m, data.get("session_id"), True)
     stop_first_edit(data, m, lambda: shellwrite.is_project_code(Path(path), m))
     if not at_least("standard") or not m.exists():
         return
@@ -74,6 +78,8 @@ def check(data: dict, m, path, ti: dict) -> None:
     if shellwrite.judges_the_mission(Path(path), m):
         block(f"aiperf: {path} is part of the harness that judges this mission, so it cannot change while the mission is active, "
               "even under a contract. Improve the harness separately with /perf-improve.")
+    if mi.get("tracing"):
+        return
     if mi["status"] == "draft":
         if shellwrite.is_project_code(Path(path), m):
             block(shellwrite.unconfirmed(path, mi))

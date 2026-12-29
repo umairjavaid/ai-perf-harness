@@ -1,6 +1,7 @@
 ---
 name: distributed-parallelism
 description: Choosing and tuning parallelism layouts. Use when scaling across GPUs or nodes.
+disable-model-invocation: true
 ---
 
 # Distributed parallelism

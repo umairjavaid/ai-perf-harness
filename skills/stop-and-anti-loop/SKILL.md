@@ -1,6 +1,7 @@
 ---
 name: stop-and-anti-loop
 description: The seven stop rules (target met, speed of light, diminishing returns, budget spent, ideas exhausted, guard conflict, void loop) and anti-loop rules (ratchet, tried-change ledger, oscillation block, attempt limit, mission budget). Use after every verdict and when deciding to continue, stop or escalate.
+disable-model-invocation: true
 ---
 
 # Stopping and convergence

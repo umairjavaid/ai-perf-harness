@@ -7,7 +7,7 @@ from pathlib import Path
 
 from _common import at_least, block, disabled, mission_for, read_input, stop_first_edit
 
-from aiperf import attended, heavycheck, livecheck, liveload, nudge, shellwrite, snapshot
+from aiperf import attended, heavycheck, livecheck, liveload, nudge, shellwrite, snapshot, trace
 from aiperf.state import Damaged
 
 
@@ -23,6 +23,21 @@ def main():
     except Damaged:
         if not livecheck.only_reads(cmd):
             raise  # refused, with the way to repair the file
+        return
+    write_down(cmd, data)
+
+
+def write_down(cmd: str, data: dict) -> None:
+    """The program as this command will run it, and the time (D-038). A record that fails must not disturb the work."""
+    try:
+        m, session = mission_for(data), data.get("session_id")
+        if nudge.watched(session) is None or livecheck.only_reads(cmd) or "perfctl" in cmd:
+            return
+        trace.wake(m, session, shellwrite.changes_project(cmd, m, data.get("cwd") or os.getcwd()) or trace.changes_system(cmd))
+        if trace.on(m, session):
+            trace.before(m, data)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def gates(cmd: str, data: dict) -> None:
@@ -37,7 +52,7 @@ def gates(cmd: str, data: dict) -> None:
         block(why)
     cwd = data.get("cwd") or os.getcwd()
     stop_first_edit(data, m, lambda: shellwrite.changes_project(cmd, m, cwd))
-    h = heavycheck.decide(cmd, m.root if m.exists() else None)
+    h = heavycheck.decide(cmd, m.root if m.exists() and not m.raw().get("trace") else None)  # after /perf Claude runs the program itself, and code writes it down
     if not h["allow"]:
         block(f"aiperf resource gate: blocked ({h['what']}). {h['reason']}")
     sysd = livecheck.decide_system(cmd, m, cwd)
@@ -53,6 +68,8 @@ def gates(cmd: str, data: dict) -> None:
     if not d["allow"]:
         what = ", ".join(h["what"] for h in d.get("hits", []))
         block(f"aiperf live-change gate: blocked ({what}). {d['reason']}.")
+    if m.tracing():
+        return
     if at_least("standard") and m.exists() and m.mission().get("status") == "active" and shellwrite.changes_project(cmd, m, data.get("cwd") or os.getcwd()):
         snapshot.ensure_before(m, deadline_s=5)
     if at_least("standard") and m.exists() and m.mission().get("status") == "active":

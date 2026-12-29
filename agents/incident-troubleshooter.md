@@ -1,12 +1,8 @@
 ---
 name: incident-troubleshooter
-description: After a failure (hang, NaN, ECC error, OOM, straggler, network or storage fault), reads logs, metrics and hardware errors and names the most likely causes, ranked, with evidence.
-tools: Read, Grep, Glob, Bash, Write, Skill
+description: After a failure, reads logs, metrics and hardware errors and names the most likely causes, ranked, with evidence.
+tools: Read, Grep, Glob, Bash, Write
 model: opus
-skills:
-  - incident-triage
-  - team-handoff
-  - multinode-measurement
 ---
 
 # Incident Troubleshooter
@@ -66,11 +62,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `incident-triage`
-- `team-handoff`
-- `multinode-measurement`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill incident-triage team-handoff multinode-measurement`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

@@ -1,6 +1,7 @@
 ---
 description: The small team loop on one machine - contracts, a profile before and after, and separate diagnosis, planning and verification agents. For a problem the light route of /perf did not solve, or when the user asks for the team.
 argument-hint: "[goal in your own words]"
+disable-model-invocation: true
 ---
 
 # /perf-team

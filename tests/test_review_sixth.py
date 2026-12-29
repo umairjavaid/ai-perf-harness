@@ -20,6 +20,13 @@ from aiperf import ending, light, liveload, nudge, specialist  # noqa: E402
 from aiperf.state import Mission, confirmed_hash, goal_problems, write_json  # noqa: E402
 
 
+def setUpModule():
+    """The light route step by step, as it works with the record of flag `trace` switched off (tests/test_trace.py has the other)."""
+    was = os.environ.get("AIPERF_FLAG_TRACE")
+    os.environ["AIPERF_FLAG_TRACE"] = "off"
+    unittest.addModuleCleanup(lambda: os.environ.pop("AIPERF_FLAG_TRACE") if was is None else os.environ.update(AIPERF_FLAG_TRACE=was))
+
+
 class SixthTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

@@ -1,6 +1,7 @@
 ---
 name: cuda-kernel-optimization
 description: Regime-specific CUDA and Triton kernel fixes. Use when a profiled hot kernel has a named regime.
+disable-model-invocation: true
 ---
 
 # CUDA kernel optimization by regime

@@ -1,6 +1,7 @@
 ---
 name: roofline-and-warp-stalls
 description: Placing a kernel on the roofline (arithmetic intensity vs ridge point), reading Nsight Compute warp-stall reasons and occupancy, and naming the kernel regime. Use before editing any kernel.
+disable-model-invocation: true
 ---
 
 # Roofline and warp stalls

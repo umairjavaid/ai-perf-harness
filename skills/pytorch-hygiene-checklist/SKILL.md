@@ -1,6 +1,7 @@
 ---
 name: pytorch-hygiene-checklist
 description: The cheapest PyTorch fixes first. Use first on any PyTorch training or inference code.
+disable-model-invocation: true
 ---
 
 # PyTorch hygiene checklist

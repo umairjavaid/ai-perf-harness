@@ -1,11 +1,8 @@
 ---
 name: capacity-planning
 description: Matches a workload to hardware and judges the choice in money.
-tools: Read, Grep, Glob, Bash, Write, Skill, WebSearch, WebFetch
+tools: Read, Grep, Glob, Bash, Write, WebSearch, WebFetch
 model: sonnet
-skills:
-  - workload-memory-estimation
-  - inference-serving-tuning
 ---
 
 # Capacity Planning
@@ -76,10 +73,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `workload-memory-estimation`
-- `inference-serving-tuning`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill workload-memory-estimation inference-serving-tuning`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

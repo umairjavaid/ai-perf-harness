@@ -1,14 +1,8 @@
 ---
 name: scale-out-inference
 description: Spreads inference over several GPUs or nodes.
-tools: Read, Grep, Glob, Bash, Edit, Write, Skill
+tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
-skills:
-  - inference-serving-tuning
-  - distributed-parallelism
-  - kv-cache-engineering
-  - nccl-and-collectives
-  - multinode-measurement
 ---
 
 # Scale-Out Inference
@@ -89,13 +83,7 @@ Only when the machine and task match: at least 2 GPUs; models of the kind llm_se
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `inference-serving-tuning`
-- `distributed-parallelism`
-- `kv-cache-engineering`
-- `nccl-and-collectives`
-- `multinode-measurement`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill inference-serving-tuning distributed-parallelism kv-cache-engineering nccl-and-collectives multinode-measurement`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

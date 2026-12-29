@@ -37,9 +37,9 @@ def recorded(m: Mission) -> float | None:
     return final or (light.progress(m).get("times_better") if m.baseline() else None)
 
 
-def too_high(m: Mission, text: str) -> float | None:
+def too_high(m: Mission, text: str, real: float | None = None) -> float | None:
     """The highest gain in the text, when it is above the recorded one and the recorded one is not named beside it. A part may well have gained more than the whole."""
-    real, said = recorded(m), claims(text)
+    real, said = real or recorded(m), claims(text)
     if not real or not said or any(abs(v - real) <= 0.02 * real + 0.05 for c in said for v in c):
         return None
     top = max(c[0] for c in said)

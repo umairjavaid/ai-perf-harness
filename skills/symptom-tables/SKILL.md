@@ -1,6 +1,7 @@
 ---
 name: symptom-tables
 description: What to measure first for a symptom, and what the result means. Use when something is slow, costly or failing and the cause is not known.
+disable-model-invocation: true
 ---
 
 # From symptom to first measurement

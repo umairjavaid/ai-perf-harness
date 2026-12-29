@@ -1,6 +1,7 @@
 ---
 name: ledger-and-reproducibility
 description: Recording every iteration so it can be reproduced from its record alone. Use after each verdict and when writing up a mission.
+disable-model-invocation: true
 ---
 
 # Ledger and reproducibility

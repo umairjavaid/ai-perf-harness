@@ -1,6 +1,7 @@
 ---
 name: tpu-xla-performance
 description: Performance on Cloud TPU and Colab TPU with JAX or PyTorch/XLA. Use whenever `perfctl platform` says tpu-vm or the workload runs JAX or PyTorch/XLA.
+disable-model-invocation: true
 ---
 
 # TPU and XLA performance

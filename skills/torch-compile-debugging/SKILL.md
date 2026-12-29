@@ -1,6 +1,7 @@
 ---
 name: torch-compile-debugging
 description: Getting the most from torch.compile. Use when compiling a model or when compiled code is slower or wrong.
+disable-model-invocation: true
 ---
 
 # torch.compile debugging

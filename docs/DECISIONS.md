@@ -2,6 +2,26 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-038 After `/perf` Claude works freely and code keeps the record (on trial in the draft, 2026-12-29)
+
+**Class.** Open source core: it is how one mission is recorded and checked. Loops that run unattended and a protected record are not part of it.
+
+**Problem.** In three rounds of model sessions AIPERF was no better than plain Claude Code and cost up to twice the tokens. In systems reached through commands the record was opened in some sessions, but no change was ever entered: each entry was a step that Claude had to remember, and it cost another run. `/perf`, 45 skills, 43 agents and the other commands added about 7,200 tokens to every request.
+
+**Evidence from others** (read, not repeated here): a check offered as a tool changed nothing, the same check in a hook removed the errors; short guides helped and exhaustive ones did not; unused listings are a large part of the cost.
+
+**Decision.**
+- `/perf` opens a mission in mode `trace` before the first command (`aiperf/trace.py`, flag `trace`, on). Hooks write down each command, its time and the numbers it printed, and copy the program whenever it changed. Claude does not start, enter or close anything.
+- When the turn ends, code closes the record. **A program:** `perfctl finish` runs the original and the changed versions in turn, compares their answers and leaves a normal light mission. The Stop hook does that itself for a quick program (flag `trace_loop`, on) and hands the result back to Claude, at most three times for one request; a slow or compiled one is asked for once. **A system:** every change gets a verdict from what the system printed before and after it, also when the change command prints both. Nothing is run again, and the report says so. A change without numbers is `void`, with the reason.
+- What to measure, the cause and the fix stay with Claude, the guides and the specialists. `/perf` holds six principles instead of steps. The steps are in `perfctl how`, and `perfctl start` still opens a mission of that kind.
+- Skills and all commands but `/perf` carry `disable-model-invocation: true`, so no session pays for their list. `perfctl skill <name>` prints one, guides name them, and each agent reads its own with one command. A person can still type every command. `/perf` names the nearest guides (flag `trace_guide`, on).
+- **An independent checker** (flag `checker`, off): `verification`, which did not do the work, reads the finished record and the change with `perfctl review` and answers in 150 words. Its answer goes into the report.
+- The goal is unconfirmed, and the report says so. Kept as they were: the refusals of load on live systems, of live changes without a yes, of `sudo`, of heavy jobs outside the guard and of writes to the record. The mark that lets this mode skip the step gates lies in `approvals/`, which Claude cannot write.
+
+**Trade-offs.** Numbers read from a system's own output are as good as that output, often one run each. The order of the work and the times of the parts are on record only as far as Claude measured them. The comparison at the end of a turn takes time, up to about five minutes by the estimate. Whether the new code still does all the work is nobody's statement unless Claude runs `finish --less none`.
+
+**Status.** Implemented, tested by script. Not tried with a model: a comparison with plain Claude Code and the design before (0368787) decides whether it stays, and whether the checker does. Switch back with `AIPERF_FLAG_TRACE=off`.
+
 ## D-037 The light route goes on with a provisional goal, and code opens and leads the record (in the draft, waiting for the owner, 2026-12-28)
 
 **Problem.** In a second round of nine situations, on D-033's version, the record opened in one of eight sessions on systems reached through commands, and no specialist was called. The hook read JSON lines only, and only from a command that stood alone, while Claude nearly always bundles commands. A list of possible changes that mentioned production made the system count as live, and later benchmarks were refused. On a real program Claude found a large improvement in a trial copy and then ended its turn to wait for the confirmation of the goal.

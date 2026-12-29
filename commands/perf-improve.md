@@ -1,6 +1,7 @@
 ---
 description: Improve the harness itself from its own failures - find a recurring failure, propose one change, prove it on the evals, and hand it to a human to merge.
 argument-hint: "[paths of .perf directories to learn from]"
+disable-model-invocation: true
 ---
 
 `perfctl` below means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`.

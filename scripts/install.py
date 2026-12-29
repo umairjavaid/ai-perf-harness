@@ -84,7 +84,7 @@ OTHER_WRITERS = ("^mcp__.*([Ww]rite|[Ee]dit|[Cc]reat|[Mm]ov|[Rr]enam|[Dd]elet|[R
 def hook_entries(runtime: Path, profile: str) -> dict:
     env = f"AIPERF_HOOK_PROFILE={profile} " if profile != "standard" else ""
     def cmd(script):
-        return {"type": "command", "command": f"{env}python3 \"{runtime / 'scripts' / 'hooks' / script}\" # {MARK}", "timeout": 15,
+        return {"type": "command", "command": f"{env}python3 \"{runtime / 'scripts' / 'hooks' / script}\" # {MARK}", "timeout": 600 if script == "stop_gate.py" else 15,  # the end of a turn compares the versions
                 **({"onFailure": "block"} if script.startswith("pre_") else {})}  # a gate that crashes or hangs refuses (Claude Code 2.1.295 or later)
     return {
         "PreToolUse": [{"matcher": "Bash", "hooks": [cmd("pre_bash.py")]},
@@ -260,7 +260,7 @@ def main():
     copy_tree(ROOT / "scripts", runtime / "scripts", True, report)
     copy_tree(ROOT / "schemas", runtime / "schemas", True, report)
     copy_tree(ROOT / "spec", runtime / "spec", True, report)  # the roster and the checklist that perfctl reads
-    for d in ("rules", "skills", "examples", "config", "commands"):  # what agents and perfctl read by path
+    for d in ("rules", "skills", "examples", "config", "commands", "contexts"):  # what agents and perfctl read by path
         copy_tree(ROOT / d, runtime / d, True, report, runtime)
     remove_retired(cdir, report)
 

@@ -1,6 +1,7 @@
 ---
 name: team-handoff
 description: Writing a request to another team (infra, platform, kernel, network, storage, data, serving, product, security, a vendor) when the cause is outside what the mission may change. Use when a confirmed cause needs someone else to act, and for approval requests to the human.
+disable-model-invocation: true
 ---
 
 # Hand-offs to other teams

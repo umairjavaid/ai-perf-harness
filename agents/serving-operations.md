@@ -1,12 +1,8 @@
 ---
 name: serving-operations
 description: Keeps a served model inside its SLO under real traffic.
-tools: Read, Grep, Glob, Bash, Edit, Write, Skill
+tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
-skills:
-  - inference-serving-tuning
-  - autotuning-cache
-  - agent-and-retrieval-workloads
 ---
 
 # Serving Operations
@@ -85,11 +81,7 @@ Only when the machine and task match: inference tasks. `perfctl roster --applica
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `inference-serving-tuning`
-- `autotuning-cache`
-- `agent-and-retrieval-workloads`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill inference-serving-tuning autotuning-cache agent-and-retrieval-workloads`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

@@ -1,6 +1,7 @@
 ---
 name: cpu-inference
 description: Running language models and other inference on CPUs only. Use when there is no GPU or the CPU is the chosen target.
+disable-model-invocation: true
 ---
 
 # Inference on CPUs

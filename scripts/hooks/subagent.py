@@ -10,7 +10,7 @@ import sys
 
 from _common import at_least, block, disabled, mission_for, read_input
 
-from aiperf import delegation, roster
+from aiperf import delegation, flags, roster, trace
 from aiperf.redact import clean
 from aiperf.state import append_jsonl, now_iso
 
@@ -31,6 +31,8 @@ def main():
         text = delegation.answer_of(data.get("last_assistant_message"))
         row.update(answer_chars=len(text), answer_sha=delegation.sha(text) if text else None, excerpt=clean(text[:delegation.EXCERPT_CHARS]))
         append_jsonl(m.root / "delegations.jsonl", row)
+        if flags.on("checker") and delegation.role_of(at, roster.agent_ids()) == trace.CHECKER:
+            trace.second_look(m, text)
         if (len(text) < delegation.MIN_ANSWER_CHARS and not data.get("stop_hook_active") and at_least("standard")
                 and m.mission().get("status") == "active"):
             block("aiperf: you are ending without an answer. State what you found, the evidence (file and measured number) and what "

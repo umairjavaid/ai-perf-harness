@@ -1,6 +1,7 @@
 ---
 name: lora-serving
 description: Serving and training with LoRA adapters fast. Use when a deployment serves one or many LoRA adapters or a fine-tune uses them.
+disable-model-invocation: true
 ---
 
 # LoRA adapters

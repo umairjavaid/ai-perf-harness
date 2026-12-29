@@ -1,13 +1,8 @@
 ---
 name: optimization-planner
 description: Collects fix proposals from the owning division, ranks them, picks exactly one change, and writes the experiment contract with predictions before anything runs.
-tools: Read, Grep, Glob, Bash, Write, Skill
+tools: Read, Grep, Glob, Bash, Write
 model: opus
-skills:
-  - perf-method-loop
-  - experiment-contract
-  - amdahl-prioritization
-  - safe-execution
 ---
 
 # Optimization Planner
@@ -68,12 +63,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `perf-method-loop`
-- `experiment-contract`
-- `amdahl-prioritization`
-- `safe-execution`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill perf-method-loop experiment-contract amdahl-prioritization safe-execution`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

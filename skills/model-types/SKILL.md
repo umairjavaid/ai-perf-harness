@@ -1,6 +1,7 @@
 ---
 name: model-types
 description: Fitting metrics, targets, accuracy checks, memory estimates and agents to the kind of model the workload is (LLM serving, classifier or vision serving, recommender, image generation, training). Use at intake and whenever an LLM-shaped default might not fit.
+disable-model-invocation: true
 ---
 
 # Model types

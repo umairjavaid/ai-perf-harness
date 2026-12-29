@@ -17,6 +17,13 @@ from aiperf import liveload, nudge, scenarios  # noqa: E402
 from aiperf.state import Mission  # noqa: E402
 
 
+def setUpModule():
+    """The light route step by step, as it works with the record of flag `trace` switched off (tests/test_trace.py has the other)."""
+    was = os.environ.get("AIPERF_FLAG_TRACE")
+    os.environ["AIPERF_FLAG_TRACE"] = "off"
+    unittest.addModuleCleanup(lambda: os.environ.pop("AIPERF_FLAG_TRACE") if was is None else os.environ.update(AIPERF_FLAG_TRACE=was))
+
+
 class NudgeTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -223,7 +230,7 @@ class NudgeTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("claude"), "Claude Code is not installed")
 class LiveNudgeTest(unittest.TestCase):
-    def test_claude_code_shows_the_reminder_beside_the_result(self):
+    def test_claude_code_keeps_the_record_from_the_first_command_to_the_end_of_the_turn(self):
         """The real client against a stand-in for the model that runs one command after /aiperf:perf. No model is called."""
         import threading
         from http.server import ThreadingHTTPServer
@@ -234,15 +241,18 @@ class LiveNudgeTest(unittest.TestCase):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), OneCommand)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
-            with tempfile.TemporaryDirectory() as t:
+            with tempfile.TemporaryDirectory() as t, tempfile.TemporaryDirectory() as home:
                 env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "AIPERF"))}
-                env.update(HOME=t, ANTHROPIC_BASE_URL=f"http://127.0.0.1:{srv.server_port}", ANTHROPIC_API_KEY="none", NO_PROXY="127.0.0.1", AIPERF_HOOK_PROFILE="minimal")
+                env.update(HOME=home, ANTHROPIC_BASE_URL=f"http://127.0.0.1:{srv.server_port}", ANTHROPIC_API_KEY="none", NO_PROXY="127.0.0.1", AIPERF_HOOK_PROFILE="minimal")
                 subprocess.run(["claude", "-p", "/aiperf:perf make the job faster", "--plugin-dir", str(ROOT), "--allowedTools", "Bash"], cwd=t, env=env, stdin=subprocess.DEVNULL,
                                capture_output=True, timeout=90)
+                m = Mission(Path(t) / ".perf")
+                ended, ran = (m.status(), m.raw()["stopped_because"]), (m.root / "trace/001/log.jsonl").read_text()
         finally:
             srv.shutdown()
             srv.server_close()
-        self.assertIn("no mission is open, so nothing of this work", json.dumps([b.get("messages") for b in OneCommand.seen]))
+        self.assertEqual((ended[0], ended[1].split(".")[0]), ("stopped", "nothing was changed"))
+        self.assertIn("uname -a", ran)
 
 
 if __name__ == "__main__":

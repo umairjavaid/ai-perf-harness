@@ -1,6 +1,7 @@
 ---
 name: agent-and-retrieval-workloads
 description: Speeding up agents, multi-turn assistants and retrieval (RAG) pipelines. Use when one user task makes several model, tool or database calls.
+disable-model-invocation: true
 ---
 
 # Agent and retrieval workloads

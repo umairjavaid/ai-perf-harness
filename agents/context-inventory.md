@@ -1,13 +1,8 @@
 ---
 name: context-inventory
-description: Builds the system fingerprint (hardware, topology, versions, settings, model, workload) before anyone measures, and re-checks after upgrades.
-tools: Read, Grep, Glob, Bash, Write, Skill
+description: Builds the system fingerprint before anyone measures, and re-checks after upgrades.
+tools: Read, Grep, Glob, Bash, Write
 model: sonnet
-skills:
-  - system-inventory
-  - safe-execution
-  - multinode-measurement
-  - model-types
 ---
 
 # Context & Inventory
@@ -76,12 +71,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `system-inventory`
-- `safe-execution`
-- `multinode-measurement`
-- `model-types`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill system-inventory safe-execution multinode-measurement model-types`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

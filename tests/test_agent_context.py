@@ -27,16 +27,16 @@ def head(path):
 
 
 class TestAgentFiles(unittest.TestCase):
-    def test_every_agent_preloads_its_skills_and_may_load_more(self):
+    def test_every_agent_reads_its_skills_with_one_command_and_no_session_pays_for_the_list(self):
         roster = json.loads((ROOT / "spec/roster.json").read_text())
         want = {a["id"]: a["harness_skills"] for a in roster["agents"]}
         for p in (ROOT / "agents").glob("*.md"):
-            fm = head(p)
-            listed = re.findall(r"^  - (\S+)$", fm.split("\nskills:\n", 1)[1], re.M)
+            listed = re.search(r'scripts/perfctl\.py" skill ([\w -]+)`', p.read_text()).group(1).split()
             self.assertEqual(listed, want.get(p.stem, listed), p.stem)
-            self.assertTrue(listed, p.stem)
             self.assertTrue(all((ROOT / "skills" / s / "SKILL.md").exists() for s in listed), p.stem)
-            self.assertIn("Skill", re.search(r"^tools: (.*)$", fm, re.M).group(1).split(", "), p.stem)
+            self.assertIn("Bash", re.search(r"^tools: (.*)$", head(p), re.M).group(1).split(", "), p.stem)
+        for p in [*(ROOT / "skills").glob("*/SKILL.md"), *(ROOT / "commands").glob("*.md")]:
+            self.assertEqual("disable-model-invocation: true" in head(p), p.name != "perf.md", p)
 
     def test_harness_files_are_named_by_a_path_that_exists_for_the_user(self):
         """`rules/x` or `schemas/x` alone points into the user's project."""
@@ -145,16 +145,16 @@ class TestLiveContext(unittest.TestCase):
         added = next(json.dumps(b["messages"]) for b in manual if "This reads as a performance request" in json.dumps(b.get("messages")))
         self.assertNotIn("one change per contract", added.lower())  # the team's procedure is not in a session that does not use it
         self.assertNotIn("Regime table", added)
-        self.assertTrue(any("## Regime table" in json.dumps(b) for b in manual))  # listed by name only, and still preloaded by its agent
+        self.assertNotIn("amdahl-prioritization: ", added)  # no session pays for the list of skills
         main = next(b for b in Api.seen if "This reads as a performance request" in json.dumps(b.get("messages")))
         self.assertIn("aiperf:perf: ", json.dumps(main["messages"]))  # the skill the note names is one Claude can call
         sub = [b for b in Api.seen if "Level 2, method engine" in json.dumps(b.get("system"))]
         self.assertTrue(sub, "the diagnosis agent was never started")
         text = json.dumps(sub[0]["system"]) + json.dumps(sub[0]["messages"])
-        self.assertIn("## Regime table", text)  # from the regime-diagnosis skill
+        self.assertRegex(text, r"perfctl\.py\\+\" skill [\w -]*regime-diagnosis")
         self.assertIn(str(ROOT / "scripts/perfctl.py"), text)
         self.assertNotIn(VAR, text)
-        self.assertIn("Skill", [t["name"] for t in sub[0]["tools"]])
+        self.assertIn("Bash", [t["name"] for t in sub[0]["tools"]])
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ import sys
 
 from _common import at_least, block, disabled, mission_for, read_input
 
-from aiperf import ending, flags, light, nudge, snapshot
+from aiperf import ending, flags, light, nudge, snapshot, trace
 from aiperf.state import read_json
 
 
@@ -43,6 +43,13 @@ def main():
     if waiting(data):
         return
     m = mission_for(data)
+    if trace.on(m, data.get("session_id")):
+        back, line = trace.stop(m, data.get("session_id"), str(data.get("last_assistant_message") or ""), bool(data.get("stop_hook_active")))
+        if back:
+            block(back)
+        if line:
+            print(json.dumps({"systemMessage": line}))
+        return
     if not data.get("stop_hook_active"):
         gates(m)
     record(m, data)
@@ -79,7 +86,7 @@ def gates(m) -> None:
         # once per loss: after the reminder it is the user's choice, for example to go back to the old version
         if gone and first_time(m, "lost " + ",".join(sorted(f"{f}:{n}" for f, n in snapshot.lost(m).items()))):
             block(f"aiperf: {gone}. If the user asked for the old version, say so and stop again; this reminder comes once.")
-    if status != "active":
+    if status != "active" or m.tracing():
         return
     snapshot.note_call(m)
     oc = m.open_contracts()

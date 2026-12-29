@@ -1,6 +1,7 @@
 ---
 name: gpu-memory-management
 description: Fitting model and batch into GPU memory at least speed cost. Use on OOMs, fragmentation, or when memory limits batch size.
+disable-model-invocation: true
 ---
 
 # GPU memory management

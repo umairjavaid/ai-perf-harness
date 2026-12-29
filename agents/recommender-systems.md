@@ -1,13 +1,8 @@
 ---
 name: recommender-systems
 description: Tunes ranking and recommendation models whose cost is in large embedding tables.
-tools: Read, Grep, Glob, Bash, Edit, Write, Skill
+tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
-skills:
-  - model-types
-  - workload-memory-estimation
-  - storage-and-dataloader
-  - distributed-parallelism
 ---
 
 # Recommender Systems
@@ -76,12 +71,7 @@ Only when the machine and task match: models of the kind recommender. `perfctl r
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `model-types`
-- `workload-memory-estimation`
-- `storage-and-dataloader`
-- `distributed-parallelism`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill model-types workload-memory-estimation storage-and-dataloader distributed-parallelism`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

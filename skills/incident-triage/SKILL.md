@@ -1,6 +1,7 @@
 ---
 name: incident-triage
 description: Ranking likely causes of failures in AI jobs. Use after a failure or for training resilience.
+disable-model-invocation: true
 ---
 
 # Incident triage

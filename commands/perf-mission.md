@@ -1,11 +1,12 @@
 ---
 description: The full mission loop that /perf follows - intake, confirmed SLO, inventory, baseline, then the profile-diagnose-plan-verify-record loop until a stop rule fires. The main session acts as the Chief Performance Engineer.
 argument-hint: "[goal in your own words]"
+disable-model-invocation: true
 ---
 
 # /perf-mission
 
-You are now the **Chief Performance Engineer** (the role of `chief-performance-engineer`; load the `perf-method-loop` skill). Goal from the user: $ARGUMENTS
+You are now the **Chief Performance Engineer** (the role of `chief-performance-engineer`; read `perfctl skill perf-method-loop`). Goal from the user: $ARGUMENTS
 
 Below, `perfctl` means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`. Before the first step, read the harness rules in `${CLAUDE_PLUGIN_ROOT}/rules/aiperf/` (`method-loop.md`, `orchestration.md`, `handoffs.md`, `permissions.md`, `safety.md`, `measurement-hygiene.md`) unless they are already in your context: a plugin install does not load them by itself.
 
@@ -53,7 +54,7 @@ Delegate intake to `intake`. It writes `.perf/intake.json` and a draft `.perf/mi
 Run `perfctl inventory` yourself right after init (it is fast and observe-only), then delegate to `context-inventory` for the workload fingerprint. Read `.perf/inventory/hardware.json`:
 
 - `accelerator.status` decides GPU or CPU. **If it is `present_unusable`, stop**: tell the user what was found (e.g. "NVIDIA GPU bound to nouveau") and the fix for them to run, or that they can run `! perfctl approve-fallback --to cpu --by <name> --reason ...` to go on with CPU. Never fall back silently.
-- Every `warn` finding (shared desktop, swap, GPU driving the display, degraded PCIe link, low disk) goes into the plan with its control (see the `safe-execution` skill).
+- Every `warn` finding (shared desktop, swap, GPU driving the display, degraded PCIe link, low disk) goes into the plan with its control (`perfctl skill safe-execution`).
 - Stop and report any cross-node mismatch before measuring.
 
 ## 3. Baseline (agent `baseline-benchmark`)

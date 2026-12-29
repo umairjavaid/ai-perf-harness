@@ -1,6 +1,7 @@
 ---
 name: amdahl-prioritization
 description: Ranking bottlenecks by Amdahl ceiling to pick the single fix for this iteration, and estimating predicted gains. Use when choosing what to fix next or sizing a predicted effect.
+disable-model-invocation: true
 ---
 
 # Amdahl prioritization

@@ -1,6 +1,7 @@
 ---
 name: explain-results
 description: Turning the ledger and verdicts into a report at the right level. Use at the end of a mission or for a status update.
+disable-model-invocation: true
 ---
 
 # Explaining results

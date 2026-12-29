@@ -1,6 +1,7 @@
 ---
 name: storage-and-dataloader
 description: Feeding GPUs and checkpointing cheaply. Use when the job is I/O bound or checkpoints stall training.
+disable-model-invocation: true
 ---
 
 # Storage, data loading and checkpointing

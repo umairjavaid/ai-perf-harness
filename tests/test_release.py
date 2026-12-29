@@ -95,7 +95,7 @@ class UninstallTest(unittest.TestCase):
             data["files"][name] = hashlib.sha256(b"an earlier version").hexdigest()
         record.write_text(json.dumps(data))
         self.install()
-        self.assertIn("light route", (self.proj / ".claude/commands/perf.md").read_text())
+        self.assertIn("The one front door", (self.proj / ".claude/commands/perf.md").read_text())
         self.assertFalse((self.proj / ".claude/commands/perf-old.md").exists())
 
     def test_an_install_without_a_record_is_removed_too(self):

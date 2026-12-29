@@ -1,11 +1,8 @@
 ---
 name: research-scout
-description: Looks outside the team's playbook when it runs dry. Use when a bottleneck is parked, the stop check reports ideas exhausted, or before an upgrade.
-tools: Read, Grep, Glob, Bash, Write, Skill, WebSearch, WebFetch
+description: Looks outside the team's playbook when it runs dry.
+tools: Read, Grep, Glob, Bash, Write, WebSearch, WebFetch
 model: sonnet
-skills:
-  - symptom-tables
-  - system-inventory
 ---
 
 # Research Scout
@@ -65,10 +62,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `symptom-tables`
-- `system-inventory`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill symptom-tables system-inventory`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

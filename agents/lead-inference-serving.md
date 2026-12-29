@@ -1,10 +1,8 @@
 ---
 name: lead-inference-serving
-description: Division lead for 3.7 Inference & Serving (book ch. 15-19). Use with a Diagnosis work order to pick which specialists to wake, then again to merge their proposals into at most three ranked fixes.
-tools: Read, Grep, Glob, Write, Skill
+description: Division lead for 3.7 Inference & Serving.
+tools: Read, Grep, Glob, Bash, Write
 model: opus
-skills:
-  - amdahl-prioritization
 ---
 
 # Lead, 3.7 Inference & Serving
@@ -36,6 +34,8 @@ Rules you never break:
 ## Your role
 
 You lead the Inference & Serving division. You receive work orders from Diagnosis, wake only the agents in your division whose domain matches the regime, merge their proposals, remove duplicates and conflicts, and return at most three ranked fix proposals with predicted gains. Flag any proposal that needs another division.
+
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill amdahl-prioritization`. `perfctl skill` alone lists the others.
 
 ## Your division
 

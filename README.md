@@ -62,9 +62,9 @@ The option matters: Claude Code now starts in auto mode, which runs commands wit
 | a program that should stay on the CPU, on a machine with an NVIDIA GPU | add `"this is a CPU program, start with --device cpu"` |
 | training or a model server on one GPU (experimental) | `"python3 train.py --steps 200 is slow, losses.json must stay within 1%"` |
 
-**4. Confirm the goal.** Claude shows what it will time, what must stay the same, and one command that starts with `! python3` and ends with `confirm-slo --by <name>`. If the goal is right, type that line with your name. Claude cannot confirm it for you. It does not wait: until you confirm, the goal is provisional and the report says so. `confirm-slo --revoke` stops it.
+**4. Let it work, and approve commands as they come.** Claude measures, finds the largest part and changes it. Code writes down every command, number and version meanwhile. Your goal counts as Claude understood it, and the report says that nobody confirmed it. Leave the project's files alone meanwhile, and run nothing else that is heavy.
 
-**5. Let it work, and approve commands as they come.** Claude times the original, finds the largest part, changes it and has the new version checked. A version that is not faster, or gives another answer, is undone. Leave the project's files alone meanwhile, and run nothing else that is heavy.
+**5. The comparison.** When Claude is done, AIPERF runs the original and the changed versions in turn and compares their answers. A version that is not faster, or gives another answer, is taken out. This can take a few minutes.
 
 **6. Read the result.** The report is `.perf/reports/report.md`: every version, before and after, and what is left. Then read `git diff`, run the final version once on other input, and commit what you agree with. AIPERF commits and pushes nothing.
 
@@ -99,7 +99,7 @@ git add -A && git commit -m "Before AIPERF"
 claude --permission-mode default
 ```
 
-Then type `/aiperf:perf "python3 slow.py is slow, make it faster, out.json must stay the same"` and go on from step 4.
+Then type `/aiperf:perf "python3 slow.py is slow, make it faster, out.json must stay the same"` and go on from step 4 above.
 
 There is also [a sample that needs no model](examples/first_run/README.md), and [a small PyTorch text generator](examples/pytorch_text/README.md) that runs on the CPU.
 
@@ -136,18 +136,19 @@ perfctl report --print
 
 There are two ways to work. Both use the same `perfctl`, hooks and record.
 
-**`/perf`, the default on one machine.** One Claude does the work, because the full team was slow and used many tokens. For the largest part of the time, `perfctl next` names the one specialist that fits, and Claude calls it with a short brief from the record. It advises; Claude changes and `perfctl` checks. A specialist has not been tried in a real session yet. [Which problem leads to which agent](docs/ROUTES.md). For a system that Claude reaches only through commands, `start --system` keeps the same record, but `perfctl` cannot undo a change there.
+**`/perf`, the default on one machine.** One Claude does the work as it sees fit, because the full team was slow and used many tokens. Code keeps the record beside it: it opens before the first command and closes when the turn ends, with a verdict for each change. `/perf` names the guides that are nearest to your words, and each guide names the specialist to ask. For a system that Claude reaches only through commands, each change is judged from the numbers the system printed before and after it, and `perfctl` cannot undo a change there. This way of working has not been tried in a real session yet. [Which problem leads to which agent](docs/ROUTES.md).
 
 ```
 /perf "make this faster"
-  start    check the machine, set the goal          -> you confirm it, now or later
-  measure  time the original
-    time the parts -> change the largest -> check: timed again, answer compared
-    faster and the same: kept, and the parts are timed again
-    otherwise the best version comes back
-    until every part of a tenth or more was tried, or has a measured reason to stay
-  close    original and best timed once more in turn, then the report
+  record opened: your goal, a copy of the program
+    Claude measures, finds the cause, changes the largest part first
+    every command, time, number and version is written down
+  turn ends: original and changed versions run in turn, answers compared
+    faster and the same: kept. Otherwise the best version comes back
+  report: what was tried, before and after, what was not checked
 ```
+
+`perfctl start` opens a mission that judges every change on its own while the work goes on.
 
 **`/perf-team` and `/perf-mission`, the engineering team.** `/perf-team` is a small team for a hard problem on one machine. `/perf-mission` is the whole team, for several GPUs or nodes. Every change is a written experiment, and different agents diagnose, plan and judge it. This costs several times the tokens of `/perf`, and no test has shown yet that it finds more.
 
@@ -183,18 +184,18 @@ These rules are code in `perfctl` and the hooks, not advice in a prompt. "Team" 
 | Rule | `/perf` | Team | Enforced by |
 | --- | --- | --- | --- |
 | **You stay in charge** | | | |
-| No project change before you confirm the goal; changing the goal, guards or budget later withdraws your yes | before the original is measured; the goal may be provisional | yes | `pre_edit` and `pre_bash` hooks |
+| No project change before you confirm the goal; changing the goal, guards or budget later withdraws your yes | no: Claude starts at once, the original is kept, and the report says that nobody confirmed the goal | yes | `pre_edit` and `pre_bash` hooks |
 | Claude cannot confirm the goal or approve a live change | yes | yes | `pre_bash` and `pre_edit` hooks |
 | No `git push` and no change to a cluster, cloud, service or running container without your approval, in a project with a mission | yes | yes | `pre_bash` hook |
 | `sudo`, drivers, packages and reboots stay with you, also without a mission | yes | yes | `pre_bash` hook |
 | No missions without a person: auto mode, skipped permissions and `claude -p` are refused | yes | yes | `pre_bash` hook |
 | No load generator against a system that you, the goal or its own output call live, without your yes | yes | yes | `pre_bash` hook; it knows the common tools and words |
 | **A gain must be real** | | | |
-| No change before the original is measured; on the team route, before a contract is open | yes | yes | `pre_edit` and `pre_bash` hooks |
+| No change before the original is measured; on the team route, before a contract is open | the original is copied first and timed at the end | yes | `pre_edit` and `pre_bash` hooks |
 | Before and after use the same command and benchmark script | yes | yes | `perfctl check` and `verdict` compare a hash |
 | The gain must be larger than the noise. On `/perf` every gain also needs at least one round in which both versions run in turn, if they can be swapped; on the team route small ones do | yes | yes | `perfctl check`, `try` |
 | A different answer is dropped, however fast it is | yes | yes | `perfctl check` and `verdict`; only you can waive the check, on the team route |
-| Work that has to stay is accounted for: before a version is timed, `check` asks for times of the parts and where the new code still does that work. The answers are Claude's word | yes | no | `perfctl check` |
+| Work that has to stay is accounted for: before a version is timed, `check` asks for times of the parts and where the new code still does that work. The answers are Claude's word | only with `perfctl start` | no | `perfctl check` |
 | A dropped change to your project's files is undone, and your own edits stay | yes | yes | file copies in `.perf/snapshots/` |
 | A GPU run must really use the GPU, and one side may not be throttled alone | yes | yes | telemetry from the guard |
 | Claude's normal ways of editing results and history are blocked, and a changed record shows | yes | yes | hooks and `perfctl verify`; evidence, not a lock |
@@ -211,7 +212,7 @@ These rules are code in `perfctl` and the hooks, not advice in a prompt. "Team" 
 | Only specialists that fit the machine are called, once a mission's goal is confirmed and its hardware known | yes | yes | `pre_agent` hook |
 | Seven stop rules: target met, hardware limit, small gains, budget, no ideas, conflicting limits, broken measurements | no | yes | `perfctl stop-check` |
 
-**What is not enforced:** the order of work. On `/perf`, Claude is told to go from the largest part to the smallest. `perfctl` records whether each version was one change to the largest part, and the report counts it, but it refuses nothing because of the order. `perfctl close` sends Claude back, at most twice, while a part of a tenth or more was not tried or the largest one was given up after one try, so a mission can still end early. Keeping a record is not enforced either. Hooks also cannot see inside a program that Claude writes and runs. [REFERENCE.md](docs/REFERENCE.md) has every rule and [what the hooks cannot stop](docs/REFERENCE.md#what-the-hooks-cannot-stop).
+**What is not enforced:** the order of work and how the cause is found. On `/perf`, Claude is told to go from the largest part to the smallest, and nothing is refused because of the order. It can end early, with a large part left. After `/perf` code keeps the record, but it judges a change to a system only from numbers that the system printed before and after it. `perfctl decline` ends the record. Hooks also cannot see inside a program that Claude writes and runs. [REFERENCE.md](docs/REFERENCE.md) has every rule and [what the hooks cannot stop](docs/REFERENCE.md#what-the-hooks-cannot-stop).
 
 ## Hooks
 
@@ -257,7 +258,8 @@ Claude runs these for you, except the ones marked as yours. In a plugin install,
 | `perfctl session -- claude` | yours: starts Claude Code with one memory limit for everything it starts (needs a systemd user session) |
 | `perfctl confirm-slo`, `approve`, `allow-live-load`, `pause`, `resume` | yours only: confirm the goal, approve a live change or load on a live system, switch the edit gate off and on |
 | **`/perf`** | |
-| `perfctl start`, `measure` | opens a mission; times the original |
+| `perfctl finish` | compares the original and the changed versions of a program in turn and writes the report; the end of a turn runs it by itself when the program is quick |
+| `perfctl start`, `measure` | opens a mission that is judged step by step; times the original |
 | `perfctl time`, `where`, `left` | times the parts; profiles; lists what remains |
 | `perfctl check` | times a version, compares its answer, then keeps or undoes it |
 | `perfctl use N`, `use best`, `use original` | puts any version back, also after the mission |

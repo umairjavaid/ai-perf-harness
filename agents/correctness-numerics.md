@@ -1,10 +1,8 @@
 ---
 name: correctness-numerics
 description: Proves a faster system still gives the right answers.
-tools: Read, Grep, Glob, Bash, Edit, Write, Skill
+tools: Read, Grep, Glob, Bash, Edit, Write
 model: opus
-skills:
-  - numerical-correctness
 ---
 
 # Correctness & Numerics
@@ -63,9 +61,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `numerical-correctness`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill numerical-correctness`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

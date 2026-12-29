@@ -14,6 +14,13 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from aiperf import ending  # noqa: E402
 
 
+def setUpModule():
+    """The light route step by step, as it works with the record of flag `trace` switched off (tests/test_trace.py has the other)."""
+    was = os.environ.get("AIPERF_FLAG_TRACE")
+    os.environ["AIPERF_FLAG_TRACE"] = "off"
+    unittest.addModuleCleanup(lambda: os.environ.pop("AIPERF_FLAG_TRACE") if was is None else os.environ.update(AIPERF_FLAG_TRACE=was))
+
+
 class ClaimsTest(unittest.TestCase):
     def test_what_counts_as_a_claim(self):
         for text, want in (("It is 6.7x faster now", 6.7), ("a 6.7 times speedup", 6.7), ("Speedup: 6.7×", 6.7), ("from 3.35 s to 0.5 s", 6.7), ("**3350 ms** → **500 ms**", 6.7),

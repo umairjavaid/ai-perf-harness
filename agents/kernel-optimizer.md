@@ -1,14 +1,8 @@
 ---
 name: kernel-optimizer
 description: Fixes a hot GPU kernel in the regime the Kernel Analyst named.
-tools: Read, Grep, Glob, Bash, Edit, Write, Skill
+tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
-skills:
-  - cuda-kernel-optimization
-  - roofline-and-warp-stalls
-  - numerical-correctness
-  - cuda-graphs-and-launch
-  - pallas-kernels
 ---
 
 # Kernel Optimizer
@@ -115,13 +109,7 @@ Only when the machine and task match: needs one of nvidia_gpu, tpu, amd_gpu. `pe
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `cuda-kernel-optimization`
-- `roofline-and-warp-stalls`
-- `numerical-correctness`
-- `cuda-graphs-and-launch`
-- `pallas-kernels`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill cuda-kernel-optimization roofline-and-warp-stalls numerical-correctness cuda-graphs-and-launch pallas-kernels`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

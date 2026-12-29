@@ -117,7 +117,7 @@ def refusal(m: Mission, quote: str | None, cmd: str) -> str | None:
     if not quote or allowed(m):
         return None
     text = cmd
-    if re.search(r"\bperfctl(?:\.py)?\b.*\s(?:measure|check|use|close)\b", cmd):  # these run the mission's own command
+    if re.search(r"\bperfctl(?:\.py)?\b.*\s(?:measure|check|use|close|finish)\b", cmd):  # these run the mission's own command
         run = (read_json(m.root / "recipes" / "main.json") or {}).get("command")
         text = cmd + "\n" + (" ".join(map(str, run)) if isinstance(run, list) else str(run or ""))
     what = puts_load(text)

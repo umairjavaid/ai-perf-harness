@@ -1,6 +1,7 @@
 ---
 name: verification-verdict
 description: Judging a change against its contract with the identical recipe. Use after every after-run.
+disable-model-invocation: true
 ---
 
 # Verification and verdicts

@@ -1,6 +1,7 @@
 ---
 name: kv-cache-engineering
 description: Treating the KV cache as a first-class resource. Use on KV preemptions, low cache hit rate, or long-context serving.
+disable-model-invocation: true
 ---
 
 # KV cache engineering

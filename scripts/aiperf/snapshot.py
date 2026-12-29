@@ -167,16 +167,17 @@ def _listing(root: Path, extra: list[str], more: dict | None = None) -> list[str
     return sorted(found | set(more["files"] if more else []))
 
 
-def scan(m: Mission, n: int, keep: bool = True, deadline_s: float | None = None) -> dict:
-    """{path: {sha, size, mode, stamp}} for the project now; with keep, contents go into the store."""
-    root, objects = project(m), store(m) / "objects"
+def scan(m: Mission, n: int, keep: bool = True, deadline_s: float | None = None, known: dict | None = None, objects: Path | None = None) -> dict:
+    """{path: {sha, size, mode, stamp}} for the project now; with keep, contents go into the store, or into `objects` with `known` as the last look at the files."""
+    own, root, objects = objects is not None, project(m), objects or store(m) / "objects"
     c = read_json(m.contract_path(n)) or {}
     extra = [f for f in (c.get("change") or {}).get("files") or [] if isinstance(f, str)]
-    names, links = _listing(root, extra, also(m)), also(m).get("links")
+    more = {"ignored": True, "links": True, "folders": [], "submodules": False, "files": []} if own else also(m)
+    names, links = _listing(root, extra, more), more.get("links")
     if len(names) > MAX_FILES:
         raise Incomplete(f"the project holds more than {MAX_FILES} files; {_most(root, names)}")
-    known = {}
-    for phase in ("before", "after"):
+    known = dict(known or {})
+    for phase in () if own else ("before", "after"):
         known.update((manifest(m, n, phase) or {}).get("files") or {})
     files, total, t0 = {}, 0, time.time()
     for f in names:

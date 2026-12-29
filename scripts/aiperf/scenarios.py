@@ -27,7 +27,7 @@ def card(s: dict) -> str:
     t = s["tested"]
     return "\n".join([f"{s['title']} [{s['id']}]", f"Measure first: {s['first']}", "Then:",
                       *(f"- {r['if']} -> {r['cause']}. Fix: {r['fix']}." for r in s["read"]),
-                      f"Proof: {s['proof']}", f"Read if needed: skills {', '.join(s['more'])}. If two fixes did nothing: agent {s['stuck']}.",
+                      f"Proof: {s['proof']}", f"Read if needed: `perfctl skill {' '.join(s['more'])}`. If two fixes did nothing: agent {s['stuck']}.",
                       f"Tested: {LEVELS[t['level']]} ({t['note']})."])
 
 
@@ -142,5 +142,5 @@ def markdown() -> str:
         out += ["", f"<a id=\"{s['id']}\"></a>", f"## {s['title']}", "", f"**Often described as.** {', '.join(s['seen_as'])}.", "",
                 f"**Measure first.** {s['first']}", "",
                 "| Result | Points to | Kind of fix |", "| --- | --- | --- |", *(f"| {r['if']} | {r['cause']} | {r['fix']} |" for r in s["read"]),
-                "", f"**Proof.** {s['proof']}", "", f"**More.** Skills: {', '.join(f'`{k}`' for k in s['more'])}."]
+                "", f"**Proof.** {s['proof']}", "", f"**More.** `perfctl skill {' '.join(s['more'])}`."]
     return "\n".join(out)

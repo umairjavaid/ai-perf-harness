@@ -1,6 +1,7 @@
 ---
 name: regime-diagnosis
 description: Classifying a bottleneck into its regime (I/O, communication, host/launch, load imbalance, underutilized, latency, memory, compute, SLO bound) and confirming the root cause with a cheap discriminating experiment before any fix. Use after profiling and before proposing fixes.
+disable-model-invocation: true
 ---
 
 # Regime diagnosis

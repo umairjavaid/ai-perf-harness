@@ -1,6 +1,7 @@
 ---
 name: baseline-benchmarking
 description: Designing benchmarks that produce trustworthy numbers. Use before any change and for every before/after run.
+disable-model-invocation: true
 ---
 
 # Baseline and benchmarking

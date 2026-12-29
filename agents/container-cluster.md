@@ -1,10 +1,8 @@
 ---
 name: container-cluster
 description: Makes containerized GPU deployments reproducible and overhead-free and places jobs so no GPU idles.
-tools: Read, Grep, Glob, Bash, Edit, Write, Skill
+tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
-skills:
-  - gpu-runtime-config
 ---
 
 # Container & Cluster
@@ -80,9 +78,7 @@ Only when the machine and task match: needs container. `perfctl roster --applica
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `gpu-runtime-config`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill gpu-runtime-config`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

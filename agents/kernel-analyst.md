@@ -1,10 +1,8 @@
 ---
 name: kernel-analyst
-description: Places a hot kernel on the roofline and names its regime (underutilized, latency, memory or compute bound) before anyone edits it, then hands it to the right kernel agent.
-tools: Read, Grep, Glob, Bash, Write, Skill
+description: Places a hot kernel on the roofline and names its regime before anyone edits it, then hands it to the right kernel agent.
+tools: Read, Grep, Glob, Bash, Write
 model: opus
-skills:
-  - roofline-and-warp-stalls
 ---
 
 # Kernel Analyst
@@ -69,9 +67,7 @@ Only when the machine and task match: needs nvidia_gpu. `perfctl roster --applic
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `roofline-and-warp-stalls`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill roofline-and-warp-stalls`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

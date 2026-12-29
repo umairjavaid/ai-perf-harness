@@ -1,10 +1,8 @@
 ---
 name: regression-sentinel
 description: Catches performance regressions before users do with nightly and per-change benchmarks, scaling checks and bisection across code, driver and library changes.
-tools: Read, Grep, Glob, Bash, Edit, Write, Skill
+tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
-skills:
-  - baseline-benchmarking
 ---
 
 # Regression Sentinel
@@ -63,9 +61,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `baseline-benchmarking`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill baseline-benchmarking`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

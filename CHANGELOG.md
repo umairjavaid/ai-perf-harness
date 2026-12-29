@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- **Code keeps the record, Claude works freely** (D-038, on trial, not tried with a model yet). `/perf` opens the record before the first command; hooks enter every command, number and version; the end of the turn closes it with a verdict for each change (`aiperf/trace.py`, flag `trace`, on). `perfctl finish` compares the original and the changed versions of a program in turn; for a quick program the Stop hook does it by itself, at most three times for one request (flag `trace_loop`).
+- An independent checker reads the finished record once (`perfctl review`, flag `checker`, off).
+- `perfctl skill <name>` prints a skill, `perfctl how` the light route step by step.
 - **The first measurement leads on by itself** (D-037). The record of a system opens from plain sentences as well as JSON, and from a line of several commands (`aiperf/fields.py`). `/perf` goes on with a provisional goal until you confirm it, and the report says when nobody did. The first measurement of a system names the specialist that looks for the largest part. Flag `provisional_goal`, on. Not tried with a model yet.
 - `perfctl guard` looks at the machine first when there is no inventory. A mission that measured without a judged change is remembered with its numbers. A turn that ends before the first measurement is sent back once.
 - Book details that only the agents' files named are now in the skills (GPU process checkpoints, tensor memory, DP4A, decode kernels, compiler stages, SimpleFSDP and others). A test keeps it so. They were written from the book, not tried on hardware.
@@ -23,6 +26,8 @@
 - The report says what the answer check was: a comparison by perfctl, or only a field that the measuring command prints. It also says when the record was changed outside perfctl.
 
 ### Changed
+- `/perf` is short, and the lists of skills and of the other commands are no longer in every session. For the first request of a session, what AIPERF adds fell from about 28,600 to 10,100 characters (measured with a stand-in for the model). Agents read their skills with one command.
+- A `"unit"` printed beside a number in JSON is used, and a goal such as "time to first token must be under 200 ms" is no longer taken for a login.
 - Eighteen findings of an eighth independent review (`tests/test_review_eighth.py`). A change behind `docker exec`, `ssh` or `timeout`, or a `sed -i` in the same line, is never taken for the measurement. `check --outside` waits for the user's yes while the goal is provisional. `1.23k`, percentile rows, `min/avg/max` and "from 900 ms to 300 ms" are read right, and a target is left out when the field does not say its unit. More ordinary sentences say that a system is live, and "it doesn't serve live users" says that it is not.
 - After a third round of model sessions: a user who speaks of real traffic and asks for a fix gets the fix, and only a load test waits for their yes. A list of possible causes counts as reading. A refused text that names a human-only command says how to write it. A version whose rounds differ too much is no longer called a small gain. `start` names the reports of earlier missions. The line at the start of a session no longer makes Claude load `/perf` twice.
 - What a system prints makes it "live" only when it says so of itself. Help texts and lists of possible changes that mention production no longer refuse later benchmarks.

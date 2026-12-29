@@ -1,13 +1,8 @@
 ---
 name: collectives-network
 description: Makes multi-GPU and multi-node communication run near link speed.
-tools: Read, Grep, Glob, Bash, Edit, Write, Skill
+tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
-skills:
-  - nccl-and-collectives
-  - distributed-parallelism
-  - multinode-measurement
-  - cloud-fabrics-and-accelerators
 ---
 
 # Collectives & Network
@@ -93,12 +88,7 @@ Only when the machine and task match: at least 2 GPUs. `perfctl roster --applica
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `nccl-and-collectives`
-- `distributed-parallelism`
-- `multinode-measurement`
-- `cloud-fabrics-and-accelerators`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill nccl-and-collectives distributed-parallelism multinode-measurement cloud-fabrics-and-accelerators`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

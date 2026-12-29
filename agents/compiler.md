@@ -1,12 +1,8 @@
 ---
 name: compiler
 description: Gets the most out of torch.compile/XLA.
-tools: Read, Grep, Glob, Bash, Edit, Write, Skill
+tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
-skills:
-  - torch-compile-debugging
-  - tpu-xla-performance
-  - cloud-fabrics-and-accelerators
 ---
 
 # Compiler
@@ -73,11 +69,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `torch-compile-debugging`
-- `tpu-xla-performance`
-- `cloud-fabrics-and-accelerators`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill torch-compile-debugging tpu-xla-performance cloud-fabrics-and-accelerators`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

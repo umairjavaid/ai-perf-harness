@@ -245,6 +245,11 @@ def solve_gate(tmp: Path, case: dict) -> str:
         write_json(perf / "baseline.json", {"iteration": 0, "metric": "wall_seconds", "direction": "lower", "unit": "s", "median": 100.0, "noise_pct": 0.5, "set_at": "2026-01-01T00:00:00+00:00"})
         for path, doc in (case.get("then_writes") or {}).items():
             write_json(perf / path, override(read_json(perf / path) or {}, doc))
+    if case.get("trace"):  # the record that code opens with /perf (D-038): "marked" by code, or only claimed in mission.json
+        write_json(perf / "mission.json", dict(read_json(perf / "mission.json"), mode="trace", trace="001", status="active"))
+        write_json(perf / "approvals/mission.json", {"trace": {"folder": "001"}} if case["trace"] == "marked" else {})
+        with (perf / "status.jsonl").open("a") as f:
+            f.write(json.dumps({"status": "active", "at": "2026-01-01T00:00:00+00:00"}) + "\n")
     if case.get("approved"):
         must(ctl(perf, "approve", "--iteration", 1, "--command", case["approved"], "--by", "human", "--rollback", "undo", "--not-production"))
     if case.get("recipe"):

@@ -1,13 +1,8 @@
 ---
 name: generative-media
 description: Tunes diffusion and other generative image, video and audio models.
-tools: Read, Grep, Glob, Bash, Edit, Write, Skill
+tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
-skills:
-  - model-types
-  - torch-compile-debugging
-  - quantization-under-accuracy-floor
-  - workload-memory-estimation
 ---
 
 # Generative Media
@@ -76,12 +71,7 @@ Only when the machine and task match: models of the kind image_generation. `perf
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `model-types`
-- `torch-compile-debugging`
-- `quantization-under-accuracy-floor`
-- `workload-memory-estimation`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill model-types torch-compile-debugging quantization-under-accuracy-floor workload-memory-estimation`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

@@ -1,12 +1,8 @@
 ---
 name: guardrails-governance
 description: Approves or blocks any change by blast radius.
-tools: Read, Grep, Glob, Bash, Write, Skill
+tools: Read, Grep, Glob, Bash, Write
 model: sonnet
-skills:
-  - stop-and-anti-loop
-  - safe-execution
-  - team-handoff
 ---
 
 # Guardrails & Governance
@@ -65,11 +61,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `stop-and-anti-loop`
-- `safe-execution`
-- `team-handoff`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill stop-and-anti-loop safe-execution team-handoff`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

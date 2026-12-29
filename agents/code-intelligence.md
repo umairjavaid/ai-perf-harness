@@ -1,10 +1,8 @@
 ---
 name: code-intelligence
-description: Maps a hot spot to code. Use in the Diagnose step when the breakdown names a region but not where it lives.
-tools: Read, Grep, Glob, Bash, Write, Skill
+description: Maps a hot spot to code.
+tools: Read, Grep, Glob, Bash, Write
 model: sonnet
-skills:
-  - torch-compile-debugging
 ---
 
 # Code Intelligence
@@ -61,9 +59,7 @@ Every tool here is a real command or a file. If one is missing on this machine (
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `torch-compile-debugging`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill torch-compile-debugging`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

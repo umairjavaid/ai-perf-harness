@@ -1,6 +1,7 @@
 ---
 name: nccl-and-collectives
 description: Making collectives and point-to-point transfers run near link speed. Use when the job is communication bound or KV transfer is slow.
+disable-model-invocation: true
 ---
 
 # NCCL and collectives

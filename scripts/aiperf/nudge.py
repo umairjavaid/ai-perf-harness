@@ -112,6 +112,8 @@ def after(m: Mission, session: str | None, cmd: str, result=None) -> str | None:
     seen = read_json(f) if session and f.is_file() else None
     if seen is None or livecheck.only_reads(cmd):
         return None
+    if m.tracing():
+        return None  # aiperf/trace.py keeps this one
     mi = m.mission() if m.exists() else {}
     opened = mi.get("status") not in (None, "done", "stopped")
     if "perfctl" in cmd:

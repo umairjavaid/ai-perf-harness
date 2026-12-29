@@ -20,7 +20,7 @@ from .state import Damaged, Mission
 
 PROTECTED_FILES = {"baseline.json", "baselines.jsonl", "ledger.jsonl", "tried.jsonl", "delegations.jsonl", "confirmations.jsonl",
                    "captures.jsonl", "timings.jsonl", "left.json", "rounds.json", ".mission.lock", "intent.json", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "integrity.jsonl", "audit.jsonl", "status.jsonl", "unattended.jsonl", "briefs.jsonl", "readings.jsonl"}
-PROTECTED_DIRS = ("approvals", "verdicts", "inventory", "snapshots", "outputs", "provenance", "history")
+PROTECTED_DIRS = ("approvals", "verdicts", "inventory", "snapshots", "outputs", "provenance", "history", "trace")
 
 HARNESS = Path(__file__).resolve().parents[2]
 HARNESS_PARTS = {"scripts", "spec", "agents", "hooks", "rules", "skills", "commands", "schemas", "evals", "config"}
@@ -484,6 +484,8 @@ def decide(cmd: str, m: Mission, cwd: str | os.PathLike, method_gate: bool = Tru
         if judges_the_mission(p, m):
             return (f"aiperf: {p} is part of the harness that judges this mission, so it cannot change while the mission is active, "
                     "even under a contract. Improve the harness separately with /perf-improve.")
+    if mi.get("tracing"):
+        return None
     draft = mi["status"] == "draft"
     hit = next((p for p in paths if is_project_code(p, m)), None)
     if hit and not draft:

@@ -17,6 +17,13 @@ from aiperf.state import Mission  # noqa: E402
 RISE, FALL = nudge.MUST_NOT_RISE, nudge.MUST_NOT_FALL
 
 
+def setUpModule():
+    """The light route step by step, as it works with the record of flag `trace` switched off (tests/test_trace.py has the other)."""
+    was = os.environ.get("AIPERF_FLAG_TRACE")
+    os.environ["AIPERF_FLAG_TRACE"] = "off"
+    unittest.addModuleCleanup(lambda: os.environ.pop("AIPERF_FLAG_TRACE") if was is None else os.environ.update(AIPERF_FLAG_TRACE=was))
+
+
 class ReadingTest(unittest.TestCase):
     def test_numbers_are_read_as_a_person_reads_them(self):
         for text, name, value, unit in (

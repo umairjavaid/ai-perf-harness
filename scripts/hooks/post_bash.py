@@ -4,7 +4,7 @@ import json
 
 from _common import disabled, mission_for, read_input
 
-from aiperf import nudge
+from aiperf import nudge, trace
 
 
 def main():
@@ -16,12 +16,18 @@ def main():
         if nudge.called("/" + str(ti.get("skill") or "")):
             nudge.watch(data.get("session_id"), str(ti.get("args") or ""))
             (mission_for(data).root / nudge.DECLINED).unlink(missing_ok=True)
+            trace.begin(mission_for(data), data.get("session_id"), str(ti.get("args") or ""))
         return
     if data.get("agent_id") or not ti.get("command"):
         return
     m = mission_for(data)
     nudge.see(data.get("session_id"), data.get("tool_response"), ti["command"])
     if (m.root / nudge.DECLINED).exists():
+        return
+    if trace.on(m, data.get("session_id")):
+        say = trace.after(m, data)
+        if say:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": say}}))
         return
     nudge.note(m, data.get("session_id"), ti["command"], data.get("tool_response"))
     say = nudge.after(m, data.get("session_id"), ti["command"], data.get("tool_response"))

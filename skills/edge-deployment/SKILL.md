@@ -1,6 +1,7 @@
 ---
 name: edge-deployment
 description: Making a model fast and frugal on an edge device. Use when `perfctl platform` says edge-remote or the target is a board, phone or NPU.
+disable-model-invocation: true
 ---
 
 # Edge deployment

@@ -1,12 +1,8 @@
 ---
 name: deployment
-description: Gets a model serving correctly with sensible defaults (vLLM, SGLang, TensorRT-LLM, Dynamo, llm-d), then hands it to the loop.
-tools: Read, Grep, Glob, Bash, Edit, Write, Skill
+description: Gets a model serving correctly with sensible defaults, then hands it to the loop.
+tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
-skills:
-  - inference-serving-tuning
-  - workload-memory-estimation
-  - edge-deployment
 ---
 
 # Deployment
@@ -72,11 +68,7 @@ Only when the machine and task match: inference tasks. `perfctl roster --applica
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `inference-serving-tuning`
-- `workload-memory-estimation`
-- `edge-deployment`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill inference-serving-tuning workload-memory-estimation edge-deployment`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

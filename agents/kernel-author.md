@@ -1,12 +1,8 @@
 ---
 name: kernel-author
 description: Writes a new CUDA, Triton or CUTLASS kernel only when libraries and the compiler cannot reach the target, and proves it correct with Compute Sanitizer and a reference comparison before it is timed.
-tools: Read, Grep, Glob, Bash, Edit, Write, Skill
+tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
-skills:
-  - cuda-kernel-optimization
-  - roofline-and-warp-stalls
-  - numerical-correctness
 ---
 
 # Kernel Author
@@ -74,11 +70,7 @@ Only when the machine and task match: needs nvidia_gpu. `perfctl roster --applic
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `cuda-kernel-optimization`
-- `roofline-and-warp-stalls`
-- `numerical-correctness`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill cuda-kernel-optimization roofline-and-warp-stalls numerical-correctness`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

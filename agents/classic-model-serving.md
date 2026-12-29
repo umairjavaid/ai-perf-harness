@@ -1,13 +1,8 @@
 ---
 name: classic-model-serving
-description: Tunes servers for fixed-output models (classifiers, detectors, segmenters, embeddings, speech).
-tools: Read, Grep, Glob, Bash, Edit, Write, Skill
+description: Tunes servers for fixed-output models.
+tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
-skills:
-  - model-types
-  - inference-serving-tuning
-  - quantization-under-accuracy-floor
-  - numerical-correctness
 ---
 
 # Classic Model Serving
@@ -80,12 +75,7 @@ Only when the machine and task match: models of the kind classic_serving. `perfc
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `model-types`
-- `inference-serving-tuning`
-- `quantization-under-accuracy-floor`
-- `numerical-correctness`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill model-types inference-serving-tuning quantization-under-accuracy-floor numerical-correctness`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

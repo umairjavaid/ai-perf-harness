@@ -68,7 +68,7 @@ def _versions(m: Mission, unit: str) -> list:
     """Every version a light mission judged: what was slow, what changed and why, before and after, the answer, the decision."""
     L = ["## Every version", ""]
     rows = [light.in_order(read_json(p) or {}) for p in sorted((m.root / "verdicts").glob("[0-9]*.json"))]
-    if rows:
+    if rows and any(x is not None for x in rows):
         L += [f"{sum(x is True for x in rows)} of {len(rows)} were one change to the largest part that was still open.", ""]
     said = {"accept": "kept", "reject": "dropped, the best version was put back", "void": "not judged"}
     left = {x["version"] for x in light.still_there(m)}
@@ -100,7 +100,8 @@ def _versions(m: Mission, unit: str) -> list:
             L.append(f"- Doubt: {'; '.join(v['doubts'])}. Claude's reason, not checked: {v.get('because')}")
         L += [f"- Not measured alone: {x}" for x in v.get("disturbed") or []]
         if v.get("work_kept"):
-            L.append(f"- Work still done, as Claude stated: {'; '.join(v['work_kept'])}")
+            kept = "; ".join(v["work_kept"])
+            L.append(f"- Work that has to stay{'' if 'nobody stated' in kept else ', still done as Claude stated'}: {kept}")
         if v.get("applied"):
             L.append(f"- Commands that made it: {'; '.join(f'`{x}`' for x in v['applied'])}")
         if v.get("beside"):
@@ -134,7 +135,10 @@ def _versions(m: Mission, unit: str) -> list:
 
 
 def build(m: Mission) -> str:
+    from . import trace
     mi = m.mission()
+    if mi.get("mode") == trace.MODE:
+        return trace.report(m)
     slo = mi.get("slo") or {}
     unit = slo.get("unit") or (m.baseline() or {}).get("unit") or ""
     hist = read_jsonl(m.baselines_history_path)
@@ -208,7 +212,7 @@ def build(m: Mission) -> str:
     L.append("")
 
     if mi.get("mode") == "light":
-        return "\n".join(L + _versions(m, unit) + _footer(m, "Each version ran with the identical recipe under the resource guard."))
+        return "\n".join(L + _versions(m, unit) + _footer(m, "Each version ran with the identical recipe under the resource guard.") + (trace.trail(m) if mi.get("trace") else []))
     acc = [r for r in ledger if r.get("verdict") == "accept"]
     L += ["## Changes kept", ""]
     if not acc:

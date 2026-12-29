@@ -7,7 +7,18 @@ import sys
 
 from _common import ROOT, at_least, disabled, mission_for, read_input
 
-from aiperf import flags, intent, liveload, nudge
+from aiperf import flags, intent, liveload, nudge, trace
+
+
+def keep(m, session) -> None:
+    """Open the record before the first command (D-038), and name the guides that are near the goal."""
+    try:
+        if trace.begin(m, session, (nudge.watched(session) or {}).get("goal") or "") and flags.on("trace_guide"):
+            near = trace.nearest((nudge.watched(session) or {}).get("goal") or "")
+            if near:
+                print(near)
+    except Exception:  # noqa: BLE001  a record that fails must not keep the prompt back
+        pass
 
 
 def main():
@@ -20,6 +31,7 @@ def main():
         (mission_for(data).root / nudge.DECLINED).unlink(missing_ok=True)
         if hint := liveload.hint(prompt):
             print(hint)
+        keep(mission_for(data), data.get("session_id"))
     else:
         nudge.more(data.get("session_id"), prompt)  # "it serves live users" may come later
     if not at_least("standard"):

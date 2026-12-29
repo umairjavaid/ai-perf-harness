@@ -1,5 +1,6 @@
 ---
 description: Show the mission's state - SLO, baseline, recent iterations, open contracts and stop rules.
+disable-model-invocation: true
 ---
 
 `perfctl` below means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`.

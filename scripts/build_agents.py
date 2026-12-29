@@ -46,9 +46,9 @@ PERMISSION_TEXT = {
 }
 
 
-def skills_frontmatter(names: list) -> list:
-    """`skills:` makes Claude Code put the full text of each skill in the subagent's context when it starts."""
-    return ["skills:", *[f"  - {s}" for s in names]]
+def read_first(names: list) -> str:
+    """The skills are left out of every session's context (`disable-model-invocation`), which also keeps Claude Code from loading them with an agent. One command reads them."""
+    return f"Read them first, in one call: `python3 \"{HARNESS}/scripts/perfctl.py\" skill {' '.join(names)}`. `perfctl skill` alone lists the others."
 
 
 def paths_note() -> list:
@@ -115,14 +115,13 @@ def applies_section(a: dict) -> list:
 
 
 def short(text: str) -> str:
-    """The description Claude Code repeats in every request: what the agent does and when to use it, without the detail after a colon."""
-    head, _, use = text.partition(" Use ")
-    first = re.split(r": |(?<=\w)\. ", head, maxsplit=1)[0].rstrip(".")
-    return f"{first}." + (f" Use {use}" if use else "")
+    """The description Claude Code repeats in every request: what the agent does, and nothing more. When to call it stands in the guides, the commands and rules/aiperf/agents.md."""
+    first = re.split(r": |(?<=\w)\. ", text, maxsplit=1)[0].rstrip(".")
+    return re.sub(r"\s*\([^)]*\)", "", first) + "."
 
 
 def render_agent(a: dict, base: str, divisions: dict) -> str:
-    tools = TOOLS[a["permission"]] + ", Skill"
+    tools = TOOLS[a["permission"]]
     if a["id"] in WEB:
         tools += ", WebSearch, WebFetch"
     where = LEVEL_NAME[a["level"]]
@@ -134,7 +133,6 @@ def render_agent(a: dict, base: str, divisions: dict) -> str:
         f"description: {short(a['description'])}",
         f"tools: {tools}",
         f"model: {a['model']}",
-        *skills_frontmatter(a["harness_skills"]),
         "---",
         "",
         f"# {a['name']}",
@@ -168,9 +166,7 @@ def render_agent(a: dict, base: str, divisions: dict) -> str:
         "",
         "## Harness skills",
         "",
-        f"Their full text is loaded with you. If one is missing, read it at `{HARNESS}/skills/<name>/SKILL.md`; the other skills of the harness are there too.",
-        "",
-        *[f"- `{s}`" for s in a["harness_skills"]],
+        read_first(a["harness_skills"]),
         "",
         "## Hand-off output",
         "",
@@ -192,10 +188,9 @@ def render_lead(div_key: str, d: dict, base: str, lead_prompt: str, agents: dict
     return "\n".join([
         "---",
         f"name: {d['id']}",
-        f"description: Division lead for {div_key} {d['name']} (book ch. {d['chapters']}). Use with a Diagnosis work order to pick which specialists to wake, then again to merge their proposals into at most three ranked fixes.",
-        "tools: Read, Grep, Glob, Write, Skill",
+        f"description: Division lead for {div_key} {d['name']}.",
+        "tools: Read, Grep, Glob, Bash, Write",
         "model: opus",
-        *skills_frontmatter(LEAD_SKILLS),
         "---",
         "",
         f"# Lead, {div_key} {d['name']}",
@@ -209,6 +204,8 @@ def render_lead(div_key: str, d: dict, base: str, lead_prompt: str, agents: dict
         "## Your role",
         "",
         lead_prompt.strip().format(division=d["name"]),
+        "",
+        read_first(LEAD_SKILLS),
         "",
         "## Your division",
         "",

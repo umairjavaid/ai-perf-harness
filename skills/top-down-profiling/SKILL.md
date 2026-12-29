@@ -1,6 +1,7 @@
 ---
 name: top-down-profiling
 description: Top-down profiling from system timeline to kernel. Use when you need to know where the time goes.
+disable-model-invocation: true
 ---
 
 # Top-down profiling

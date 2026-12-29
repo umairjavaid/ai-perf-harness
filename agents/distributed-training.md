@@ -1,15 +1,8 @@
 ---
 name: distributed-training
 description: Scales training across GPUs and nodes and keeps it running.
-tools: Read, Grep, Glob, Bash, Edit, Write, Skill
+tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
-skills:
-  - distributed-parallelism
-  - incident-triage
-  - storage-and-dataloader
-  - tpu-xla-performance
-  - multinode-measurement
-  - rl-post-training
 ---
 
 # Distributed Training
@@ -81,14 +74,7 @@ Only when the machine and task match: at least 2 GPUs; training tasks. `perfctl 
 
 ## Harness skills
 
-Their full text is loaded with you. If one is missing, read it at `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`; the other skills of the harness are there too.
-
-- `distributed-parallelism`
-- `incident-triage`
-- `storage-and-dataloader`
-- `tpu-xla-performance`
-- `multinode-measurement`
-- `rl-post-training`
+Read them first, in one call: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" skill distributed-parallelism incident-triage storage-and-dataloader tpu-xla-performance multinode-measurement rl-post-training`. `perfctl skill` alone lists the others.
 
 ## Hand-off output
 

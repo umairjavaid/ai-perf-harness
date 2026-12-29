@@ -106,6 +106,40 @@ def in_words(text: str) -> dict:
     return out
 
 
+PAIR = re.compile(rf"([A-Za-z][\w./%() -]{{0,60}}?)\s*[:=]?\s+(?:(?:went|fell|dropped|rose|improved|changed|moved|goes)\s+)?(?:from\s+)?({_NUM})\s?({_UNIT})?\s*(?:-+>|=>|→|\bto\b)\s*({_NUM})\s?({_UNIT})?(?![\w.])")
+WAS, IS = re.compile(r"(?<![a-z])(?:before|old|previous)(?![a-z])", re.I), ("after", "new", "current")
+
+
+def pairs(text: str) -> dict:
+    """{name: {before, after, unit}} where a command that changed something says itself what a number was and is: "p99 latency 812 ms -> 640 ms", or `{"before": {"p99_ms": 812}, "after": ...}`."""
+    out: dict = {}
+    flat = _flat(whole_json(text) or {})
+    for k, v in flat.items():
+        for word in IS if WAS.search(k) else ():
+            other = WAS.sub(word, k)
+            if other in flat:
+                out.setdefault(re.sub(r"[._ ]{2,}", "_", WAS.sub("", k)).strip("._ "), {"before": v, "after": flat[other], "unit": None})
+    for name, a, u, b, w in PAIR.findall(text.replace("\\u2192", "→")):
+        known = next((x for x in (w, u) if x and any(p.search(x) for p in KINDS.values())), None)
+        if _name(name) and (u == w or not u or not w):
+            out.setdefault(_name(name), {"before": float(a.replace(",", "")), "after": float(b.replace(",", "")), "unit": known})
+    return out
+
+
+def same_number(name: str, unit: str | None, found: dict) -> str | None:
+    """The one of `found` ({name: {unit}}) that is about the same quantity as this field: the same words, or the only one of its kind."""
+    want = set(tokens(name.replace(".", "_"))) - EMPTY
+    alike = [k for k in found if set(tokens(k)) - EMPTY & want and want <= set(tokens(k)) and kind(k, found[k].get("unit")) in (kind(name, unit), None)]
+    of = [k for k in found if kind(name, unit) and kind(k, found[k].get("unit")) == kind(name, unit)]
+    return alike[0] if len(alike) == 1 else of[0] if len(of) == 1 else None
+
+
+def in_unit(value: float, name: str, unit: str | None, to_name: str, to_unit: str | None) -> float:
+    """A time in the unit of another field, where both say theirs."""
+    (of, have), (to, one) = _size(value, name, unit), _size(1.0, to_name, to_unit)
+    return have / one if of == to == "time" else value
+
+
 def whole_json(text: str) -> dict | None:
     """The output as one JSON object, also when it is written over several lines."""
     begin = text.find("{")
@@ -123,6 +157,7 @@ def read(text: str, several: bool = False) -> dict:
     is left out, because it may be about different things, unless the command ran `several` times in one line."""
     found: dict = {}
     rows: dict = {}
+    says: set = set()
     for line in text.splitlines():
         if line.lstrip().startswith("{"):
             try:
@@ -131,11 +166,16 @@ def read(text: str, several: bool = False) -> dict:
                 continue
             for k, v in (_flat(doc) if isinstance(doc, dict) else {}).items():
                 rows.setdefault(k, []).append(v)
+            says.add(doc.get("unit") if isinstance(doc, dict) and isinstance(doc.get("unit"), str) else None)
     found = {k: statistics.median(v) for k, v in rows.items()}
     if not found:
-        found = _flat(whole_json(text) or {})
+        whole = whole_json(text) or {}
+        found = _flat(whole)
+        says.add(whole.get("unit") if isinstance(whole.get("unit"), str) else None)
     if found:
-        return {k: {"value": v, "unit": None} for k, v in found.items()}
+        unit = next(iter(says)) if len(says) == 1 else None  # `{"ttft_p99": 298, "unit": "ms", "completed": 200}`: the unit belongs to the fields of its kind that do not say their own
+        own = lambda k: unit and kind(unit=unit) and kind(k) == kind(unit=unit) and not set(tokens(k.replace(".", "_"))) & set(LONG)  # noqa: E731
+        return {k: {"value": v, "unit": unit if own(k) else None} for k, v in found.items()}
     return {k: {"value": statistics.median(x[0] for x in v), "unit": v[0][1]} for k, v in in_words(text).items() if k and (len(v) == 1 or several and len({x[1] for x in v}) == 1)}
 
 

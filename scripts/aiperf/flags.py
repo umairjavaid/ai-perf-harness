@@ -31,9 +31,17 @@ FLAGS = {
     "open_record": ("off", "on"),
     # The light route goes on with an unconfirmed goal, marked as provisional in the record (D-037). "off" waits for the user, as the team routes always do.
     "provisional_goal": ("off", "on"),
+    # Code keeps the record from the moment /perf is typed, whatever Claude runs, and `perfctl finish` compares afterwards (D-038). "off" is the light route with its steps.
+    "trace": ("off", "on"),
+    # At the end of a turn a quick program is compared by code, without a step of Claude's (D-038). "off": Claude is asked once to run `finish`.
+    "trace_loop": ("off", "on"),
+    # With /perf the hook names the guides that are near the user's words (D-038).
+    "trace_guide": ("off", "on"),
+    # An agent that did not do the work reads the finished record once (D-038).
+    "checker": ("off", "on"),
 }
 
-DEFAULT = {"specialists": "on", "open_record": "on", "provisional_goal": "on"}  # every other flag starts off
+DEFAULT = {"specialists": "on", "open_record": "on", "provisional_goal": "on", "trace": "on", "trace_loop": "on", "trace_guide": "on"}  # every other flag starts off
 CONFIG = Path(__file__).resolve().parents[2] / "config" / "flags.json"
 
 

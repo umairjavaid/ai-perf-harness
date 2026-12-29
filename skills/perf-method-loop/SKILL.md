@@ -1,6 +1,7 @@
 ---
 name: perf-method-loop
 description: The seven-stage before/after loop every AI performance mission runs (inventory, baseline, profile, diagnose, plan, verify, record). Use when starting or resuming any optimization of training or inference speed, cost or efficiency.
+disable-model-invocation: true
 ---
 
 # The performance method loop

@@ -21,7 +21,24 @@ As a plugin, the commands carry its name: `/aiperf:perf`, `/aiperf:perf-status` 
 
 ## How a mission runs
 
-On one machine, `/perf` takes the **light route**: one agent, one change at a time, from the largest part to the smallest. perfctl measures, compares and keeps the best version:
+### `/perf`: Claude works, code keeps the record
+
+`/perf` opens the record before the first command (D-038, flag `trace`, on; `aiperf/trace.py`). Claude measures, finds the cause and changes things as it sees fit. The hooks write down:
+
+| When | What code does |
+| --- | --- |
+| `/perf` is typed | opens a mission in mode `trace` with your words as the goal and your number as the target, and copies the program's files |
+| before a command | notes the time, and stores a new version when files changed |
+| after a command | notes how long it took and the numbers it printed; when the same command ran before the last change, one line with both numbers |
+| the turn ends, a program changed | `perfctl finish`: the original and the changed versions in turn, answers compared, best version kept, report. For a quick program the hook runs it (flag `trace_loop`, at most three times for one request); otherwise Claude is asked once |
+| the turn ends, a system changed | a verdict for each change from what the system printed before and after it. perfctl repeats nothing there, and a change without numbers is "not judged" |
+| the turn ends, nothing changed | closes the record with Claude's last words as the reason |
+
+The list lies in `.perf/trace/NNN/`, the verdicts, ledger and report where the other modes keep them. `perfctl decline` keeps no record. With the flag `checker` (off), an agent that did not do the work reads the finished record (`perfctl review`), and its answer goes into the report. Set flags in `config/flags.json` or with `AIPERF_FLAG_<NAME>`.
+
+### The light route, step by step
+
+`perfctl start` opens a mission that judges each change while the work goes on (`perfctl how` prints the steps), and with `AIPERF_FLAG_TRACE=off` `/perf` reminds Claude of it. One agent, one change at a time, from the largest part to the smallest. perfctl measures, compares and keeps the best version:
 
 ```
 /perf "this report takes a minute, make it faster"
@@ -148,6 +165,9 @@ Single stages (inventory, baseline, profile, diagnose, plan, verify, one kernel)
 | `perfctl measure` | the baseline if there is none, the before profile and its breakdown, in one command |
 | `perfctl try [--judge]` | before and after runs in turn, the after profile, the mechanism metric and the verdict, in one command |
 | `perfctl close` | end a finished mission: status, memory and report |
+| `perfctl finish [--command C] [--output F] [--less none\|"what"]` | after `/perf`: compare the original and the changed versions in turn, check the answer, write the report |
+| `perfctl review` | the finished record, for an agent or person who did not do the work |
+| `perfctl skill [name ...]`, `perfctl how` | print skills, or their list; print the light route step by step |
 | `perfctl scenario [id]` | what to measure first for a symptom, how the result separates the causes, and the method for a problem that is not listed ([docs/SCENARIOS.md](SCENARIOS.md)) |
 | `perfctl checklist [--set id=met\|unmet\|na]` | quick wins for this machine and task |
 | `perfctl roster --applicable` | the agents that fit this machine and task |

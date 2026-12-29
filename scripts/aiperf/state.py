@@ -318,6 +318,11 @@ class Mission:
         first = [r["median"] for r in read_jsonl(self.baselines_history_path) if r.get("iteration") == 0]  # the last one: the original may be measured again
         return (conf.get("slo") or {}).get("target") is None and bool(first) and target == round(first[-1] * ratio, 6)
 
+    def tracing(self) -> bool:
+        """Is the open mission the record that code keeps after /perf (D-038)? The mark lies in approvals/, so an edit of mission.json cannot turn another mission into one."""
+        raw = read_json(self.mission_path) or {}
+        return raw.get("mode") == "trace" and bool(self.switches().get("trace")) and not self.switches().get("paused") and self.status() == "active"
+
     def mission(self) -> dict:
         """mission.json with the human-only switches laid over it.
 
@@ -341,7 +346,8 @@ class Mission:
         from . import flags
         m["provisional"] = flags.on("provisional_goal") and m.get("mode") == "light" and not conf and bool(prov.get("hash")) and prov["hash"] == confirmed_hash(m) and self._derived_target_holds(m, prov)
         m["provisional_over"] = bool(prov) and not conf and not m["provisional"]  # the goal was changed, the user took the yes back, or the switch is off
-        m["may_work"] = m["confirmed_by_user"] or m["provisional"]
+        m["tracing"] = m.get("mode") == "trace" and bool(sw.get("trace"))  # nothing is held back: code writes down what happens
+        m["may_work"] = m["confirmed_by_user"] or m["provisional"] or m["tracing"]
         sb = sw.get("sandbox") or {}
         m["environment"] = dict(m.get("environment") or {}, sandbox_host=bool(sb.get("host")),
                                 sandbox_kube_contexts=list(sb.get("kube_contexts") or []))
@@ -454,7 +460,7 @@ class Mission:
         dest = past / f"{max([int(p.name) for p in past.iterdir() if p.name.isdigit()], default=0) + 1:03d}"
         dest.mkdir()
         for p in sorted(self.root.iterdir(), key=lambda p: (p.name == "mission.json", p.name == "status.jsonl")):  # these two last, so an interrupted move can be finished by a second init
-            if p.name not in ("history", "bench", "recipes", "workload.json", ".gitignore"):
+            if p.name not in ("history", "trace", "bench", "recipes", "workload.json", ".gitignore"):
                 p.rename(dest / p.name)
         return dest
 
