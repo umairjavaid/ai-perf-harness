@@ -8,7 +8,7 @@ As a plugin, the commands carry its name: `/aiperf:perf`, `/aiperf:perf-status` 
 
 | Part | Count | Where |
 | --- | --- | --- |
-| Agents (6 levels, 7 stack divisions) | 39 agents + 4 division leads | `agents/`, generated from `spec/roster.json` |
+| Agents (6 levels, 7 stack divisions) | 39 agents + 4 division leads | `roles/`, generated from `spec/roster.json` |
 | Skills (method loop + domain playbooks) | 45 skills | `skills/` |
 | Slash commands | 11 commands | `commands/` |
 | Hooks | 11 hook scripts on 7 events | `hooks/hooks.json`, `scripts/hooks/` |
@@ -34,7 +34,7 @@ As a plugin, the commands carry its name: `/aiperf:perf`, `/aiperf:perf-status` 
 | the turn ends, a system changed | a verdict for each change from what the system printed before and after it. perfctl repeats nothing there, and a change without numbers is "not judged" |
 | the turn ends, nothing changed | closes the record with Claude's last words as the reason |
 
-The list lies in `.perf/trace/NNN/`, the verdicts, ledger and report where the other modes keep them. `perfctl decline` keeps no record. With the flag `checker` (off), an agent that did not do the work reads the finished record (`perfctl review`), and its answer goes into the report. Set flags in `config/flags.json` or with `AIPERF_FLAG_<NAME>`.
+The list lies in `.perf/trace/NNN/`, the verdicts, ledger and report where the other modes keep them. Write that you want no record, and none is kept; Claude cannot decide that. AIPERF says nothing about how to work (flag `quiet`, on; D-039); with `quiet` off it prints principles, names near guides and remarks on numbers. A small change of rounding needs your yes before it is tried, or with the flag `try_inexact` before it stays. With the flag `checker` (off), an agent that did not do the work reads the finished record (`perfctl review`), and its answer goes into the report. Set flags in `config/flags.json` or with `AIPERF_FLAG_<NAME>`.
 
 ### The light route, step by step
 
@@ -167,6 +167,7 @@ Single stages (inventory, baseline, profile, diagnose, plan, verify, one kernel)
 | `perfctl close` | end a finished mission: status, memory and report |
 | `perfctl finish [--command C] [--output F] [--less none\|"what"]` | after `/perf`: compare the original and the changed versions in turn, check the answer, write the report |
 | `perfctl review` | the finished record, for an agent or person who did not do the work |
+| `perfctl agent [name]` | print an agent's instructions, or the list; agents are called through the one entry `specialist` |
 | `perfctl skill [name ...]`, `perfctl how` | print skills, or their list; print the light route step by step |
 | `perfctl scenario [id]` | what to measure first for a symptom, how the result separates the causes, and the method for a problem that is not listed ([docs/SCENARIOS.md](SCENARIOS.md)) |
 | `perfctl checklist [--set id=met\|unmet\|na]` | quick wins for this machine and task |

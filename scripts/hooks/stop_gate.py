@@ -43,6 +43,7 @@ def main():
     if waiting(data):
         return
     m = mission_for(data)
+    trace.recover(m)
     if trace.on(m, data.get("session_id")):
         back, line = trace.stop(m, data.get("session_id"), str(data.get("last_assistant_message") or ""), bool(data.get("stop_hook_active")))
         if back:

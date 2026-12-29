@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render agents/*.md and rules/aiperf/agents.md from spec/roster.json.
+"""Render roles/*.md, agents/specialist.md and rules/aiperf/agents.md from spec/roster.json.
 
 spec/roster.json is the single source of truth for the agents and the division leads.
 Run after editing the roster:  python3 scripts/build_agents.py
@@ -14,7 +14,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = ROOT / "spec"
-AGENTS = ROOT / "agents"
+AGENTS = ROOT / "roles"          # one file per agent, read by `perfctl agent <name>` when it is called
+LISTED = ROOT / "agents" / "specialist.md"  # the only one that Claude Code lists in every request (D-039)
 RULE = ROOT / "rules" / "aiperf" / "agents.md"
 
 CLASS_NAME = {"O": "observe", "S": "sandbox", "L": "live"}
@@ -227,12 +228,34 @@ def render_lead(div_key: str, d: dict, base: str, lead_prompt: str, agents: dict
     ])
 
 
+def render_listed() -> str:
+    return "\n".join([
+        "---",
+        "name: specialist",
+        "description: Any AIPERF agent. Start the prompt with its name; a guide names it, `perfctl agent` lists them.",
+        "tools: Read, Grep, Glob, Bash, Edit, Write, WebSearch, WebFetch",
+        "model: inherit",
+        "---",
+        "",
+        "# Specialist",
+        "",
+        "Your prompt starts with the name of one agent of the AIPERF team, such as `diagnosis` or `collectives-network`. Before anything else run",
+        "",
+        f"`python3 \"{HARNESS}/scripts/perfctl.py\" agent <that name>`",
+        "",
+        "What it prints is your role: its rules, tools, limits and form of answer hold for you as if they stood here. An agent of the class \"observe\" changes nothing in the project. If the prompt names no agent, run the command without a name, "
+        "take the one that fits the question and say which one you took.",
+        "",
+    ])
+
+
 def render_rule(roster: dict) -> str:
     agents = roster["agents"]
     rows = ["# AI-perf agent roster", "",
             "Generated from `spec/roster.json` by `scripts/build_agents.py`. Do not edit by hand.", "",
-            "Agents are invoked with the Agent tool. With the plugin installed, use the plugin-scoped name, for example",
-            "`Agent(subagent_type: \"aiperf:diagnosis\", prompt: \"...\")`. A manual install uses the bare name.", ""]
+            "All are called through one entry of the Agent tool, so that their list costs nothing while nobody needs it. The prompt starts with the agent's name:",
+            "`Agent(subagent_type: \"aiperf:specialist\", prompt: \"diagnosis: ...\")`. A manual install uses the bare name `specialist`.",
+            "`perfctl agent <name>` prints an agent's instructions.", ""]
     order = ["L0", "L1", "L2", "L3", "L4", "L5"]
     for lv in order:
         group = [a for a in agents if a["level"] == lv]
@@ -263,6 +286,7 @@ def build() -> dict[Path, str]:
         if d.get("lead"):
             files[AGENTS / f"{d['id']}.md"] = render_lead(k, d, base, lead, by_id)
     files[RULE] = render_rule(roster)
+    files[LISTED] = render_listed()
     return files
 
 
@@ -285,13 +309,13 @@ def main() -> int:
     files = build()
     if "--check" in sys.argv:
         stale = [str(p.relative_to(ROOT)) for p, txt in files.items() if not p.exists() or p.read_text() != txt]
-        extra = [str(p.relative_to(ROOT)) for p in AGENTS.glob("*.md") if p not in files]
+        extra = [str(p.relative_to(ROOT)) for p in [*AGENTS.glob("*.md"), *LISTED.parent.glob("*.md")] if p not in files]
         if stale or extra:
             print("out of sync with spec/roster.json:", *stale, *(f"{e} (not in roster)" for e in extra), sep="\n  ")
             return 1
         print(f"ok: {len(files)} files in sync")
         return 0
-    for p in AGENTS.glob("*.md"):
+    for p in [*AGENTS.glob("*.md"), *LISTED.parent.glob("*.md")]:
         if p not in files:
             p.unlink()  # an agent removed from the roster
     for p, txt in files.items():

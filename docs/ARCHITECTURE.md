@@ -70,6 +70,8 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 | Plain-words performance requests pointed to `/perf` when no mission is open; optional one-time stop of the first edit (flag `mission_gate`) | `aiperf/intent.py`, `prompt_submit` hook | Implemented; English word list, advice only by default; effect on a model not measured yet |
 | No project change while a mission is open and its goal is unconfirmed or changed after confirmation; a light mission may go on with a provisional goal, marked in the record and the report (D-037) | `pre_edit` and `pre_bash` hooks, `aiperf/shellwrite.py: unconfirmed`, `aiperf/state.py: may_work` | Implemented |
 | The record that code keeps after `/perf`: opened before the first command, every command, number and version entered, closed at the end of the turn with a verdict for each change (D-038) | `aiperf/trace.py`, `perfctl finish`, `prompt_submit`, `pre_bash`, `post_bash` and `stop_gate` hooks (flags `trace`, `trace_loop`, `trace_guide`) | Implemented; tested by script, not yet in a real session |
+| A quiet route: no advice during the work; one listed agent for all 43 (D-039) | flag `quiet`, `agents/specialist.md`, `perfctl agent`, `aiperf/delegation.py: typed` | Implemented; tested by script, not yet in a real session |
+| Protections stay on where others use the system | `aiperf/liveload.py: protects_others`, `pre_bash` hook | Implemented; works from a list of words |
 | An agent that did not do the work reads the finished record | `perfctl review` (flag `checker`) | Implemented, off by default; not tried with a model |
 | With flag `trace` off: the record of a system opens from its first benchmark: numbers in JSON or sentences, the field and the target from the user's words | `post_bash` hook, `aiperf/nudge.py`, `aiperf/fields.py` | Implemented; checked with made-up and recorded output, not yet in a real session |
 | Shell writes held to the edit rules | `aiperf/shellwrite.py`, `pre_bash` hook | Implemented, including git commands that change the working tree, downloads and archives; cannot see writes made inside a program |
@@ -80,7 +82,7 @@ The orchestrator is the engineer's own Claude Code session playing the Chief Per
 
 - **Skills:** 45 playbooks in `skills/` (method loop plus domain playbooks such as NCCL, KV cache, storage and dataloader).
 - **Commands:** 11 in `commands/`, with `/perf` as the front door.
-- **Rules:** 8 files in `rules/aiperf/` (a manual install loads only `always.md` into every session; the team commands read the rest). **Schemas:** 8 (breakdown, contract, hand-off, mission, proposal, recipe, run, work order) in `schemas/`. **Contexts:** 4 in `contexts/`.
+- **Rules:** 8 files in `rules/aiperf/` (a manual install loads only `always.md` into every session; the team commands read the rest). **Schemas:** 8 (breakdown, contract, hand-off, mission, proposal, recipe, run, work order) in `schemas/`. **Contexts:** 5 in `contexts/`.
 - **MCP servers:** none. `.claude-plugin/plugin.json` declares skills and commands; agents and hooks load by convention.
 - **Tests:** 668 unit tests, 639 labelled engine eval cases (636 pass; the 3 failures are documented gaps in the heavy-job gate), a demo mission, CI on Python 3.9 and 3.12.
 - **Benchmark:** lives in the separate repo `umairjavaid/aiperf-bench` and drives this harness from outside.

@@ -192,6 +192,8 @@ def scan(m: Mission, n: int, keep: bool = True, deadline_s: float | None = None,
         old = known.get(f)
         if st.st_size > MAX_FILE:
             row["sha"] = f"unstored:{st.st_size}:{st.st_mtime_ns}"
+        elif own and redact.SECRET_FILES.match(p.name):  # a folder without git lists such files too
+            row["sha"] = f"unstored:{st.st_size}:{st.st_mtime_ns}"
         elif old and old["stamp"] == stamp and (objects / old["sha"]).exists():
             row["sha"] = old["sha"]
         else:
@@ -310,6 +312,15 @@ def before_edit(m: Mission, path: Path, text: str = "", removes: bool = False) -
                 "So the change could not be undone. Put the setting in another file, or ask the user to make this change")
     _cover(m, {f: _copy(m, real) if real.exists() else None})
     return None
+
+
+def leaves_the_project(m: Mission, path: Path) -> str | None:
+    """Why a write to this path cannot be put back: it goes through a link in the project to a file outside. Holds in every mode."""
+    root, real = project(m), path.resolve()
+    if real == root or root in real.parents or root not in Path(os.path.abspath(path)).parents or not real.exists():
+        return None
+    return (f"{path} is reached through a link in the project but lies outside it ({real}), so it could not be put back. "
+            "Give the program a copy inside the project, or ask the user")
 
 
 def note_written(m: Mission, n: int, files) -> None:

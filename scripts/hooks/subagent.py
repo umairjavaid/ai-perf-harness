@@ -25,6 +25,7 @@ def main():
     event, at = data.get("hook_event_name"), data.get("agent_type") or ""
     if not delegation.role_of(at, roster.agent_ids()):
         return
+    at = delegation.of_agent(m.delegations(), at, data.get("agent_id"))
     row = {"phase": "started" if event == "SubagentStart" else "finished", "agent_type": at, "agent_id": data.get("agent_id"),
            "at": now_iso(), "at_ns": delegation.now_ns(), "session_id": data.get("session_id")}
     if event == "SubagentStop":

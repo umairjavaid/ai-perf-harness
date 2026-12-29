@@ -7,28 +7,10 @@ argument-hint: "[goal in your own words]"
 
 Goal from the user: $ARGUMENTS
 
-`perfctl` below means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`.
+**Do this work as you would without AIPERF.** Its code writes down every command, number and version by itself, and compares the original with your version when your turn ends. There is nothing to open, save or confirm.
 
-**Work as you see fit; AIPERF's code keeps the record.** It writes down each command, its time and the numbers it prints, and a copy of every version of the program. You open nothing and save nothing. When you end your turn it runs the original and your versions in turn, compares their answers and gives you the result to pass on. In a system reached only through commands it takes the numbers that the system printed before and after each change.
+Yours to use when you want: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py" scenario` lists guides to causes and fixes, `... scenario <id>` prints one, and each names an agent that knows the field. Values in them are places to start; a measurement here decides.
 
-What decides the result is yours:
+Needs the user's yes: load on a system that serves live users, sudo, drivers, reboots, changes to a live system, and what cannot be undone. Run model servers, training and other heavy jobs with `... perfctl.py guard --memory-gb N --device gpu|cpu -- <command>`, never in the background.
 
-1. **Measure first**, with the command that shows what the user cares about, on a real workload. In a system, look once at every layer with commands that only read: the work, its limits, the host, the devices, storage, network.
-2. **Find where the time goes** before the first change: time the parts, or read the system's own report. Before you aim at a number, compare it with the hardware's limit (the least work there is, divided by the measured rate); a target beyond that is not tried: tell the user both numbers.
-3. **One change at a time, the largest part first.** Measure with the same command after each one. What did not help is taken back.
-4. **The same work and the same answer.** Making the work faster is the job; skipping, shortening, sampling or storing it needs the user's yes.
-5. **When you have measured, read the one guide that fits**: `perfctl scenario` lists them, `perfctl scenario <id>` prints one. It says how to tell the causes apart, which fixes work, and which specialist knows more. Call that agent when the largest part is in its field, or after two changes without a gain.
-6. **Say only what was measured**, with its number: what you changed, before and after, what is left. What you did not measure is a guess, and you call it that.
-
-Start now, with a goal as you understand it, said in one sentence. Do not wait for a confirmation: nobody confirmed the goal, and the report says so. The user wants no record: `perfctl decline`.
-
-| Another path | Read this file first |
-| --- | --- |
-| Several GPUs or nodes, or "use the full team" | `${CLAUDE_PLUGIN_ROOT}/commands/perf-mission.md`; one machine: `perf-team.md` beside it |
-| A failure explained (hang, OOM, NaN, crash, XID) | `perf-incident.md` |
-| A size, cost or hardware estimate, nothing run | `perf-estimate.md` |
-| A model to serve, and nothing serves it yet | `perf-deploy.md` |
-| A check that nothing got slower | `perf-regression.md` |
-| Each change judged while the work goes on | `perfctl how` |
-
-**Safety, always.** No load on a system that serves live users: say why, and offer a copy, a replay or the numbers it has recorded already. Only the user can allow it. Model servers, training and other heavy jobs run through `perfctl guard --memory-gb N --device gpu|cpu -- <command>`, never in the background. sudo, drivers, reboots and changes to a live system are the user's: give them the command. A GPU that is present but unusable is a stop, not a reason to use the CPU. Ask before anything that changes accuracy or cannot be undone.
+Another kind of work has its own file in `${CLAUDE_PLUGIN_ROOT}/commands/`: several GPUs or nodes or "use the full team" `perf-mission.md`, a failure to explain `perf-incident.md`, an estimate only `perf-estimate.md`, a model to serve `perf-deploy.md`, a check for regressions `perf-regression.md`.

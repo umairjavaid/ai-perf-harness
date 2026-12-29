@@ -73,6 +73,15 @@ def wanted(prompt: str) -> str | None:
     return " ".join((words + (than_now.group() if than_now else "")).split()).rstrip(".,")
 
 
+NO_RECORD = re.compile(r"\b(?:do\s+not|don['’]?t|no\s+need\s+to)\s+(?:keep|write|make|open|want|need|start)\s+(?:an?|any|the|your)?\s*(?:aiperf\s+|perfctl\s+)?(?:records?|reports?)\b|\b(?:want|with|need)\s+no\s+(?:aiperf\s+)?records?\b"
+                       r"|\bwithout\s+(?:an?\s+|any\s+|the\s+)?(?:aiperf\s+)?records?\b(?!\s+of)|\b(?:perfctl(?:\.py)?\s+decline|stop\s+(?:the\s+)?recording)\b", re.I)
+
+
+def wants_no_record(prompt: str) -> bool:
+    """Only the user's own words switch the record off. Claude once read a line that explained how, and did it four times."""
+    return bool(NO_RECORD.search(prompt))
+
+
 def watch(session: str | None, prompt: str = "") -> None:
     """/perf was called in this session."""
     if session:

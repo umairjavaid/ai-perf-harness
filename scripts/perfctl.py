@@ -956,7 +956,7 @@ def _refuse_without_roles(m: Mission) -> None:
         print(f"perfctl: warning: {w}", file=sys.stderr)
     if gone:
         sys.exit("perfctl: refused: these method-engine roles have not finished with an answer since the last verdict: "
-                 + "; ".join(f"{r} {why}" for r, why in gone) + ". Delegate them with the Agent tool (subagent_type aiperf:<role>) "
+                 + "; ".join(f"{r} {why}" for r, why in gone) + ". Delegate them with the Agent tool (subagent_type aiperf:specialist, the prompt starts with the role's name) "
                  "and let each finish; a request alone, an agent that failed or one that answered nothing does not count. The "
                  "orchestrator may not do diagnosis, planning or verification itself. (thresholds.required_delegations; "
                  "`perfctl delegations` shows the record)")
@@ -2416,6 +2416,17 @@ def _light_goal(a) -> tuple[dict, list]:
 
 
 def cmd_start(a, m: Mission):
+    """Open a light mission. One that is refused leaves the record that code keeps as it was."""
+    d = trace.folder(m) if m.tracing() else None
+    try:
+        _start(a, m)
+    except SystemExit:
+        if d and (d / "closed.json").exists() and not (m.exists() and m.status() in ("draft", "active")):
+            trace.reopen(m, d)
+        raise
+
+
+def _start(a, m: Mission):
     """Open a light mission in one command: machine check, goal, recipe and its preflight. The user then confirms the goal once."""
     from aiperf import doctor, recipes, scenarios
     if a.system and a.output:
@@ -3382,6 +3393,17 @@ def _text(name: str) -> str:
     return text.replace("${CLAUDE_PLUGIN_ROOT}", str(root)).strip()
 
 
+def cmd_agent(a, m: Mission):
+    """An agent's instructions, printed for the agent itself: Claude Code lists one entry for all of them."""
+    here = Path(__file__).resolve().parents[1] / "roles"
+    name = (a.name or "").split(":")[-1].strip().lower()
+    if not name or not (here / f"{name}.md").is_file() or "/" in name:
+        rows = [f"{p.stem}: {re.search(r'^description: (.*)$', p.read_text(encoding='utf-8'), re.M).group(1)}" for p in sorted(here.glob("*.md"))]
+        (sys.exit if name else print)((f"perfctl: there is no agent {name!r}. " if name else "") + "Agents, called with the Agent tool, subagent_type aiperf:specialist, the prompt starts with the name:\n" + "\n".join(rows))
+        return
+    print(_text(f"roles/{name}.md"))
+
+
 def cmd_skill(a, m: Mission):
     """A skill's text, when a guide or an agent names it: the 45 of them are not in every session's context."""
     all_ = sorted(p.parent.name for p in (Path(__file__).resolve().parents[1] / "skills").glob("*/SKILL.md"))
@@ -3390,6 +3412,7 @@ def cmd_skill(a, m: Mission):
     if gone or not names:
         (sys.exit if gone else print)((f"perfctl: there is no skill {gone[0]!r}. " if gone else "") + "Skills: " + ", ".join(all_))
         return
+    print("Settings and rules of thumb below are places to start. Only a measurement on this system decides, and a part that is not the user's to change is handed over, not worked around.\n")
     print("\n\n".join(_text(f"skills/{x}/SKILL.md") for x in names))
 
 
@@ -3425,7 +3448,7 @@ def cmd_finish(a, m: Mission):
     try:
         trace.give_way(m, "`perfctl finish` compares its versions in a mission of their own")
         trace.put(m, d, 0, leave)
-        _step(m, "start", goal[:200], "--run", cmd, "--output", a.output or outputs.PRINTED, "--keep", "all the work that the original program did", *target,
+        _step(m, "start", goal[:200], "--run", cmd, "--output", a.output or trace.result_file(d, cmd) or outputs.PRINTED, "--keep", "all the work that the original program did", *target,
               *[x for k in ("compare", "rtol", "metric", "unit", "better") if getattr(a, k) is not None for x in (f"--{k}", str(getattr(a, k)))], *[x for g in a.guard or [] for x in ("--guard", g)])
         write_json(m.mission_path, dict(read_json(m.mission_path), trace=d.name))
         if a.build and a.build != "none":
@@ -3462,7 +3485,7 @@ def _finished(a, m: Mission, d: Path, last: int, todo: list, cmd: str) -> None:
     for p in sorted((m.root / "verdicts").glob("[0-9]*.json")):
         v = read_json(p) or {}
         o = v.get("outcome") or {}
-        L.append(f"- {v['change'][:160]}: {({'accept': 'faster, and the answer is the same', 'reject': 'not kept', 'void': 'not judged'})[v['verdict']]}"
+        L.append(f"- {v['change'][:160]}: {({'accept': 'faster, and the answer is the same' if not v.get('doubts') else 'faster, and the compared output is the same', 'reject': 'not kept', 'void': 'not judged'})[v['verdict']]}"
                  + (f"; {o['before']['median']:.4g} to {o['after']['median']:.4g} {unit} ({o['gain_pct']:+.1f}%)" if o else "") + ("" if v["verdict"] == "accept" else f". {v.get('reason')}")
                  + "".join(f". Doubt, tell the user: {x}" for x in v.get("doubts") or []))
     if final:
@@ -3786,6 +3809,7 @@ def main(argv=None):
     s.add_argument("--metric", help="field that the command prints as JSON (default: perfctl times the command)"); s.add_argument("--unit"); s.add_argument("--better", choices=["lower", "higher"])
     s.add_argument("--guard", action="append", metavar="NAME=KIND:LIMIT"); s.add_argument("--at-stop", action="store_true", help=argparse.SUPPRESS); s.set_defaults(f=cmd_finish)
     s = sub.add_parser("review", help="what an agent that did not do the work reads to check the finished record"); s.set_defaults(f=lambda a, m: print(trace.review(m)))
+    s = sub.add_parser("agent", help="print an agent's instructions; without a name, the list"); s.add_argument("name", nargs="?"); s.set_defaults(f=cmd_agent)
     s = sub.add_parser("skill", help="print the text of one or more skills; without a name, the list")
     s.add_argument("name", nargs="*"); s.set_defaults(f=cmd_skill)
     s = sub.add_parser("how", help="print how the light route's own commands work (start, measure, time, check, close), for work that you want to judge step by step"); s.set_defaults(f=lambda a, m: print(_text("contexts/light-route.md")))
@@ -3838,7 +3862,7 @@ def main(argv=None):
     COMMAND = COMMAND or a.cmd  # the command that was typed, not the steps it runs
     tools.add_to_path()
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "skill", "how", "allow-live-load", "decline") and not m.exists():
+    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "skill", "agent", "how", "allow-live-load", "decline") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     try:
         if (m.root / integrity.INTENT).exists() and a.cmd != "verify":

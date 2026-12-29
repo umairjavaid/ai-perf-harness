@@ -362,8 +362,9 @@ class TestPerformanceRequest(unittest.TestCase):
         self.assertIn(str(ROOT / "commands/perf.md"), r.stdout)
 
     def test_stays_quiet_otherwise(self):
-        for prompt in ("Fix the failing login test", "/perf make this faster", "", None):
+        for prompt in ("Fix the failing login test", "", None):
             self.assertEqual(self.ask(prompt).stdout, "", prompt)
+        self.assertEqual(self.ask("/perf make this faster").stdout, "aiperf: ask the user before anything that changes accuracy.\n")
         self.assertEqual(self.ask("Make this faster", AIPERF_HOOKS="off").stdout, "")
         self.assertEqual(self.ask("Make this faster", AIPERF_HOOK_PROFILE="minimal").stdout, "")
         p = Project()

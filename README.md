@@ -136,7 +136,7 @@ perfctl report --print
 
 There are two ways to work. Both use the same `perfctl`, hooks and record.
 
-**`/perf`, the default on one machine.** One Claude does the work as it sees fit, because the full team was slow and used many tokens. Code keeps the record beside it: it opens before the first command and closes when the turn ends, with a verdict for each change. `/perf` names the guides that are nearest to your words, and each guide names the specialist to ask. For a system that Claude reaches only through commands, each change is judged from the numbers the system printed before and after it, and `perfctl` cannot undo a change there. This way of working has not been tried in a real session yet. [Which problem leads to which agent](docs/ROUTES.md).
+**`/perf`, the default on one machine.** One Claude does the work as it sees fit, because the full team was slow and used many tokens. Code keeps the record beside it: it opens before the first command and closes when the turn ends, with a verdict for each change. AIPERF says nothing about how to work; guides (`perfctl scenario`) and specialists are there on request. For a system that Claude reaches only through commands, each change is judged from the numbers the system printed before and after it, and `perfctl` cannot undo a change there. This way of working has not been tried in a real session yet. [Which problem leads to which agent](docs/ROUTES.md).
 
 ```
 /perf "make this faster"
@@ -166,7 +166,7 @@ There are two ways to work. Both use the same `perfctl`, hooks and record.
 
 | Part | Count | Where |
 | --- | --- | --- |
-| Agents | 39, and 4 division leads | `agents/`, generated from `spec/roster.json` |
+| Agents | 39, and 4 division leads, all called through one entry, `specialist` | `roles/`, generated from `spec/roster.json` |
 | Skills: the method and the domain playbooks | 45 | `skills/` |
 | Scenario guides | 56, and a method for any other problem | `spec/scenarios.json` |
 | Quick-win checklist | 36 items | `spec/checklist.json` |
@@ -189,6 +189,7 @@ These rules are code in `perfctl` and the hooks, not advice in a prompt. "Team" 
 | No `git push` and no change to a cluster, cloud, service or running container without your approval, in a project with a mission | yes | yes | `pre_bash` hook |
 | `sudo`, drivers, packages and reboots stay with you, also without a mission | yes | yes | `pre_bash` hook |
 | No missions without a person: auto mode, skipped permissions and `claude -p` are refused | yes | yes | `pre_bash` hook |
+| No command that switches a protection off (ECC, checkpoints, health checks, access control) where others use the system, without your yes | yes | yes | `pre_bash` hook; it knows the common words |
 | No load generator against a system that you, the goal or its own output call live, without your yes | yes | yes | `pre_bash` hook; it knows the common tools and words |
 | **A gain must be real** | | | |
 | No change before the original is measured; on the team route, before a contract is open | the original is copied first and timed at the end | yes | `pre_edit` and `pre_bash` hooks |
@@ -212,7 +213,7 @@ These rules are code in `perfctl` and the hooks, not advice in a prompt. "Team" 
 | Only specialists that fit the machine are called, once a mission's goal is confirmed and its hardware known | yes | yes | `pre_agent` hook |
 | Seven stop rules: target met, hardware limit, small gains, budget, no ideas, conflicting limits, broken measurements | no | yes | `perfctl stop-check` |
 
-**What is not enforced:** the order of work and how the cause is found. On `/perf`, Claude is told to go from the largest part to the smallest, and nothing is refused because of the order. It can end early, with a large part left. After `/perf` code keeps the record, but it judges a change to a system only from numbers that the system printed before and after it. `perfctl decline` ends the record. Hooks also cannot see inside a program that Claude writes and runs. [REFERENCE.md](docs/REFERENCE.md) has every rule and [what the hooks cannot stop](docs/REFERENCE.md#what-the-hooks-cannot-stop).
+**What is not enforced:** the order of work and how the cause is found. On `/perf`, Claude is told to go from the largest part to the smallest, and nothing is refused because of the order. It can end early, with a large part left. After `/perf` code keeps the record, but it judges a change to a system only from numbers that the system printed before and after it. Only you can end the record: write that you want none. Hooks also cannot see inside a program that Claude writes and runs. [REFERENCE.md](docs/REFERENCE.md) has every rule and [what the hooks cannot stop](docs/REFERENCE.md#what-the-hooks-cannot-stop).
 
 ## Hooks
 

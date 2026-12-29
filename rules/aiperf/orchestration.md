@@ -2,7 +2,7 @@
 
 For the team routes only. In a light mission the main session does the work and calls the one specialist that `perfctl next` names for the largest part, with the prompt it gives. That agent advises and changes nothing.
 
-- The main session is the Chief Performance Engineer. It calls every agent itself with the Agent tool (`subagent_type: "aiperf:<name>"`), so each delegation is logged and gated in one place. Agents do not start other agents.
+- The main session is the Chief Performance Engineer. It calls every agent itself with the Agent tool (`subagent_type: "aiperf:specialist"`, the prompt starts with the agent's name), so each delegation is logged and gated in one place. Agents do not start other agents.
 - The orchestrator never does profiling, diagnosis, planning or verification itself. `perfctl verdict` checks the delegation log (`.perf/delegations.jsonl`, written by the `pre_agent` hook) and refuses otherwise.
 - Division leads are called twice per work order: once to route (which specialists, which question), once to merge proposals. A division with one or two specialists has no lead: call the specialists `perfctl next` lists under `route`.
 - Call only agents that `perfctl roster --applicable` lists for this machine and task. The `pre_agent` hook blocks the rest.

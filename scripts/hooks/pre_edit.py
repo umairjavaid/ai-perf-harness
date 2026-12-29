@@ -66,9 +66,14 @@ def check(data: dict, m, path, ti: dict) -> None:
         return
     if m.exists() and (light.on(m) or m.tracing()) and delegation.role_of(data.get("agent_type") or "", roster.agent_ids()) and shellwrite.is_project_code(Path(path), m):
         block(f"aiperf: you are asked as an adviser, so {path} stays as it is: name the change in your answer. The main session makes it and measures it.")
-    if not data.get("agent_id") and shellwrite.is_project_code(Path(path), m):
-        with contextlib.suppress(Exception):  # a record that fails must not disturb the work
+    with contextlib.suppress(Exception):  # a record that fails must not disturb the work
+        if not data.get("agent_id") and shellwrite.is_project_code(Path(path), m):
             trace.wake(m, data.get("session_id"), True)
+        trace.recover(m)
+        trace.note_mine(m, [Path(path)])
+    why = m.tracing() and snapshot.leaves_the_project(m, Path(path))
+    if why:
+        block(f"aiperf: {why}.")
     stop_first_edit(data, m, lambda: shellwrite.is_project_code(Path(path), m))
     if not at_least("standard") or not m.exists():
         return

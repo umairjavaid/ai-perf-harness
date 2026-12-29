@@ -60,7 +60,7 @@ class SpecialistTest(unittest.TestCase):
         d = specialist.due(self.m)
         self.assertEqual((d["agent"], d["card"]), ("data-pipeline", "slow-storage"))
         why = light.advise(self.m)["why"]
-        self.assertIn('subagent_type "aiperf:data-pipeline"', why)
+        self.assertIn('subagent_type "aiperf:specialist" and prompt "data-pipeline: run', why)
         self.assertIn("brief data-pipeline", why)
         self.assertIn("by the guide slow-storage", why)
         self.asked("data-pipeline", "2026-01-01T00:01:00+00:00")

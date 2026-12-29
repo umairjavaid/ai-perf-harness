@@ -2,8 +2,9 @@
 
 Generated from `spec/roster.json` by `scripts/build_agents.py`. Do not edit by hand.
 
-Agents are invoked with the Agent tool. With the plugin installed, use the plugin-scoped name, for example
-`Agent(subagent_type: "aiperf:diagnosis", prompt: "...")`. A manual install uses the bare name.
+All are called through one entry of the Agent tool, so that their list costs nothing while nobody needs it. The prompt starts with the agent's name:
+`Agent(subagent_type: "aiperf:specialist", prompt: "diagnosis: ...")`. A manual install uses the bare name `specialist`.
+`perfctl agent <name>` prints an agent's instructions.
 
 ## Level 0, intake
 

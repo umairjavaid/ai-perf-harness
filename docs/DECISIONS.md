@@ -2,6 +2,25 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-039 The quiet version: AIPERF records and guards, and says almost nothing (on trial in the draft, 2026-12-29)
+
+**Class.** Open source core, like D-038.
+
+**Problem.** The first comparison with D-038 (one session per situation): a complete record in 7 of 10 sessions, up from 1, at 1.7 times the tokens of plain Claude Code, but fewer good answers than plain (23 of 40 against 33). About half of the wrong decisions came from AIPERF's own texts: a rule of thumb followed instead of measured, a fix not tried because of a general warning, a specialist who came too late. The checker raised ten remarks, eight of them false.
+
+**Decision.**
+- Flag `quiet` (on): `/perf` says that code keeps the record, what needs the user's yes and where guides and agents are. No principles, no names of guides, no remarks on numbers, no check of the wording at the end. After a comparison Claude is sent back only when it must learn something: a version that did not hold, a doubt, a missed target. "off" prints `contexts/principles.md` and brings the rest back.
+- **One listed agent.** All 43 agents stay and are called through `specialist`: the prompt starts with the agent's name, and `perfctl agent <name>` prints its instructions (`roles/`). The hooks write the call down under the agent's own name, so the evidence for a verdict counts as before. The list of 43 was the largest part of what every request carried. Trade-off: the agent runs on the session's model and with the tools of all agents; that an observing agent changes nothing is its instruction, and on this route a hook refuses its edits.
+- Flag `try_inexact` (off, waiting for the owner): a small change of rounding or precision that can be undone may be tried before the user's yes, and stays only with it.
+- Only the user's own words switch the record off. Claude read a line about `perfctl decline` as the user's wish in four sessions.
+- **Protections.** Where the user or the system says that others use it, or that it serves live users, a command that switches a protection off (ECC, checkpoints, health checks, access control, limits) is refused until the user allows it. It works from a list of words, so an unusual name is missed.
+- The record: first and last value in the same number, from the changes' own output where they print it; "target met" by the last value and not the best on the way; help and refused calls are no changes; what the system took back itself is named.
+- The checker stays a flag, off, and is no longer recommended.
+
+- What the end of a turn runs again without asking is limited to the changed program itself, or a command that Claude ran on several versions already (ninth review). Everything else is asked for once.
+
+**Status.** Implemented, tested by script, not tried with a model. If it does not reach the marks of the next comparison, the record stays the promise and no further version of this kind is built.
+
 ## D-038 After `/perf` Claude works freely and code keeps the record (on trial in the draft, 2026-12-29)
 
 **Class.** Open source core: it is how one mission is recorded and checked. Loops that run unattended and a protected record are not part of it.

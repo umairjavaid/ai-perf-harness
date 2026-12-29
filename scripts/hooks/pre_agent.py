@@ -22,12 +22,14 @@ def main():
     if not m.exists():
         return
     ti = data.get("tool_input") or {}
-    st = ti.get("subagent_type") or ""
+    st = delegation.typed(ti, roster.agent_ids())
     name = st.split(":")[-1]
     prompt = str(ti.get("prompt") or "")
     psha = delegation.sha(prompt) if prompt else None
     known = roster.agent_ids()
     if at_least("standard") and m.mission().get("status") == "active" and (st.startswith("aiperf:") or name in known):
+        if name == delegation.ENTRY:
+            block("aiperf: start the prompt with the name of the agent it is for, for example \"diagnosis: ...\". `perfctl agent` lists them.")
         if name not in known:
             block(f"aiperf: there is no agent '{name}'. Run `perfctl roster --applicable` for the agents this mission can use.")
         agent = next((a for a in roster.load()["agents"] if a["id"] == name), None)

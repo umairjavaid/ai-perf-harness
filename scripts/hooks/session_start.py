@@ -8,7 +8,7 @@ from contextlib import redirect_stdout
 from _common import ROOT, disabled, mission_for, read_input
 
 import perfctl
-from aiperf import intent, light
+from aiperf import flags, intent, light
 
 
 def scope_tip() -> str:
@@ -27,9 +27,15 @@ def main():
     data = read_input()
     m = mission_for(data)
     perfctl_path = Path(__file__).resolve().parent.parent / "perfctl.py"
+    if not m.exists() and flags.on("quiet"):
+        print(f"[aiperf] perfctl = python3 {perfctl_path}. When the user asks to make something faster or cheaper, start with the skill \"{intent.front_door(ROOT)[0]}\", unless they typed /perf: then it is loaded.")
+        return
     if not m.exists():
         print(f"[aiperf] perfctl = python3 {perfctl_path}. No performance mission is open. When the user asks to make something faster, leaner "
               f"or cheaper, start with the Skill tool, skill \"{intent.front_door(ROOT)[0]}\" (/perf), before any edit. When the user typed /perf, it is loaded already: do not load it again." + scope_tip())
+        return
+    if m.tracing():
+        print(f"[aiperf] perfctl = python3 {perfctl_path}. Code keeps the record of the performance work that goes on here; nothing has to be done for it.")
         return
     buf = io.StringIO()
     with redirect_stdout(buf):

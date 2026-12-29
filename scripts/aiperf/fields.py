@@ -106,7 +106,7 @@ def in_words(text: str) -> dict:
     return out
 
 
-PAIR = re.compile(rf"([A-Za-z][\w./%() -]{{0,60}}?)\s*[:=]?\s+(?:(?:went|fell|dropped|rose|improved|changed|moved|goes)\s+)?(?:from\s+)?({_NUM})\s?({_UNIT})?\s*(?:-+>|=>|→|\bto\b)\s*({_NUM})\s?({_UNIT})?(?![\w.])")
+PAIR = re.compile(rf"([A-Za-z][\w./%() -]{{0,60}}?)\s*[:=]?\s+(?:(?:went|fell|dropped|rose|improved|changed|moved|goes)\s+)?(?:from\s+)?({_NUM})\s?({_UNIT})?\s*(?:-+>|=>|→|\bto\b)\s*({_NUM})\s?({_UNIT})?(?![\w/]|\.\d)")
 WAS, IS = re.compile(r"(?<![a-z])(?:before|old|previous)(?![a-z])", re.I), ("after", "new", "current")
 
 
@@ -120,17 +120,31 @@ def pairs(text: str) -> dict:
             if other in flat:
                 out.setdefault(re.sub(r"[._ ]{2,}", "_", WAS.sub("", k)).strip("._ "), {"before": v, "after": flat[other], "unit": None})
     for name, a, u, b, w in PAIR.findall(text.replace("\\u2192", "→")):
+        name = re.split(r"[.!?;]\s+", name)[-1]  # "Applied x. Step time 9 ms -> 8 ms": the sentence before is not part of the name
         known = next((x for x in (w, u) if x and any(p.search(x) for p in KINDS.values())), None)
-        if _name(name) and (u == w or not u or not w):
-            out.setdefault(_name(name), {"before": float(a.replace(",", "")), "after": float(b.replace(",", "")), "unit": known})
-    return out
+        if _name(name) and (u == w or not u or not w or kind("", u) == kind("", w) == "time"):
+            was, now = float(a.replace(",", "")), float(b.replace(",", ""))
+            if u and w and u != w:  # 40 minutes -> 40 s
+                was = in_unit(was, "", u, "", w)
+            out.setdefault(_name(name), {"before": was, "after": now, "unit": known})
+    return {k: v for k, v in out.items() if not PLANNED.search(k)}  # "p95 target 100 ms -> 50 ms" is a plan
+
+
+OWN_TIME = {"elapsed", "total", "wall", "took", "real", "user", "sys", "uptime", "apply", "restart", "deploy", "wait"}  # how long the change itself took
+ONE_OF = ({"ttft", "tpot", "itl", "e2e"}, {"p50", "p90", "p95", "p99", "mean", "max", "min"})
+PLANNED = re.compile(r"(?:^|_)(?:target|goal|limit|budget|slo|expected|threshold|planned|desired)(?:_|$)", re.I)
+
+
+def _another(want: set, have: set) -> bool:
+    """Do the words of the two names say that they are different numbers?"""
+    return bool(OWN_TIME & have - want) or any(group & want and group & have and not group & want & have for group in ONE_OF)
 
 
 def same_number(name: str, unit: str | None, found: dict) -> str | None:
     """The one of `found` ({name: {unit}}) that is about the same quantity as this field: the same words, or the only one of its kind."""
     want = set(tokens(name.replace(".", "_"))) - EMPTY
     alike = [k for k in found if set(tokens(k)) - EMPTY & want and want <= set(tokens(k)) and kind(k, found[k].get("unit")) in (kind(name, unit), None)]
-    of = [k for k in found if kind(name, unit) and kind(k, found[k].get("unit")) == kind(name, unit)]
+    of = [k for k in found if kind(name, unit) and kind(k, found[k].get("unit")) == kind(name, unit) and not _another(want, set(tokens(k)))]
     return alike[0] if len(alike) == 1 else of[0] if len(of) == 1 else None
 
 
@@ -219,7 +233,7 @@ def pick(goal: str, wanted: str | None, found: dict, leave: list) -> tuple[str |
         bare = not mine - EMPTY - ANY_NAME  # `benchmark: 298 ms` is the user's step time; a CPU time or another latency is not, only because it is a time too
         if (points[k] > 0 or bare) and (kind(k, found[k]["unit"]) == "rate" and {"throughput"} & words or aim and kind(k, found[k]["unit"]) == aim):
             points[k] += 0.5
-        if aim and kind(k, found[k]["unit"]) is None:
+        if aim and kind(k, found[k]["unit"]) is None and not (aim == "share" and re.search(r"(?:^|_)(?:rate|ratio)(?:_|$)", k)):
             points[k] -= 1  # one word in common is too little for a number that does not say what it is
         if off is not None:  # the user said how large the number is now
             points[k] = points[k] + 1 if off < 1.2 else 0 if bare and off > 3 else points[k]

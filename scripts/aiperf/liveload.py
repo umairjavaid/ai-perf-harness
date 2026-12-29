@@ -106,6 +106,42 @@ def puts_load(cmd: str) -> str | None:
     return None
 
 
+_OFF = r"(?:disabl\w*|turn(?:ing)?\s+off|switch(?:ing)?\s+off|off|remov\w*|skip\w*|bypass\w*|without|ignor\w*|drop|unset|no)"
+_GUARDS = (r"(?:ecc|watchdogs?|health\s?(?:checks?|probes?)|liveness|quotas?|isolation|firewalls?|auth(?:entication|orization)?|tls|ssl|encryption|backups?|checkpoint(?:s|ing)?|replicas?|replication|redundancy|fail\s?over|"
+           r"safeguards?|safety|protections?|admission\s?control|rate\s?limit(?:s|er|ing)?|thermal\s(?:limit|slowdown)|validation|evals?|canary|alerts?|alarms?|monitoring|disruption\s?budget|pdb)")
+DROPS = re.compile(rf"\b{_OFF}\s+(?:the\s+|all\s+)?(?:\w+\s+)?{_GUARDS}\b|\b{_GUARDS}\s*(?:=|\s)\s*(?:off|false|disabled?|none|0)\b", re.I)
+ECC_OFF = re.compile(r"\bnvidia-smi\b.*(?:\s-e\s*0\b|--ecc-config=0\b)")
+SHARED = re.compile(r"\b(?:shared|sharing)\s+(?:\w+\s+){0,2}?(?:cluster|nodes?|machines?|hosts?|gpus?|servers?|runs?|jobs?|queue|system|partition|pool|storage|filesystem|environment)\b"
+                    r"|\b(?:cluster|node|machine|host|gpus?|server|run|job|system|storage|environment)\s+(?:is|are)\s+shared\b|\b(?:other|several|many)\s+(?:teams?|groups?|tenants?|people|users)\s+(?:also\s+)?(?:use|run|depend|rely|share|need)\w*\b", re.I)
+
+
+def drops_protection(cmd: str) -> str | None:
+    """The part of a command that switches off what protects others or their data, or None. Reading about one is none, and neither is a file with such a name."""
+    for s in livecheck.segments(cmd):
+        toks, i = s["tokens"], livecheck.program(s["tokens"])
+        if i is None or toks[i].rsplit("/", 1)[-1] in livecheck.READERS or livecheck.DRY_RUN.search(s["text"]) or {"--help", "-h", "--grep"} & set(toks) or any(t.lower() in READING for t in toks[i + 1:i + 3]):
+            continue
+        words = " ".join(re.sub(r"[_-]+", " ", t).strip() for t in toks[i + 1:] if "/" not in t and len(t) < 200 and not t.lstrip().startswith("{"))
+        found = DROPS.search(words) or ECC_OFF.search(s["text"])
+        if found:
+            return found.group().strip()[:80]
+    return None
+
+
+def protects_others(m: Mission, seen: dict | None, cmd: str) -> str | None:
+    """Why a change that switches a protection off may not be made yet: others use the system, by the words of the user or of the system itself. Asking for speed is no answer to that risk."""
+    seen = seen or {}
+    goal = seen.get("goal") or ((m.raw().get("goal_in_the_users_words") or m.mission().get("title") or "") if m.exists() else "")
+    others = SHARED.search(goal)
+    quote = seen.get("live") or says_live(goal) or (others and others.group())
+    what = quote and not allowed(m) and drops_protection(cmd)
+    if not what:
+        return None
+    me = Path(__file__).resolve().parents[1] / "perfctl.py"
+    return (f"aiperf: \"{what}\" switches off a protection, and others use this system (\"{quote}\"). They would carry the risk too. Do not look for another way to switch it off. Tell the user what can go wrong, for whom, "
+            f"and what the measured gain could be, and offer a change that keeps it. If they want it after that, only they can allow it: `! python3 {me} allow-live-load --by <name>`")
+
+
 def allowed(m: Mission) -> bool:
     return bool((read_json(m.root / "approvals" / YES) or {}).get("allowed"))
 

@@ -16,6 +16,7 @@ SubagentStop at all, and an agent that ended with nothing to say sent one with n
 from __future__ import annotations
 
 import hashlib
+import re
 
 PHASES = ("requested", "launched", "started", "finished")
 MIN_ANSWER_CHARS = 20  # "Done." is not a finding; any real answer names what was found and where
@@ -26,6 +27,25 @@ def sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
 
 
+ENTRY = "specialist"  # the one agent that Claude Code lists: its prompt starts with the name of the role (D-039)
+
+
+def typed(ti: dict, known: set) -> str:
+    """The agent that a call of the Agent tool is for: its type, or the role that the prompt of the one listed agent starts with."""
+    st = str(ti.get("subagent_type") or "")
+    if st not in (ENTRY, f"aiperf:{ENTRY}"):
+        return st
+    first = next((w for w in re.findall(r"[a-z][a-z-]*[a-z]", re.sub(r"aiperf:", " ", str(ti.get("prompt") or "")[:400]).lower()) if w in known), None)
+    return f"aiperf:{first}" if first else st
+
+
+def of_agent(rows: list[dict], agent_type: str, agent_id: str | None) -> str:
+    """The same for an event that knows only the agent's id: what its launch said."""
+    if agent_type not in (ENTRY, f"aiperf:{ENTRY}"):
+        return agent_type
+    return next((r["subagent_type"] for r in reversed(rows) if r.get("phase") == "launched" and agent_id and r.get("agent_id") == agent_id), agent_type)
+
+
 def role_of(agent_type: str, known: set) -> str | None:
     """The aiperf role an agent type stands for. Another plugin's agent of the same name is not ours (F10)."""
     t = str(agent_type or "").strip()
@@ -33,7 +53,7 @@ def role_of(agent_type: str, known: set) -> str | None:
         return t.split(":", 1)[1] or None
     if ":" in t:
         return None
-    return t if t in known else None
+    return t if t in known or t == ENTRY else None
 
 
 def answer_of(text) -> str:

@@ -151,7 +151,7 @@ def call(m: Mission) -> str | None:
                 + ". Read that one, or another of the list: `perfctl scenario <id>`." if d["choose"] else "No name is near: `perfctl scenario` lists them, then `perfctl scenario <id>`.") + " After it `next` names its specialist")
     other = f" (by the guide {d['card']}; if another guide fits better, read that one first and `next` names its agent)" if d["card"] else ""
     run = f"python3 {shlex.quote(str(HARNESS / 'scripts' / 'perfctl.py'))} --perf-dir {shlex.quote(str(m.root.resolve()))} brief {d['agent']}"
-    return (f"{d['why'][0].upper() + d['why'][1:]}{other}: before the next change, as a step of this mission that the user asked for with /perf, call the Agent tool once with subagent_type \"aiperf:{d['agent']}\" and prompt \"Run `{run}` and answer as it says.\" "
+    return (f"{d['why'][0].upper() + d['why'][1:]}{other}: before the next change, as a step of this mission that the user asked for with /perf, call the Agent tool once with subagent_type \"aiperf:{delegation.ENTRY}\" and prompt \"{d['agent']}: run `{run}` and answer as it says.\" "
             "It reads in its own context and answers in a few lines with the cause, the proof and the change to try. Wait for the answer; do not take the same readings yourself meanwhile. You make that change and check it, or say what you measured against it")
 
 

@@ -110,7 +110,7 @@ class ProvisionalTest(unittest.TestCase):
         self.assertEqual((m.mission()["provisional"], m.mission()["confirmed_by_user"], m.mission()["slo"]["target"]), (True, False, 900.0))
         self.assertIn("provisional", res["goal"])
         self.assertIn("a command can undo", res["goal"])
-        self.assertIn('subagent_type "aiperf:profiling-triage"', res["next"])  # arrives with the measurement
+        self.assertIn('prompt "profiling-triage: run', res["next"])  # arrives with the measurement
         brief = s.run("brief profiling-triage")
         self.assertIn("one short look at every layer", brief)
         self.assertIn("Your question: where does this number come from", brief)
@@ -135,7 +135,7 @@ class ProvisionalTest(unittest.TestCase):
         self.opened()
         self.s.run("measure")
         self.s.run("scenario weak-multi-gpu-scaling")
-        self.assertIn('subagent_type "aiperf:distributed-training"', self.s.run("next")["why"])
+        self.assertIn('prompt "distributed-training: run', self.s.run("next")["why"])
 
     def test_a_no_or_the_switch_keeps_the_measurement_back(self):
         self.opened()

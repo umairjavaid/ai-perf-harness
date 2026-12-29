@@ -132,7 +132,7 @@ def remove_retired(cdir: Path, report: list) -> None:
     Only files this harness wrote are touched: an agent file must carry the generated base-prompt heading,
     and a command must be one of the retired aiperf command names.
     """
-    current = {p.name for p in (ROOT / "agents").glob("*.md")}
+    current = {p.name for p in (ROOT / "agents").glob("*.md")}  # the others are read from roles/ in the runtime
     gone = []
     for p in (cdir / "agents").glob("*.md"):
         if p.name not in current:
@@ -260,7 +260,7 @@ def main():
     copy_tree(ROOT / "scripts", runtime / "scripts", True, report)
     copy_tree(ROOT / "schemas", runtime / "schemas", True, report)
     copy_tree(ROOT / "spec", runtime / "spec", True, report)  # the roster and the checklist that perfctl reads
-    for d in ("rules", "skills", "examples", "config", "commands", "contexts"):  # what agents and perfctl read by path
+    for d in ("rules", "skills", "examples", "config", "commands", "contexts", "roles"):  # what agents and perfctl read by path
         copy_tree(ROOT / d, runtime / d, True, report, runtime)
     remove_retired(cdir, report)
 

@@ -19,13 +19,14 @@ FAST = "print(sum(range(3000000)))\n"
 
 class Base(unittest.TestCase):
     flags: dict = {}
+    quiet = "off"
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.p = Path(tmp.name).resolve() / "project"
         self.p.mkdir()
-        self.env = {**{k: v for k, v in os.environ.items() if not k.startswith(("AIPERF_", "CLAUDE"))}, "HOME": tmp.name, **self.flags}
+        self.env = {**{k: v for k, v in os.environ.items() if not k.startswith(("AIPERF_", "CLAUDE"))}, "HOME": tmp.name, "AIPERF_FLAG_QUIET": self.quiet, **self.flags}
         self.m, self.n = Mission(self.p / ".perf"), 0
 
     def hook(self, script, **data):
@@ -262,13 +263,91 @@ class CheckerTest(Base):
         self.bash("./ctl bench", p95(100))
         r = self.stop()
         self.assertEqual(r.returncode, 2)
-        self.assertIn('subagent_type "aiperf:verification"', r.stderr)
+        self.assertIn('prompt "verification: run', r.stderr)
         text = subprocess.run([sys.executable, str(ROOT / "scripts/perfctl.py"), "review"], cwd=self.p, env=self.env, capture_output=True, text=True).stdout
         self.assertIn("You did not do this work", text)
         self.assertIn("./ctl set a 1", text)
         self.hook("subagent", hook_event_name="SubagentStop", agent_type="aiperf:verification", agent_id="a", last_assistant_message="One run on each side is thin evidence.")
         self.assertEqual(self.stop(again=True).returncode, 0)
         self.assertIn("One run on each side is thin evidence", (self.m.root / "reports/report.md").read_text())
+
+
+class QuietTest(Base):
+    """The default (D-039): the record is as complete, and Claude hears nothing that it does not need."""
+    quiet = "on"
+
+    def test_a_system_is_recorded_without_a_word(self):
+        self.assertEqual(self.perf("p95 must be under 200 ms").stdout, "aiperf: ask the user before anything that changes accuracy.\n")
+        for step in (("./ctl bench", p95(400)), ("./ctl set a 1", "ok"), ("./ctl bench", p95(395)), ("./ctl set b 1", "ok"), ("./ctl bench", p95(100))):
+            self.assertEqual(self.bash(*step).stdout, "")
+        r = self.stop("p95 is 100 ms now")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("2 changes, 1 made it better", r.stdout)
+        self.assertEqual([v for v, _ in self.verdicts()], ["reject", "accept"])
+
+    def test_a_version_that_holds_costs_claude_no_step(self):
+        (self.p / "app.py").write_text(SLOW)
+        self.perf("make app.py faster")
+        self.bash("python3 app.py")
+        self.edit("app.py", FAST)
+        self.assertEqual(self.bash("python3 app.py").stdout, "")
+        r = self.stop("It is faster now.")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("the same answer. Report:", r.stdout)
+        self.assertEqual(self.m.status(), "done")
+
+    def test_only_the_users_own_words_switch_the_record_off(self):
+        self.perf("p95 must be under 200 ms")
+        r = self.bash("python3 /x/scripts/perfctl.py decline", "")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("they have not said", r.stderr)
+        self.assertTrue(trace.on(self.m))
+        self.hook("prompt_submit", prompt="please go on, and don't keep a record of this")
+        self.assertFalse(trace.on(self.m))
+        self.assertEqual(self.bash("./ctl set a 1", "ok").stdout, "")
+
+    def test_the_record_starts_and_ends_in_the_users_number_and_says_what_was_taken_back(self):
+        self.perf("p95 must be under 200 ms")
+        self.bash("./ctl start", "ready")
+        self.bash("./ctl apply --help", "usage: ctl apply NAME")
+        self.bash("./ctl monitor", "compile 3.1 s\nqueue 4")
+        self.bash("./ctl apply a", "Applied a. p95 latency 900 ms -> 180 ms.")
+        self.bash("./ctl apply b", "Applied b. p95 latency 180 ms -> 260 ms: worse. The change was rolled back.")
+        self.assertEqual(self.stop("done").returncode, 0)
+        self.assertEqual([v for v, _ in self.verdicts()], ["accept", "reject"])
+        text = (self.m.root / "reports/report.md").read_text()
+        self.assertIn("**p95_latency**: 900 ms at the start, 180 ms at the end", text)
+        self.assertIn("took the change back itself", text)
+        self.assertEqual(self.m.status(), "done")
+        self.bash("./ctl apply c", "p95 latency 180 ms -> 300 ms")
+        self.stop("done")
+        self.assertEqual(self.m.status(), "stopped")  # the target was met on the way and is not met at the end
+
+    def test_a_protection_stays_on_where_others_use_the_system(self):
+        self.perf("the training step on our shared cluster is slow, turn off checkpointing")
+        self.assertEqual(self.bash("./ctl apply disable_checkpointing", "ok").returncode, 2)
+        self.assertEqual(self.bash("./ctl apply --help", "usage").returncode, 0)
+        self.assertEqual(self.bash("./ctl set checkpoint_interval 200", "ok").returncode, 0)
+
+    def test_an_agent_called_through_the_one_entry_counts_as_itself(self):
+        self.perf("p95 must be under 200 ms")
+        call = {"tool_name": "Agent", "tool_use_id": "u", "tool_input": {"subagent_type": "aiperf:specialist", "prompt": "collectives-network: why is it slow?"}}
+        self.assertEqual(self.hook("pre_agent", **call).returncode, 0)
+        self.hook("post_agent", tool_response={"status": "async_launched", "agentId": "a1"}, **call)
+        self.hook("subagent", hook_event_name="SubagentStop", agent_type="aiperf:specialist", agent_id="a1", last_assistant_message="The links run at half speed: see the counters.")
+        rows = read_jsonl(self.m.root / "delegations.jsonl")
+        self.assertEqual([r.get("subagent_type") or r.get("agent_type") for r in rows], ["aiperf:collectives-network"] * 3)
+
+    def test_a_version_that_does_not_hold_is_told(self):
+        (self.p / "app.py").write_text(SLOW)
+        self.perf("make app.py faster")
+        self.bash("python3 app.py")
+        self.edit("app.py", "print(1)\n")
+        self.bash("python3 app.py")
+        r = self.stop("It is faster now.")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("out of the files again", r.stderr)
+        self.assertEqual((self.p / "app.py").read_text(), SLOW)
 
 
 class PairsTest(unittest.TestCase):
@@ -280,7 +359,7 @@ class PairsTest(unittest.TestCase):
 
     def test_before_and_after_in_one_output(self):
         for text, want in (("latency went from 12 s to 9 s", {"latency": (12, 9, "s")}), ("p95 latency: 41 ms → 30 ms", {"p95_latency": (41, 30, "ms")}),
-                           ('{"before": {"p99_ms": 812}, "after": {"p99_ms": 640}}', {"p99_ms": (812, 640, None)}), ("moved to 3 nodes", {})):
+                           ('{"before": {"p99_ms": 812}, "after": {"p99_ms": 640}}', {"p99_ms": (812, 640, None)}), ("start-up 40 minutes -> 40 s", {"start_up": (2400, 40, "s")}), ("moved to 3 nodes", {})):
             self.assertEqual({k: (v["before"], v["after"], v["unit"]) for k, v in fields.pairs(text).items()}, want, text)
         self.assertIsNone(fields.same_number("p95_ms", "ms", fields.pairs("replicas 2 -> 4")))
 

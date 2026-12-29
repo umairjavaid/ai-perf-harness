@@ -18,9 +18,14 @@ def main():
             (mission_for(data).root / nudge.DECLINED).unlink(missing_ok=True)
             trace.begin(mission_for(data), data.get("session_id"), str(ti.get("args") or ""))
         return
-    if data.get("agent_id") or not ti.get("command"):
+    if not ti.get("command"):
         return
     m = mission_for(data)
+    if data.get("agent_id"):  # what an agent runs belongs to the record; a reminder would reach only the agent
+        if not (m.root / nudge.DECLINED).exists() and trace.on(m, data.get("session_id")):
+            nudge.see(data.get("session_id"), data.get("tool_response"), ti["command"])
+            trace.after(m, data)
+        return
     nudge.see(data.get("session_id"), data.get("tool_response"), ti["command"])
     if (m.root / nudge.DECLINED).exists():
         return

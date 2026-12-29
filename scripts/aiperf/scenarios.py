@@ -27,7 +27,7 @@ def card(s: dict) -> str:
     t = s["tested"]
     return "\n".join([f"{s['title']} [{s['id']}]", f"Measure first: {s['first']}", "Then:",
                       *(f"- {r['if']} -> {r['cause']}. Fix: {r['fix']}." for r in s["read"]),
-                      f"Proof: {s['proof']}", f"Read if needed: `perfctl skill {' '.join(s['more'])}`. If two fixes did nothing: agent {s['stuck']}.",
+                      f"Proof: {s['proof']}", f"Read if needed: `perfctl skill {' '.join(s['more'])}`. Cause not clear after measuring: before the first change ask agent {s['stuck']} (aiperf:specialist, prompt starts with that name).",
                       f"Tested: {LEVELS[t['level']]} ({t['note']})."])
 
 

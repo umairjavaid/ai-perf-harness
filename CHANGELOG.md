@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- A command that switches a protection off is refused where others use the system, until the user allows it.
+- Flag `try_inexact` (off): small changes of rounding may be tried before the user's yes and stay only with it.
 - **Code keeps the record, Claude works freely** (D-038, on trial, not tried with a model yet). `/perf` opens the record before the first command; hooks enter every command, number and version; the end of the turn closes it with a verdict for each change (`aiperf/trace.py`, flag `trace`, on). `perfctl finish` compares the original and the changed versions of a program in turn; for a quick program the Stop hook does it by itself, at most three times for one request (flag `trace_loop`).
 - An independent checker reads the finished record once (`perfctl review`, flag `checker`, off).
 - `perfctl skill <name>` prints a skill, `perfctl how` the light route step by step.
@@ -26,6 +28,10 @@
 - The report says what the answer check was: a comparison by perfctl, or only a field that the measuring command prints. It also says when the record was changed outside perfctl.
 
 ### Changed
+- Nineteen findings of a ninth independent review (`tests/test_review_ninth.py`). The end of a turn repeats a command by itself only when it runs the changed program or was run on several versions already, never one that deploys, sends or deletes. A file that somebody else changed meanwhile is no part of a version and stays. A comparison that was killed gives files and record back before the next command, and one that reaches its limit stops the program too. A write through a link to a file outside the project is refused again. The one result file that a program writes is compared, not only what it prints. A hit rate that falls, errors that rise or a throughput that falls beside a time are no gain, a planned target is no measurement, and numbers of two commands are not mixed. Commands of agents and several at once are recorded, and a line that measures and changes gives both entries.
+- **AIPERF is quiet during the work** (D-039, flag `quiet`, on). What it adds to the first request of a session fell further, from about 10,100 to 2,000 characters (measured with a stand-in for the model). All 43 agents are called through one listed entry, `specialist`; `perfctl agent <name>` prints an agent's instructions, which are now in `roles/`.
+- Only the user's own words switch the record off.
+- The record's first and last value are always the same number, "target met" counts the last one, and a change that the system took back itself is named. Changes in different units (40 minutes to 40 s) and with several digits are read.
 - `/perf` is short, and the lists of skills and of the other commands are no longer in every session. For the first request of a session, what AIPERF adds fell from about 28,600 to 10,100 characters (measured with a stand-in for the model). Agents read their skills with one command.
 - A `"unit"` printed beside a number in JSON is used, and a goal such as "time to first token must be under 200 ms" is no longer taken for a login.
 - Eighteen findings of an eighth independent review (`tests/test_review_eighth.py`). A change behind `docker exec`, `ssh` or `timeout`, or a `sed -i` in the same line, is never taken for the measurement. `check --outside` waits for the user's yes while the goal is provisional. `1.23k`, percentile rows, `min/avg/max` and "from 900 ms to 300 ms" are read right, and a target is left out when the field does not say its unit. More ordinary sentences say that a system is live, and "it doesn't serve live users" says that it is not.

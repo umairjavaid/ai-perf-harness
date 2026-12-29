@@ -55,7 +55,7 @@ class TestCards(unittest.TestCase):
 
     def test_perf_names_the_command_that_lists_every_guide(self):
         """The list itself costs tokens in every step, so it is printed on demand; the step-by-step text and `perfctl scenario` hold it."""
-        self.assertIn("`perfctl scenario` lists them", (ROOT / "commands/perf.md").read_text())
+        self.assertIn("scenario` lists guides to causes and fixes", (ROOT / "commands/perf.md").read_text())
         out = subprocess.run([sys.executable, str(ROOT / "scripts/perfctl.py"), "scenario"], capture_output=True, text=True).stdout
         self.assertEqual([s["id"] for s in CARDS if s["id"] not in out], [])
 

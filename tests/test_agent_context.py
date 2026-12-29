@@ -30,7 +30,7 @@ class TestAgentFiles(unittest.TestCase):
     def test_every_agent_reads_its_skills_with_one_command_and_no_session_pays_for_the_list(self):
         roster = json.loads((ROOT / "spec/roster.json").read_text())
         want = {a["id"]: a["harness_skills"] for a in roster["agents"]}
-        for p in (ROOT / "agents").glob("*.md"):
+        for p in (ROOT / "roles").glob("*.md"):
             listed = re.search(r'scripts/perfctl\.py" skill ([\w -]+)`', p.read_text()).group(1).split()
             self.assertEqual(listed, want.get(p.stem, listed), p.stem)
             self.assertTrue(all((ROOT / "skills" / s / "SKILL.md").exists() for s in listed), p.stem)
@@ -40,7 +40,7 @@ class TestAgentFiles(unittest.TestCase):
 
     def test_harness_files_are_named_by_a_path_that_exists_for_the_user(self):
         """`rules/x` or `schemas/x` alone points into the user's project."""
-        files = [p for d in ("agents", "commands", "rules", "skills") for p in (ROOT / d).rglob("*.md")]
+        files = [p for d in ("agents", "roles", "commands", "rules", "skills") for p in (ROOT / d).rglob("*.md")]
         for p in files:
             text = p.read_text()
             self.assertNotIn("<harness>", text, p)
@@ -75,7 +75,7 @@ class TestAgentFiles(unittest.TestCase):
 class Api(BaseHTTPRequestHandler):
     """Answers the main session with one Agent call and everything else with a word."""
     seen: list = []
-    agent = "aiperf:diagnosis"
+    agent = "aiperf:specialist"
     call: tuple | None = None  # another tool to call once instead, and its input
 
     def log_message(self, *a):
@@ -109,7 +109,7 @@ class Api(BaseHTTPRequestHandler):
         if call:
             event("content_block_start", index=0, content_block={"type": "tool_use", "id": "toolu_1", "name": agent, "input": {}})
             event("content_block_delta", index=0, delta={"type": "input_json_delta", "partial_json": json.dumps(
-                self.call[1] if self.call else {"subagent_type": self.agent, "description": "d", "prompt": "diagnose", "run_in_background": False})})
+                self.call[1] if self.call else {"subagent_type": self.agent, "description": "d", "prompt": "diagnosis: why is it slow?", "run_in_background": False})})
         else:
             event("content_block_start", index=0, content_block={"type": "text", "text": ""})
             event("content_block_delta", index=0, delta={"type": "text_delta", "text": "ok"})
@@ -135,11 +135,11 @@ class TestLiveContext(unittest.TestCase):
                 proj = Path(t) / "proj"
                 proj.mkdir()
                 subprocess.run([sys.executable, str(ROOT / "scripts/install.py"), "--project-dir", str(proj)], env=env, check=True, capture_output=True)
-                Api.agent = "diagnosis"
+                Api.agent = "specialist"
                 go(proj)
                 manual, Api.seen = Api.seen, plugin
         finally:
-            Api.agent = "aiperf:diagnosis"
+            Api.agent = "aiperf:specialist"
             srv.shutdown()
             srv.server_close()
         added = next(json.dumps(b["messages"]) for b in manual if "This reads as a performance request" in json.dumps(b.get("messages")))
@@ -148,10 +148,14 @@ class TestLiveContext(unittest.TestCase):
         self.assertNotIn("amdahl-prioritization: ", added)  # no session pays for the list of skills
         main = next(b for b in Api.seen if "This reads as a performance request" in json.dumps(b.get("messages")))
         self.assertIn("aiperf:perf: ", json.dumps(main["messages"]))  # the skill the note names is one Claude can call
-        sub = [b for b in Api.seen if "Level 2, method engine" in json.dumps(b.get("system"))]
-        self.assertTrue(sub, "the diagnosis agent was never started")
+        sub = [b for b in Api.seen if "of the AIPERF team" in json.dumps(b.get("system"))]
+        self.assertTrue(sub, "the agent was never started")
         text = json.dumps(sub[0]["system"]) + json.dumps(sub[0]["messages"])
-        self.assertRegex(text, r"perfctl\.py\\+\" skill [\w -]*regime-diagnosis")
+        self.assertRegex(text, r"perfctl\.py\\+\" agent <that name>")
+        self.assertIn("diagnosis: why is it slow?", text)
+        role = subprocess.run([sys.executable, str(ROOT / "scripts/perfctl.py"), "agent", "diagnosis"], capture_output=True, text=True).stdout
+        self.assertRegex(role, r"perfctl\.py\" skill [\w -]*regime-diagnosis")
+        self.assertNotIn(VAR, role)
         self.assertIn(str(ROOT / "scripts/perfctl.py"), text)
         self.assertNotIn(VAR, text)
         self.assertIn("Bash", [t["name"] for t in sub[0]["tools"]])

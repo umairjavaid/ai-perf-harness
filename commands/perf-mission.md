@@ -12,29 +12,29 @@ Below, `perfctl` means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`. Bef
 
 ## Delegation is required
 
-You orchestrate; the agents do the work. Use the **Agent tool** with `subagent_type: "aiperf:<agent>"` for every stage below that names an agent. Give each one the iteration number, the `.perf/` paths it needs, and the path it must write. Run independent agents in the same turn.
+You orchestrate; the agents do the work. Use the **Agent tool** with `subagent_type: "aiperf:specialist"` for every stage below that names an agent, and start the prompt with the agent's name (`diagnosis: ...`). Give each one the iteration number, the `.perf/` paths it needs, and the path it must write. Run independent agents in the same turn.
 
 You may do mechanical steps yourself: `perfctl` commands, `perfctl capture`, applying a change that a contract spells out exactly, and talking to the user. You may **not** do profiling, diagnosis, planning or verification yourself: `perfctl verdict` refuses until `profiling-triage`, `diagnosis`, `optimization-planner` and `verification` have each run as agents since the previous verdict (the `pre_agent` hook logs every delegation).
 
-| Stage | Agent (`subagent_type`) |
+| Stage | Agent |
 | --- | --- |
-| Intake (one call) | `aiperf:intake` |
-| Inventory (after `perfctl inventory`) | `aiperf:context-inventory` |
-| Baseline | `aiperf:baseline-benchmark` |
-| Profile | `aiperf:profiling-triage` |
-| Hygiene pass (after the baseline) | `aiperf:pytorch-hygiene` or `aiperf:engine-tuning`, from `perfctl checklist` |
-| Map hot spots to code (medium and high effort) | `aiperf:code-intelligence` |
-| Diagnose | `aiperf:diagnosis` |
-| Route and merge | `aiperf:lead-<division>` where the division has a lead; otherwise call its specialists directly (`route` in `perfctl next`) |
+| Intake (one call) | `intake` |
+| Inventory (after `perfctl inventory`) | `context-inventory` |
+| Baseline | `baseline-benchmark` |
+| Profile | `profiling-triage` |
+| Hygiene pass (after the baseline) | `pytorch-hygiene` or `engine-tuning`, from `perfctl checklist` |
+| Map hot spots to code (medium and high effort) | `code-intelligence` |
+| Diagnose | `diagnosis` |
+| Route and merge | `lead-<division>` where the division has a lead; otherwise call its specialists directly (`route` in `perfctl next`) |
 | Propose | the specialists the lead names, only from `perfctl roster --applicable` |
-| Tune a setting with several plausible values | `aiperf:autotuning-loop` (`perfctl sweep`) |
-| Out of ideas (bottleneck parked, ideas exhausted) | `aiperf:research-scout` |
-| Gate a live, accuracy-affecting or irreversible change | `aiperf:guardrails-governance` |
-| Plan | `aiperf:optimization-planner` |
-| Correctness (numeric changes) | `aiperf:correctness-numerics` |
-| Verify | `aiperf:verification` |
-| Record | `aiperf:recorder` |
-| Report | `aiperf:explainer-report` |
+| Tune a setting with several plausible values | `autotuning-loop` (`perfctl sweep`) |
+| Out of ideas (bottleneck parked, ideas exhausted) | `research-scout` |
+| Gate a live, accuracy-affecting or irreversible change | `guardrails-governance` |
+| Plan | `optimization-planner` |
+| Correctness (numeric changes) | `correctness-numerics` |
+| Verify | `verification` |
+| Record | `recorder` |
+| Report | `explainer-report` |
 
 If the user's message already states a metric and a number, `intake` drafts the mission without asking. Either way the user confirms it themselves with `! perfctl confirm-slo --by <name>`.
 

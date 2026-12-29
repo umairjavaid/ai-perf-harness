@@ -1084,7 +1084,7 @@ class LightMissionTest(unittest.TestCase):
         self.assertIn("still open is score", res["next"])  # and the work goes on
         s.run("scenario ordinary-program")
         from aiperf import scenarios
-        self.assertIn(f"aiperf:{scenarios.stuck_agent('ordinary-program')}", s.run("next")["why"])
+        self.assertIn(f"\"{scenarios.stuck_agent('ordinary-program')}: run", s.run("next")["why"])
 
     def test_a_small_program_needs_three_calls(self):
         s = self.s

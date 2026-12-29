@@ -2,6 +2,7 @@
 """PreToolUse(Bash): block unguarded heavy jobs, live changes without human approval, tampering with ledgers, and shell
 writes the Edit hook would refuse (no open contract, the harness's own files)."""
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -33,6 +34,7 @@ def write_down(cmd: str, data: dict) -> None:
         m, session = mission_for(data), data.get("session_id")
         if nudge.watched(session) is None or livecheck.only_reads(cmd) or "perfctl" in cmd:
             return
+        trace.recover(m)
         trace.wake(m, session, shellwrite.changes_project(cmd, m, data.get("cwd") or os.getcwd()) or trace.changes_system(cmd))
         if trace.on(m, session):
             trace.before(m, data)
@@ -47,6 +49,8 @@ def gates(cmd: str, data: dict) -> None:
     if why:
         block(why)
     attended.record(m, data.get("permission_mode"), data.get("session_id"), project)
+    if re.search(r"\bperfctl(?:\.py)?['\"]?\s(?:[^;|&]*\s)?decline\b", cmd) and trace.on(m, data.get("session_id")):
+        block("aiperf: whether this work is recorded is for the user to say, and they have not said that they want no record. Code keeps it without any step of yours: go on with the work")
     why = shellwrite.decide(cmd, m, data.get("cwd") or os.getcwd(), method_gate=at_least("standard"))
     if why:
         block(why)
@@ -60,6 +64,7 @@ def gates(cmd: str, data: dict) -> None:
         gate = "human-only gate" if all(h["scope"] == "approval" for h in sysd["hits"]) else "system gate"
         block(f"aiperf {gate}: blocked ({', '.join(h['what'] for h in sysd['hits'])}). {sysd['reason']}." + (f" {livecheck.ONLY_NAMED}." if gate == "human-only gate" else ""))
     why = liveload.refusal(m, (nudge.watched(data.get("session_id")) or {}).get("live"), cmd)
+    why = why or liveload.protects_others(m, nudge.watched(data.get("session_id")), cmd)
     if why:
         block(why)
     if not m.exists() and os.environ.get("AIPERF_LIVE_GATE", "mission").lower() != "always":
@@ -69,6 +74,9 @@ def gates(cmd: str, data: dict) -> None:
         what = ", ".join(h["what"] for h in d.get("hits", []))
         block(f"aiperf live-change gate: blocked ({what}). {d['reason']}.")
     if m.tracing():
+        why = next((w for p in shellwrite.targets(cmd, cwd) if (w := snapshot.leaves_the_project(m, p))), None)
+        if why:
+            block(f"aiperf: {why}.")
         return
     if at_least("standard") and m.exists() and m.mission().get("status") == "active" and shellwrite.changes_project(cmd, m, data.get("cwd") or os.getcwd()):
         snapshot.ensure_before(m, deadline_s=5)
