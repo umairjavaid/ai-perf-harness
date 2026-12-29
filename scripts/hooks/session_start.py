@@ -29,7 +29,7 @@ def main():
     perfctl_path = Path(__file__).resolve().parent.parent / "perfctl.py"
     if not m.exists():
         print(f"[aiperf] perfctl = python3 {perfctl_path}. No performance mission is open. When the user asks to make something faster, leaner "
-              f"or cheaper, start with the Skill tool, skill \"{intent.front_door(ROOT)[0]}\" (/perf), before any edit." + scope_tip())
+              f"or cheaper, start with the Skill tool, skill \"{intent.front_door(ROOT)[0]}\" (/perf), before any edit. When the user typed /perf, it is loaded already: do not load it again." + scope_tip())
         return
     buf = io.StringIO()
     with redirect_stdout(buf):

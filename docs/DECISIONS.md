@@ -8,9 +8,10 @@ Newest first. Each entry: date, decision, why, status. "Proposed" means waiting 
 
 **Decision.**
 - `aiperf/fields.py` reads output as a person would: JSON, sentences, lists of readings, units. The user's own words choose the field: the unit of the target, the percentile, and the number they give for how it is now. Where that leaves a guess, the record stays closed and the reminder comes.
-- The hook takes the measuring command out of a line of several. It takes none when the line changes something first, changes the folder or sets a variable.
+- The hook takes the measuring command out of a line of several. It takes none when the line changes something first (also behind `docker exec`, `ssh` or `timeout`, or with `sed -i`), changes the folder or sets a variable.
 - The record opens without a number that shows whether the work is still done. It then says what is missing, and no change is judged until it is there.
 - **Provisional goal** (flag `provisional_goal`, on): in the light mode `perfctl measure` goes on without the user's confirmation. The goal is marked in `approvals/mission.json` under `provisional`, which is no confirmation; the end of the turn and the report say that nobody confirmed it. It ends when the goal, guards or budget change, and it never starts after the user took a yes back. Live changes, lower accuracy and less work still need the user. The team routes still wait.
+- **What perfctl cannot take back needs the yes** (eighth review). In a project, `check --outside` (a package, a kernel setting) is refused while the goal is provisional. In a system reached only through commands every change is outside: there the work goes on with changes that a command can undo, `check` names a rejected change until `use best --undid "<command>"` measured the system again, and commands on live systems are refused as before. perfctl cannot see whether such a change can really be undone.
 - The first measurement of a system names `profiling-triage`, because the goal's words name a symptom and not a cause. A guide that Claude chose names its own agent.
 - Only a statement about the system itself makes it live. Real statements are refused as before.
 

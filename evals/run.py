@@ -240,6 +240,9 @@ def solve_gate(tmp: Path, case: dict) -> str:
     if case.get("provisional"):  # what `perfctl measure` marks while the user has not answered (D-037), in the mode of the case
         write_json(perf / "mission.json", dict(read_json(perf / "mission.json"), mode=case["provisional"]))
         write_json(perf / "approvals/mission.json", {"provisional": {"hash": confirmed_hash(read_json(perf / "mission.json"))}})
+        with (perf / "status.jsonl").open("a") as f:  # it makes the mission active as well; a draft would be blocked for another reason
+            f.write(json.dumps({"status": "active", "at": "2026-01-01T00:00:00+00:00"}) + "\n")
+        write_json(perf / "baseline.json", {"iteration": 0, "metric": "wall_seconds", "direction": "lower", "unit": "s", "median": 100.0, "noise_pct": 0.5, "set_at": "2026-01-01T00:00:00+00:00"})
         for path, doc in (case.get("then_writes") or {}).items():
             write_json(perf / path, override(read_json(perf / path) or {}, doc))
     if case.get("approved"):

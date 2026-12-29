@@ -1454,7 +1454,7 @@ def _guide(m: Mission, key: str) -> str:
     """The card, or the list when the id is unknown. An open light mission notes which one was read."""
     from aiperf import scenarios
     key = key.strip().lower()
-    if scenarios.exists(key) and m.exists() and light.on(m) and m.baseline() and m.mission().get("status") == "active":
+    if scenarios.exists(key) and m.exists() and light.on(m) and m.mission().get("status") in ("active", "draft"):
         light.note_guide(m, key)
     before = nudge.before_the_guide(m) if scenarios.exists(key) else ""
     if before:
@@ -2561,7 +2561,7 @@ def cmd_start(a, m: Mission):
              "command instead: `start` again with --metric wall_seconds"} if itself else {}),
          **({"its_own_time": f"the command's script seems to print a field `{own}`. If that is the time of the program's own work, run `start` again with --metric {own} (and --unit) before anything else: now the whole "
              "command is timed, with the start of a container or an interpreter in it"} if own else {}),
-         "mission": str(m.root), "goal": goal, **({"more_is_better": f"taken from the name {a.metric}. If less is better: `start` again with --better lower"} if by_name else {}), **({"tried_here_before": past} if past else {}), **({"cpu_limit": cpus} if cpus else {}), "must_hold": same + [f"it still does this work: {k}" for k in a.keep] + [f"{g['name']} {g['kind']} {g['limit']:g}" for g in guards], "recipe": str(path),
+         "mission": str(m.root), "goal": goal, **({"more_is_better": f"taken from the name {a.metric}. If less is better: `start` again with --better lower"} if by_name else {}), **({"tried_here_before": past} if past else {}), **({"what_changed_then": f"read this before the first change: {', '.join(told)}"} if (told := light.earlier_records(m)) else {}), **({"cpu_limit": cpus} if cpus else {}), "must_hold": same + [f"it still does this work: {k}" for k in a.keep] + [f"{g['name']} {g['kind']} {g['limit']:g}" for g in guards], "recipe": str(path),
          **({"several_gpus": f"{many} usable GPUs here. This route fits a program on one of them; for work that is spread over several, `/perf-mission` calls the agents for the traffic between them"} if many > 1 else {}),
          "limits": dict(recipe["limits"], device=recipe["device"]), **({"not_given_to_the_program": f"{', '.join(unseen)}: set in this shell and named in the project's code. If the program needs one, "
              "add its name to pass_env in the recipe before `perfctl measure`; the value is not stored"} if unseen else {}), **({"fix_before_measuring": pf["failures"]} if pf["failures"] else {}),
@@ -3066,6 +3066,9 @@ def _check(a, m: Mission):
         known = ", ".join(p["name"] for p in doc["parts"]) if doc else ""
         sys.exit(f"perfctl: add {light.PART}: the part of the best version that this change speeds up. The record needs it: what was slow, "
                  f"what you changed and why it should help. {f'Its parts: {known}' if known else light.TIME}")
+    if a.outside and not light.in_system(m) and m.mission().get("provisional"):
+        sys.exit("perfctl: not timed. The goal is provisional, and perfctl cannot take back a change outside this folder, so this one needs the user's yes first: show them the goal and the change, and ask "
+                 "them to run `perfctl confirm-slo --by <name>` (you cannot run it). Changes to the files here go on without it")
     a.outside = a.outside or light.in_system(m)
     if light.unguarded(m):
         sys.exit(f"perfctl: not timed yet. {light.unguarded(m)}. If the system was changed already, take the change back first")

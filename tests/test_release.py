@@ -112,6 +112,16 @@ class UninstallTest(unittest.TestCase):
         self.assertEqual((r.returncode, "not valid JSON" in r.stderr), (1, True))
         self.assertEqual(list(self.files()), [".claude/settings.json"])
 
+    def test_new_annotations_do_not_run_on_the_oldest_python(self):
+        """`str | None` in a signature stops Python 3.9 when the file is loaded, unless annotations are not evaluated."""
+        import ast
+        for p in sorted((ROOT / "scripts").rglob("*.py")):
+            tree = ast.parse(p.read_text())
+            late = any(isinstance(n, ast.ImportFrom) and n.module == "__future__" for n in tree.body)
+            new = [n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) for a in [n.returns, *(x.annotation for x in n.args.args + n.args.kwonlyargs)]
+                   if a is not None and any(isinstance(b, ast.BinOp) for b in ast.walk(a))]
+            self.assertTrue(late or not new, f"{p.name}: {new}")
+
 
 if __name__ == "__main__":
     unittest.main()

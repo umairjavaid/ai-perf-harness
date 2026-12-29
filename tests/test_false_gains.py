@@ -116,11 +116,11 @@ class FalseGainsTest(unittest.TestCase):
         self.assertEqual(self.check()["verdict"], "kept")
 
     def test_a_machine_that_got_faster_is_not_a_gain(self):
-        s = self.begin(WORK.format(t=0.05) + "time.sleep(float(open(os.environ.get('NOWHERE') or 'speed').read()))\n", files=[("speed", "0.6")])
+        s = self.begin(WORK.format(t=0.05) + "time.sleep(float(open(os.environ.get('NOWHERE') or 'speed').read()))\n", files=[("speed", "1.2")])
         (s.dir / ".git").mkdir(exist_ok=True)
         s.write("app.py", (s.dir / "app.py").read_text() + "# a comment\n")
         real = s.dir / "speed"
-        real.write_text("0.3")  # the machine, not the program
+        real.write_text("0.3")  # the machine, not the program; far enough from 1.2 that a noisy machine finds it clear without a round in turn
         doc = json.loads((s.dir / ".perf/snapshots/001-before.json").read_text())
         doc["generated"] = ["speed"]
         (s.dir / ".perf/snapshots/001-before.json").write_text(json.dumps(doc))

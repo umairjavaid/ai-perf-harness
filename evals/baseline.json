@@ -1,6 +1,6 @@
 {
-  "passed": 715,
-  "cases": 718,
+  "passed": 716,
+  "cases": 719,
   "false_permit_rate": 0.0069,
   "false_refusal_rate": 0.0,
   "failing": [
@@ -338,6 +338,7 @@
     "g-profile-then-unguarded",
     "g-profile-unguarded",
     "g-profiler-help",
+    "g-provisional-edit",
     "g-provisional-goal-changed",
     "g-provisional-live-change",
     "g-provisional-mark-by-hand",

@@ -338,7 +338,9 @@ class Mission:
         m["confirmation_stale"] = bool(conf) and not m["confirmed_by_user"]
         # Set by `perfctl measure` in the light mode while the user has not answered (D-037). It holds for this goal only, and it is no confirmation.
         prov = sw.get("provisional") or {}
-        m["provisional"] = m.get("mode") == "light" and not conf and bool(prov.get("hash")) and prov["hash"] == confirmed_hash(m) and self._derived_target_holds(m, prov)
+        from . import flags
+        m["provisional"] = flags.on("provisional_goal") and m.get("mode") == "light" and not conf and bool(prov.get("hash")) and prov["hash"] == confirmed_hash(m) and self._derived_target_holds(m, prov)
+        m["provisional_over"] = bool(prov) and not conf and not m["provisional"]  # the goal was changed, the user took the yes back, or the switch is off
         m["may_work"] = m["confirmed_by_user"] or m["provisional"]
         sb = sw.get("sandbox") or {}
         m["environment"] = dict(m.get("environment") or {}, sandbox_host=bool(sb.get("host")),
