@@ -438,7 +438,7 @@ def _capture(m: Mission, recipe_file: str, out_file: str, label: str | None, ext
            "provenance": made_in,
            "guard": {"peak_rss_gb": max(r["peak_rss_gb"] for r in reports), "memory_cap_gb": reports[0]["memory_cap_gb"],
                      "peak_gpu_used_gb": max((r.get("peak_gpu_used_gb") or 0) for r in reports) or None,
-                     "cpus": reports[0]["cpus"], "cgroup": reports[0]["cgroup"]},
+                     "cpus": reports[0]["cpus"], "cores": reports[0].get("cores"), "cgroup": reports[0]["cgroup"]},
            "telemetry": _merge_telemetry([r.get("telemetry") for r in reports])}
     from aiperf.platforms import cluster as cl
     lower = ((m.mission() or {}).get("slo") or {}).get("direction", "lower") != "higher"
@@ -3471,6 +3471,9 @@ def _light_close(a, m: Mission):
                                   light.MIN_TRIALS if max(uneven) > UNEVEN_PCT else 1, 1, a.build, set())
             b, x = pair["before"]["median"], pair["after"]["median"]
             final = {"original": b, "best": x, "times_better": light.times(b, x, base["direction"])}
+            cores = ((read_json(m.root.parent / pair["after"]["out"]) or {}).get("guard") or {}).get("cores")
+            if cores and cores[0] < cores[1]:
+                final["cores"] = cores
             if max(uneven) > UNEVEN_PCT:
                 final["ranges"] = {k: [pair[p]["min"], pair[p]["max"]] for k, p in (("original", "before"), ("best", "after"))}
             slo = m.mission()["slo"]
@@ -3551,6 +3554,10 @@ def cmd_finish(a, m: Mission):
         print(f"perfctl: {back}", file=sys.stderr)
     d = trace.folder(m) if m.tracing() else None
     if d is None:
+        if m.exists() and m.raw().get("trace") and (m.root / "reports" / "report.md").is_file():
+            from aiperf import ending
+            got = ending.recorded(m)
+            sys.exit(f"perfctl: the record is closed already, " + (f"with a recorded gain of {got:.3g} times" if got else "without a proven gain") + f". The report is {m.root / 'reports' / 'report.md'}. After another change of the program a new comparison goes on from the same original")
         sys.exit("perfctl: no record of this kind is open. It opens with /perf; a mission from `perfctl start` ends with `perfctl close`")
     trace.look(m, d)
     if not trace.changed_here(d):
@@ -3561,9 +3568,8 @@ def cmd_finish(a, m: Mission):
     if not cmd:
         sys.exit("perfctl: name the command to make faster with --run")
     _refuse_live(m, cmd, "--run")
-    if a.run and (start := trace.start_with(d, a.run)):
-        print(f"perfctl: the original was measured with `{start}`, and `{a.run}` never ran on it, so the versions are compared with the first. If yours is the right one, send the same line again", file=sys.stderr)
-        cmd = start
+    other = trace.start_with(d, a.run) if a.run else None
+    write_json(d / "start-run.json", other)
     if re.match(r"[A-Za-z_]\w*=\S*\s", cmd):
         cmd = "env " + cmd
     writes = {f for v in (read_json(d / "results.json") or {}).values() for f in v}
@@ -3629,6 +3635,12 @@ def cmd_finish(a, m: Mission):
     _finished(a, m, d, last, todo, cmd)
 
 
+def _held(m: Mission, n: int) -> bool:
+    """Did the answer of this version stay the same?"""
+    v = read_json(m.verdict_path(n)) or {}
+    return bool(v.get("guards")) and all(g.get("held") for g in v["guards"])
+
+
 def _finished(a, m: Mission, d: Path, last: int, todo: list, cmd: str) -> None:
     """The result, for Claude to pass on: every number from the record."""
     mi, base, led = m.mission(), m.baseline(), m.ledger()
@@ -3648,7 +3660,12 @@ def _finished(a, m: Mission, d: Path, last: int, todo: list, cmd: str) -> None:
     else:
         head = f"no version was proven better than the original ({first:.4g} {unit} with `{cmd}`)"
     kept = base["iteration"]
-    where = ("The original is back in the project" if not kept else "" if kept == len(todo) else f"Version {kept} is in the project now, not your last one") if led or not kept else ""
+    doubt = read_json(d / "start-doubt.json") or trace.disagrees(m, d, final.get("times_better") or (1.0 if not kept else None), cmd)
+    if not kept and doubt and led and _held(m, led[-1]["iteration"]):
+        _step(m, "use", str(led[-1]["iteration"]))
+        L.append("- Your version stays in the project: the comparison did not show the gain, but it contradicts your own runs, so it proves nothing. `perfctl use original` puts the original back")
+        kept = None
+    where = "" if kept is None else ("The original is back in the project" if not kept else "" if kept == len(todo) else f"Version {kept} is in the project now, not your last one") if led or not kept else ""
     if where:
         where += f". `perfctl use {len(todo)}` puts yours back, for a repair or when the user wants it for another reason than speed"
     slo = mi.get("slo") or {}
@@ -3656,7 +3673,8 @@ def _finished(a, m: Mission, d: Path, last: int, todo: list, cmd: str) -> None:
     if flags.on("proof"):
         from aiperf import steps
         steps.write(m)
-    doubt = read_json(d / "start-doubt.json") or trace.disagrees(m, d, final.get("times_better"), cmd)
+    if other := read_json(d / "start-run.json"):
+        L.append(f"- The start was first measured with `{other}`; this compares with `{cmd}`, as you asked. If a part of the change shows only in the first, run `finish --run {shlex.quote(other)}` in its place next time and tell the user")
     if not a.at_stop and not a.less:
         L.append("- Does the new version skip, shorten, sample or store work that the original did? If so, tell the user")
     text = "\n".join([f"Result: {head}.", *([f"Doubt, tell the user: {doubt}."] if doubt else []), *L, *[f"{x}." for x in (met, where) if x], f"Report: {m.root / 'reports' / 'report.md'}"])

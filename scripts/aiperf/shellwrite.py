@@ -307,15 +307,44 @@ def _spelled_out(p: Path) -> list[Path]:
     return [p, *map(Path, sorted(glob.glob(str(p)))[:500])] if re.search(r"[*?\[]", str(p)) else [p]
 
 
+def _folder(cmd: str, n: int, cwd: Path) -> Path:
+    """The folder in which here-document number `n` of this command is read: after every `cd` in front of it."""
+    lines, before, i, seen = cmd.split("\n"), [], 0, 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        for mm in HEREDOC.finditer(line):
+            if seen == n:
+                before.append(HEREDOC.sub(" ", line[:mm.start()]))
+                for s in segments(_mark("\n".join(before))):
+                    k = program(s["tokens"])
+                    if k is not None and s["tokens"][k] in ("cd", "pushd"):
+                        to = _args(s["tokens"][k + 1:])
+                        cwd = cwd / os.path.expanduser(to[0]) if to else Path.home()
+                return cwd
+            seen += 1
+            while i < len(lines) and lines[i].strip() != mm.group(2):
+                i += 1
+            i += 1
+        before.append(HEREDOC.sub(" ", line))
+    return cwd
+
+
 def targets(cmd: str, cwd: str | os.PathLike, removed: bool = False) -> list[Path]:
     """Absolute paths the line writes (or, with `removed`, deletes or moves away), as far as the text shows."""
-    here, out = Path(cwd), []
+    here, out, typed = Path(cwd), [], cmd
     cmd, bodies = _split_heredocs(cmd)
-    for line, body in bodies:  # a body is data, unless an interpreter reads it
-        if re.search(r"(^|[\s/;&|])python[\d.]*(\s+-\w*)*\s*<<", line):
-            out += [Path(os.path.normpath(here / os.path.expanduser(t))) for t in _python(body, removed)]
+    for n, (line, body) in enumerate(bodies):  # a body is data, unless an interpreter reads it
+        if py := re.search(r"(?:^|[\s/;&|])python[\d.]*(?:\s+-\w*)*((?<=\s-)(?:\s+[^\s<>|;&]+)+)?\s*<<", line):
+            args = [t.strip("'\"") for t in (py.group(1) or "").split()]
+            if args:
+                body = re.sub(r"\b(?:sys\.)?argv\[([1-9])\]", lambda k: repr(args[int(k.group(1)) - 1]) if int(k.group(1)) <= len(args) else k.group(0), body)
+            at = _folder(typed, n, here)
+            for t in _python(body, removed):
+                p = Path(os.path.normpath(at / os.path.expanduser(t)))
+                out.append(p if p.exists() or not (q := Path(os.path.normpath(here / os.path.expanduser(t)))).exists() else q)
         elif re.search(r"(^|[\s/;&|])(ba|z|da)?sh(\s+-\w*)*\s*<<", line):
-            out += targets(body, here, removed)
+            out += targets(body, _folder(typed, n, here), removed)
     for s in segments(_mark(cmd)):
         toks = s["tokens"]
         i = program(toks)

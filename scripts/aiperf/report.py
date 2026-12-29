@@ -173,8 +173,11 @@ def build(m: Mission) -> str:
         L.append(f"- **Run without a person approving commands** ({', '.join(sorted({r['mode'] for r in alone}))} mode, switched on with {attended.SWITCH}).")
     check = mi.get("final_check")
     if check:
+        c = check.get("cores")
+        seen = (f" There the program saw {c[0]} of the {c[1]} CPU cores that it sees by hand (the rest stay free for the system), so one that starts as many threads as it sees cores can run "
+                "at another speed by hand, faster or slower.") if c else ""
         L.append(f"- **Closing comparison**: the original and the final version ran once more in turn: {_fmt(check['original'], unit)} and "
-                 f"{_fmt(check['best'], unit)}, {check['times_better']} times better. This is the total of the record: both ran under perfctl's limits and at low priority, so a run by hand can take less time.")
+                 f"{_fmt(check['best'], unit)}, {check['times_better']} times better. This is the total of the record: both ran under perfctl's limits and at low priority, so a run by hand can take less time.{seen}")
     recipe = read_json(m.root / "recipes" / "main.json", {}) or {}
     if mi.get("mode") == "light" and light.answer_changed(m, recipe):
         L.append(f"- **Answer check**: {light.answer_changed(m, recipe).split('. Say ')[0]}.")

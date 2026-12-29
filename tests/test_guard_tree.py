@@ -242,6 +242,19 @@ if 'SLEEP' in a:
         self.assertEqual(r["returncode"], 0, r["stderr"])
         self.assertIn(f"--pids-limit={containers.MOST_PROCESSES}", calls[-1])
 
+    def test_a_container_with_its_own_cpu_limit_sees_every_core(self):
+        """A program that starts one thread per core it sees must run as it does by hand. The container's own limit keeps the desktop free."""
+        b = {"memory_cap_gb": 2.0, "cpus": [0, 1, 2]}
+        for opts, pinned in (("--cpus 1", False), ("--cpus=3", False), ("--cpus 4", True), ("--cpus 0", True), ("", True), ("--cpus x", True)):
+            cmd, _ = containers.contain(["docker", "run", *opts.split(), "img"], b)
+            self.assertEqual("--cpuset-cpus=0,1,2" in cmd, pinned, opts)
+            self.assertEqual("--cpu-shares=128" in cmd, not pinned, opts)
+            self.assertTrue(any(x.startswith("--memory=") for x in cmd))
+        r, _ = self.run_job(["bash", "-c", "docker run --cpus 1 img"])
+        self.assertEqual(r["guard"]["cores"][0], r["guard"]["cores"][1])
+        r, _ = self.run_job(["bash", "-c", "docker run img"])
+        self.assertEqual(r["guard"]["cores"][0], r["guard"]["cpus"])
+
     def test_a_start_hidden_in_a_shell_gets_the_cap(self):
         for line in ("docker run --rm img", "docker run -dit img app", "docker container run --rm img", "docker --context x run img", "docker create img",
                      "env A=1 docker run img", f"{sys.executable} -c \"import subprocess; subprocess.run(['docker', 'run', 'img'])\""):

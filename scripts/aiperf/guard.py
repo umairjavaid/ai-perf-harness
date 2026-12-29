@@ -531,10 +531,11 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
     left = 0 if wd.killed or timed_out else containers.end_all(ids)
     if left:
         print(f"perfctl: guard: stopped {left} container(s) that the job had left running", file=sys.stderr)
+    seen = b["cpu_count"] + len(b.get("reserved_cpus") or []) if ids and (Path(ids) / "ids" / "all-cores").exists() else b["cpu_count"]
     shutil.rmtree(ids or "", ignore_errors=True)
     if wd.left_behind:
         print(f"perfctl: guard: ended {wd.left_behind} process(es) that the job had left running", file=sys.stderr)
-    report = {"memory_cap_gb": b["memory_cap_gb"], "cpus": b["cpu_count"], "cgroup": in_cgroup, "enforced_by": "kernel (cgroup)" if in_cgroup else f"watchdog, every {wd.interval} s", "left_behind": wd.left_behind, "container": bool(cidfile or running),
+    report = {"memory_cap_gb": b["memory_cap_gb"], "cpus": b["cpu_count"], "cores": [seen, b["cpu_count"] + len(b.get("reserved_cpus") or [])], "cgroup": in_cgroup, "enforced_by": "kernel (cgroup)" if in_cgroup else f"watchdog, every {wd.interval} s", "left_behind": wd.left_behind, "container": bool(cidfile or running),
               "peak_rss_gb": round(wd.peak_rss / GIB, 3), "peak_gpu_used_gb": round(wd.peak_vram, 3) if wd.vram else None, "killed": wd.killed or timed_out, "telemetry": wd.telemetry(),
               "reason": wd.reason or ("timeout" if timed_out else None), "wall_seconds": round(time.time() - t0, 1),
               "seconds": round(t1 - t0, 4)}

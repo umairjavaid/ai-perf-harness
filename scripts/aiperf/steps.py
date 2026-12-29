@@ -171,6 +171,8 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
             put("keep", "done", how="perfctl put the best version in place" if by_code else "; ".join(says) or "nothing had to be taken back")
         else:
             else_told("keep", f"not shown to be taken back: change {', '.join(str(v.get('iteration')) for v in bad)}" if bad else "no change was compared yet")
+            if bad and out["keep"]["state"] == "missing" and trace._program(d) and all(v.get("verdict") == "void" for v in bad):
+                put("keep", "not_measured", f"change {', '.join(str(v.get('iteration')) for v in bad)} was not measured on its own, so nobody knows whether it helped")
             if bad and out["keep"]["state"] == "stated":
                 out["keep"]["evidence"] = {"not_seen": f"no command that takes back change {', '.join(str(v.get('iteration')) for v in bad)} was seen"}
         led = m.ledger()

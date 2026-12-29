@@ -109,11 +109,28 @@ def reason(d: Path, data: dict, state: tuple[int, int], kind: str, what: str, la
                 + ("No reason for the change is on record either, and one that is written after the result proves nothing" if first else "the record lacks the reason, and one that is written after the result proves nothing") * silent
                 + (". Say in one or two sentences which measured part it goes after and how large that is, why it comes before the others, and what you leave for later. " if silent else "") + NOTHING_RAN)
     text = likely("\n".join(texts[-3:]))[-1500:] if texts else None
+    words = next((likely(t)[-600:] for k, t in reversed(new) if k == "text" and len(t.split()) >= 8), None) if not text else None
     if same and not text:
         append_jsonl(d / "why.jsonl", dict(past[-1], what=what, tool=me, text=None, more=True))
         return None
-    append_jsonl(d / "why.jsonl", {"at": list(state), "kind": kind, "what": what, "tool": me, "text": text, **({"asked": True} if text and after is not None else {}), **({"more": True} if same else {})})
+    append_jsonl(d / "why.jsonl", {"at": list(state), "kind": kind, "what": what, "tool": me, "text": text, **({"words": words} if words else {}), **({"asked": True} if text and after is not None else {}), **({"more": True} if same else {})})
     return None
+
+
+def late(d: Path, data: dict, state: tuple[int, int], what: str) -> None:
+    """After a command that changed the program: its reason, when it could not be read before it ran or the text did not show that the command writes to the program.
+    Only words from before the command count."""
+    me, past = str(data.get("tool_use_id") or ""), _whys(d)
+    own = [w for w in past if w["tool"] == me]
+    if not me or any(w.get("text") or not w.get("unread") for w in own) or any(w["kind"] == "file" and w["at"][0] == state[0] and w.get("text") for w in past):
+        return
+    all_ = said(data.get("transcript_path"), me, wait=0, since=(read_json(d / "begun.json") or {}).get("at"))
+    if all_ is None:
+        return
+    last = max((i for i, (k, v) in enumerate(all_) if k == "tool" and v in {w["tool"] for w in past if w["tool"] != me}), default=-1)
+    texts = [t for k, t in all_[last + 1:] if k == "text" and is_reason(t)]
+    if texts:
+        append_jsonl(d / "why.jsonl", {"at": list(state), "kind": "file", "what": what, "tool": me, "text": likely("\n".join(texts[-3:]))[-1500:]})
 
 
 # ---- sizes
@@ -466,6 +483,8 @@ def section(d: Path, rows: list[dict]) -> list[str]:
         if x["text"]:
             when = ", given when it was asked for" if any(w.get("asked") for w in x["why"]) else f", given before change {x['before']}, where it names this file" if x.get("before") else ""
             L += [f"Reason{when}:", "", *_quote(x["text"]), ""]
+        elif words := next((w["words"] for w in x["why"] if w.get("words")), None):
+            L += ["**Reason: missing.** Claude wrote this before it, which names no cause and no size:", "", *_quote(words), ""]
         elif x.get("new"):
             L += ["It only adds files, so no reason was asked for.", ""]
         else:

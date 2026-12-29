@@ -112,19 +112,18 @@ def changed_up_to(d: Path, n: int) -> list[str]:
 
 
 def start_with(d: Path, run: str) -> str | None:
-    """The command that measured the original, when `finish` was given one that never ran on it. Said once: the same line again goes through."""
+    """The command that measured the original, when `finish` was given one that never ran on it."""
     best, k = command(d)[0], key(run)
     on = {r["key"] for r in rows(d) if not r["version"] and not r.get("change")}
-    if not best or best == k or k in on or best not in on or read_json(d / "other-run.json") == k:
+    if not best or best == k or k in on or best not in on:
         return None
-    write_json(d / "other-run.json", k)
     return best
 
 
 def off_start(d: Path, cmd: str, seconds: float) -> str | None:
     """Doubt a start that is much better than what the same command took on the original: something of the original was not put back."""
     took = [r["ms"] / 1000 for r in rows(d) if r["key"] == key(cmd) and not r["version"] and not r["changes"] and r.get("ms")]
-    if not took or min(took) < 2 * seconds or min(took) - seconds < 0.5:
+    if not took or min(took) - seconds < 0.5 or min(took) < (1.5 if min(took) - seconds >= 1 else 2) * seconds:
         return None
     return (f"the original took {seconds:.3g} s in this comparison, but {min(took):.3g} s when Claude first ran it. So the gain since the first run may be larger than the one stated here: a part of the change may lie outside the project's files "
             "(an installed package, a cache, a setting of the machine), where perfctl cannot put the original back")
@@ -499,6 +498,8 @@ def after(m: Mission, data: dict) -> str | None:
     elif not change_:
         result = {**result, **{k: fields.without_options(fields.unquoted(str(result[k]), goal)) for k in ("stdout", "stderr") if result.get(k)}} if isinstance(result, dict) else fields.without_options(fields.unquoted(str(result or ""), goal))
     _look_or_say(m, d, cmd, data.get("cwd"))
+    if versions(d) > state[0] and flags.on("proof") and not data.get("agent_id"):
+        proof.late(d, data, (versions(d) - 1, state[1]), ", ".join(list(version(d, versions(d))["changed"])[:8]))
     inner, alone_ = nudge._the_one(cmd) or _in_its_setting(cmd) or cmd, True
     again = None
     if _still_original(d, versions(d)):
@@ -902,16 +903,24 @@ def in_system(d: Path) -> bool:
     return not changed_here(d) and any(r.get("change") for r in rows(d))
 
 
+def _no_run(k: str) -> bool:
+    """Does this command only show what there is? `docker images` takes a time too, and it says nothing about the program."""
+    with contextlib.suppress(ValueError):
+        return bool(LISTS.match(k) or ONLY_ASKS.search(k) or ASKS.match(k) or livecheck.only_reads(k) or outputs.only_says(shlex.split(k)))
+    return True
+
+
 def command(d: Path) -> tuple[str | None, list]:
-    """(the command that measures the program, others that could): the one that ran on most versions, then most often. Never one whose words only the shell understands."""
+    """(the command that measures the program, others that could): one that ran on the original and on a later version, then the one that ran on most versions, then most often.
+    Never one whose words only the shell understands, and never a list, a reading or a line that only prints."""
     count: dict = {}
     for r in rows(d):
-        if r.get("change") or COMPILES.match(r["key"]) or re.search(r"[|<>$`\n]" if r["key"].startswith("bash -c ") else r"[|<>;&$`\n]", r["key"]) or re.match(r"(?:git|pip3?|ls|find|sed|awk|python[\d.]*\s+-c|which|make)\b", r["key"]):
+        if r.get("change") or _no_run(r["key"]) or COMPILES.match(r["key"]) or re.search(r"[|<>$`\n]" if r["key"].startswith("bash -c ") else r"[|<>;&$`\n]", r["key"]) or re.match(r"(?:git|pip3?|ls|find|sed|awk|python[\d.]*\s+-c|which|make)\b", r["key"]):
             continue
         c = count.setdefault(r["key"], [set(), 0])
         c[0].add(r["version"])
         c[1] += 1
-    best = sorted(count, key=lambda k: (0 in count[k][0], len(count[k][0]), count[k][1]), reverse=True)
+    best = sorted(count, key=lambda k: (0 in count[k][0] and len(count[k][0]) > 1, len(count[k][0]), 0 in count[k][0], count[k][1]), reverse=True)
     return (best[0] if best else None), best[1:4]
 
 
@@ -950,7 +959,7 @@ def _still_original(d: Path, n: int) -> bool:
 
 def disagrees(m: Mission, d: Path, times: float | None, cmd: str | None) -> str | None:
     """Claude's own first and last run of the measuring command against the comparison in turn. More than a third apart, one of the two is about something else."""
-    mine = [r for r in rows(d) if r["key"] == key(cmd or "") and not r.get("change")]
+    mine = [r for r in rows(d) if r["key"] == key(cmd or "") and not r.get("change")] or [r for r in rows(d) if r["key"] == command(d)[0] and not r.get("change")]
     first, last = [r for r in mine if not r["version"]], [r for r in mine if r["version"] == versions(d)]
     if not times or not first or not last or first[0] is last[-1]:
         return None
@@ -970,7 +979,7 @@ def disagrees(m: Mission, d: Path, times: float | None, cmd: str | None) -> str 
     own = y / x if rate else x / y
     if max(own, times) <= 4 / 3 * min(own, times):
         return None
-    return f"Claude's own runs of `{proof.short(cmd, 160)}` went from {x:.4g} to {y:.4g} ({what}), {own:.3g} times, and the comparison in turn found {times:.3g} times. They differ by more than a third, so do not take either as proven"
+    return f"Claude's own runs of `{proof.short(a['key'], 160)}` went from {x:.4g} to {y:.4g} ({what}), {own:.3g} times, and the comparison in turn found {times:.3g} times. They differ by more than a third, so do not take either as proven"
 
 
 def judged(d: Path, cmd: str | None) -> list[int]:

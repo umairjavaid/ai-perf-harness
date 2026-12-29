@@ -657,8 +657,8 @@ class ClosedTest(ProofBase):
         run = trace.command(d)[0]
         self.assertEqual(run, "bash -c '. ./env.sh && python3 app.py'")
         r = self.perfctl("finish", "sum", "--run", "python3 -O app.py", "--less", "none")
-        self.assertIn("the original was measured with", r.stderr)
-        self.assertIn(run, r.stdout, r.stderr)
+        self.assertIn("The start was first measured with `" + run, r.stdout, r.stderr)
+        self.assertIn("in turn with `python3 -O app.py`", r.stdout)
 
     def test_finish_compares_what_is_printed_when_nothing_writes_the_named_file(self):
         (self.p / "app.py").write_text(SLOW)
@@ -697,6 +697,55 @@ class ClosedTest(ProofBase):
         ran = subprocess.run(["bash", str(to / "steps.sh"), "yes"], capture_output=True, text=True)
         self.assertEqual((ran.returncode, ran.stdout.count("4499998500000"), ran.stderr), (0, 2, ""), ran.stdout)
         self.assertIn("left out", ran.stdout)
+
+    def test_a_change_that_no_text_shows_gets_the_reason_written_before_it(self):
+        (self.p / "app.py").write_text(SLOW)
+        tool = self.p.parent / "change.py"
+        tool.write_text("import sys\nf = open('app' + '.py', 'a')\nf.write('# ' + sys.argv[1] + '\\n')\n")
+        self.perf("make app.py faster")
+        self.bash("python3 app.py")
+        hidden = f"python3 {tool} {{}}"
+        self.bash(hidden.format(1), why=self.REASON)
+        self.bash("python3 app.py")
+        self.bash(hidden.format(2), why="Second try now.")
+        self.bash("python3 app.py")
+        d = trace.folder(self.m)
+        got = proof.changes(d, trace.rows(d))
+        self.assertEqual([x["files"] for x in got], [["app.py"], ["app.py"]])
+        self.assertIn("adds in Python", got[0]["text"])
+        self.assertFalse(got[1]["text"])
+
+    def test_a_list_is_never_the_measuring_command(self):
+        (self.p / "app.py").write_text(SLOW)
+        self.perf("make app.py faster")
+        self.bash("docker images", "REPOSITORY TAG\napp latest")
+        self.bash("echo ===", "===")
+        d = trace.folder(self.m)
+        self.assertEqual(trace.command(d), (None, []))
+        self.assertNotIn("echo", str(steps.evaluate(self.m)["steps"][2]))
+        self.edit("app.py", FAST, why=self.REASON)
+        self.edit("app.py", FAST)
+        for _ in range(2):
+            self.bash("python3 app.py")
+        self.assertEqual(trace.command(d)[0], "python3 app.py")
+        r = self.perfctl("finish", "sum", "--run", "python3 app.py")
+        self.assertIn("times better", r.stdout, r.stderr)
+        r = self.perfctl("finish", "sum", "--run", "python3 app.py")
+        self.assertIn("closed already, with a recorded gain of", r.stderr)
+
+    def test_a_comparison_against_claudes_own_numbers_leaves_its_version_in_place(self):
+        (self.p / "app.py").write_text(SLOW)
+        (self.p / "other.py").write_text("print('ok')")
+        self.perf("make app.py faster")
+        self.bash("python3 app.py", "took_s: 9.0")
+        self.edit("app.py", FAST, why=self.REASON)
+        self.edit("app.py", FAST)
+        self.bash("python3 app.py", "took_s: 1.5")
+        r = self.perfctl("finish", "sum", "--run", "python3 other.py")
+        self.assertIn("as you asked", r.stdout, r.stderr)
+        self.assertIn("Your version stays in the project", r.stdout)
+        self.assertIn("6 times", r.stdout)
+        self.assertEqual((self.p / "app.py").read_text(), FAST)
 
     def test_a_comment_does_not_hide_the_command_that_measures(self):
         for typed, plain in {"# Baseline: it's slow\npython3 app.py": "python3 app.py", "python3 app.py  # once more": "python3 app.py", "echo 'a # b' \"c # d\"": "echo 'a # b' \"c # d\"",
