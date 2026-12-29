@@ -201,6 +201,7 @@ These rules are code in `perfctl` and the hooks, not advice in a prompt. "Team" 
 | A different answer is dropped, however fast it is | yes | yes | `perfctl check` and `verdict`; only you can waive the check, on the team route |
 | Work that has to stay is accounted for: before a version is timed, `check` asks for times of the parts and where the new code still does that work. The answers are Claude's word | only with `perfctl start` | no | `perfctl check` |
 | A dropped change to your project's files is undone, and your own edits stay | yes | yes | file copies in `.perf/snapshots/` |
+| A GPU program is profiled once before its first change, or the record says why it could not be | yes, asked three times at most | a profile behind each share | `pre_edit` and `pre_bash` hooks; not tried on a GPU yet |
 | A GPU run must really use the GPU, and one side may not be throttled alone | yes | yes | telemetry from the guard |
 | Claude's normal ways of editing results and history are blocked, and a changed record shows | yes | yes | hooks and `perfctl verify`; evidence, not a lock |
 | **The machine is safe** | | | |
@@ -276,6 +277,7 @@ Claude runs these for you, except the ones marked as yours. In a plugin install,
 | **Both** | |
 | `perfctl next`, `status`, `close`, `report` | the next step; where things stand; the end and its report |
 | `perfctl scenario`, `inventory`, `preflight`, `guard` | the guides; the hardware; the check before a run; the limits during it |
+| `perfctl profile --device gpu -- CMD` | after `/perf`: a short profile of a GPU program: how long the GPU works, copies and waits, and its largest kernels |
 | `perfctl goodput` | how much of a run the GPU works, and what it waits for, from a profiler's file |
 | `perfctl steps`, `step`, `limit` | after `/perf`: the 16 steps of the job with the state of each; why one was left out; limits for `next` |
 | `perfctl reproduce [N]`, `verify`, `memory`, `regress` | repeats an experiment; checks the records; past missions; looks for slowdowns |

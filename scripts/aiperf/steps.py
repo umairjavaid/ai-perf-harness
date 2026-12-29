@@ -17,7 +17,7 @@ NAMES = ("goal", "goodput", "baseline", "split", "ranking", "layers", "choice", 
 STATES = ("done", "stated", "not_applicable", "not_measured", "missing")
 FIRST = ("goodput", "baseline", "split")  # asked for before the first change
 LAST = ("goodput", "split", "keep", "hardware", "sources", "next")  # asked for when the turn ends, those of FIRST only if they were not asked before
-ASK = {"goodput": f"the useful share of the time and what the rest waits for (a GPU: from a trace of the PyTorch profiler or Nsight Systems, which `python3 {nudge.PERFCTL} goodput <file>` reads; not from nvidia-smi)", "baseline": "the number of now, from a command", "split": f"a measured split of the time into parts (a Python program: `python3 {nudge.PERFCTL} profile -- <command>`, with nothing to set up; another one: its own profiler or timers)",
+ASK = {"goodput": f"the useful share of the time and what the rest waits for (a GPU: `python3 {nudge.PERFCTL} profile --device gpu -- <command>` takes a short profile, and `goodput <file>` reads a trace of the PyTorch profiler or Nsight Systems; not from nvidia-smi)", "baseline": "the number of now, from a command", "split": f"a measured split of the time into parts (a Python program: `python3 {nudge.PERFCTL} profile -- <command>`, with nothing to set up; another one: its own profiler or timers)",
        "layers": "which layers you looked at and which not (GPU, CPU, memory, storage, network, libraries, algorithm, scheduling)", "keep": "whether each change that did not help was taken back",
        "hardware": "the numbers that show why software was not enough", "sources": "the current source for what you said about a version, or why none was needed", "next": "what is left, largest first, and why you stop here"}
 LINE = re.compile(rf"^[\s>*_`|#-]*({'|'.join(NAMES + practices.NAMES)})[\s*_`|]*(?::|\||\u2014|-\s)[\s*_`|]*(\S.*?)[\s|]*$", re.I | re.M)
@@ -54,13 +54,15 @@ def note_lines(d: Path, texts: list[str]) -> None:
             tell(d, k, v, None, "claude")
 
 
-def candidates(d: Path, rows: list[dict]) -> list[dict]:
+def candidates(d: Path, rows: list[dict], split: tuple | None = None) -> list[dict]:
     """The measured parts that no change went after yet, largest first, with the most that each can gain when its share is known."""
     todo = proof.changes(d, rows)
     words = "\n".join(x["text"] or "" for x in todo)
     got, by = proof._sized(rows, len(rows), max((x["row"] for x in todo), default=0))
     if not got:
         got, by = proof._sized(rows, len(rows), 0)
+    if split:  # as it was before the first change
+        got, by = split
     return [{"part": p["name"], "size": proof._size(p), "share_pct": round(p["share"], 2) if "share" in p else None, "at_most_times_better": round(1 / (1 - p["share"] / 100), 3) if 0 < p.get("share", 0) < 100 else None,
              "named_for_a_change": proof._named(p["name"], words), "printed_by": by[:3]} for p in got]
 
@@ -152,7 +154,7 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
         got, by = [], []
     if len(got) > 1 or got and proof.CODE.search(got[0]["name"]):  # a profile may show one function alone
         put("split", "done", parts=[{"part": p["name"], "size": proof._size(p)} for p in got[:10]], printed_by=by[:4], **({"written_during_the_job": mine} if (mine := [x for c in by if (x := proof.written_here(d, c))]) else {}))
-        put("ranking", "done", largest=got[0]["name"], candidates=candidates(d, rows)[:10])
+        put("ranking", "done", largest=got[0]["name"], candidates=candidates(d, rows, (got, by))[:10])
     elif todo and not _told(d, "split") and (said := next((x["text"] for x in todo if x["text"] and SHARE.search(x["text"])), None)):
         put("split", "stated", "no command printed it. In the reason for a change: " + " ".join(said.split())[:400], by="claude", **proof._figures(d, said))
         put("ranking", "stated", "by the same words; code could not compare it with a measurement", by="claude")

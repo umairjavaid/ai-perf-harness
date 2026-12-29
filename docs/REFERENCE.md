@@ -48,7 +48,7 @@ The list lies in `.perf/trace/NNN/`, the verdicts, ledger and report where the o
 | `perfctl next` | the next step, or `stop` with a code |
 | `perfctl limit --minutes N --changes N --gpu-hours N` | limits that `next` answers to; they stop no command that is running |
 | `perfctl reproduce [--to FOLDER]` | the steps that do the work again, with the versions of the files and a script |
-| `perfctl profile -- CMD`, `where -- CMD` | the time of each function of a Python program, with nothing to set up; for a GPU a profiler's trace and `goodput` |
+| `perfctl profile -- CMD`, `where -- CMD` | the time of each function of a Python program, with nothing to set up; `profile --device gpu -- CMD`: a short sample of a GPU program with Nsight Systems or the PyTorch profiler, and what `goodput` says of it |
 | `perfctl measure -- CMD`, `time -- CMD` | runs the command several times (`--runs N` before `--`) and prints the readings and the median; runs it once. All four run under the guard with half of the free memory as limit (`--memory-gb N` changes it); a machine with a GPU needs `--device gpu` or `cpu` |
 | `perfctl init`, `start` with `--replace-record` | ends this record and opens a mission with its own gates. Without the flag they are refused while the record is open; `/perf-mission` and `/perf-team` end it by themselves. Other commands of those missions (`check`, `use`, `contract`, `capture` and so on) say what to do in this record instead |
 | `/perf continue` | goes on with the open record in another session |

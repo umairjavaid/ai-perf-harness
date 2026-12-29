@@ -12,5 +12,9 @@
   {"id": "r-time-limit-reached", "why": "a benchmark that was stopped by its own time limit did not crash", "failed": true, "text": "{\"p95_ms\": 180}\nExit code 124", "expect": "measured"},
   {"id": "r-killed", "why": "the system killed the run after its numbers", "failed": true, "text": "{\"p95_ms\": 180}\nExit code 137", "expect": "no measurement"},
   {"id": "r-estimate", "why": "a trial that changes nothing prints what it expects", "pairs": true, "text": "{\"dry_run\": true, \"before\": {\"p95_ms\": 400}, \"after\": {\"p95_ms\": 150}}", "expect": "no measurement"},
-  {"id": "r-before-after", "why": "a change that measures around itself prints both numbers", "pairs": true, "text": "{\"before\": {\"p95_ms\": 400}, \"after\": {\"p95_ms\": 150}}", "expect": "measured"}
+  {"id": "r-before-after", "why": "a change that measures around itself prints both numbers", "pairs": true, "text": "{\"before\": {\"p95_ms\": 400}, \"after\": {\"p95_ms\": 150}}", "expect": "measured"},
+  {"id": "r-less-work", "why": "the second run sent a hundredth of the requests", "first": {"p95_ms": 400, "requests": 1000}, "then": {"p95_ms": 12, "requests": 10}, "expect": "no measurement"},
+  {"id": "r-more-work", "why": "a faster system serves more in the same time", "first": {"p95_ms": 400, "requests": 1000}, "then": {"p95_ms": 180, "requests": 2200}, "expect": "measured"},
+  {"id": "r-refused-connections", "why": "the start had no failed connection", "first": {"p95_ms": 400}, "then": {"p95_ms": 12}, "text": "error: connect ECONNREFUSED 127.0.0.1:8080", "expect": "no measurement"},
+  {"id": "r-no-errors", "why": "a line that says that nothing failed", "first": {"p95_ms": 400}, "then": {"p95_ms": 180}, "text": "error: none", "expect": "measured"}
 ]

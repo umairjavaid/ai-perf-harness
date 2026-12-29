@@ -361,7 +361,8 @@ def before(m: Mission, data: dict) -> str | None:
         system = not outputs.only_says(cmd.split()) and changes_system(cmd)
         at = data.get("cwd") or "."
         files = [] if system else [p for p in dict.fromkeys([*shellwrite.targets(cmd, at), *_patched(cmd, at), *_new_options(cmd, at)]) if _is_program(m, p)]
-        why = proof.reason(d, data, _state(d), "system" if system else "file", cmd[:300] if system else ", ".join(p.name for p in files), _first_steps(m, d, data)) if system or files else None
+        why = _gpu_first(m, d, data) if files and not system else None
+        why = why or proof.reason(d, data, _state(d), "system" if system else "file", cmd[:300] if system else ", ".join(p.name for p in files), _first_steps(m, d, data)) if system or files else None
         if why:
             return why
     note_mine(m, shellwrite.targets(cmd, data.get("cwd") or "."))  # one that runs in the background writes later
@@ -414,7 +415,20 @@ def before_edit(m: Mission, data: dict, p: Path) -> str | None:
     d = folder(m)
     if d is None or not flags.on("proof") or data.get("agent_id") or not _is_program(m, p):
         return None
-    return proof.reason(d, data, _state(d), "file", p.name, _first_steps(m, d, data))
+    return _gpu_first(m, d, data) or proof.reason(d, data, _state(d), "file", p.name, _first_steps(m, d, data))
+
+
+def _gpu_first(m: Mission, d: Path, data: dict) -> str | None:
+    """A program that uses the GPU gets one real profile before its first change."""
+    from . import gpuprofile
+    if _state(d) != (0, 0) or (nudge.watched(data.get("session_id")) or {}).get("live"):
+        return None
+    try:
+        cmd = command(d)[0]
+        return gpuprofile.before_the_first_change(snapshot.project(m), d, rows(d), cmd, ran_in(m, d, cmd) if cmd else ".", nudge.PERFCTL)
+    except (OSError, ValueError, KeyError) as e:  # it must not disturb the work
+        trouble(m, "asking for a profile of the GPU", e)
+        return None
 
 
 def _first_steps(m: Mission, d: Path, data: dict):
@@ -561,6 +575,46 @@ def _broke(text: str) -> bool:
     return bool(CRASH.search(text)) or any(not MISSED.search(x) for x in errors if not x.lstrip().startswith("Traceback")) or bool(errors) and all(x.lstrip().startswith("Traceback") for x in errors)
 
 
+REFUSED = re.compile(r"\bECONN(?:REFUSED|RESET|ABORTED)\b|\bconnection (?:refused|reset|aborted)\b|\bNon-2xx or 3xx responses:\s*[1-9]\d*|\b(?:out of memory|OutOfMemoryError)\b|^[^\n]*\b50[0234] (?:Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)\b", re.I | re.M)
+NOT_REAL = re.compile(r"[\"']?\b(?:simulated|simulation|dry[_ -]?run|estimated|mocked)[\"']?\s*[:=]\s*(?:true|yes)\b", re.I)
+
+
+def signs_of_failure(text: str) -> dict:
+    """{kind: the words} where a run that ended well says that something in it failed, or that nothing real ran."""
+    errors = [x.group().strip() for x in AN_ERROR.finditer(text) if not x.group().lstrip().startswith("Traceback") and re.search(r":\s*[A-Za-z]", x.group()) and not MISSED.search(x.group()) and not re.search(r":\s*(?:none|no|null|false)\b", x.group(), re.I)]
+    failed = [x.group().strip() for x in REFUSED.finditer(text)] + errors
+    return {**({"failed": failed[0][:120]} if failed else {}), **({"not real": x.group()[:120]} if (x := NOT_REAL.search(text)) else {})}
+
+
+WORK = {"req", "request", "prompt", "item", "image", "img", "sample", "row", "record", "user", "tok", "file", "document", "doc", "message", "event", "transaction", "op", "operation"}
+OF_WORK = {"total", "num", "n", "number", "count", "of", "sent", "made", "issued", "in", "input", "out", "output", "generated"}
+
+
+def _less_work(first: dict, r: dict, metric: str | None) -> str | None:
+    """Did this run of the command do clearly less than its first run, by the counts that it prints itself? More is no reason: a faster system serves more in the same time."""
+    for k, v in (first.get("values") or {}).items():
+        words = {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in fields.tokens(k.replace(".", "_"))}
+        now = (r.get("values") or {}).get(k)
+        if k != metric and now and words and (words & WORK or words == {"n"}) and words <= WORK | OF_WORK and not fields.kind(k, v.get("unit")) and v["value"] > 0 and now["value"] < 0.8 * v["value"]:
+            return f"{k} went from {v['value']:.6g} to {now['value']:.6g}"
+    return None
+
+
+def not_the_same(d: Path, metric: str | None = None) -> list[tuple[dict, str]]:
+    """[(row, why)] for runs whose numbers cannot be set against the first run of the same command: less work was done, or something failed that did not fail then."""
+    first: dict = {}
+    out = []
+    for r in rows(d):
+        if r.get("change") or r.get("broke") or not r.get("values"):
+            continue
+        a = first.setdefault(one(r), r)
+        new = [v for k, v in (r.get("trouble") or {}).items() if k not in (a.get("trouble") or {})]
+        why = _less_work(a, r, metric) or (f"it printed `{new[0]}`, and the start did not" if new else None)
+        if why:
+            out.append((r, why))
+    return out
+
+
 def _only_shows(cmd: str) -> bool:
     """`cat a.json && sed -n 1,400p bench.py` prints files. The numbers in them were not measured now, whatever names stand in the line."""
     parts = [q.strip() for p in nudge._pieces(cmd) for q in re.split(r"(?<!\|)\|(?!\|)", p)]
@@ -704,6 +758,8 @@ def after(m: Mission, data: dict) -> str | None:
         row.pop("line_ms", None)
         if ran.group(1) == "measure" and found.get("median_wall_s"):
             row["ms"] = round(found["median_wall_s"]["value"] * 1000)
+    if not change and found and (bad := signs_of_failure(nudge.said(result)[:200000])):
+        row["trouble"] = {k: likely(v) for k, v in bad.items()}
     if broke:  # its time says nothing about the program
         row["broke"] = True
         row.pop("ms", None)
@@ -1252,7 +1308,8 @@ def disagrees(m: Mission, d: Path, times: float | None, cmd: str | None) -> str 
     if x <= 0 or y <= 0:
         return None
     own = y / x if rate else x / y
-    if max(own, times) <= 4 / 3 * min(own, times):
+    kind_, size = fields._size(max(x, y), what, ((a.get("values") or {}).get(what) or {}).get("unit"))
+    if max(own, times) <= (2 if kind_ == "time" and size < 0.5 else 4 / 3) * min(own, times):  # single runs of a fraction of a second vary more
         return None
     return f"Claude's own runs of `{proof.short(a['key'], 160)}` went from {x:.4g} to {y:.4g} ({what}), {own:.3g} times, and the comparison in turn found {times:.3g} times. They differ by more than a third" + (": the program varies or its own runs had other conditions. The comparison in turn is the better evidence, and the size of the gain is less sure" if min(own, times) > 1.05 else ", so do not take either as proven")
 
@@ -1327,11 +1384,12 @@ def _vals(r: dict, metric: str | None) -> dict:
     return got if metric != WALL or "ms" not in r or metric in got else {**got, metric: {"value": r["ms"] / 1000, "unit": "s"}}
 
 
-def _counting(d: Path) -> list[dict]:
-    """The rows whose numbers count: without a run that ended with an error where the same command also ended well in the same state."""
+def _counting(d: Path, metric: str | None = None) -> list[dict]:
+    """The rows whose numbers count: without a run that ended with an error where the same command also ended well in the same state, and without one that did less work than the start or failed in part."""
+    off = [r for r, _ in not_the_same(d, metric)]
     all_, at = rows(d), lambda r: (one(r), r["version"], r["changes"])
     well = {at(r) for r in all_ if not r.get("failed") and r.get("values")}
-    return [r for r in all_ if not r.get("failed") or r.get("change") or at(r) not in well]
+    return [r for r in all_ if (not r.get("failed") or r.get("change") or at(r) not in well) and r not in off]
 
 
 def _same_command(d: Path, metric: str | None) -> str | None:
@@ -1354,7 +1412,7 @@ def _same_run(d: Path, metric: str | None) -> tuple[str, str] | None:
 def _readings(d: Path, metric: str | None) -> list[tuple[tuple, list[float], list[dict]]]:
     """[(state, the metric's values, all fields)] in order, from the command that showed the metric on most states."""
     by: dict = {}
-    for r in _counting(d):
+    for r in _counting(d, metric):
         if metric and metric in _vals(r, metric) and not r.get("change"):
             by.setdefault(one(r), {}).setdefault((r["version"], r["changes"]), []).append(_vals(r, metric))
     best = by.get(_same_run(d, metric)) or {}
@@ -1415,6 +1473,10 @@ def _own(d: Path, metric: str | None, unit: str | None) -> dict:
         else:
             fresh = False
     timed = {at[1] for at, _, _ in _readings(d, metric)} if out else set()  # a command measured right before and right after the change: that decides, not what the change says of itself
+    for i, p in list(out.items()):  # what another command shows after it, before the next change, may say otherwise
+        after = [r["values"][metric]["value"] for r in rows(d) if not r.get("change") and r["changes"] == i + 1 and metric in (r.get("values") or {}) and r["values"][metric].get("unit") in (None, unit)]
+        if after and p[2] == metric and abs(statistics.median(after) - p[0]) < 0.5 * abs(p[1] - p[0]) or after and p[2] == metric and (statistics.median(after) - p[0]) * (p[1] - p[0]) < 0:
+            del out[i]
     return {i: p for i, p in out.items() if not (i in timed and i + 1 in timed)}
 
 
@@ -1444,7 +1506,7 @@ def _course(d: Path, metric: str | None, unit: str | None, lower: bool, also: st
     said: set = set()
     run, own, i = _same_run(d, metric), _own(d, metric, unit), -1
     back: dict = {}
-    for r in _counting(d):
+    for r in _counting(d, metric):
         i += bool(r.get("change"))
         if r.get("change") and (p := own.get(i)):
             here, then = (r["version"], r["changes"]), (r["version"], r["changes"] + 1)
@@ -1533,6 +1595,8 @@ def enter(m: Mission, session: str | None) -> list[dict]:
             write_json(m.mission_path, raw)
     run_ = _same_run(d, metric)
     apart = lambda lo, hi: next((f"measured only with another command there (`{proof.short(r['key'], 120)}`), so not compared" for r in rows(d) if not r.get("change") and metric in (r.get("values") or {}) and one(r) != run_ and lo <= (r["version"], r["changes"]) <= hi), None)  # noqa: E731
+    off = not_the_same(d, metric)
+    other = lambda lo, hi: next((f"not the same work as at the start: {why}" for r, why in off if metric in r["values"] and lo <= (r["version"], r["changes"]) <= hi), None) or apart(lo, hi)  # noqa: E731
     todo = []
     for i, p in own.items():
         beside = [[{k: {"value": v[x], "unit": v.get("unit")} for k, v in changes[i]["pairs"].items()}] for x in ("before", "after")]
@@ -1555,7 +1619,7 @@ def enter(m: Mission, session: str | None) -> list[dict]:
         todo.append((start, got[0][0], {"verdict": "void", "reason": apart(start, start) or "nothing was measured before it"}, None))
     last = got[-1][0] if got else start
     if last != end:
-        why = apart((last[0], last[1] + 1), end) if got and not _program(d) and apart((last[0], last[1] + 1), end) else "the versions were not run in turn and their answers were not compared" if _program(d) else "nothing was measured after it" if got else "no number that the user's words name was printed before and after it"
+        why = other((last[0], last[1] + 1), end) if got and not _program(d) and other((last[0], last[1] + 1), end) else "the versions were not run in turn and their answers were not compared" if _program(d) else "nothing was measured after it" if got else "no number that the user's words name was printed before and after it"
         todo.append((last, end, {"verdict": "void", "reason": why}, None))
     for a, b, res, did in sorted(todo, key=lambda x: (x[1], x[0])):
         did, mark = did or _did(d, a, b, set(own)), f"{list(a)}-{list(b)}-{res['verdict'] == 'void'}"
@@ -1842,6 +1906,9 @@ def uneven(m: Mission) -> str | None:
     """One kept version, timed in turn twice: when the two gains are far apart, the machine was too uneven for the size."""
     led, times = [r for r in m.ledger() if r["verdict"] == "accept"], (m.raw().get("final_check") or {}).get("times_better")
     if len(led) != 1 or not times or not led[0].get("after") or not led[0].get("before"):
+        return None
+    of, moved = fields._size(abs(led[0]["after"] - ((m.raw().get("final_check") or {}).get("best") or led[0]["after"])), (m.raw().get("slo") or {}).get("outcome_metric") or "", (m.raw().get("slo") or {}).get("unit"))
+    if of == "time" and moved < 0.01:  # a few milliseconds are the start of a process, whatever the ratio
         return None
     one_ = max(led[0]["before"], led[0]["after"]) / min(led[0]["before"], led[0]["after"])
     return f"the comparison of this version found {one_:.3g} times, and the last run in turn {times:.3g} times. The program's times are uneven here, so the size of the gain is not sure" if max(one_, times) > 1.5 * min(one_, times) else None

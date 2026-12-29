@@ -78,10 +78,12 @@ def _numbers(text: str) -> dict:
     for line in str(text)[:300_000].splitlines():
         line, here = line[:4000], []
         found = list(FIGURE.finditer(line))
-        if m := IN_TITLE.search(line):  # `timing over 50 steps (ms):` holds for the table below it
+        if (m := IN_TITLE.search(line)) and len(_cells(line.lstrip("# "))) < 3:  # `timing over 50 steps (ms):` holds for the table below it
             title = m.group(1)
         elif len(WORDS.findall(line)) > 2 and line.rstrip().endswith(":"):
             title = ""
+        elif not found and len(_cells(line.lstrip("# "))) > 2:  # the head of a new table: its columns say their units
+            title = title if not IN_TITLE.search(line) else ""
         if not found or len(WORDS.findall(line)) > 3 * len(found) and re.search(r"\S\s{2,}\S.*\s{2,}\S", line):
             head = line if len(WORDS.findall(line)) > 1 else head
             last = line if WORDS.search(line) else last
@@ -89,7 +91,7 @@ def _numbers(text: str) -> dict:
         for n, u, _ in _all(line):
             if u:
                 here.append((_name(n, u), ""))
-        cells, heads, end = _cells(line), _cells(head), 0
+        cells, heads, end = _cells(line), _cells(head.lstrip("# ")), 0
         for x in found:
             before, end = re.split(r"[,;{}|]", line[end:x.start()])[-1], x.end()
             name = " ".join(WORDS.findall(before.replace("_", " "))[-8:])
