@@ -924,9 +924,9 @@ def again(m: Mission, d: Path, rows: list[dict], n: int | None = None) -> tuple[
             done = order[id(system[i])]
             if n is not None and done > n:
                 break
-            out.append({"change": done, "run": r["cmd"], "cwd": r.get("cwd"), "gave": r.get("pairs") or {}, "undone": r.get("undone"), "outside": r.get("outside"), "outside_not_kept": r.get("outside_not_kept")})
+            out.append({"change": done, "run": r["cmd"], "cwd": r.get("cwd"), "gave": r.get("pairs") or {}, "undone": r.get("undone"), "failed_then": bool(r.get("failed")), "outside": r.get("outside"), "outside_not_kept": r.get("outside_not_kept")})
         elif not trace.ACTS.search(r["cmd"]) and (r.get("values") or r.get("parts") or r.get("quantities")) or ("ms" in r or "line_ms" in r) and versions_of(d) and r["key"] == best:
-            out.append({"run": r.get("again") or r["cmd"], "cwd": r.get("cwd"), "gave": r.get("values") or {}, "ms": r.get("ms"), "of_best": r["key"] == best, "outside": r.get("outside"), "outside_not_kept": r.get("outside_not_kept")})
+            out.append({"run": r.get("again") or r["cmd"], "cwd": r.get("cwd"), "gave": r.get("values") or {}, "ms": r.get("ms"), "of_best": r["key"] == best, "failed_then": bool(r.get("failed")), "outside": r.get("outside"), "outside_not_kept": r.get("outside_not_kept")})
     ran = [i for i, x in enumerate(out) if x.get("of_best")]
     if n is None and ran and any("files" in x for x in out[ran[-1]:]):  # a change that was taken back came last: end with the time of the final version
         out.append(dict(out[ran[-1]], gave={}, ms=None, last=True))
@@ -993,7 +993,7 @@ def script(m: Mission, d: Path, steps: list[dict]) -> str:
         gave = _gave(x)
         L.append(f"echo {shlex.quote(head + (': printed then: ' + gave if gave else ''))}")
         at = f'cd "$work{"/" + x["cwd"] if x.get("cwd") else ""}"'
-        ends = f' || {{ echo "   ended with code $?"; failed="$failed, {k}"; }}'
+        ends = ' || echo "   ended with code $?, and with an error then too"' if x.get("failed_then") else f' || {{ echo "   ended with code $?"; failed="$failed, {k}"; }}'
         if not _whole_command(x["run"]):
             L += ["echo '   left out: the record does not hold this command whole'", *["# " + t for t in x["run"].splitlines()], ""]
         elif spots and _marked(x["run"], spots) != x["run"]:

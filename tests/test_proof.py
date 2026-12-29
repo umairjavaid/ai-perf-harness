@@ -7,6 +7,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from test_trace import FAST, ROOT, SLOW, Base, p95
 
@@ -840,7 +841,7 @@ class ClosedTest(ProofBase):
         self.assertIn("ran in turn", r.stdout, r.stderr)
         text = (self.p / ".perf/reports/report.md").read_text()
         self.assertIn("apart from the times it prints", text)
-        self.assertIn("It printed times of its own: seconds", text)
+        self.assertIn("- **seconds**: ", text)  # the time of one run, and not of the whole command
 
     def test_times_are_left_out_of_an_answer_and_nothing_else(self):
         self.assertEqual(outputs.timeless('{"seconds": 1.2, "loss": 0.5}\n'), '{"loss": 0.5}\n')
@@ -1381,11 +1382,15 @@ class ReviewTest(ProofBase):
         figures.printed(d, '{"p95_ms": 412, "completed": 150, "ratio": 0.42}', "bench")
         figures.printed(d, "part   time (ms)\nparse   88\np95 latency: 200 ms\ntimeout 200 ms", "table")
         got = figures.check(d, "p95 is 412 ms, 150 GB, 42% of it, parse 88 ms, 88 GB, and 200 ms")
-        self.assertEqual(got["not_measured"], ["150 GB", "88 GB"])
+        self.assertEqual(got["no_unit"], {"150 GB": "bench", "88 GB": "table"})
+        self.assertIn("not seen with this unit: 150 GB (`bench`)", figures.note(got)[0])
+        self.assertEqual(figures.check(d, "in all 9.7 GB")["not_measured"], ["9.7 GB"])
+        figures.printed(d, "step breakdown over 50 steps (ms):\nrank  fwd+bwd  data_wait  total  (world size 1)\nr0    2688.4   4546.9     7591.1", "prof")
+        self.assertEqual(figures.check(d, "7,591 ms and about 4.5 s")["printed"], {"7,591 ms": "prof", "about 4.5 s": "prof"})
         figures.printed(d, "step   mean (ms)\nforward   4546.9\nttft_seconds p50=0.05 p99=0.116\ntpot_seconds p99=0.0094\nqueue 0.6 ms\nread 364.02 GB/s", "more")
         self.assertEqual(figures.check(d, "about 4.5 s, 116 ms, 9.4 ms, about 0.6 ms, 364 GB/s, micro-batch 2 x 8 devices at 100% MFU").get("not_measured"), None)
         figures.printed(d, "p99_ms: 777", "show", ["python3 show.py", '{"p99_ms": 777}'])
-        self.assertEqual(figures.check(d, "777 ms and 117 ms"), {"not_measured": ["777 ms", "117 ms"]})
+        self.assertEqual(figures.check(d, "777 ms and 117 ms"), {"no_unit": {"777 ms": "show"}, "not_measured": ["117 ms"]})
         self.assertEqual(got["printed"], {"412 ms": "bench", "42%": "bench", "88 ms": "table", "200 ms": "table"})
 
     def test_help_and_old_logs_back_nothing(self):
@@ -1424,6 +1429,75 @@ class ReviewTest(ProofBase):
         self.assertEqual(self.m.raw()["goal_in_the_users_words"], "increase throughput above 1000 req/s")
         self.assertEqual(trace.rows(trace.folder(self.m)), [])
         self.assertEqual(len(list((self.m.root / "history").iterdir())), 1)
+
+    def test_a_timer_of_claude_does_not_replace_the_users_benchmark(self):
+        (self.p / "app.py").write_text("def parse_rows(x):\n    return x\n" + SLOW)
+        self.perf("make app.py faster")
+        self.bash("python3 run_it.py", '{"seconds": 10.3376, "answer": 5}')
+        snippet = "python3 - <<'EOF'\nimport subprocess,time\nfor v in ('A', 'B'): pass\nEOF"
+        self.bash(snippet, "vA 4.07 s\nvA2 4.17 s\nvB 1.98 s")
+        self.assertIsNone(self.m.raw()["slo"].get("outcome_metric"))
+        self.bash("python3 run_it.py", '{"seconds": 10.3376}')
+        self.bash(snippet, "vA 4.07 s\nvB 1.98 s")
+        self.assertEqual(self.m.raw()["slo"]["outcome_metric"], "seconds")
+        self.bash(snippet, "incl 49.7%\nleaf 4.7%\nparse_rows 30%")
+        self.assertEqual([p["name"] for r in trace.rows(trace.folder(self.m)) for p in r.get("parts") or [] if "s" not in p], ["parse_rows"])
+        self.assertEqual(nudge.programs("cat > a.py <<'EOF'\nimport time\nEOF\npython3 a.py && python3 -c 'import time'").replace("\n", " ").split(), "cat > a.py <<'EOF' python3 a.py && python3 -c".split())
+
+    def test_a_crash_that_the_shell_hides_measures_nothing(self):
+        text = '{"p95_ms": 12}\nSegmentation fault (core dumped)'
+        for tail in (" 2>&1 | tail -5", " || true", "; echo done"):
+            with self.subTest(tail):
+                self.setUp()
+                got = self.job(self.P95, (self.B, self.p95(400)), ("./ctl set pool 1", "ok"), (self.B + tail, text), (self.B, self.p95(420)))
+                self.assertEqual(got, [("reject", "p95_ms", 420)])
+
+    def test_an_estimate_is_no_measurement(self):
+        got = self.job(self.P95, (self.B, self.p95(400)), ("./ctl set pool 1", '{"dry_run": true, "before": {"p95_ms": 400}, "after": {"p95_ms": 150}}'), (self.B, self.p95(420)))
+        self.assertEqual(got, [("reject", "p95_ms", 420)])
+
+    def test_the_benchmark_after_a_change_goes_before_what_the_change_printed(self):
+        got = self.job(self.P95, (self.B, self.p95(400)), ("./ctl set pool 1", '{"before": {"p95_ms": 400}, "after": {"p95_ms": 150}}'), (self.B, self.p95(420)))
+        self.assertEqual(got, [("reject", "p95_ms", 420)])
+
+    def test_a_wrapper_is_the_same_command_and_a_setting_is_not(self):
+        for one, two in ((self.B, self.B + " | jq ."), (self.B, self.B + " | tee -a run.log"), ("docker exec -it web ./bench", "docker exec web ./bench"), (self.B, f"bash -c '{self.B}'")):
+            self.assertEqual(trace.key(one), trace.key(two), two)
+        got = self.job(self.P95, ("./ctl bench --requests 1000", self.p95(400)), ("./ctl set pool 8", "ok"), ("./ctl bench --requests 10", self.p95(180)))
+        self.assertEqual(got, [("void", None, None)])
+        self.assertIn("measured only with another command there ('./ctl bench --requests 10'), so not compared", self.report())
+
+    def test_the_time_of_one_run_goes_before_the_time_of_the_call(self):
+        (self.p / "prog.py").write_text(SLOW)
+        (self.p / "bench.py").write_text("import json, subprocess, sys, time\nfor i in range(3):\n    t = time.perf_counter()\n    out = subprocess.run([sys.executable, 'prog.py'], capture_output=True, text=True).stdout\n"
+                                         "    print(json.dumps({'trial': i, 'seconds': time.perf_counter() - t, 'answer': out}))\ntime.sleep(1)\n")
+        self.perf("make prog.py faster")
+        self.bash("python3 bench.py")
+        self.edit("prog.py", FAST, why=self.WHY)
+        self.edit("prog.py", FAST)
+        self.bash("python3 bench.py")
+        self.stop("done" + LAST, again=True)
+        self.assertRegex(self.report(), r"\*\*seconds\*\*")
+        self.assertEqual(json.loads((self.m.root / "verdicts" / "001.json").read_text())["verdict"], "accept")
+
+    def test_a_slow_comparison_is_asked_for_before_single_runs_count(self):
+        (self.p / "prog.py").write_text(SLOW)
+        (self.p / "bench.py").write_text("import json, subprocess, sys, time\nt = time.perf_counter()\nout = subprocess.run([sys.executable, 'prog.py'], capture_output=True, text=True).stdout\n"
+                                         "print(json.dumps({'seconds': time.perf_counter() - t, 'answer': out}))\ntime.sleep(1)\n")
+        self.perf("make prog.py faster")
+        self.bash("python3 bench.py")
+        self.edit("prog.py", FAST, why=self.WHY)
+        self.edit("prog.py", FAST)
+        self.bash("python3 bench.py")
+        with mock.patch.object(trace, "FAST_ENOUGH_S", 0):
+            back, _ = trace.stop(self.m, "s", "done" + LAST, False)
+            self.assertIn("finish", back)
+            self.assertIn("started in the background", back)
+            back, line = trace.stop(self.m, "s", "done" + LAST, False)
+        self.assertIsNone(back)
+        self.assertIn("seconds is", line)
+        self.assertIn("too long for the end of a turn", self.report())
+        self.assertNotIn("wall_seconds", self.report().split("## Every change")[0])
 
     def test_a_timer_outside_the_project_comes_along(self):
         away = self.p.parent / "timers"

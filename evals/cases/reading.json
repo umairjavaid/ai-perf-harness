@@ -8,5 +8,9 @@
   {"id": "r-own-number", "why": "a change that measures around itself prints the goal's number", "cmd": "./ctl apply a", "name": "p95 latency", "expect": "measured"},
   {"id": "r-not-reverted", "why": "the system says that the change is still there", "undone": true, "text": "status: not reverted, awaiting review", "expect": "measured"},
   {"id": "r-could-not-roll-back", "why": "a failed way back leaves the change in place", "undone": true, "text": "the change could not be rolled back", "expect": "measured"},
-  {"id": "r-reverted", "why": "the system took the change back", "undone": true, "text": "no gain, reverted", "expect": "undone"}
+  {"id": "r-reverted", "why": "the system took the change back", "undone": true, "text": "no gain, reverted", "expect": "undone"},
+  {"id": "r-time-limit-reached", "why": "a benchmark that was stopped by its own time limit did not crash", "failed": true, "text": "{\"p95_ms\": 180}\nExit code 124", "expect": "measured"},
+  {"id": "r-killed", "why": "the system killed the run after its numbers", "failed": true, "text": "{\"p95_ms\": 180}\nExit code 137", "expect": "no measurement"},
+  {"id": "r-estimate", "why": "a trial that changes nothing prints what it expects", "pairs": true, "text": "{\"dry_run\": true, \"before\": {\"p95_ms\": 400}, \"after\": {\"p95_ms\": 150}}", "expect": "no measurement"},
+  {"id": "r-before-after", "why": "a change that measures around itself prints both numbers", "pairs": true, "text": "{\"before\": {\"p95_ms\": 400}, \"after\": {\"p95_ms\": 150}}", "expect": "measured"}
 ]

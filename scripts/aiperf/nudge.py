@@ -363,7 +363,7 @@ def _only_tells_or_changes(cmd: str) -> bool:
                 or re.match(r"(python|pypy|node|perl|ruby)[\d.]*$", name) and {"-c", "-e"} & set(rest))
 
 
-READER = re.compile(r"(?:\s+2>&1|\s+2>\s*/dev/null)?(?:\s*\|&?\s*(?:head|tail|cat|tee\s+[\w./-]+|e?grep\s+(?:'[^']*'|\"[^\"]*\"|[\w.|-]+))(?:\s+-[\w]+|\s+\d+)*)?\s*$")
+READER = re.compile(r"(?:\s+2>&1|\s+2>\s*/dev/null)?(?:\s*\|&?\s*(?:head|tail|cat|tee\s+(?:-a\s+)?[\w./-]+|jq(?:\s+-[a-zA-Z]+)*\s+(?:'\.'|\"\.\"|\.(?=\s|$))|e?grep\s+(?:'[^']*'|\"[^\"]*\"|[\w.|-]+))(?:\s+-[\w]+|\s+\d+)*)?\s*$")
 LOOP = re.compile(r"(?:^|[;&\n])\s*(?:for|while|until)\s")
 
 
@@ -395,6 +395,16 @@ def _pieces(cmd: str) -> list[str]:
 BENCH = re.compile(r"\b(?:bench\w*|measure\w*|perf|load[-_]?test|time|timing|latency|throughput|eval\w*|serve)\b", re.I)
 
 
+SNIPPET = re.compile(r"""(?:^|[\s/;&|(])(?:python[\d.]*|perl|ruby|node|bash|sh)\s+(?:-\w+\s+)*(?:-\s*)?(?:<<|-[ce]\s*["'$])""")
+_INLINE = re.compile(r"""(\s-[ce]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*')""", re.S)
+_HERE = re.compile(r"(<<-?\s*[\"']?(\w+)[\"']?[^\n]*)\n.*?(?:\n[ \t]*\2[ \t]*(?=\n|$)|\Z)", re.S)
+
+
+def programs(cmd: str) -> str:
+    """The programs that a line calls, without the text of a snippet or here-document in it: `import time` in code that Claude typed makes no benchmark."""
+    return _INLINE.sub(r"\1 ", _HERE.sub(r"\1", cmd))
+
+
 def _the_one(cmd: str) -> str:
     """Of several commands in one line, the one that measures: the only one that could, or the only one that names a benchmark. "" when that would be a guess, or when the
     line changes something first or goes to another folder: then the command alone would not measure the same."""
@@ -416,7 +426,7 @@ def _the_one(cmd: str) -> str:
         if _changes(p):
             return ""
         can.append(p)
-    named = [p for p in can if BENCH.search(p)]
+    named = [p for p in can if BENCH.search(programs(p))]
     return can[0] if len(can) == 1 else named[0] if len(named) == 1 else ""
 
 

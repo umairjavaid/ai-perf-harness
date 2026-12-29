@@ -76,7 +76,7 @@ def in_words(text: str) -> dict:
     for line in text.splitlines():
         if line.lstrip().startswith("#"):  # a comment, as in what a metrics endpoint prints
             continue
-        if RANGE_ROW.match(line):
+        if RANGE_ROW.match(line) or re.match(r"\s*(?:\S*/)?(?:ba|z|da)?sh: ", line):  # `bash: line 2: bc: command not found`
             continue
         line = ASIDE.sub("", SPREAD.sub("", MEAN.sub(" mean", line[:LONGEST])))
         line = re.sub(r"(?<![\w.])(\d+)m(\d+(?:\.\d+)?)s\b", lambda x: f"{int(x.group(1)) * 60 + float(x.group(2)):.6g} s", line)  # `real 0m8.121s`, as `time` prints it
@@ -186,6 +186,9 @@ def settings(cmd: str, name: str, goal: str = "") -> bool:
     if words & (set(tokens(goal)) - EMPTY):
         return False
     return bool(SETTING.search(_name(name))) or bool(words) and words <= set(tokens(re.sub(r"[^A-Za-z\d]+", " ", cmd)))
+
+
+ESTIMATE = re.compile(r"[\"']?\b(?:estimated?|dry[_ -]?run|predicted|prediction|projected|simulated|simulation|forecast)\b[\"']?(?!\s*[:=]\s*(?:false|no|0)\b)", re.I)  # what a change would do
 
 
 OWN_TIME = {"elapsed", "total", "wall", "took", "real", "user", "sys", "uptime", "apply", "restart", "deploy", "wait"}  # how long the change itself took

@@ -3575,6 +3575,8 @@ def cmd_finish(a, m: Mission):
     trace.look(m, d)
     if not trace.changed_here(d):
         sys.exit("perfctl: no program file here differs from the original, so there is nothing to compare. The record of a system closes by itself when you end your turn")
+    if modes := trace.only_modes(d):
+        sys.exit(f"perfctl: only the permissions of {', '.join(modes[:4])} differ from the original. The program is the same, so there is nothing to compare")
     if a.less and a.less.strip().lower() != "none":
         sys.exit("perfctl: work of the original was dropped. Put it back, or ask the user: only they can drop it")
     cmd = a.run or trace.command(d)[0]
@@ -3611,6 +3613,9 @@ def cmd_finish(a, m: Mission):
     goal = doc.get("goal") or a.did or "make it faster"
     timed = any(r.get("parts") for r in trace.rows(d))
     left = "the parts were timed by other commands than perfctl's, see the sizes under What was slow" if timed else "not known, because no part was timed"
+    own = trace.per_run(m, d, cmd) if not a.metric and not a.guard else None
+    if own:  # the time of one run, as the benchmark gives it, and not of the whole call with its start and repeats
+        a.metric, a.unit, a.better = own[0], own[1] or a.unit, "higher" if own[2] else a.better
     lower = a.better != "higher" and not (a.metric and not a.better and light.RATE.search(a.metric))
     target = fields.target(doc.get("wanted"), a.metric or "wall_seconds", a.unit or (None if a.metric else "s"), not lower)
     build = ["--build", a.build] if a.build else []
@@ -3624,7 +3629,7 @@ def cmd_finish(a, m: Mission):
         write_json(m.mission_path, dict(read_json(m.mission_path), trace=d.name))
         if a.build and a.build != "none":
             _build(m, a.build, str(m.root / "recipes" / "main.json"))
-        own_times = trace.prints_other_times(d, cmd)
+        own_times = bool(own) or trace.prints_other_times(d, cmd)
         if own_times:
             _leave_times(m)
         try:
@@ -3687,7 +3692,7 @@ def _finished(a, m: Mission, d: Path, last: int, todo: list, cmd: str) -> None:
     else:
         head = f"no version was proven better than the original ({first:.4g} {unit} with `{cmd}`)"
     kept = base["iteration"]
-    doubt = read_json(d / "start-doubt.json") or trace.disagrees(m, d, final.get("times_better") or (1.0 if not kept else None), cmd)
+    doubt = read_json(d / "start-doubt.json") or trace.disagrees(m, d, final.get("times_better") or (1.0 if not kept else None), cmd) or trace.uneven(m)
     if not kept and doubt and led and _held(m, led[-1]["iteration"]):
         _step(m, "use", str(led[-1]["iteration"]))
         L.append("- Your version stays in the project: the comparison did not show the gain, but it contradicts your own runs, so it proves nothing. `perfctl use original` puts the original back")

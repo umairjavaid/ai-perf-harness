@@ -156,6 +156,7 @@ class ReviewNinthTest(Base):
         self.stop()
         self.assertTrue(os.stat(self.p / "app.py").st_mode & 0o100, "the original executable mode was not put back")
         self.assertNotIn("nothing was changed", self.m.raw().get("stopped_because", ""))
+        self.assertFalse(self.m.ledger())  # the same program is never timed against itself: on a busy machine that once gave 2.27 times
 
 class MoreTest(Base):
     def perfctl(self, *argv):

@@ -438,6 +438,8 @@ def solve_reading(tmp: Path, case: dict) -> str:
         return "undone" if trace.says_undone(case["text"]) else "measured"
     if "name" in case:
         return "no measurement" if fields.settings(case["cmd"], case["name"], case.get("goal", "")) else "measured"
+    if case.get("pairs"):
+        return "measured" if fields.pairs(case["text"]) and not fields.ESTIMATE.search(case["text"]) else "no measurement"
     return "no measurement" if case.get("failed") and trace._broke(case["text"]) else "measured"
 
 

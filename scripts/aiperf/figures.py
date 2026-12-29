@@ -19,6 +19,7 @@ ABOUT = re.compile(r"(?:~|\u2248|\babout|\baround|\broughly|\bnearly|\balmost|\b
 TIME = {"ns": 1e-9, "nanosecond": 1e-9, "us": 1e-6, "\u00b5s": 1e-6, "microsecond": 1e-6, "ms": 1e-3, "msec": 1e-3, "millisecond": 1e-3, "s": 1, "sec": 1, "second": 1, "min": 60, "m": 60, "minute": 60, "h": 3600, "hour": 3600}
 BYTES = {f"{p}{i}b": (1024 if i else 1000) ** (n + 1) for n, p in enumerate("kmgt") for i in ("", "i")}
 MOST = 20_000
+IN_TITLE = re.compile(rf"\(\s*(?:in\s+|all\s+)?({UNIT})\s*\)", re.I)
 WORDS = re.compile(r"[A-Za-z\u00b5%][A-Za-z\u00b5%/]*")
 HINTS = [("time", re.compile(r"lat(?:ency|encies)?|time|duration|elapsed|took|wall|real|user|sys|ttft|tpot|itl|rtt|cumtime|tottime|percall|p\d\d(?:\d)?|mean|median|avg|average|max|min|std\w*", re.I)),
          ("%", re.compile(r"ratio|share|frac\w*|util\w*|usage|pct|percent|rate|efficiency|accuracy|hit\w*|miss\w*|overhead|busy|idle|wait\w*", re.I)), ("/s", re.compile(r"throughput|goodput|rate|tps|rps|qps|iops|fps|bandwidth|speed", re.I)),
@@ -36,7 +37,8 @@ def _unit(u: str | None) -> tuple[str, float]:
         return "time", TIME[one]
     if u.split("/")[0] in BYTES:
         return "bytes" + ("/s" if "/" in u else ""), BYTES[u.split("/")[0]]
-    return re.sub(r"s?/(?:s|sec|second)$", "/s", u), 1
+    u = re.sub(r"s?/(?:s|sec|second)$", "/s", u)
+    return {"token/s": "tok/s", "request/s": "req/s", "rps": "req/s", "qps": "req/s", "tps": "tok/s"}.get(u, u), 1
 
 
 def _all(text: str) -> list[tuple[str, str, str]]:
@@ -61,7 +63,7 @@ def _units_in(name: str) -> list[tuple[str, float]]:
     exact = [_unit(w) for i, w in enumerate(words) if re.fullmatch(UNIT, w, re.I) and w.lower() not in ("x", "min", "times", "m", "h", "it", "ops") or w.lower() in ("pct",)]
     exact = [("%", 1.0) if of == "pct" else (of, by) for of, by in exact]
     if m := re.search(r"\b(\w+?)s? (?:per |/ ?)s(?:ec(?:ond)?)?\b", name, re.I):
-        exact = [(f"{m.group(1).lower()}/s", 1), ("/s?", 1)]
+        exact = [_unit(f"{m.group(1).lower()}/s"), ("/s?", 1)]
     return exact or [(of + "?", 1) for of, p in HINTS if any(p.fullmatch(w) for w in re.findall(r"[A-Za-z]+\d*", name))]
 
 
@@ -72,11 +74,15 @@ def _cells(line: str) -> list[str]:
 def _numbers(text: str) -> dict:
     """{number with its unit: [the words that stood with it]}. A bare number has the unit that its own name says, or the head of its column."""
     out: dict = {}
-    head, last = "", ""
+    head, last, title = "", "", ""
     for line in str(text)[:300_000].splitlines():
         line, here = line[:4000], []
         found = list(FIGURE.finditer(line))
-        if not found:
+        if m := IN_TITLE.search(line):  # `timing over 50 steps (ms):` holds for the table below it
+            title = m.group(1)
+        elif len(WORDS.findall(line)) > 2 and line.rstrip().endswith(":"):
+            title = ""
+        if not found or len(WORDS.findall(line)) > 3 * len(found) and re.search(r"\S\s{2,}\S.*\s{2,}\S", line):
             head = line if len(WORDS.findall(line)) > 1 else head
             last = line if WORDS.search(line) else last
             continue
@@ -93,7 +99,9 @@ def _numbers(text: str) -> dict:
             num, value = x.group(1).replace(",", ""), x.group(0).strip()
             at = next((i for i, c in enumerate(cells) if value in re.split(r"[\s\"':=]+", c)), None)
             above = heads[at] if at is not None and len(cells) == len(heads) else head
-            own = _units_in(before) or (_units_in(above) if above and len(found) > 0 else []) or ([] if name else _units_in(last))
+            table = title if len(found) > 2 or len(cells) > 2 else ""
+            exact = lambda t: [x for x in _units_in(t) if not x[0].endswith("?")]  # noqa: E731
+            own = exact(before) or exact(table) or _units_in(before) or (_units_in(above) if above and len(found) > 0 else []) or ([] if name else _units_in(last))
             here += [(f"{float(num):.12g} {of} {by:g}", name or above) for of, by in own]
         if len(found) == 1 and len(WORDS.findall(line)) > 0 and not found[0].group(2):
             last = line
@@ -101,6 +109,11 @@ def _numbers(text: str) -> dict:
             if (w := w.lower()) not in out.setdefault(k, []) and len(out[k]) < 8:
                 out[k].append(w)
     return out
+
+
+def bare(text: str) -> list[str]:
+    """Every number, whatever stands with it."""
+    return list(dict.fromkeys(f"{float(m.group(1).replace(',', '')):.12g}" for m in FIGURE.finditer(str(text)[:300_000])))
 
 
 def _same_name(a: str, b: str) -> bool:
@@ -125,8 +138,11 @@ def printed(d: Path, text: str, cmd: str, sources: list[str] = ()) -> None:
     own = _numbers("\n".join(sources))
     wrote = lambda k: [*doc["typed"].get(k, []), *own.get(k, [])]  # noqa: E731
     new = {k: cmd[:200] for k, w in _numbers(text).items() if k not in doc["printed"] and not ((has := wrote(k)) and all(any(_same_name(a, b) for a in has) for b in w))}
-    if new and len(doc["printed"]) < MOST:
+    seen = doc.setdefault("numbers", {})
+    others = {n: cmd[:200] for n in bare(text) if n not in seen} if len(seen) < MOST else {}
+    if (new or others) and len(doc["printed"]) < MOST:
         doc["printed"].update(new)
+        seen.update(others)
         write_json(d / "figures.json", doc)
 
 
@@ -153,18 +169,30 @@ def _fits(claim: tuple[str, str, str], num: float, kind: str, factor: float, by_
     return False
 
 
+def _digits(claim: tuple[str, str, str], num: float) -> bool:
+    """Was this number printed at all, at the scale of the claim or at a thousand times more or less?"""
+    n, u, _ = claim
+    v, near = float(n), 0.5 * 10 ** -len(n.partition(".")[2]) * 1.0001
+    if len(n.replace(".", "").strip("0")) < 2:
+        return v == num
+    return any(abs(num * k - v) <= near for k in ((1, 100) if _unit(u)[0] == "%" else (1,) if _unit(u)[0] == "x" else (1, 1e3, 1e-3)))
+
+
 def check(d: Path, text: str | None, goal: str = "") -> dict:
     """{"printed": {figure: command}, "not_measured": [figure]} for the figures in these words. Those of the user's own request are left out."""
     claims = {c[2]: c for c in _all(text or "") if c[1] and not (float(c[0]) == 100 and _unit(c[1])[0] == "%")}  # "at 100%" is a way of speaking
     wanted = [(float(n), *_unit(u)) for n, u, _ in _all(goal) if u]
     known = [(*_split(k), by) for k, by in [*_own(d).items(), *_load(d)["printed"].items()]] if claims else []
-    out: dict = {"printed": {}, "not_measured": []}
+    seen = _load(d).get("numbers") or {}
+    out: dict = {"printed": {}, "no_unit": {}, "not_measured": []}
     for says, c in list(claims.items())[:60]:
         if any(_fits(c, *w) for w in wanted):
             continue
         by = next((k[3] for k in known if _fits(c, *k[:3], k[3].startswith("AIPERF's"))), None)
         if by:
             out["printed"][says] = by
+        elif by := next((cmd for n, cmd in seen.items() if _digits(c, float(n))), None):
+            out["no_unit"][says] = by
         else:
             out["not_measured"].append(says)
     return {k: v for k, v in out.items() if v}
@@ -204,6 +232,8 @@ def note(found: dict | None) -> list[str]:
         by.setdefault(cmd, []).append(says)
     clean = lambda x: " ".join(str(x).split()).replace("`", "'")  # noqa: E731
     L = ["Printed by a command: " + "; ".join(f"{', '.join(v)} ({c if c.startswith('AIPERF') else '`' + clean(c)[:120] + '`'})" for c, v in list(by.items())[:6]) + "."] if by else []
+    if found.get("no_unit"):
+        L.append("Printed, but not seen with this unit: " + "; ".join(f"{says} (`{clean(cmd)[:120]}`)" for says, cmd in list(found["no_unit"].items())[:6]) + ".")
     if found.get("not_measured"):
         L.append(f"**Not backed by a measurement**: {', '.join(found['not_measured'][:20])}. No command that AIPERF saw printed this, so it is Claude's own calculation or estimate.")
     return [" ".join(L), ""]
