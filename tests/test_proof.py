@@ -754,7 +754,7 @@ class ClosedTest(ProofBase):
         self.assertFalse([r for r in trace.rows(d) if "latency_ms" in (r.get("values") or {})])
         text = (self.p / ".perf/reports/report.md").read_text()
         reason = text.split("Reason")[1].split("- Order")[0]
-        self.assertNotIn("31 times", text.split("## What Claude told")[0])
+        self.assertNotRegex(text.split("## What Claude told")[0], r"(?<![\d.])31 times")  # a measured "3.31 times" is right
         self.assertIn("**Not backed by a measurement: 8.8 s**", text)
         self.assertIn("Printed by a command: 5.2 s (`python3 app.py", reason)
         self.assertIn("**Not backed by a measurement**: 77.7 s, 64%.", reason)
