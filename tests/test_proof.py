@@ -1,0 +1,417 @@
+"""The record as the engineer's proof (D-040): sizes, reasons, order, the six responsibilities, and the way to do it again."""
+import json
+import subprocess
+import sys
+import unittest
+
+from test_trace import FAST, ROOT, SLOW, Base, p95
+
+from aiperf import proof, steps, trace
+from aiperf.state import read_json
+
+PROFILE = """         1200 function calls in 3.200 seconds
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+      100    2.400    0.024    2.500    0.025 app.py:12(parse_rows)
+        1    0.600    0.600    3.200    3.200 app.py:40(score)
+"""
+
+
+FIRST = "goodput: not measured, because the tool prints no busy time\nsplit: could not be measured here, the tool has no profiler\nbaseline: could not be read, no command prints it"
+LAST = """
+goodput: not measured, because the tool prints no busy time
+split: could not be measured here, the tool has no profiler
+layers: looked at the queue and the CPU; not at the network, since one machine runs it
+keep: the change that did not help was set back by hand
+sources: none needed, no decision here depends on a version
+next: the decode is left, 60 ms, too small for the target"""
+
+
+class ProofBase(Base):
+    quiet = "on"
+    proof = "on"
+
+    def setUp(self):
+        super().setUp()
+        self.log = self.p.parent / "transcript.jsonl"
+        self.log.write_text("")
+
+    def says(self, *blocks):
+        with open(self.log, "a") as f:
+            for b in blocks:
+                f.write(json.dumps({"type": "assistant", "timestamp": "2099-01-02T03:04:05Z", "message": {"content": [b]}}) + "\n")
+
+    def hook(self, script, **data):
+        return super().hook(script, transcript_path=str(self.log), **data)
+
+    def bash(self, cmd, says=None, why=None):
+        if why:
+            self.says({"type": "text", "text": why})
+        self.says({"type": "tool_use", "id": str(self.n + 1), "name": "Bash", "input": {"command": cmd}})
+        return super().bash(cmd, says)
+
+    def edit(self, name, text, why=None):
+        self.n += 1
+        if why:
+            self.says({"type": "text", "text": why})
+        self.says({"type": "tool_use", "id": str(self.n), "name": "Write", "input": {}})
+        r = self.hook("pre_edit", tool_name="Write", tool_use_id=str(self.n), tool_input={"file_path": str(self.p / name), "content": text})
+        if not r.returncode:
+            (self.p / name).write_text(text)
+        return r
+
+    def report(self):
+        return (self.m.root / "reports/report.md").read_text()
+
+    def perfctl(self, *argv):
+        return subprocess.run([sys.executable, str(ROOT / "scripts/perfctl.py"), *argv], cwd=self.p, env=self.env, capture_output=True, text=True)
+
+
+class ReasonTest(ProofBase):
+    WHY = "The queue wait is the largest part, 300 of 400 ms, so I raise the batch limit first. The tokenizer (40 ms) stays for later."
+
+    def job(self):
+        self.perf("p95 must be under 200 ms; a GPU costs $2.50 per hour")
+        self.bash("./ctl bench --json", p95(400))
+        self.bash("./ctl profile", "queue wait: 300 ms\ntokenizer: 40 ms\ndecode: 60 ms")
+        self.assertEqual(self.bash("./ctl set batch 8", "ok", why=self.WHY).returncode, 0)
+        self.bash("./ctl bench --json", p95(150))
+        self.says({"type": "tool_use", "id": "w", "name": "WebFetch", "input": {"url": "https://docs.example.org/engine/0.9"}})
+
+    def test_the_report_holds_sizes_reason_order_and_what_was_left(self):
+        self.job()
+        self.stop("p95 fell from 400 ms to 150 ms." + LAST)
+        t = self.report()
+        self.assertLess(t.index("| queue_wait | 300 ms"), t.index("| decode | 60 ms"))
+        self.assertIn("> " + self.WHY, t)
+        self.assertIn("it names queue_wait, 300 ms, number 1 of 3 by size", t)
+        self.assertIn("decode 60 ms", t[t.index("not named as the reason for any change"):])
+        self.assertIn("https://docs.example.org/engine/0.9 (2099-01-02)", t)
+        self.assertIn("**Not looked at**", t)
+        self.assertIn("The user named a price of $2.50 per hour", t)
+        self.assertIn("completed 200 and then 200", t)
+        self.assertNotIn("missing", t)
+
+    def test_a_change_without_a_reason_is_sent_back_once_and_shown_as_missing_if_none_comes(self):
+        self.perf("p95 must be under 200 ms")
+        self.bash("./ctl bench --json", p95(400))
+        r = self.bash("./ctl set batch 8", "ok", why="Now the change.")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("No reason for the change", r.stderr)
+        self.assertEqual(self.bash("./ctl set batch 8", "ok").returncode, 0)
+        self.bash("./ctl bench --json", p95(150))
+        self.stop("done" + LAST)
+        self.assertIn("**Reason: missing.**", self.report())
+        self.assertIn("no part was measured before it", self.report())
+
+    def test_the_words_after_the_question_count(self):
+        self.perf("p95 must be under 200 ms")
+        self.bash("./ctl bench --json", p95(400))
+        self.bash("./ctl set batch 8", "ok")
+        self.assertEqual(self.bash("./ctl set batch 8", "ok", why="Nothing was measured in parts; batching looked cheap to try.").returncode, 0)
+        self.stop("done" + LAST)
+        self.assertIn("Reason, given when it was asked for", self.report())
+
+    def test_words_that_the_transcript_got_late_are_found_at_the_end(self):
+        self.perf("p95 must be under 200 ms")
+        self.n = 1
+        super(ProofBase, self).bash("./ctl set batch 8", "ok")
+        self.says({"type": "text", "text": self.WHY}, {"type": "tool_use", "id": "2", "name": "Bash", "input": {}})
+        self.stop("done" + LAST)
+        self.assertIn("> " + self.WHY, self.report())
+
+    def test_reading_undoing_and_agents_are_not_asked(self):
+        self.perf("p95 must be under 200 ms")
+        for cmd in ("./ctl bench --json", "./ctl revert batch", "./ctl apply --help"):
+            self.assertEqual(self.bash(cmd, p95(400)).returncode, 0, cmd)
+
+    def test_an_edit_needs_one_reason_for_all_its_files_and_a_new_file_none(self):
+        (self.p / "app.py").write_text(SLOW)
+        (self.p / "b.py").write_text("B = 1\n")
+        self.perf("make app.py faster")
+        self.bash("python3 app.py")
+        self.assertEqual(self.edit("bench.py", "print(1)\n").returncode, 0)
+        self.assertEqual(self.edit("app.py", FAST).returncode, 2)
+        self.assertEqual(self.edit("app.py", FAST, why="The loop takes most of the time because it adds in Python, so it goes first.\n" + FIRST).returncode, 0)
+        self.assertEqual(self.edit("b.py", "B = 2\n").returncode, 0)
+
+    def test_work_through_commands_can_be_done_again(self):
+        self.job()
+        self.stop("done" + LAST)
+        r = self.perfctl("reproduce")
+        self.assertIn("bring it back to the state it had at the start", r.stdout)
+        self.assertLess(r.stdout.index("ctl bench"), r.stdout.index("change 1: `./ctl set batch 8`"))
+        to = self.p.parent / "again"
+        self.assertEqual(self.perfctl("reproduce", "1", "--to", str(to)).returncode, 0)
+        (self.p / "ctl").write_text("#!/bin/sh\necho \"$@\" >> calls\n")
+        (self.p / "ctl").chmod(0o755)
+        self.assertNotEqual(subprocess.run(["bash", str(to / "steps.sh")], capture_output=True).returncode, 0)
+        self.assertEqual(subprocess.run(["bash", str(to / "steps.sh"), "yes"], capture_output=True).returncode, 0)
+        self.assertEqual((self.p / "calls").read_text().splitlines(), ["bench --json", "profile", "set batch 8", "bench --json"])
+
+    def test_the_versions_of_a_program_can_be_run_again(self):
+        (self.p / "app.py").write_text(SLOW)
+        self.perf("make app.py faster")
+        self.bash("python3 app.py")
+        self.edit("app.py", FAST, why="The loop takes most of the time because it adds in Python, so it goes first.\n" + FIRST)
+        self.bash("python3 app.py")
+        self.stop("done" + LAST)
+        self.assertIn("adds in Python", self.report())
+        to = self.p.parent / "again"
+        r = self.perfctl("reproduce", "--to", str(to))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        done = subprocess.run(["bash", str(to / "steps.sh"), "yes"], capture_output=True, text=True)
+        self.assertEqual(done.stdout.count("4499998500000"), 2, done.stderr)
+        self.assertEqual((to / "work/app.py").read_text(), FAST)
+        self.assertEqual((to / "versions/original/app.py").read_text(), SLOW)
+
+
+class StepsTest(ProofBase):
+    def states(self):
+        doc = json.loads(self.perfctl("--json", "steps").stdout)
+        self.assertEqual([x["step"] for x in doc["steps"]], list(steps.NAMES))
+        self.assertTrue(all(x["state"] in steps.STATES for x in doc["steps"]))
+        return {x["step"]: x["state"] for x in doc["steps"]}
+
+    def test_what_is_missing_is_asked_for_twice_at_most_and_then_shown(self):
+        self.perf("p95 must be under 200 ms")
+        r = self.bash("./ctl set batch 8", "ok", why="Batching should reduce the wait, because requests queue one by one.")
+        self.assertEqual(r.returncode, 2)
+        for k in steps.FIRST:
+            self.assertIn(f"`{k}:`", r.stderr)
+        self.assertNotIn("No reason for the change", r.stderr)
+        self.assertEqual(self.bash("./ctl set batch 8", "ok").returncode, 0)
+        self.assertEqual(self.bash("./ctl set batch 16", "ok", why="Batching should reduce the wait further, because requests queue.").returncode, 0)
+        r = self.stop("done")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("`layers:`", r.stderr)
+        self.assertEqual(self.stop("done", again=True).returncode, 0)
+        now = self.states()
+        self.assertEqual([now[k] for k in ("goodput", "baseline", "split", "ranking", "layers", "sources", "next")], ["missing"] * 7)
+        self.assertEqual((now["choice"], now["change"], now["check"]), ("done", "done", "not_measured"))
+        self.assertIn("| layers | **missing**", self.report())
+
+    def test_a_reason_counts_and_an_empty_phrase_does_not(self):
+        got = steps.lines(["**goodput**: not measured, the tool prints no busy time\n- layers: n/a\nsources: does not apply to this job\nnext: does not apply to this job\n| keep | the second change was set back |"])
+        self.assertEqual(sorted(got), ["goodput", "keep"])
+
+    def test_the_file_and_the_lines_for_other_programs(self):
+        seen = self.p.parent / "seen"
+        self.env["AIPERF_ON_STEP"] = f"tee -a {seen}"
+        ReasonTest.job(self)
+        self.stop("done" + LAST)
+        doc = read_json(self.m.root / "steps.json")
+        self.assertEqual((doc["schema"], doc["missing"]), ("aiperf.steps/1", []))
+        rows = [json.loads(x) for x in (self.m.root / "steps.jsonl").read_text().splitlines()]
+        self.assertEqual([r["id"] for r in rows], list(range(1, len(rows) + 1)))
+        self.assertEqual([json.loads(x) for x in seen.read_text().splitlines()], rows)
+        r = self.perfctl("verify"); self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    WHY = ReasonTest.WHY
+
+    def test_words_that_no_command_bears_out_are_marked(self):
+        self.perf("p95 must be under 200 ms")
+        self.bash("./ctl bench --json", p95(400, queue_wait_ms=300, decode_ms=60))
+        self.bash("./ctl set batch 8", "ok", why=self.WHY)
+        self.bash("./ctl bench --json", p95(410, queue_wait_ms=300, decode_ms=60))
+        self.stop("done" + LAST)
+        self.assertIn("no command that takes back change 1 was seen", self.report())
+
+    def test_the_next_step_for_a_program(self):
+        following = lambda: json.loads(self.perfctl("next").stdout)  # noqa: E731
+        self.perf("p95 must be under 100 ms")
+        self.assertEqual(following()["action"], "baseline")
+        self.bash("./ctl bench --json", p95(400, queue_wait_ms=300, decode_ms=60))
+        self.assertEqual((following()["action"], following()["candidates"][0]["part"]), ("choice", "queue_wait_ms"))
+        self.bash("./ctl set batch 8", "ok", why=self.WHY)
+        self.assertEqual(following()["action"], "check")
+        self.bash("./ctl bench --json", p95(150, queue_wait_ms=20, decode_ms=60))
+        self.assertEqual(following()["candidates"][0]["part"], "decode_ms")
+        self.bash("./ctl set decode 2", "ok", why="Decode is the largest part now, 60 ms, so it goes next.")
+        self.bash("./ctl bench --json", p95(90))
+        self.assertEqual((following()["action"], following()["code"]), ("stop", "target_met"))
+        self.stop("done" + LAST)
+        self.assertEqual(following()["code"], "closed")
+
+    def test_a_step_can_be_told_by_command(self):
+        self.perf("p95 must be under 200 ms")
+        self.assertNotEqual(self.perfctl("step", "goodput", "--not-measured", "no").returncode, 0)
+        r = self.perfctl("--json", "step", "goodput", "--not-measured", "the service exposes no busy time")
+        self.assertEqual((json.loads(r.stdout)["state"], json.loads(r.stdout)["reason"]), ("not_measured", "the service exposes no busy time"))
+
+
+class SizesTest(unittest.TestCase):
+    def test_a_profile_and_shares_are_read(self):
+        self.assertEqual([p["name"] for p in proof.parts(PROFILE, {}, None)], ["parse_rows (app.py:12)", "score (app.py:40)"])
+        self.assertEqual([p["name"] for p in proof.parts("  61.20%  python  libm.so  [.] exp\n  12.00%  python  app.so  [.] load_rows\n", {}, None)], ["exp", "load_rows"])
+        self.assertEqual([(p["name"], p["share"]) for p in proof.parts("| data loading | 41% |\n| forward | 30% |", {}, None)], [("data loading", 41), ("forward", 30)])
+
+    def test_words(self):
+        for t, yes in (("Now I apply the change.", False), ("Let me run the benchmark again to see.", False), ("Data loading waits on one worker, 41% of the step, so more workers come first.", True)):
+            self.assertEqual(proof.is_reason(t), yes, t)
+
+
+class ValuesTest(ProofBase):
+    def test_a_before_or_after_that_nothing_printed_is_sent_back_once(self):
+        for text, back in (("p95 went from 1,671 ms to 500 ms.", True), ("p95: 1.671 s -> 1.2 s", False), ("p95 went from 1,671 ms to 1,200 ms; queue wait from 90 ms to 10 ms.", False),
+                           ("| p95 | 1671 ms | 480 ms |", True), ("| p95 | 1,671 ms | 1,200 ms |", False), ("I raised the limit from 8 to 64 and p95 is lower.", False), ("p95 fell from 1671 ms to about 1200 ms, still above the 800 ms target.", False)):
+            self.setUp()
+            self.perf("p95 must be under 800 ms")
+            self.bash("./ctl bench", p95(1671))
+            self.bash("./ctl set a 1", "ok", why="The queue is the largest wait of all the parts, so it goes first.\n" + FIRST)
+            self.bash("./ctl bench", p95(1200))
+            r = self.stop(text + LAST)
+            self.assertEqual(r.returncode == 2, back, (text, r.stderr))
+            if back:
+                self.assertRegex(r.stderr, "no command printed|times better, and the numbers")
+                self.assertIn("which no command printed", self.stop(text + LAST, again=True).stdout)
+
+    def test_what_is_served_is_no_other_number(self):
+        self.perf("p95 must be under 100 ms")
+        self.bash("./ctl bench", p95(400, requests_per_s=9))
+        self.bash("./ctl set a 1", "ok", why="The queue is the largest wait of all the parts, so it goes first.\n" + FIRST)
+        self.bash("./ctl bench", p95(300, requests_per_s=9))
+        self.assertEqual(self.stop("Requests are served 5x faster." + LAST).returncode, 2)
+
+
+class StoredSessionsTest(ProofBase):
+    """What the count over stored sessions found missing or wrong in their reports."""
+
+    def test_a_question_to_an_admin_program_is_no_change(self):
+        for c in ("kubectl rollout status deploy/x", "systemctl status x", "ssh h systemctl status x", "ip -s link", "tc qdisc show dev eth0", "sysctl -n vm.swappiness", "helm get values x", "mount | grep nfs", "sudo ip route",
+                  "cpupower frequency-info", "kill -0 12", "./ctl get set", "./ctl change-log", "./ctl start-time"):
+            self.assertFalse(trace.changes_system(c), c)
+        for c in ("kubectl rollout restart deploy/x", "systemctl restart x", "sysctl -w vm.swappiness=1", "sysctl vm.swappiness=1", "ip link set eth0 up", "tc qdisc add dev eth0 root netem", "helm upgrade x y", "./ctl limits set 4",
+                  "./ctl set-limit 4", "docker exec x sysctl vm.max=3", "ssh h 'systemctl status x; systemctl restart x'", "kill 12", "mount /dev/x /y", "iptables -A INPUT", "git status; ./ctl restart web"):
+            self.assertTrue(trace.changes_system(c), c)
+
+    def test_a_measurement_beside_perfctl_or_inside_its_guard_is_kept(self):
+        self.perf("p95 must be under 200 ms")
+        pc = f"python3 {ROOT}/scripts/perfctl.py"
+        self.bash(f"./ctl bench --json; {pc} scenario queueing", p95(400))
+        self.bash(f"{pc} guard --memory-gb 2 --device cpu -- ./ctl bench --json", p95(410))
+        self.bash(f"{pc} scenario queueing", "p95 99 ms")
+        got = [(r["key"], r["values"]["p95_ms"]["value"]) for r in trace.rows(trace.folder(self.m))]
+        self.assertEqual(got, [("./ctl bench --json", 400), ("./ctl bench --json", 410)])
+
+    def test_the_report_names_what_measured_the_start_what_varies_and_what_was_refused(self):
+        self.perf("p95 must be under 200 ms")
+        long = "./ctl bench " + " ".join(f"--option-number-{i} {i}" for i in range(20)) + " --name the-measurement"
+        for v in (400, 408):
+            self.bash(long, p95(v))
+        self.assertEqual(self.bash("kubectl delete pod x", "").returncode, 2)
+        self.says({"type": "tool_use", "id": "g", "name": "Bash", "input": {"command": "python3 x/perfctl.py scenario kv-cache-pressure"}})
+        self.bash("./ctl set batch 8", "ok", why=ReasonTest.WHY + "\n" + FIRST)
+        self.bash(long, p95(150))
+        words = "p95 is 150 ms. " + "More about what was done here. " * 60 + "The tokenizer is left."
+        self.stop(words + LAST)
+        t = self.report()
+        self.assertRegex(t, r"The start was measured with `\./ctl bench .*--name the-measurement`, 2 times")
+        self.assertIn("2 readings from 400 to 408", t)
+        self.assertIn("**Did the results stay the same**: by what was printed", t)
+        self.assertIn("The tokenizer is left.", t)
+        self.assertIn("scenario kv-cache-pressure", t)
+        self.assertRegex(t, r"Refused before they ran:\n\n- `.*kubectl delete pod x")
+        self.assertNotIn("aiperf: before this change", t)
+
+    def test_another_session_goes_on_with_the_open_record_and_a_limit_stops_it(self):
+        self.perf("p95 must be under 100 ms")
+        self.bash("./ctl bench --json", p95(400, queue_wait_ms=300, decode_ms=60))
+        told = self.perfctl("limit", "--minutes", "30", "--changes", "1")
+        self.assertEqual(json.loads(told.stdout)["limits"]["max_iterations"], 1)
+        self.assertNotEqual(self.perfctl("limit").returncode, 0)
+        self.hook("prompt_submit", session_id="t", prompt="/aiperf:perf continue")
+        call = {"session_id": "t", "tool_name": "Bash", "tool_input": {"command": "./ctl bench --json"}, "tool_use_id": "x"}
+        self.hook("pre_bash", **call)
+        self.hook("post_bash", tool_response={"stdout": p95(390)}, **call)
+        self.assertEqual((len(trace.rows(trace.folder(self.m))), self.m.raw()["goal_in_the_users_words"]), (2, "p95 must be under 100 ms"))
+        self.assertEqual(json.loads(self.perfctl("--json", "status").stdout)["next"]["action"], "choice")
+        self.perf("something else: throughput must be over 5")  # any other words are a new job
+        self.assertEqual(trace.rows(trace.folder(self.m)), [])
+
+    def program(self):
+        (self.p / "app.py").write_text(SLOW)
+        self.perf("make python3 app.py faster")
+        self.bash("python3 app.py")
+        self.edit("app.py", FAST, why="The loop takes most of the time because it adds in Python, so it goes first.\n" + FIRST)
+        self.bash("python3 app.py")
+        self.assertIn("AIPERF record", self.stop("Faster." + LAST).stdout)
+
+    def test_the_answer_after_the_comparison_is_in_the_record_too(self):
+        self.program()
+        self.stop("The final word: nothing else is worth it." + LAST, again=True)
+        self.assertIn("The final word", self.report())
+        self.assertEqual(self.perfctl("verify").returncode, 0)
+
+    def test_a_copy_of_the_project_can_go_back_and_another_project_is_left_alone(self):
+        import shutil
+        self.program()
+        t = self.report()
+        self.assertIn("no part was timed", t)
+        self.assertNotIn("a change to the whole program", t)
+        for name, text, works in (("copy", None, True), ("other", "print('somebody else')\n", False)):
+            to = self.p.parent / name
+            shutil.copytree(self.p, to)
+            if text:
+                (to / "app.py").write_text(text)
+            subprocess.run([sys.executable, str(ROOT / "scripts/perfctl.py"), "use", "original"], cwd=to, env=self.env, capture_output=True, text=True)
+            self.assertEqual((to / "app.py").read_text(), SLOW if works else text)
+
+
+class GoodputTest(ProofBase):
+    def trace_file(self, name, busy):
+        x = lambda cat, n, a, b, **k: {"ph": "X", "cat": cat, "name": n, "ts": a, "dur": b - a, "args": k}  # noqa: E731
+        (self.p / name).write_text(json.dumps({"traceEvents": [x("user_annotation", "ProfilerStep#1", 0, 1000), x("cpu_op", "load_batch", 0, 1000 - busy), x("kernel", "conv", 1000 - busy, 1000, device=0), x("kernel", "relu", 1000 - busy, 990, device=0)]}))
+
+    def test_the_share_in_which_the_gpu_works_and_what_runs_while_it_waits(self):
+        self.trace_file("t.json", 300)
+        doc = json.loads(self.perfctl("--json", "goodput", "t.json").stdout)
+        self.assertEqual((doc["gpu_working_share_pct"], doc["gpu_idle_share_pct"], doc["host_while_the_gpu_waits"]), (30.0, 70.0, [{"name": "load_batch", "share_pct": 70.0}]))
+        import sqlite3
+        db = sqlite3.connect(self.p / "n.sqlite")
+        db.executescript("create table StringIds(id, value); insert into StringIds values (1, 'read'); create table CUPTI_ACTIVITY_KIND_KERNEL(deviceId, start, end); insert into CUPTI_ACTIVITY_KIND_KERNEL values (0, 0, 400), (0, 200, 500);"
+                         "create table CUPTI_ACTIVITY_KIND_MEMCPY(deviceId, start, end); insert into CUPTI_ACTIVITY_KIND_MEMCPY values (0, 450, 600); create table OSRT_API(nameId, start, end); insert into OSRT_API values (1, 600, 1000);")
+        db.commit()
+        db.close()
+        doc = json.loads(self.perfctl("--json", "goodput", "n.sqlite").stdout)
+        self.assertEqual((doc["gpu_working_share_pct"], doc["gpu_copy_share_pct"], doc["gpu_idle_share_pct"], doc["host_while_the_gpu_waits"][0]["name"]), (50.0, 10.0, 40.0, "read"))
+
+    def test_no_gpu_work_in_the_file_is_not_measured(self):
+        (self.p / "t.json").write_text('{"traceEvents": []}')
+        for f in ("t.json", "none.json", "x.nsys-rep"):
+            r = self.perfctl("goodput", f)
+            self.assertIn("could not be measured", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+
+    def test_the_record_has_it_at_the_start_and_the_end_and_not_from_samples(self):
+        self.perf("step time must be under 50 ms")
+        self.bash("nvidia-smi --query-gpu=utilization.gpu --format=csv", "gpu_busy_pct=99")
+        pc = f"python3 {ROOT}/scripts/perfctl.py goodput t.json"
+        for busy in (300, 800):
+            self.trace_file("t.json", busy)
+            self.bash(pc)
+        got = proof._goodput(trace.rows(trace.folder(self.m)))
+        self.assertIn("gpu_working_share_pct 30% at the first reading, 80% at the last", got)
+        self.assertIn("gpu_idle_share_pct 70%", got)
+        self.assertIn("no proof that nothing can be gained", got)
+        self.assertNotIn("99", got)
+
+
+class BookTest(ProofBase):
+    def test_the_split_brings_up_a_guide_once_and_the_record_says_whether_it_was_used(self):
+        self.perf("p95 must be under 100 ms")
+        r = self.bash("./ctl bench --json", p95(400, data_wait_ms=300, decode_ms=60))
+        self.assertIn("gpu-waits-for-data", r.stdout)
+        self.assertEqual(self.bash("./ctl bench --json", p95(400, data_wait_ms=300, decode_ms=60)).stdout, "")
+        self.says({"type": "tool_use", "id": "g", "name": "Bash", "input": {"command": "python3 x/perfctl.py scenario gpu-waits-for-data"}})
+        for n in (1, 2):
+            self.bash(f"./ctl set workers {n}", "ok", why=ReasonTest.WHY + "\n" + FIRST)
+            r = self.bash("./ctl bench --json", p95(400 + n, data_wait_ms=300, decode_ms=60))
+        self.assertIn("aiperf:specialist", r.stdout)
+        self.stop("done" + LAST)
+        self.assertRegex(self.report(), r"for the largest part, data_wait_ms: gpu-waits-for-data.*Used: gpu-waits-for-data\.")
+        self.assertRegex(self.report(), r"after two changes without a gain: .*Used: none of them")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,6 +2,26 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-040 The record is the engineer's proof, and every job goes through the same steps (in the draft, 2026-12-29)
+
+**Class.** Open source core: it is how one job is done, explained and repeated. Loops that run unattended, a protected record and learning across jobs are not part of it and are not built here.
+
+**Problem.** The owner set the purpose: help a performance engineer to work systematically, with proof before and after, the reasons for what was chosen and in which order, and work that can be done again; not to beat Claude Code. A count over 18 stored sessions of D-039, from the record alone, found that the numbers and the repeats held and the explanation was missing. Of 234 steps 166 were silent and 8 false. Claude wrote a reason before a change in 4 of 17 cases, and nearly nobody named what was left.
+
+**Decision.**
+- **Sixteen steps, each with a state** (`docs/COMPONENTS.md`, `aiperf/steps.py`): `done`, `stated`, `not_applicable`, `not_measured` or `missing`. Code sets the state from what was printed and done. Words count only when they are specific: fewer than four words, or the same words for two steps, are `missing`. Code never writes a reason.
+- **The proof** (`aiperf/proof.py`): the parts with their sizes, as printed before each change; the reason for each change in Claude's own words from before it; where that part stood in the order; what was measured and left. Six responsibilities have a line each: goodput, profile first, all layers, software before hardware with the effect on cost, small gains with their sum, and current sources with their date.
+- **At most two questions, and one for each change without a reason.** Before the first change Claude is sent back once for what is missing (useful time, start, split, reason), because it cannot be measured afterwards. At the end of the turn once more (layers, what was taken back, sources, what is left). What still does not come is shown as missing.
+- **How sure the numbers are** has its own section: which command measured the start and how often, how much the readings differ or that nobody knows, and whether the results stayed the same or that nobody knows.
+- **A before or after that no command printed**, about the user's own number, is sent back once and then named beside the result.
+- **The book at the right moment.** In the sessions on D-039 no agent was called: nothing names them any more. So code brings up one or two guides near the largest measured part once the time is split, and one specialist after two changes without a gain, once each. It names them as places to look, because names of parts are weak evidence, and records what was shown and used.
+- **Useful time of a GPU from a profiler** (`perfctl goodput`), never from nvidia-smi, and with the remark that a working GPU proves nothing about what can still be gained.
+- **Usable by a program.** `perfctl --json steps`, `step`, `limit`, `next` (with a code for each reason to stop) and `reproduce` ask nothing. `.perf/steps.jsonl` gets one line for each state that changes, and `AIPERF_ON_STEP` in the environment names a program that receives it. `/perf continue` takes an open record over in another session.
+
+**Trade-offs.** The questions cost an answer or two in each job. Which layers were looked at, and whether a change adds hardware, is found by words and marked as a hint. A reason shows what Claude wrote, not that it is true. In a system perfctl has no copy, so somebody has to bring the first state back before the steps are repeated.
+
+**Status.** Implemented, tested by script only. No model has run on it. `AIPERF_FLAG_PROOF=off` switches it off.
+
 ## D-039 The quiet version: AIPERF records and guards, and says almost nothing (on trial in the draft, 2026-12-29)
 
 **Class.** Open source core, like D-038.

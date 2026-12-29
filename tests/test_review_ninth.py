@@ -29,7 +29,7 @@ class Base(unittest.TestCase):
         self.p.mkdir()
         self.home = self.tmp / "home"
         self.home.mkdir()
-        self.env = {**{k: v for k, v in os.environ.items() if not k.startswith(("AIPERF_", "CLAUDE"))}, "HOME": str(self.home), **self.flags}
+        self.env = {**{k: v for k, v in os.environ.items() if not k.startswith(("AIPERF_", "CLAUDE"))}, "HOME": str(self.home), "AIPERF_FLAG_PROOF": "off", **self.flags}
         self.m, self.n = Mission(self.p / ".perf"), 0
 
     def hook(self, script, **data):
@@ -218,7 +218,7 @@ class MoreTest(Base):
         self.bash("./ctl bench --json", p95(400))
         self.assertEqual(self.perfctl("decline").returncode, 0)
         self.perf("p95 must be under 200 ms")
-        with mock.patch.dict(os.environ, {"HOME": str(self.home)}):  # where the hooks noted that /perf was called
+        with mock.patch.dict(os.environ, {"AIPERF_FLAG_PROOF": "off", "HOME": str(self.home)}):  # where the hooks noted that /perf was called
             self.assertTrue(trace.on(self.m, "s"), f"status={self.m.status()}")
         self.assertEqual(self.m.status(), "active")
 
@@ -330,7 +330,7 @@ class MoreTest(Base):
         self.edit("app.py", waiting)
         child = None
         try:
-            with mock.patch.object(trace, "STOP_S", 3), mock.patch.dict(os.environ, {"HOME": str(self.home), "AIPERF_GUARD_CGROUP": "off"}):
+            with mock.patch.object(trace, "STOP_S", 3), mock.patch.dict(os.environ, {"AIPERF_FLAG_PROOF": "off", "HOME": str(self.home), "AIPERF_GUARD_CGROUP": "off"}):
                 trace.stop(self.m, "s", "done", False)
             try:
                 child = int(pidf.read_text())

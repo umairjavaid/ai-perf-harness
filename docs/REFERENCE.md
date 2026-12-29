@@ -36,6 +36,18 @@ As a plugin, the commands carry its name: `/aiperf:perf`, `/aiperf:perf-status` 
 
 The list lies in `.perf/trace/NNN/`, the verdicts, ledger and report where the other modes keep them. Write that you want no record, and none is kept; Claude cannot decide that. AIPERF says nothing about how to work (flag `quiet`, on; D-039); with `quiet` off it prints principles, names near guides and remarks on numbers. A small change of rounding needs your yes before it is tried, or with the flag `try_inexact` before it stays. With the flag `checker` (off), an agent that did not do the work reads the finished record (`perfctl review`), and its answer goes into the report. Set flags in `config/flags.json` or with `AIPERF_FLAG_<NAME>`.
 
+**The steps and the proof** (D-040, flag `proof`, on). Every job has the same 16 steps, and `perfctl steps` shows the state of each: done, stated, not applicable, not measured, or missing. [COMPONENTS.md](COMPONENTS.md) lists what goes into each and what comes out. Before the first change Claude is sent back once when the useful share of the time, the start, a split into parts or the reason is missing, and at the end once for the layers, what was taken back, the sources and what is left. The report quotes the reasons as they were written before each change, beside the sizes that were measured, and shows a missing one as missing.
+
+| Command | What it does |
+| --- | --- |
+| `perfctl steps`, `perfctl --json steps` | the state of each step, with what shows it |
+| `perfctl step NAME --not-measured "why"` | says why a step was left out; also `--not-applicable`, `--says` |
+| `perfctl goodput FILE` | the share in which the GPU works, copies and waits, from a PyTorch trace or an Nsight Systems sqlite export |
+| `perfctl next` | the next step, or `stop` with a code |
+| `perfctl limit --minutes N --changes N --gpu-hours N` | limits that `next` answers to; they stop no command that is running |
+| `perfctl reproduce [--to FOLDER]` | the steps that do the work again, with the versions of the files and a script |
+| `/perf continue` | goes on with the open record in another session |
+
 ### The light route, step by step
 
 `perfctl start` opens a mission that judges each change while the work goes on (`perfctl how` prints the steps), and with `AIPERF_FLAG_TRACE=off` `/perf` reminds Claude of it. One agent, one change at a time, from the largest part to the smallest. perfctl measures, compares and keeps the best version:

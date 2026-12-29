@@ -45,7 +45,7 @@ def main():
     m = mission_for(data)
     trace.recover(m)
     if trace.on(m, data.get("session_id")):
-        back, line = trace.stop(m, data.get("session_id"), str(data.get("last_assistant_message") or ""), bool(data.get("stop_hook_active")))
+        back, line = trace.stop(m, data.get("session_id"), str(data.get("last_assistant_message") or ""), bool(data.get("stop_hook_active")), data.get("transcript_path"))
         if back:
             block(back)
         if line:
@@ -53,6 +53,8 @@ def main():
         return
     if not data.get("stop_hook_active"):
         gates(m)
+    if m.exists():
+        trace.last_answer(m, data.get("session_id"), str(data.get("last_assistant_message") or ""), data.get("transcript_path"))
     record(m, data)
 
 

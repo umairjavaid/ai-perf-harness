@@ -11,7 +11,7 @@ from .state import Mission, write_json
 
 FROM = 2  # commands that perfctl did not see, before a session without a mission is named as such
 ROOM = 1.05  # a claim this much above the record is only rounded
-NUMBER = r"(\d+(?:[.,]\d+)?)"
+NUMBER = r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)"
 BETTER = r"(?:faster|quicker|speed-?ups?|improve\w*|better|cheaper|gain\w*|higher|throughput|shorter|less|lower)"
 FACTORS = (re.compile(NUMBER + r"\s*(?:x|×|times)(?![\w])[^.,;\n|]{0,25}?\b" + BETTER, re.I), re.compile(r"\b" + BETTER + r"\b[^.,;\n|\d]{0,25}" + NUMBER + r"\s*(?:x|×|times)(?!\w)", re.I))
 PERCENT = (re.compile(NUMBER + r"\s*(?:%|percent)\s*" + BETTER, re.I), re.compile(r"\b" + BETTER + r"\s+(?:by|of)\s+(?:about\s+|over\s+)?" + NUMBER + r"\s*(?:%|percent)", re.I))
@@ -20,9 +20,14 @@ FROM_TO = re.compile(NUMBER + r"\s*(ms|s|sec|seconds|min)\b[*`]*\s*(?:to|→|->|
 SECONDS = {"ms": 0.001, "s": 1.0, "sec": 1.0, "seconds": 1.0, "min": 60.0}
 
 
+def number(s: str) -> float:
+    """1,671 is one thousand; 1,5 is one and a half."""
+    return float(s.replace(",", "") if re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", s) else s.replace(",", "."))
+
+
 def claims(text: str) -> list[tuple[float, ...]]:
     """How many times faster this text says something is. A percentage has two readings, the smaller one first."""
-    n = lambda s: float(s.replace(",", "."))  # noqa: E731
+    n = number
     text = DENIED.sub(" ", text)
     out: list = [(n(x),) for p in FACTORS for x in p.findall(text)]
     for x in [n(x) for p in PERCENT for x in p.findall(text)]:

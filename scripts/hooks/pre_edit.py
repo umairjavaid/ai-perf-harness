@@ -71,6 +71,9 @@ def check(data: dict, m, path, ti: dict) -> None:
             trace.wake(m, data.get("session_id"), True)
         trace.recover(m)
         trace.note_mine(m, [Path(path)])
+        why = trace.on(m, data.get("session_id")) and trace.before_edit(m, data, Path(path))
+        if why:
+            block(why)
     why = m.tracing() and snapshot.leaves_the_project(m, Path(path))
     if why:
         block(f"aiperf: {why}.")

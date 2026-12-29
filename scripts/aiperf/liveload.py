@@ -112,9 +112,37 @@ def busy_network(text: str) -> str | None:
     return None
 
 
+def _without_comments(cmd: str) -> str:
+    """The line as the shell runs it: `#` starts a comment only at the start of a word and outside quotes. Text with a here-document stays whole."""
+    if "#" not in cmd or "<<" in cmd:
+        return cmd
+    out, quote, i = "", "", 0
+    while i < len(cmd):
+        c = cmd[i]
+        if c == "\\" and quote != "'":
+            out, i = out + cmd[i:i + 2], i + 2
+            continue
+        if c in "'\"":
+            quote = "" if quote == c else quote or c
+        if c == "#" and not quote and (i == 0 or cmd[i - 1] in " \t\n;&|()"):
+            i = cmd.find("\n", i)
+            if i < 0:
+                break
+            continue
+        out, i = out + c, i + 1
+    return out
+
+
 def _filled_in(segs: list[dict]) -> list[dict]:
     """The commands of a line, and once more for each network test that the line names elsewhere, where a loop, a list or xargs puts the name in: `for p in a b nccl_test; do ./tool probe $p; done`."""
-    names = list(dict.fromkeys(w.strip("\"'") for s in segs for t in s["tokens"] for w in re.split(r"(?:[\s,()=]|\\n)+", t) if _tests_a_network(w.strip("\"'"))))[:20]
+    source = []
+    for k, s in enumerate(segs):
+        i = livecheck.program(s["tokens"])
+        piped = k + 1 < len(segs) and (segs[k + 1].get("sep") or "").startswith("|")
+        if i is not None and s["tokens"][i].rsplit("/", 1)[-1] in livecheck.READERS and not piped:
+            continue  # it only says or looks for the name
+        source.append(s["tokens"])
+    names = list(dict.fromkeys(w.strip("\"'") for tokens in source for t in tokens for w in re.split(r"(?:[\s,()=]|\\n)+", t) if _tests_a_network(w.strip("\"'"))))[:20]
     out = list(segs)
     for s in segs if names else []:
         t = [x for x in s["tokens"] if x not in ("do", "then", "else")]
@@ -236,6 +264,7 @@ def refusal(m: Mission, quote: str | None, cmd: str, goal: str = "") -> str | No
     if re.search(r"\bperfctl(?:\.py)?\b.*\s(?:measure|check|use|close|finish)\b", cmd):  # these run the mission's own command
         run = (read_json(m.root / "recipes" / "main.json") or {}).get("command")
         text = cmd + "\n" + (" ".join(map(str, run)) if isinstance(run, list) else str(run or ""))
+    text = _without_comments(text)
     what = puts_load(text, bool(OF_THE_NETWORK.search(quote))) if quote else None
     me = Path(__file__).resolve().parents[1] / "perfctl.py"
     if crossed and (sent := _network_load(text)):

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import datetime as _dt
 import json
 import os
 import re
@@ -23,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import __version__  # noqa: E402
 from aiperf import contract as C  # noqa: E402
-from aiperf import attended, doubts, failures, fields, flags, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, nudge, outputs, preflight, provenance, redact, snapshot, stats, stoprules, tools, trace, window  # noqa: E402
+from aiperf import attended, doubts, failures, fields, flags, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, nudge, outputs, preflight, proof, provenance, redact, snapshot, stats, stoprules, tools, trace, window  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, keep_out_of_git, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, stable_hash, write_json  # noqa: E402
 
@@ -1103,7 +1104,30 @@ def cmd_confirm(a, m: Mission):
 
 
 def cmd_reproduce(a, m: Mission):
-    """What experiment N ran on, with what result, and the commands that run it again."""
+    """What experiment N ran on, with what result, and the commands that run it again. After /perf also the whole work, without N."""
+    d = trace.top(m) / str(m.raw().get("trace")) if m.exists() and m.raw().get("trace") else None
+    v = read_json(m.verdict_path(a.iteration)) if a.iteration else None
+    if a.iteration and not v:
+        sys.exit(f"perfctl: refused: there is no verdict on iteration {a.iteration}")
+    if d and d.is_dir() and (v is None or v.get("traced")):
+        n = None
+        if v:
+            have = proof.changes(d, trace.rows(d))
+            n = max((i for i, x in enumerate(have, 1) if (x["version"] <= v["to"][0] if x["kind"] == "file" else sum(y["kind"] == "system" for y in have[:i]) <= v["to"][1])), default=None) if v.get("to") else None
+        steps, stop = proof.again(m, d, trace.rows(d), n)
+        if not steps:
+            sys.exit("perfctl: refused: this record holds no command that measured or changed something, so there is nothing to repeat")
+        try:
+            folder = Path(a.to).resolve() if a.to else None
+            left = proof.copy(m, d, steps, folder) if folder else []
+        except (ValueError, OSError) as e:
+            sys.exit(f"perfctl: refused: {e}")
+        text = proof.readme(m, d, steps, stop, f"python3 {shlex.quote(str(Path(__file__).resolve()))}", folder, left, n)
+        if folder:
+            (folder / "README.md").write_text(text)
+        return out({"steps": steps, "needs": stop, "folder": str(folder) if folder else None, "not_copied": left}, True) if a.json else print(text)
+    if not a.iteration:
+        sys.exit("perfctl: name the experiment: `perfctl reproduce N`. The whole work can be listed only from a record that /perf kept")
     try:
         x = provenance.experiment(m, a.iteration)
         env, now = x["environment"]["after"], None
@@ -1182,8 +1206,54 @@ def cmd_memory(a, m: Mission):
     out(res, True)
 
 
+def cmd_steps(a, m: Mission):
+    """The state of each step of the job (docs/COMPONENTS.md)."""
+    from aiperf import steps
+    doc = steps.evaluate(m) if m.exists() else {"schema": steps.SCHEMA, "steps": [], "note": "there is no mission here"}
+    out(doc if a.json else "\n".join(steps.table(doc)) if doc["steps"] else doc["note"], a.json)
+
+
+def cmd_step(a, m: Mission):
+    """Say why a step was left out, or what was found, in words."""
+    from aiperf import steps
+    d = trace.folder(m) if m.exists() and m.tracing() else None
+    if d is None:
+        sys.exit("perfctl: refused: no record that /perf opened is open here")
+    how, text = next((k, v) for k, v in (("not_measured", a.not_measured), ("not_applicable", a.not_applicable), ("stated", a.says)) if v is not None)
+    if not steps.lines([f"{a.name}: {text}"]):
+        sys.exit("perfctl: refused: give the reason in at least four words")
+    steps.tell(d, a.name, " ".join(redact.likely(text).split())[:600], how, "command")
+    row = next(x for x in steps.write(m)["steps"] if x["step"] == a.name)
+    out(row if a.json else f"{a.name}: {row['state']}" + (", because a command printed it or code did it, which goes before words" if row["by"] == "code" and row["state"] == "done" else ""), a.json)
+
+
+def cmd_goodput(a, m: Mission):
+    """The share of a run in which the GPU works, from a profiler's file, and what the rest waits for."""
+    from aiperf import goodput
+    try:
+        doc = goodput.read(Path(a.file))
+    except ValueError as e:
+        sys.exit(f"perfctl: could not be measured: {e}")
+    out(doc if a.json else goodput.text(doc), a.json)
+
+
+def cmd_limit(a, m: Mission):
+    """Limits for one job that /perf opened: `perfctl next` says stop when one is reached. They stop no command that is running."""
+    if not m.exists() or not m.tracing() or trace.folder(m) is None:
+        sys.exit("perfctl: refused: no record that /perf opened is open here")
+    raw = m.raw()
+    new = {"deadline": (_dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(minutes=a.minutes)).isoformat(timespec="seconds") if a.minutes else None, "max_iterations": a.changes, "max_gpu_hours": a.gpu_hours}
+    if any(x is not None and x <= 0 for x in (a.minutes, a.changes, a.gpu_hours)) or not any(new.values()):
+        sys.exit("perfctl: refused: give at least one limit above zero: --minutes, --changes or --gpu-hours")
+    raw["budget"] = dict(raw.get("budget") or {}, **{k: v for k, v in new.items() if v is not None})
+    write_json(m.mission_path, raw)
+    out({"limits": raw["budget"]}, True)
+
+
 def cmd_next(a, m: Mission):
-    from aiperf import route
+    from aiperf import route, steps
+    if m.exists() and m.raw().get("mode") == trace.MODE:
+        return out(steps.following(m), True)
     res = nextstep.decide(m)
     r = route.advise(m) if m.exists() and m.mission().get("status") == "active" else None
     if r and r["route"] == "team" and r["mode"] == "light":  # the guide and its specialist are in `why` already
@@ -3440,6 +3510,8 @@ def cmd_finish(a, m: Mission):
     todo = trace.judged(d, trace.key(cmd))
     leave = trace.only_new(d, cmd)
     goal = doc.get("goal") or a.did or "make it faster"
+    timed = any(r.get("parts") for r in trace.rows(d))
+    left = "the parts were timed by other commands than perfctl's, see the sizes under What was slow" if timed else "not known, because no part was timed"
     lower = a.better != "higher" and not (a.metric and not a.better and light.RATE.search(a.metric))
     target = fields.target(doc.get("wanted"), a.metric or "wall_seconds", a.unit or (None if a.metric else "s"), not lower)
     build = ["--build", a.build] if a.build else []
@@ -3459,11 +3531,11 @@ def cmd_finish(a, m: Mission):
             files = ", ".join(trace.changed_up_to(d, n))
             what = (a.did if n == last and a.did else f"the program as it was after change {n}" if n != last else "the program at the end") + f" ({files})"
             for _ in range(4):  # an undecided pair goes on in the next call
-                _step(m, "check", what[:400], "--part", light.EVERYTHING, "--less", "none", "--from-record", "--untimed", "compared after the work; the commands that timed parts are listed in the report",
+                _step(m, "check", what[:400], "--part", light.EVERYTHING, "--less", "none", "--from-record", "--untimed", "compared after the work; " + ("the commands that timed parts are listed in the report" if timed else "no part was timed"),
                       "--does", stated, "--because", "not asked: compared after the work", *build)
                 if not light.open_rounds(m):
                     break
-        _step(m, "close", "--from-record", "--left", "not listed: the parts were timed outside perfctl, see What ran", *build)
+        _step(m, "close", "--from-record", "--left", left, *build)
     except BaseException as e:
         if m.exists() and light.on(m) and m.status() not in ("done", "stopped"):
             m.set_status(dict(read_json(m.mission_path), stopped_because=f"the comparison did not finish: {str(e)[:300]}"), "stopped")
@@ -3500,6 +3572,9 @@ def _finished(a, m: Mission, d: Path, last: int, todo: list, cmd: str) -> None:
         where += f". `perfctl use {len(todo)}` puts yours back, for a repair or when the user wants it for another reason than speed"
     slo = mi.get("slo") or {}
     met = "" if slo.get("target") is None or slo.get("nobody_named_a_number") else f"The target of {slo['target']:g} {unit} is {'met' if stand.get('target_met') else 'not met'}"
+    if flags.on("proof"):
+        from aiperf import steps
+        steps.write(m)
     text = "\n".join([f"Result: {head}.", *L, *[f"{x}." for x in (met, where) if x], f"Report: {m.root / 'reports' / 'report.md'}"])
     if flags.on("checker") and not a.at_stop:
         text += "\n" + trace.check_call(m)
@@ -3547,7 +3622,7 @@ def cmd_status(a, m: Mission):
     sc = stoprules.evaluate(m)
     if a.json:
         out({"mission": mi, "baseline": base, "ledger_tail": led[-5:], "open_contracts": m.open_contracts(), "stop_check": sc,
-             "integrity": integrity.verify(m.root), "blocked_actions": len(read_jsonl(m.root / "audit.jsonl"))}, True)
+             **({"next": __import__("aiperf.steps", fromlist=["steps"]).following(m)} if mi.get("mode") == trace.MODE else {}), "integrity": integrity.verify(m.root), "blocked_actions": len(read_jsonl(m.root / "audit.jsonl"))}, True)
         return
     slo = mi.get("slo") or {}
     lines = [f"AI-perf mission: {mi.get('title')} [{mi.get('status')}]" + ("" if mi.get("confirmed_by_user") else " (SLO CHANGED SINCE CONFIRMATION)" if mi.get("confirmation_stale") else " (SLO NOT CONFIRMED)"),
@@ -3640,7 +3715,7 @@ def main(argv=None):
     s.add_argument("--run", help="a run already captured; without it, perfctl captures one now"); s.add_argument("--recipe", help="default .perf/recipes/main.json")
     s.set_defaults(f=cmd_confirm)
     s = sub.add_parser("reproduce", help="print what experiment N ran on, its result, and the commands that run it again; --to also writes both versions into a new folder")
-    s.add_argument("iteration", type=int); s.add_argument("--to", metavar="FOLDER", help="a new folder outside the project"); s.set_defaults(f=cmd_reproduce)
+    s.add_argument("iteration", type=int, nargs="?", help="without it: the whole work, from a record that /perf kept"); s.add_argument("--to", metavar="FOLDER", help="a new folder outside the project"); s.set_defaults(f=cmd_reproduce)
     s = sub.add_parser("escalate", help="record an escalation")
     s.add_argument("--type", required=True, choices=["guard_conflict", "ideas_exhausted", "budget", "other"])
     s.add_argument("--bottleneck", default=None); s.add_argument("--note", required=True); s.set_defaults(f=cmd_escalate)
@@ -3853,6 +3928,17 @@ def main(argv=None):
     s = sub.add_parser("verify", help="check that ledgers, verdicts, the baseline and approvals match what perfctl last wrote (exit 5 if not)")
     s.add_argument("--accept", action="store_true", help="HUMAN ONLY: accept the protected files as they stand now, with --by and --reason")
     s.add_argument("--by"); s.add_argument("--reason"); s.set_defaults(f=cmd_verify)
+    s = sub.add_parser("steps", help="the steps of the job and the state of each; with --json for a program"); s.set_defaults(f=cmd_steps)
+    s = sub.add_parser("step", help="say why a step was left out, or what was found, in words")
+    s.add_argument("name", choices=("goal", "goodput", "baseline", "split", "layers", "keep", "hardware", "sources", "next"))
+    g = s.add_mutually_exclusive_group(required=True)
+    for k in ("--not-measured", "--not-applicable", "--says"):
+        g.add_argument(k, metavar="WHY" if k != "--says" else "WORDS")
+    s.set_defaults(f=cmd_step)
+    s = sub.add_parser("goodput", help="the share of a run in which the GPU works, and what runs while it waits, from a PyTorch trace or an Nsight Systems sqlite export")
+    s.add_argument("file"); s.set_defaults(f=cmd_goodput)
+    s = sub.add_parser("limit", help="limits for the job that /perf opened; `next` says stop when one is reached")
+    s.add_argument("--minutes", type=float); s.add_argument("--changes", type=int); s.add_argument("--gpu-hours", type=float); s.set_defaults(f=cmd_limit)
     s = sub.add_parser("status", help="mission summary"); s.set_defaults(f=cmd_status)
 
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -3862,7 +3948,7 @@ def main(argv=None):
     COMMAND = COMMAND or a.cmd  # the command that was typed, not the steps it runs
     tools.add_to_path()
     m = Mission(Path(a.perf_dir) if a.perf_dir else None)
-    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "skill", "agent", "how", "allow-live-load", "decline") and not m.exists():
+    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "goodput", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "skill", "agent", "how", "allow-live-load", "decline") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     try:
         if (m.root / integrity.INTENT).exists() and a.cmd != "verify":

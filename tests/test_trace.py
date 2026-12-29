@@ -20,13 +20,14 @@ FAST = "print(sum(range(3000000)))\n"
 class Base(unittest.TestCase):
     flags: dict = {}
     quiet = "off"
+    proof = "off"  # tests/test_proof.py has it on
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.p = Path(tmp.name).resolve() / "project"
         self.p.mkdir()
-        self.env = {**{k: v for k, v in os.environ.items() if not k.startswith(("AIPERF_", "CLAUDE"))}, "HOME": tmp.name, "AIPERF_FLAG_QUIET": self.quiet, **self.flags}
+        self.env = {**{k: v for k, v in os.environ.items() if not k.startswith(("AIPERF_", "CLAUDE"))}, "HOME": tmp.name, "AIPERF_FLAG_QUIET": self.quiet, "AIPERF_FLAG_PROOF": self.proof, **self.flags}
         self.m, self.n = Mission(self.p / ".perf"), 0
 
     def hook(self, script, **data):

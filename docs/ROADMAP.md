@@ -287,6 +287,7 @@ Each mission publishes its whole ledger, rejected changes and an honest stop inc
 | P0-6b Agents receive their skills; shell writes follow the edit rules | Tested | |
 | P0-11 MIT license (D-011) | Implemented | |
 | P0-11c Light route (D-013, D-014, D-029) | Tested | VAL-4 |
+| P0-11e Every `/perf` job goes through 16 steps with a state each, and the record is the proof (D-040) | Tested | by script only; new sessions on real programs decide |
 | P0-11d Code keeps the record after `/perf`, guides on demand, independent checker behind a flag (D-038), quiet during the work (D-039) | Tested | by script only; stays or goes after a comparison with plain Claude Code |
 | P1-8 Adapters for TPU, cluster, edge and AMD, checked hand-offs | Tested | merged; REAL-6 |
 | P1-9, P1-10 Flags: do-not-try list, counter labels, shape coverage, candidate search, distribution check | Tested | off by default until a comparison and a real GPU check pass |

@@ -48,7 +48,7 @@ def _footer(m: Mission, more: str) -> list:
             f"which only `perfctl` writes. {more} `perfctl reproduce N` shows what experiment N ran on and how to run it again.", ""]
 
 
-def _order(v: dict) -> list:
+def _order(v: dict, traced: bool = False) -> list:
     """Whether the version was one change to the largest part still open, and the reason when it was not."""
     o = v.get("order") or {}
     if not o:
@@ -58,7 +58,7 @@ def _order(v: dict) -> list:
     if o.get("larger"):
         says.append(f"{o['larger']['part']} ({o['larger']['share']:.0%}) was larger and still open ({why})")
     if o.get("whole"):
-        says.append("a change to the whole program, such as its build, not to one part")
+        says.append("compared as a whole after the work; which part each change went after stands with its reason, in \"What was slow, and why each change was made\"" if traced else "a change to the whole program, such as its build, not to one part")
     elif o.get("largest_first") is None:
         says.append("the parts were not listed, so nobody knows whether this was the largest")
     return [f"- Order: {'; '.join(says) or 'one change, to the largest part still open'}"]
@@ -91,7 +91,7 @@ def _versions(m: Mission, unit: str) -> list:
         rows["claimed"] = [] if (v.get("order") or {}).get("whole") else rows["claimed"]
         if rows["claimed"]:
             L.append(f"- Claimed by Claude, not measured: {', '.join(rows['claimed'])}")
-        L += _order(v)
+        L += _order(v, bool(m.raw().get("trace")))
         if o:
             runs = lambda s: f"{_fmt(s['median'], unit)} ({s['n']} runs, {_fmt(s['min'])} to {_fmt(s['max'])})"  # noqa: E731
             L.append(f"- Before: {runs(o['before'])}. After: {runs(o['after'])}. {o['gain_pct']:+.1f}%")
@@ -107,7 +107,7 @@ def _versions(m: Mission, unit: str) -> list:
         if v.get("beside"):
             L.append(f"- Not a clean pair: version {', '.join(map(str, v['beside']))} was not kept and not shown to be undone, so this may measure both changes")
         L += ["- Made in the system, so perfctl has no copy of it" if v.get("outside") and not v.get("files") or light.in_system(m) else
-              f"- Files: {', '.join(v.get('files') or {}) or 'none'}. `perfctl use {v.get('iteration')}` puts this version in place", ""]
+              f"- Files: {', '.join(v.get('files') or {}) or 'none'}. `perfctl use {v.get('iteration')}` puts this version in place" + ("; `perfctl reproduce` writes all versions and steps to a new folder" if m.raw().get("trace") else ""), ""]
     L = L if len(L) > 2 else L + ["None yet.", ""]
     seen = light.part_history(m)
     cols = sorted({v for x in seen.values() for v in x})

@@ -1,0 +1,59 @@
+# The steps of a job, and the component behind each
+
+Every `/perf` job goes through the same steps. Code decides the state of each step from what was printed and written; Claude decides the cause and the fix. Each step is a component of its own: a person can use it alone, and a program can call it and read its result. A program that drives them unattended is not part of this repository, and unattended runs stay refused (D-026).
+
+`perfctl steps` prints the states and `perfctl --json steps` gives them to a program. The same document is in `.perf/steps.json`, and `.perf/steps.jsonl` gets one line for each state that changes.
+
+## States
+
+| State | Meaning |
+| --- | --- |
+| `done` | A command printed it, or code did it. `evidence` says what |
+| `stated` | Claude's own words, and no command printed it |
+| `not_applicable` | It does not apply to this job; `reason` says why |
+| `not_measured` | It could not be measured; `reason` says why |
+| `missing` | Nobody did it or said why not. Never filled in |
+
+`by` is `code` or `claude`. A reason that has fewer than four words, or that is the same for several steps, counts as missing.
+
+## The steps
+
+| Step | What goes in | What comes out | Component | State of the component |
+| --- | --- | --- | --- | --- |
+| `goal` | the user's words | metric, direction, target, what has to stay | `/perf`, `perfctl start` | Exists |
+| `goodput` | printed useful, waiting and overhead time | first and last value | `perfctl goodput FILE` reads a trace of the PyTorch profiler or an Nsight Systems export: the share in which the GPU works, copies and waits, and what runs on the host meanwhile. For the rest `perfctl steps` takes what was printed. Utilization from nvidia-smi does not count | Partial: Claude starts the profiler; not tried on a GPU |
+| `baseline` | the command to make faster | median, runs, noise | `perfctl measure`; after `/perf` the first printed number | Exists. A system's number often has one run, and the report says so |
+| `split` | output of a profiler or of timers | parts with time or share | `perfctl profile`, `perfctl time`; after `/perf` any printed profile | Exists |
+| `ranking` | the split | parts by size, with the most that each can gain | `perfctl --json steps`: the `candidates` | Exists |
+| `layers` | what was measured and said | layers looked at and not looked at | a line of Claude's; code adds what it found by name | Partial: code cannot tell how well a layer was looked at |
+| `choice` | the ranking | one part, and the reason, written before the change | taken from Claude's words; `perfctl check --because` | Exists |
+| `change` | the choice | files with a copy of each version, or the command | hooks; `perfctl snapshot` | Exists. A system has no copy |
+| `check` | the version, the same command | before, after, noise, same answer, verdict | `perfctl check`, `perfctl finish`; for a system what it printed | Exists for programs, partial for systems |
+| `keep` | the verdict | kept, or taken back | `perfctl use`, `perfctl finish` | Exists for programs. In a system Claude takes it back |
+| `gains` | all verdicts | each gain and the total | `perfctl steps`, the report | Exists |
+| `hardware` | the changes, a price if one is named | software first, effect on cost | `perfctl steps` | Partial: by the names of the changes |
+| `sources` | pages opened | address and day | read from the session | Exists |
+| `record` | all of it | `.perf/reports/report.md`, `.perf/verdicts/`, `.perf/steps.json` | hooks, `perfctl report` | Exists |
+| `repeat` | the record | the steps as a list and a script | `perfctl reproduce` | Exists. A system has to be brought back to its first state by hand |
+| `next` | states, limits, target, what is left | the next step, or the reason to stop | `perfctl next`, `perfctl stop-check` | Exists |
+
+## For a program that drives the steps
+
+| Need | How | State |
+| --- | --- | --- |
+| The next step, or stop with a code | `perfctl next` after `/perf`: `{"action": ..., "why": ...}` or `{"action": "stop", "code": ...}` | Exists |
+| Codes to stop | `target_met`, `budget_spent`, `nothing_left`, `declined`, `closed` | Exists |
+| Say why a step was left out | `perfctl step NAME --not-measured "why"`, `--not-applicable "why"` or `--says "..."` | Exists |
+| One line for each step, as it is written | `.perf/steps.jsonl`, in the hash chain of `perfctl verify`. The variable `AIPERF_ON_STEP` of the environment names a command that gets each line on its standard input | Exists |
+| Go on after a crash | A comparison that was killed gives files and record back before the next command. An open record goes on in the same session | Exists: `/perf continue` takes the open record over in another session; any other words after `/perf` start a new job there |
+| Limits | `perfctl limit --minutes N --changes N --gpu-hours N`; then `perfctl next` answers `budget_spent` | Partial: no limit for tokens until the monitoring (PR 56) is merged. A limit stops no command that is running, and none is set by itself |
+| Where the job stands | `perfctl --json status`: `next` is the step that comes now | Exists |
+| Exit codes | `0` done, `2` wrong use, `3` a stop rule fired (`stop-check --exit-code`) or a regression, `1` refused with the reason | Partial: not checked for every command |
+
+## What comes from the book, and when
+
+Once a command printed the sizes of parts, code names one or two guides near the largest one, each with its specialist; after two changes in a row without a gain it writes out the call of one specialist. Each comes once in a job. The names of parts are weak evidence, so Claude decides whether a guide fits. The report says which guides and specialists were shown and which were used.
+
+## Where a job is asked
+
+Code asks at most twice, and only for what is missing: before the first change (`goodput`, `baseline`, `split` and the reason), and when Claude ends its turn (`layers`, `keep`, `sources`, `next`). Each change without a reason is sent back once. What does not come stays `missing` in the record.

@@ -35,6 +35,8 @@ FLAGS = {
     "trace": ("off", "on"),
     # AIPERF records and guards, and says nothing about how to work: no principles, no names of guides, no remarks on numbers (D-039). "off" brings them back.
     "quiet": ("off", "on"),
+    # The record holds sizes, reasons, order and the six responsibilities, and a change without a reason is sent back once (D-040).
+    "proof": ("off", "on"),
     # A change that alters rounding or precision a little and can be undone may be tried before the user's yes; it stays only with it. "off": ask first. The owner's decision, not made yet.
     "try_inexact": ("off", "on"),
     # At the end of a turn a quick program is compared by code, without a step of Claude's (D-038). "off": Claude is asked once to run `finish`.
@@ -45,7 +47,7 @@ FLAGS = {
     "checker": ("off", "on"),
 }
 
-DEFAULT = {"specialists": "on", "open_record": "on", "provisional_goal": "on", "trace": "on", "quiet": "on", "trace_loop": "on", "trace_guide": "on"}  # every other flag starts off
+DEFAULT = {"specialists": "on", "open_record": "on", "provisional_goal": "on", "trace": "on", "quiet": "on", "proof": "on", "trace_loop": "on", "trace_guide": "on"}  # every other flag starts off
 CONFIG = Path(__file__).resolve().parents[2] / "config" / "flags.json"
 
 

@@ -1,0 +1,225 @@
+"""The steps that every job goes through, and the state of each (D-040, docs/COMPONENTS.md).
+
+Code decides a state from what was printed and done. Where only a person or Claude can know it, a line `name: ...` in Claude's own words counts, and a step that nobody did or explained is `missing`."""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+from pathlib import Path
+
+from . import nudge, proof, trace
+from .redact import likely
+from .state import Mission, append_jsonl, now_iso, read_json, read_jsonl, write_json
+
+SCHEMA = "aiperf.steps/1"
+NAMES = ("goal", "goodput", "baseline", "split", "ranking", "layers", "choice", "change", "check", "keep", "gains", "hardware", "sources", "record", "repeat", "next")
+STATES = ("done", "stated", "not_applicable", "not_measured", "missing")
+FIRST = ("goodput", "baseline", "split")  # asked for before the first change
+LAST = ("goodput", "split", "layers", "keep", "hardware", "sources", "next")  # asked for when the turn ends
+ASK = {"goodput": "the useful share of the time and what the rest waits for (a GPU: from a trace of the PyTorch profiler or Nsight Systems, which `perfctl goodput <file>` reads; not from nvidia-smi)", "baseline": "the number of now, from a command", "split": "a measured split of the time into parts",
+       "layers": "which layers you looked at and which not (GPU, CPU, memory, storage, network, libraries, algorithm, scheduling)", "keep": "whether each change that did not help was taken back",
+       "hardware": "the numbers that show why software was not enough", "sources": "the current source for what you said about a version, or why none was needed", "next": "what is left, largest first, and why you stop here"}
+LINE = re.compile(rf"^[\s>*_`|#-]*({'|'.join(NAMES)})[\s*_`|]*(?::|\||\u2014|-\s)[\s*_`|]*(\S.*?)[\s|]*$", re.I | re.M)
+NOT_HERE = re.compile(r"\b(?:does(?:n't| not) apply|not applicable|n/a|not needed|no need|none (?:was |were )?needed|not relevant)\b", re.I)
+NOT_MEASURED = re.compile(r"\b(?:not (?:be )?measur\w*|(?:could|can)(?:not|n't| not)|unable|no (?:tool|profiler|counter|command|number)\w*|not available|not exposed|unmeasured)\b", re.I)
+
+
+def lines(texts: list[str]) -> dict:
+    """{step: Claude's last words on it}. Words that are too short, or the same for several steps, say nothing."""
+    got: dict = {}
+    for t in texts:
+        for name, says in LINE.findall(t):
+            got[name.lower()] = " ".join(says.split())[:600]
+    plain = {k: re.sub(rf"\W+|\b{k}\b", " ", v.lower()).split() for k, v in got.items()}
+    return {k: likely(v) for k, v in got.items() if len(plain[k]) >= 4 and sum(plain[k] == x for x in plain.values()) == 1}
+
+
+def _told(d: Path, name: str) -> dict | None:
+    says = (read_json(d / "lines.json") or {}).get(name)
+    if not says:
+        return None
+    how = says.get("as") or ("not_applicable" if NOT_HERE.search(says["text"]) else "not_measured" if name in ("goodput", "baseline", "split") and NOT_MEASURED.search(says["text"]) else "stated")
+    return {"state": how, "by": says.get("by", "claude"), "reason": says["text"]}
+
+
+def tell(d: Path, name: str, text: str, how: str | None, by: str) -> None:
+    doc = read_json(d / "lines.json") or {}
+    write_json(d / "lines.json", dict(doc, **{name: {"text": text, "by": by, **({"as": how} if how else {})}}))
+
+
+def note_lines(d: Path, texts: list[str]) -> None:
+    for k, v in lines(texts).items():
+        if ((read_json(d / "lines.json") or {}).get(k) or {}).get("by") != "command":
+            tell(d, k, v, None, "claude")
+
+
+def candidates(d: Path, rows: list[dict]) -> list[dict]:
+    """The measured parts that no change went after yet, largest first, with the most that each can gain when its share is known."""
+    todo = proof.changes(d, rows)
+    words = "\n".join(x["text"] or "" for x in todo)
+    got, by = proof._sized(rows, len(rows), max((x["row"] for x in todo), default=0))
+    if not got:
+        got, by = proof._sized(rows, len(rows), 0)
+    return [{"part": p["name"], "size": proof._size(p), "share_pct": round(p["share"], 2) if "share" in p else None, "at_most_times_better": round(1 / (1 - p["share"] / 100), 3) if 0 < p.get("share", 0) < 100 else None,
+             "named_for_a_change": proof._named(p["name"], words), "printed_by": by[:3]} for p in got]
+
+
+def evaluate(m: Mission, session: str | None = None) -> dict:
+    """The states now. Reads only."""
+    raw, d = m.raw(), trace.top(m) / str(m.raw().get("trace") or "none")
+    if not d.is_dir():
+        return {"schema": SCHEMA, "steps": [], "note": "this mission was not opened with /perf, so its steps are in its ledger: see `perfctl next` and `perfctl report`"}
+    rows, slo = trace.rows(d), raw.get("slo") or {}
+    todo = proof.changes(d, rows)
+    metric, first = slo.get("outcome_metric"), todo[0]["row"] if todo else len(rows)
+    verdicts = [read_json(p) or {} for p in sorted((m.root / "verdicts").glob("[0-9]*.json"))]
+    out: dict = {}
+
+    def put(name: str, state: str, reason: str | None = None, by: str = "code", **evidence) -> None:
+        out[name] = {"step": name, "state": state, "by": by, **({"reason": reason} if reason else {}), **({"evidence": evidence} if evidence else {})}
+
+    def else_told(name: str, why: str) -> None:
+        got = _told(d, name)
+        put(name, **got) if got else put(name, "missing", why)
+
+    name_known = metric and (trace.course(m, session) or m.baseline())
+    put("goal", "done", metric=metric, direction=slo.get("direction"), target=slo.get("target"), user_wrote=slo.get("user_wrote")) if name_known else else_told("goal", "no command printed a number that the goal names")
+    good = proof._goodput(rows)
+    put("goodput", "done", numbers=good) if not good.startswith("**not") else else_told("goodput", good.replace("**", ""))
+    before = [r for r in rows[:first] if not r.get("change")]
+    own = next((r for r in rows if r.get("change")), {}).get("pairs")
+    timed = trace._program(d) and any("ms" in r and r["version"] == 0 for r in before)
+    base = m.baseline()
+    if any(metric in (r.get("values") or {}) for r in before) or own or timed:
+        start = proof._start(d, metric)
+        history = read_jsonl(m.baselines_history_path) if m.baselines_history_path.is_file() else []
+        put("baseline", "done", metric=metric, value=(history or [base or {}])[0].get("median"), runs=len((history or [{}])[0].get("values") or []) or (start or (0, None))[1], measured_with=(start or [next((r["key"] for r in before if "ms" in r), None)])[0])
+    else:
+        else_told("baseline", "no command printed the number before the first change")
+    got, by = proof._sized(rows, first, 0)
+    if len(got) > 1:
+        put("split", "done", parts=[{"part": p["name"], "size": proof._size(p)} for p in got[:10]], printed_by=by[:4])
+        put("ranking", "done", largest=got[0]["name"], candidates=candidates(d, rows)[:10])
+    else:
+        else_told("split", "no command printed the sizes of parts before the first change")
+        same = out["split"]["state"]
+        put("ranking", "missing" if same in ("missing", "stated") else same, "there is no measured split to rank" if same in ("missing", "stated") else "no split: " + out["split"]["reason"])
+    told = _told(d, "layers")
+    put("layers", **told, evidence_by_name=proof._layers(d, rows)) if told else put("layers", "missing", "nobody said which layers were looked at", found_by_name=proof._layers(d, rows))
+    if not todo:
+        for k in ("choice", "change", "check", "keep", "gains", "hardware"):
+            put(k, "not_applicable", "nothing was changed")
+    else:
+        silent = [n for n, x in enumerate(todo, 1) if not x["text"]]
+        put("choice", "missing" if silent else "done", f"no reason before change {', '.join(map(str, silent))}" if silent else None, reasons=len(todo) - len(silent), changes=len(todo))
+        put("change", "done", changes=[x["what"][:300] for x in todo])
+        if verdicts:
+            open_ = [v for v in verdicts if v.get("verdict") == "void"]
+            judged = [{"n": v.get("iteration"), "verdict": v.get("verdict"), "before": ((v.get("outcome") or {}).get("before") or {}).get("median"), "after": ((v.get("outcome") or {}).get("after") or {}).get("median")} for v in verdicts]
+            noise, same, _ = proof.sure(m, d)
+            put("check", "not_measured" if open_ else "done", "; ".join(f"change {v.get('iteration')}: {v.get('reason')}" for v in open_)[:600] or None, verdicts=judged, varies=noise, results_the_same=same)
+        else:
+            put("check", "missing", "no change was compared yet")
+        bad = [v for v in verdicts if v.get("verdict") != "accept" and not v.get("taken_back")]
+        undone = any(proof.UNDOES.search(x["what"]) for x in todo)
+        by_code = trace._program(d) and bool(verdicts) and not any(v.get("traced") for v in verdicts)
+        if verdicts and (not bad or undone or by_code):
+            put("keep", "done", how="perfctl put the best version in place" if by_code else "every change was kept because it helped" if not bad else "a later command undid a change, by its name")
+        else:
+            else_told("keep", f"not shown to be taken back: change {', '.join(str(v.get('iteration')) for v in bad)}" if bad else "no change was compared yet")
+            if bad and out["keep"]["state"] == "stated":
+                out["keep"]["evidence"] = {"not_seen": f"no command that takes back change {', '.join(str(v.get('iteration')) for v in bad)} was seen"}
+        led = m.ledger()
+        put("gains", "done", each_pct=[r["gain_pct"] for r in led if r["verdict"] == "accept"], times_better=trace.gain(m) if not by_code else (raw.get("final_check") or {}).get("times_better")) if led else put("gains", "missing" if not verdicts else "not_measured", "no change has a before and an after")
+        hard = [n for n, x in enumerate(todo, 1) if proof.MORE_HARDWARE.search(re.sub(r"[_-]", " ", x["what"]))]
+        else_told("hardware", f"change {', '.join(map(str, hard))} adds hardware by its name, and nobody said why software was not enough") if hard else put("hardware", "done", how="no change adds hardware, by their names")
+    seen = read_json(d / "sources.json") or []
+    put("sources", "done", opened=seen) if seen else else_told("sources", "no page was opened, and nobody said why none was needed")
+    put("record", "done", report=str(m.root / "reports" / "report.md"), log=str(d / "log.jsonl"))
+    again, needs = proof.again(m, d, rows)
+    put("repeat", "done", steps=len(again), needs=needs) if again else put("repeat", "not_applicable", "no command measured or changed something")
+    end = trace.course(m, session)
+    met = slo.get("target") is not None and end and (end[-1] >= slo["target"] if slo.get("direction") == "higher" else end[-1] <= slo["target"])
+    put("next", "done", stop="target_met") if met and not trace._program(d) else else_told("next", "nobody said what is left and why the work stops")
+    return {"schema": SCHEMA, "mission": raw.get("title"), "status": m.status(), "closed": (d / "closed.json").exists(), "steps": [out[k] for k in NAMES], "missing": [k for k in NAMES if out[k]["state"] == "missing"]}
+
+
+def write(m: Mission, session: str | None = None) -> dict:
+    """Store the states, one line for each that changed, and hand those lines on."""
+    now = evaluate(m, session)
+    if not now["steps"]:
+        return now
+    was = {x["step"]: x for x in (read_json(m.root / "steps.json") or {}).get("steps") or []} if (read_json(m.root / "steps.json") or {}).get("trace") == m.raw().get("trace") else {}
+    n = len(read_jsonl(m.root / "steps.jsonl")) if (m.root / "steps.jsonl").is_file() else 0
+    for x in now["steps"]:
+        if was.get(x["step"]) != x:
+            n += 1
+            row = {"id": n, "at": now_iso(), "trace": m.raw().get("trace"), **x}
+            append_jsonl(m.root / "steps.jsonl", row)
+            _hand_on(row, m)
+    now = dict(now, trace=m.raw().get("trace"))
+    write_json(m.root / "steps.json", now)
+    return now
+
+
+def _hand_on(row: dict, m: Mission) -> None:
+    """Give the line to the program that AIPERF_ON_STEP names. Only the environment can name it, never a file of the project. It cannot hold the work up."""
+    import json
+    import shlex
+    cmd = os.environ.get("AIPERF_ON_STEP")
+    if cmd:
+        try:
+            subprocess.run(shlex.split(cmd), input=json.dumps(row) + "\n", text=True, timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=m.root.parent)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+
+
+def lacking(m: Mission, names: tuple, session: str | None = None) -> list[str]:
+    return [x["step"] for x in evaluate(m, session)["steps"] if x["step"] in names and x["state"] == "missing"]
+
+
+def request(names: list[str]) -> str:
+    """The question for what is missing."""
+    return "; ".join(f"`{k}:` {ASK[k]}" for k in names)
+
+
+def following(m: Mission) -> dict:
+    """The next step of a job that /perf opened, or the reason to stop, for a person or a program."""
+    d = trace.top(m) / str(m.raw().get("trace") or "none")
+    if (m.root / nudge.DECLINED).exists():
+        return {"action": "stop", "code": "declined", "why": "the user wanted no record"}
+    if (d / "closed.json").exists():
+        return {"action": "stop", "code": "closed", "why": str(m.raw().get("stopped_because") or "the record is closed"), "report": str(m.root / "reports" / "report.md")}
+    from . import stoprules
+    spent = next((f for f in stoprules.evaluate(m)["fired"] if f["rule"] == "budget_spent"), None)
+    if spent:
+        return {"action": "stop", "code": "budget_spent", "why": spent["detail"]}
+    now = {x["step"]: x for x in evaluate(m)["steps"]}
+    if (now["next"].get("evidence") or {}).get("stop") == "target_met":
+        return {"action": "stop", "code": "target_met", "why": "the last printed number meets the user's target", "missing": [k for k, x in now.items() if x["state"] == "missing"]}
+    rows = trace.rows(d)
+    changed = now["change"]["state"] == "done"
+    for k in ("baseline", "goodput", "split") if not changed else ():
+        if now[k]["state"] == "missing":
+            return {"action": k, "why": now[k]["reason"], "do": ASK[k]}
+    if changed and trace._program(d):
+        return {"action": "check", "why": "the program was changed and not compared yet", "do": "perfctl finish"}
+    last = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].get("change")), None)
+    if last is not None and not rows[last].get("pairs") and not any((r.get("values") or {}).get(now["goal"].get("evidence", {}).get("metric")) for r in rows[last + 1:]):
+        return {"action": "check", "why": "nothing was measured after the last change", "do": "run the same measurement again"}
+    left = [c for c in candidates(d, rows) if not c["named_for_a_change"]]
+    if left:
+        return {"action": "choice", "why": f"{left[0]['part']} is the largest measured part that no change went after ({left[0]['size']})", "candidates": left[:10]}
+    return {"action": "stop", "code": "nothing_left", "why": "every measured part was named for a change, or no part was measured", "missing": [k for k, x in now.items() if x["state"] == "missing"]}
+
+
+def table(doc: dict) -> list[str]:
+    L = ["## The steps of this job", "", "| Step | State | Said by | Why, or what shows it |", "| --- | --- | --- | --- |"]
+    for x in doc["steps"]:
+        ev = x.get("evidence") or {}
+        shown = x.get("reason") or ev.get("numbers") or ev.get("how") or "; ".join(f"{k.replace('_', ' ')}: {v}" for k, v in ev.items() if isinstance(v, (str, int, float)) and not isinstance(v, bool))
+        shown = "; ".join(f"{p['part']} {p['size']}" for p in ev["parts"][:5]) if ev.get("parts") else "; ".join(proof.short(c, 120) for c in ev["changes"][:5]) if isinstance(ev.get("changes"), list) else shown
+        shown += f" ({ev['not_seen']})" if ev.get("not_seen") else ""
+        L.append(f"| {x['step']} | {'**missing**' if x['state'] == 'missing' else x['state'].replace('_', ' ')} | {x['by']} | {proof._cell(shown, 400)} |")
+    return L + [""]

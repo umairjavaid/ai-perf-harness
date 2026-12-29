@@ -760,13 +760,26 @@ def versions(m: Mission) -> list[int]:
     return [int(p.stem) for p in sorted((m.root / "verdicts").glob("[0-9]*.json")) if manifest(m, int(p.stem), "before") and manifest(m, int(p.stem), "after")]
 
 
+def _moved(m: Mission, root: Path) -> bool:
+    """Is this the same project in another folder? Only when every file that a version changed holds, here, what one of the versions had."""
+    done = versions(m)
+    for f in {f for k in done for f in changed(m, k)}:
+        had = {(manifest(m, k, phase)["files"].get(f) or {}).get("sha") for k in done for phase in ("before", "after")}
+        try:
+            if _current(root / f, root) not in had:
+                return False
+        except OSError:
+            return False
+    return bool(done)
+
+
 def place(m: Mission, target: dict, tag: int, everything: bool = False) -> dict:
     """Give every file that any version changed the content it has in `target`, a copy of the whole project's files.
 
     Files that no version changed, or that changed without a call of Claude's, are the user's own work and stay (unless `everything`). Content that no version ever had is kept as a copy first (`edits_kept`)."""
     res: dict = {"restored": [], "moved_aside": [], "left_alone": [], "edits_kept": {}, "stay": []}
     root = project(m)
-    if target.get("project") != str(root):
+    if target.get("project") != str(root) and not _moved(m, root):
         return dict(res, left_alone=[{"file": "every file", "why": f"the copy was taken in {target.get('project')}, not here"}])
     known: dict[str, set] = {}
     done = versions(m)

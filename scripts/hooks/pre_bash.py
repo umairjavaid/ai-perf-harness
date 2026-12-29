@@ -37,7 +37,9 @@ def write_down(cmd: str, data: dict) -> None:
         trace.recover(m)
         trace.wake(m, session, shellwrite.changes_project(cmd, m, data.get("cwd") or os.getcwd()) or trace.changes_system(cmd))
         if trace.on(m, session):
-            trace.before(m, data)
+            why = trace.before(m, data)
+            if why:
+                block(why)
     except Exception:  # noqa: BLE001
         pass
 

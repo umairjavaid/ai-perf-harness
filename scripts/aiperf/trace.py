@@ -19,7 +19,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import ending, fields, flags, heavycheck, journal, light, livecheck, liveload, nudge, outputs, scenarios, shellwrite, snapshot, stats
+from . import ending, fields, flags, heavycheck, journal, light, livecheck, liveload, nudge, outputs, proof, scenarios, shellwrite, snapshot, stats
 from .redact import likely
 from .state import Mission, append_jsonl, keep_out_of_git, now_iso, read_json, read_jsonl, write_json
 
@@ -110,13 +110,27 @@ def reopen(m: Mission, d: Path) -> None:
     _open(m, d, doc.get("goal") or "", doc.get("wanted"))
 
 
+GO_ON = re.compile(r"\s*(?:please\s+)?(?:continue|resume|go\s+on|carry\s+on)(?:\s+(?:with\s+)?(?:the\s+|this\s+|that\s+)?(?:work|job|record|mission))?\s*[.!]?\s*$", re.I)
+
+
 def begin(m: Mission, session: str | None, goal: str = "", after: Path | None = None) -> bool:
     """Called with /perf, before anything ran. `after`: the closed record that this one goes on from, so that the original stays the original."""
     if not flags.on("trace") or m.exists() and m.status() not in ("done", "stopped") and not m.tracing() or m.switches().get("paused"):
         return False
     d = folder(m) if m.tracing() else None
-    if d and (rows(d) or versions(d)) and (read_json(d / "begun.json") or {}).get("session") == session:
-        return True  # the same work goes on
+    if d and (rows(d) or versions(d)):
+        doc = read_json(d / "begun.json") or {}
+        if GO_ON.match(goal):  # `/perf continue`, also from another session: the goal stays, the word is no goal
+            if doc.get("session") != session:
+                write_json(d / "begun.json", dict(doc, session=session, resumed=[*(doc.get("resumed") or []), now_iso()]))
+                for f in d.glob("running-*.json"):
+                    f.unlink(missing_ok=True)
+            seen = nudge.watched(session)
+            if seen is not None:
+                write_json(nudge._store(session), dict({k: v for k, v in seen.items() if k != "wanted"}, had_one=True, goal=doc.get("goal") or "", **({"wanted": doc["wanted"]} if doc.get("wanted") else {})))
+            return True
+        if doc.get("session") == session:
+            return True  # the same work goes on
     if d:  # nothing happened in it, or the session that kept it is gone
         if rows(d) or versions(d):
             settle(m, None, "the session ended before the work did")
@@ -238,15 +252,45 @@ def _state(d: Path) -> tuple[int, int]:
     return versions(d), sum(1 for r in rows(d) if r.get("change"))
 
 
-def before(m: Mission, data: dict) -> None:
-    """Before a command: the program as it will run, and the time."""
-    d, cmd = folder(m), str((data.get("tool_input") or {}).get("command") or "")
-    if d is None or livecheck.only_reads(cmd) or "perfctl" in cmd:
-        return
+def before(m: Mission, data: dict) -> str | None:
+    """Before a command: the program as it will run, and the time. Returns why it is sent back: a change without a reason, once."""
+    d, cmd = folder(m), without_perfctl(str((data.get("tool_input") or {}).get("command") or ""))
+    if d is None or not cmd.strip() or livecheck.only_reads(cmd):
+        return None
     mended(m)
     _look(m, d, None)
+    if flags.on("proof") and not data.get("agent_id"):
+        system = not outputs.only_says(cmd.split()) and changes_system(cmd)
+        files = [] if system else [p for p in shellwrite.targets(cmd, data.get("cwd") or ".") if _is_program(m, p)]
+        why = proof.reason(d, data, _state(d), "system" if system else "file", cmd[:300] if system else ", ".join(p.name for p in files), _first_steps(m, d, data)) if system or files else None
+        if why:
+            return why
     note_mine(m, shellwrite.targets(cmd, data.get("cwd") or "."))  # one that runs in the background writes later
     write_json(_running(d, data), {"id": data.get("tool_use_id"), "t": time.time(), "state": _state(d)})
+
+
+def _is_program(m: Mission, p: Path) -> bool:
+    """A file of the program that is there already: a new one is most often a benchmark or a note."""
+    return p.is_file() and p.suffix.lower() not in snapshot.DATA | {".md", ".txt", ".log"} and shellwrite.is_project_code(p, m)
+
+
+def before_edit(m: Mission, data: dict, p: Path) -> str | None:
+    """The same for an edit."""
+    d = folder(m)
+    if d is None or not flags.on("proof") or data.get("agent_id") or not _is_program(m, p):
+        return None
+    return proof.reason(d, data, _state(d), "file", p.name, _first_steps(m, d, data))
+
+
+def _first_steps(m: Mission, d: Path, data: dict):
+    """What to ask before the first change: the steps that cannot be done afterwards."""
+    from . import steps
+
+    def lacking(texts: list) -> str | None:
+        steps.note_lines(d, texts)
+        names = steps.lacking(m, steps.FIRST, data.get("session_id"))
+        return steps.request(names) if names else None
+    return lacking
 
 
 def _running(d: Path, data: dict) -> Path:
@@ -262,8 +306,9 @@ def key(cmd: str) -> str:
 
 def after(m: Mission, data: dict) -> str | None:
     """Write the command down. A remark comes only when there is something to compare."""
-    d, cmd = folder(m), str((data.get("tool_input") or {}).get("command") or "")
-    if d is None or livecheck.only_reads(cmd) or "perfctl" in cmd or len(rows(d)) >= MOST_ROWS:
+    d, typed = folder(m), str((data.get("tool_input") or {}).get("command") or "")
+    cmd = without_perfctl(typed)
+    if d is None or not cmd.strip() or livecheck.only_reads(cmd) or len(rows(d)) >= MOST_ROWS:
         return None
     began = read_json(_running(d, data)) or {}
     _running(d, data).unlink(missing_ok=True)
@@ -278,21 +323,50 @@ def after(m: Mission, data: dict) -> str | None:
     if change and ((fields.whole_json(nudge.said(result)) or {}).get("error") or NOTHING_DONE.match(nudge.said(result))):
         change = False  # the system refused it, so nothing was changed
     own = fields.pairs(nudge.said(result)[:20000]) if change else {}  # some systems measure around a change themselves
-    row = {"at": now_iso(), "cmd": likely(cmd)[:600], "key": likely(key(plain or inner))[:300], "version": state[0], "changes": state[1],
+    row = {"at": now_iso(), "cmd": likely(cmd)[:4000], "key": likely(key(plain or inner))[:4000], "version": state[0], "changes": state[1],
            **({"ms": round((time.time() - began["t"]) * 1000)} if mine and not (data.get("tool_input") or {}).get("run_in_background") else {}),
            **({"change": True} if change else {}), **({"values": dict(list(found.items())[:40])} if found else {}), **({"pairs": dict(list(own.items())[:20])} if own else {}), **({"undone": True} if change and UNDONE.search(nudge.said(result)) else {}), "said": _short(likely(nudge.said(result)))}
+    sizes = proof.parts(nudge.said(result)[:200000], found, (m.raw().get("slo") or {}).get("outcome_metric")) if not change and flags.on("proof") and not outputs.only_says(cmd.split()) else []
+    where = shellwrite.rel_to(Path(data.get("cwd") or "."), snapshot.project(m))
+    row.update(**({"parts": sizes} if sizes else {}), **({"cwd": where.as_posix()} if where is not None and where.as_posix() != "." else {}))
     past = rows(d)
     here = _beside(cmd, result) if change and not own else None
     if here:  # one line that measures and changes: two rows, in the order in which they ran
         first, one, numbers = here
-        told = dict({k: v for k, v in row.items() if k not in ("change", "ms", "undone")}, key=likely(one)[:300], values=dict(list(numbers.items())[:40]), changes=state[1] + (0 if first else 1))
+        told = dict({k: v for k, v in row.items() if k not in ("change", "ms", "undone")}, key=likely(one)[:4000], values=dict(list(numbers.items())[:40]), changes=state[1] + (0 if first else 1))
         for r in (told, row) if first else (row, told):
             append_jsonl(d / "log.jsonl", r)
         _name_the_number(m, d, data.get("session_id"), told)
         return None
     append_jsonl(d / "log.jsonl", row)
     _name_the_number(m, d, data.get("session_id"), row)
-    return None if flags.on("quiet") else _remark(d, data.get("session_id"), past, row)
+    remark = _remark(d, data.get("session_id"), past, row)
+    return remark if not flags.on("quiet") else None if data.get("agent_id") or not flags.on("proof") else _from_the_book(m, d, row, "gained nothing" in (remark or ""))
+
+
+def _from_the_book(m: Mission, d: Path, row: dict, stuck: bool) -> str | None:
+    """Bring up what the book knows at the moment it can be used: guides near the largest measured part once the time is split, and the specialist after two changes without a gain. Once each, and on record."""
+    shown = read_json(d / "shown.json") or []
+    if stuck and not any(x["why"] == "no gain" for x in shown):
+        guide = next((g for x in reversed(shown) for g in x["guides"]), None)
+        agent = (scenarios.stuck_agent(guide) if guide else None) or "profiling-triage"
+        write_json(d / "shown.json", [*shown, {"why": "no gain", "part": None, "guides": [], "agent": agent, "at": now_iso()}])
+        return (f"aiperf: two changes in a row gained nothing. For a second look from its own context, call the Agent tool with subagent_type \"aiperf:specialist\" and prompt \"{agent}: <what you measured, what you tried, your question>\""
+                " (another one if the field is another). Its advice is a guess until you measure it.")
+    parts = [p for p in row.get("parts") or [] if not re.search(r"(?:^|_)(?:total|wall|elapsed|working)(?:_|$)", p["name"], re.I)]
+    if len(parts) < 2 or any(x["why"] == "split" for x in shown):
+        return None
+    if any(re.search(r"\(\S+:\d+\)$", p["name"]) for p in parts):  # functions of a program: their names say nothing about a field
+        near = [s for s in scenarios.load()["scenarios"] if s["id"] == "ordinary-program"]
+        name = parts[0]["name"]
+    else:
+        name = parts[0]["name"]
+        near = scenarios.candidates(re.sub(r"_(?:ns|us|ms|s|pct)$", "", name).replace("_", " "), (read_json(d / "begun.json") or {}).get("goal") or "", 2)
+    if not near:
+        return None
+    write_json(d / "shown.json", [*shown, {"why": "split", "part": name, "guides": [s["id"] for s in near], "agent": near[0]["stuck"], "at": now_iso()}])
+    return (f"aiperf: the largest measured part is {name}, {proof._size(parts[0])}. Guides near it by name: " + "; ".join(f"`{s['id']}` ({s['title']}, specialist {s['stuck']})" for s in near)
+            + f". Read one only if it fits what you measured: `python3 {nudge.PERFCTL} scenario <id>`.")
 
 
 def _beside(cmd: str, result) -> tuple[bool, str, dict] | None:
@@ -368,6 +442,39 @@ def _is_another(d: Path, metric: str | None, unit: str | None, row: dict) -> str
 BARE_START = re.compile(r"\s*(?:(?:python[\d.]*|bash|sh)\s+)?[^\s;|&]+\s+start\s*$")  # `./tool start`: it sets the work up and names nothing that it alters
 
 
+# `systemctl status`, `ip addr show`, `sysctl -n vm.swappiness`: programs that can change a machine, asked what it is like
+ASKS = re.compile(r"""(?:kubectl\b.*?\srollout\s+(?:status|history)\b|systemctl\s+(?:-\S+\s+)*(?:status|show|cat|list-\S+|is-\S+)\b|service\s+\S+\s+status\b|service\s+--status-all|kill\s+-(?:0|l)\b
+                      |(?:ip|tc)\b(?!.*\s(?:set|add|del|delete|change|replace|append|flush|link\s+\S+\s+(?:up|down))\b)|sysctl\b(?!.*(?:=|\s-[a-z]*[wp]\b|\s--(?:write|load|system)))|helm\s+(?:get|status|history|list|show|template|search|env|version)\b
+                      |cpupower\s+(?:-\S+\s+\S+\s+)?(?:frequency-info|idle-info|info|monitor)\b|ip6?tables\b(?=.*\s-(?:[a-zA-Z]*L|S)\b)|swapon\s+(?:-s|--show|--summary)\b|mount\s*(?:-l)?\s*$)""", re.X)
+BEHIND = re.compile(r"""^\s*(?:sudo\s+(?:-n\s+)?|timeout\s+\S+\s+|ssh\s+(?:-\S+\s+)*\S+\s+["']?|(?:docker|podman)\s+exec\s+(?:-\S+\s+)*\S+\s+|kubectl\s+exec\s+.*?\s--\s+)""")
+READ_FIRST = re.compile(r"\s(?:get|show|list|describe|status|info|print|inspect|view|explain|history|logs?|stats)\s")  # `tool get limits`, not `tool limits set`
+A_NOUN = re.compile(r"(?:^|\s)(?:start|restart|change|update|patch|move|deploy|edit)[-_](?:times?|logs?|info|status|history|counts?|stats|list|report)(?:\s|$)", re.I)
+
+
+def _asks(p: str) -> bool:
+    """Is this one command only a question, although its words or its program are those of a change?"""
+    while (got := BEHIND.match(p)) and got.end():
+        p = p[got.end():]
+    p = p.strip().rstrip("\"'")
+    if re.search(r"[;&]|\$\(", p):
+        return False
+    first = p.split("|")[0].strip()
+    return bool(ASKS.match(first)) or bool(A_NOUN.search(first)) or bool(re.match(r"\S+" + READ_FIRST.pattern, first + " ")) and first.split()[0].rsplit("/", 1)[-1] not in nudge.CHANGERS
+
+
+def without_perfctl(cmd: str) -> str:
+    """The line without its own calls of perfctl, and with the command that the guard runs in place of the guard: that one is the user's."""
+    if "perfctl" not in cmd:
+        return cmd
+    out = []
+    for p in nudge._pieces(cmd):
+        if "perfctl" not in p or re.search(r"perfctl(?:\.py)?[\"']?\s(?:.*\s)?goodput\s", p):  # it reads a profile, so what it prints is a measurement
+            out.append(p)
+        elif re.search(r"perfctl(?:\.py)?[\"']?\s(?:.*\s)?(?:guard|profile)\s", p) and " -- " in p:
+            out.append(p.split(" -- ", 1)[1].strip())
+    return "; ".join(out)
+
+
 ONLY_ASKS = re.compile(r"\s(?:--help|-h|help|--list|--version)(?:\s|$)|\s(?:list|ls|show|describe|options)\s*$")  # `tool apply --help` changes nothing
 NOTHING_DONE = re.compile(r"\s*(?:usage|error|unknown (?:action|option|command)|invalid)\b", re.I)
 
@@ -375,7 +482,7 @@ NOTHING_DONE = re.compile(r"\s*(?:usage|error|unknown (?:action|option|command)|
 def changes_system(cmd: str) -> bool:
     """Did this line change something that is not a file here? Files are seen by their content."""
     for p in nudge._pieces(cmd):
-        if livecheck.only_reads(p) or outputs.only_says(p.split()) or BARE_START.match(p) or ONLY_ASKS.search(p) or livecheck.DRY_RUN.search(p):
+        if livecheck.only_reads(p) or outputs.only_says(p.split()) or _asks(p) or BARE_START.match(p) or ONLY_ASKS.search(p) or livecheck.DRY_RUN.search(p):
             continue
         if livecheck.classify(p)["hits"] or nudge._changes(p) and not shellwrite.targets(p, ".") and not re.match(r"\s*(?:mkdir|git|touch|chmod|rm|cp|mv|ln|pip3?|python[\d.]*|bash|sh)\b", p):
             return True
@@ -579,6 +686,14 @@ def _worse(a: list[dict], b: list[dict], metric: str) -> list[str]:
     return sorted(out)
 
 
+def _kept(a: list[dict], b: list[dict], metric: str) -> str:
+    """What was printed beside the number that tells whether the work stayed the same."""
+    both = sorted({k for x in a for k in x} & {k for x in b for k in x} - {metric})
+    med = lambda xs, k: statistics.median(x[k]["value"] for x in xs if k in x)  # noqa: E731
+    show = [f"{k} {med(a, k):.4g} and then {med(b, k):.4g}" for k in both if nudge.MUST_NOT_RISE.search(k) or nudge.MUST_NOT_FALL.search(k)]
+    return "; ".join(show[:4])
+
+
 def _metric_of(m: Mission, d: Path, session: str | None) -> str | None:
     slo = m.raw().get("slo") or {}
     return slo.get("outcome_metric") or next((n for r in reversed(rows(d)) if (n := _number(d, session, r))), None)
@@ -667,7 +782,7 @@ def _judge(a: tuple, b: tuple, metric: str, lower: bool, how: str = "") -> dict:
     else:
         v, why = "accept", "the number got better"
     return {"verdict": v, "reason": f"{why}. Read from what {how or f'the system printed ({len(a[1])} run(s) before, {len(b[1])} after)'}; perfctl did not repeat it",
-            "outcome": {"metric": metric, "before": x, "after": y, "gain_pct": g}}
+            "outcome": {"metric": metric, "before": x, "after": y, "gain_pct": g}, "beside": _kept(a[2], b[2], metric)}
 
 
 def enter(m: Mission, session: str | None) -> list[dict]:
@@ -711,11 +826,12 @@ def enter(m: Mission, session: str | None) -> list[dict]:
         if not did or mark in known:
             continue
         n = m.next_iteration()
-        res = dict(res, traced=True, trace=d.name, iteration=n, change="; ".join(did)[:600], changes_at_once=len(did), outside=not _program(d), judged_at=now_iso())
+        res = dict(res, traced=True, trace=d.name, iteration=n, change="; ".join(did)[:600], changes_at_once=len(did), outside=not _program(d), **{"from": list(a), "to": list(b)}, judged_at=now_iso())
         writes: list = [(m.verdict_path(n), res, False)]
         if res["verdict"] == "void":
             writes.append((m.voids_path, {"iteration": n, "reason": res["reason"], "at": now_iso(), "gpu_hours": 0}, True))
         else:
+            writes.append((m.tried_path, {"iteration": n, "change_key": re.sub(r"[^a-z0-9]+", "-", did[0].lower()).strip("-")[:60] or f"change-{n}", "bottleneck": "not named", "verdict": res["verdict"], "flags": ["read_from_output"]}, True))
             o, base = res["outcome"], m.baseline()
             if res["verdict"] == "accept":
                 base = dict(base, values=[], median=o["after"]["median"], noise_pct=o["after"]["noise_pct"], iteration=n, set_at=now_iso(), reason="the number got better")
@@ -746,9 +862,12 @@ def settle(m: Mission, session: str | None, words: str) -> Path:
     last = now[-1] if now else base and base["median"]  # where it stands at the end, not the best number on the way
     met = bool(base and last is not None and slo.get("target") is not None and not _program(d) and (last <= slo["target"] if base["direction"] == "lower" else last >= slo["target"]))
     said = " ".join(likely(words).split())[:600]
-    raw["stopped_because"] = ("the target is met" if met and changed else "the work ended" if changed else "nothing was changed") + (f". Claude's last words: {said}" if said else "")
+    raw["stopped_because"] = ("the target is met" if met and changed else "the work ended" if changed else "nothing was changed") + (f". Claude's last words{' (the start; all of them are below)' if len(words) > 600 and flags.on('proof') else ''}: {said}" if said else "")
     write_json(d / "closed.json", {"at": now_iso()})
     m.set_status(raw, "done" if met and changed else "stopped")
+    if flags.on("proof"):
+        from . import steps
+        steps.write(m, session)
     path = m.root / "reports" / "report.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(report(m), encoding="utf-8")
@@ -775,9 +894,9 @@ def report(m: Mission) -> str:
     by = _same_command(d, name) if name.replace(".", "_") in fields.ANY_NAME and d.is_dir() else None  # `benchmark: 298 ms`: the word says nothing about what was measured
     name += f" (as `{_cell(re.sub(r'[$][{]?[A-Za-z_0-9]+[}]?', '...', by), 80)}` printed it)" if by else ""
     if len(now) > 1:
-        L.append(f"- **{name}**: {_num(now[0], unit)} at the start, {_num(now[-1], unit)} at the end.")
+        L.append(f"- **{name}**: {_num(now[0], unit)} at the start, {_num(now[-1], unit)} at the end.{proof.started_by(d, slo.get('outcome_metric'))}")
     elif hist:
-        L.append(f"- **{name}**: {_num(hist[0]['median'], unit)}.")
+        L.append(f"- **{name}**: {_num(hist[0]['median'], unit)}.{proof.started_by(d, slo.get('outcome_metric'))}")
     else:
         L.append("- No number that the goal names was printed, so there is no before and after.")
     if slo.get("target") is not None:
@@ -795,7 +914,7 @@ def report(m: Mission) -> str:
         word = {"accept": "better", "reject": "not better", "void": "not judged"}
         for v in found:
             o = v.get("outcome") or {}
-            L.append(f"| {v.get('iteration')} | {_cell(v.get('change'), 300)} | " + (f"{_num(o['before']['median'], unit)} | {_num(o['after']['median'], unit)} ({o['gain_pct']:+.1f}%)" if o else "| ") + f" | {word.get(v.get('verdict'))}: {_cell(v.get('reason'), 300)} |")
+            L.append(f"| {v.get('iteration')} | {_cell(v.get('change'), 300)} | " + (f"{_num(o['before']['median'], unit)} | {_num(o['after']['median'], unit)} ({o['gain_pct']:+.1f}%)" if o else "| ") + f" | {word.get(v.get('verdict'))}: {_cell(v.get('reason'), 300)}. " + (f"Beside it: {_cell(v['beside'])}" if v.get("beside") else "Nothing was printed that shows whether the work stayed the same" if o else "") + " |")
         L += ["", "perfctl cannot take back a change that was made in a system. Where one did not help, look in the list below whether it was undone.", ""]
     return "\n".join(L + trail(m)) + "\n"
 
@@ -806,14 +925,29 @@ def trail(m: Mission) -> list[str]:
     if not d.is_dir():
         return []
     look = d / "second-look.md"
-    L = ["## Second look, by an agent that did not do the work", "", look.read_text(encoding="utf-8").strip(), ""] if look.is_file() else []
+    from . import steps
+    L = steps.table(steps.evaluate(m)) + proof.trust(m, d, rows(d)) + proof.section(d, rows(d)) + proof.six(m, d, rows(d)) + proof.account(d) if flags.on("proof") else []
+    L += ["## Second look, by an agent that did not do the work", "", look.read_text(encoding="utf-8").strip(), ""] if look.is_file() else []
     all_ = rows(d)
     L += ["## What ran", "", *([f"The last 60 of {len(all_)} commands.", ""] if len(all_) > 60 else []), "| Version | Command | Took | Printed |", "| --- | --- | --- | --- |"]
     for r in all_[-60:]:
         nums = ", ".join(f"{k} {v['value']:.4g} {v.get('unit') or ''}".strip() for k, v in list((r.get("values") or {}).items())[:6]) or ", ".join(f"{k} {v['before']:.4g} to {v['after']:.4g} {v.get('unit') or ''}".strip() for k, v in list((r.get("pairs") or {}).items())[:6])
         took = f"{r['ms'] / 1000:.3g} s" if "ms" in r else ""
-        L.append(f"| {r['version']}{'+' + str(r['changes']) if r['changes'] else ''} | `{_cell(r['cmd'], 140)}`{' (changes the system)' if r.get('change') else ''} | {took} | {_cell(nums)} |")
-    return L + [""]
+        L.append(f"| {r['version']}{'+' + str(r['changes']) if r['changes'] else ''} | `{proof.short(r['cmd'], 600)}`{' (changes the system)' if r.get('change') else ''} | {took} | {_cell(nums)} |")
+    L += ["", "Each command in full, with the start and the end of what it printed, is in `" + f"{d / 'log.jsonl'}" + "`. `perfctl reproduce` lists the steps that do this work again, and with `--to <new folder>` writes them as a script."]
+    return L + proof.beside(m, d) + [""]
+
+
+def last_answer(m: Mission, session: str | None, text: str, transcript: str | None) -> None:
+    """Claude answered once more after its record was closed: its last message and the steps that it names belong in the record too."""
+    d = top(m) / str((m.raw() if m.exists() else {}).get("trace") or "none")
+    if not flags.on("proof") or not text.strip() or not (d / "closed.json").exists() or (read_json(d / "begun.json") or {}).get("session") != session or likely(text.strip())[:proof.WHOLE] == read_json(d / "last-words.json"):
+        return
+    from . import report as whole, steps
+    proof.at_the_end(m, d, transcript, text)
+    steps.note_lines(d, [text])
+    steps.write(m, session)
+    (m.root / "reports" / "report.md").write_text(report(m) if m.tracing() else whole.build(m), encoding="utf-8")
 
 
 def _once(d: Path, about: str) -> bool:
@@ -866,6 +1000,44 @@ def _ask_to_finish(d: Path, why: str) -> str:
             "If the user has to answer something first, or wants no comparison, say so and stop again; this comes once.")
 
 
+WORK = {"req", "tok", "item", "image", "img", "sample", "step", "batch", "query", "call", "job", "run", "row", "frame"}  # what is served or done: no name of another number by itself
+FROM_TO = re.compile(rf"(?:\bfrom\s+)?[*`~]*{ending.NUMBER}[*`]*\s*([A-Za-z\u00b5%]+(?:/[A-Za-z]+)?)?[*`]*\s*(?:\bdown\s+to\b|\bup\s+to\b|\bto\b|\u2192|-+>|=>)\s*[*`~]*{ending.NUMBER}[*`]*\s*([A-Za-z\u00b5%]+(?:/[A-Za-z]+)?)?")
+
+
+def _never_printed(m: Mission, d: Path, text: str) -> str | None:
+    """A before or after in Claude's message, about the user's number, that no command printed: "p95 went from 1,671 ms to 500 ms" when it is at 1,200."""
+    slo = m.raw().get("slo") or {}
+    metric, unit, all_ = slo.get("outcome_metric") or "", slo.get("unit"), rows(d)
+    words = set(fields.tokens(metric.replace(".", "_"))) - fields.EMPTY - fields.ANY_NAME
+    if not metric or not words or _program(d):
+        return None  # a program is run again by perfctl, and Claude's own timings of it differ a little each time
+    have = [fields._size(v["value"], k, v.get("unit"))[1] for r in all_ for k, v in (r.get("values") or {}).items() if k in (metric, slo.get("also"))]
+    have += [fields._size(p[x], metric, unit)[1] for r in all_ if (p := _pair(r, metric, unit)) for x in (0, 1)]
+    if not have:
+        return None
+    of = fields._size(1.0, metric, unit)[0]
+    stated = [ending.number(x) for x in re.findall(ending.NUMBER, str(slo.get("user_wrote") or "") + " " + str(m.raw().get("goal_in_the_users_words") or ""))]
+    for part in re.split(r"\n|;|(?<=[.!?])\s+|,\s+", text):
+        table = [c.strip(" *`") for c in part.strip().strip("|").split("|")] if part.strip().startswith("|") else []
+        if not words <= set(fields.tokens(table[0] if table else part)):
+            continue
+        unit_of = lambda u: u if u and fields.kind("", u) else ""  # noqa: E731  "from 8 to 64 and ..."
+        ends = [(x[0], unit_of(x[1]) or unit_of(x[3]), x[2], unit_of(x[3]) or unit_of(x[1])) for x in FROM_TO.findall(part)]
+        if table and not ends:
+            cells = [c for c in (re.fullmatch(rf"[~]?{ending.NUMBER}\s*([A-Za-z\u00b5%]+(?:/[A-Za-z]+)?)?", t) for t in table[1:3]) if c]
+            ends = [(cells[0][1], cells[0][2], cells[1][1], cells[1][2])] if len(cells) == 2 else []
+        for a, u, b, w in ends:
+            if any(x and fields.kind("", x) not in (of, None) for x in (u, w)) or not (u or w) and of is not None:
+                continue  # a share or a rate of something else, or a setting
+            for raw, x in ((a, u or w), (b, w or u)):
+                size, known = fields._size(ending.number(raw), metric if not x else "", x or unit)[1], [fields._size(s, "", x or unit)[1] for s in stated]
+                digits = 0.5 * 10 ** -len(raw.split(".")[1]) if "." in raw else 0.5
+                slack = digits * (size / ending.number(raw) if ending.number(raw) else 1)
+                if not any(abs(size - y) <= max(0.02 * abs(y), slack) for y in have + known):
+                    return f"{raw} {x or ''}".strip()
+    return None
+
+
 def _claims_more(m: Mission, text: str, real: float | None) -> float | None:
     """The gain in Claude's message that is above the recorded one, about the same number. What it says about another number that was printed here is no claim about this one."""
     if not real or not ending.too_high(m, text, real):
@@ -875,7 +1047,7 @@ def _claims_more(m: Mission, text: str, real: float | None) -> float | None:
     mine, others, values = words(metric), set(), {}
     for r in rows(d) if d.is_dir() else []:
         for k, v in [*(r.get("values") or {}).items(), *(r.get("pairs") or {}).items()]:
-            if k != metric and words(k) - mine:
+            if k != metric and words(k) - mine - WORK and fields.kind(k, v.get("unit")):
                 others.add(frozenset(words(k) - mine))
                 values.setdefault(k, set()).update(x for x in (v.get("value"), v.get("before"), v.get("after")) if x is not None)
 
@@ -883,7 +1055,7 @@ def _claims_more(m: Mission, text: str, real: float | None) -> float | None:
         has = set(fields.tokens(part))
         if mine and mine <= has:
             return False
-        ends = [(float(a.replace(",", ".")), float(b.replace(",", "."))) for a, _, b, _ in ending.FROM_TO.findall(part)]
+        ends = [(ending.number(a), ending.number(b)) for a, _, b, _ in ending.FROM_TO.findall(part)]
         printed = lambda x, of: any(abs(x - y) <= 0.02 * abs(y) for y in of)  # noqa: E731
         return any(o <= has for o in others) or bool(ends) and all(any(printed(a, v) and printed(b, v) for v in values.values()) for a, b in ends)
     rest = "\n".join(p for p in re.split(r"\n|;|(?<=[.!?])\s+|,\s+", text) if not another(p))
@@ -900,11 +1072,25 @@ def _pass_on(m: Mission, text: str, why: str, missed: bool) -> tuple[str | None,
             + (f"\nYour message says {high:.3g} times." if high else "") + "\nThe user has not seen this. Correct what you told them, or go on working; a new version is compared the same way."), None
 
 
-def stop(m: Mission, session: str | None, text: str, again: bool) -> tuple[str | None, str | None]:
+def stop(m: Mission, session: str | None, text: str, again: bool, transcript: str | None = None) -> tuple[str | None, str | None]:
     """The end of a turn: (what Claude is sent back with, the line for the user). `again`: Claude was sent back already."""
     d = folder(m)
     mended(m)
     _look(m, d, None)
+    ask = None
+    if flags.on("proof"):
+        from . import steps
+        proof.at_the_end(m, d, transcript, text)
+        steps.note_lines(d, [t for k, t in proof.said(transcript, None, 0.3, (read_json(d / "begun.json") or {}).get("at")) or [] if k == "text"] + [text])
+        if not _program(d):
+            enter(m, session)
+        worked = _program(d) or any(r.get("change") or r.get("values") or r.get("parts") for r in rows(d))
+        names = [k for k in steps.lacking(m, steps.LAST, session) if not (k == "keep" and _program(d))] if worked and not again else []
+        if names and _once(d, "steps"):
+            ask = ("aiperf: the record of this job still lacks steps that only you can tell. End your answer with one line for each, true and specific to this job, also when it does not apply or could not be measured, with the reason: "
+                   + steps.request(names) + ". Write your whole answer to the user again with these lines at its end.")
+            if _program(d):
+                return ask, None
     if _program(d):
         why = ""
         if flags.on("trace_loop") and (read_json(d / "begun.json") or {}).get("round", 1) <= MOST_ROUNDS and _once(d, f"compared {versions(d)}"):
@@ -923,7 +1109,15 @@ def stop(m: Mission, session: str | None, text: str, again: bool) -> tuple[str |
     real = gain(m)
     high = _claims_more(m, text, real)
     if high and not again and _once(d, "claim"):
-        return (f"aiperf: your message says {high:.3g} times better, and the numbers that the system printed say {real:.3g} times. Write your whole answer to the user again, with what you did and found, and with the recorded number, or name what the higher one is about."), None
+        return (ask + "\n" if ask else "") + (f"aiperf: your message says {high:.3g} times better, and the numbers that the system printed say {real:.3g} times. Write your whole answer to the user again, with what you did and found, and with the recorded number, or name what the higher one is about."), None
+    loose = _never_printed(m, d, text)
+    now = course(m, session)
+    if loose and now and not again and _once(d, "value"):
+        name, unit = (m.raw().get("slo") or {}).get("outcome_metric"), (m.raw().get("slo") or {}).get("unit") or ""
+        return (ask + "\n" if ask else "") + (f"aiperf: your message gives {loose} for {name}, and no command printed that. By what was printed it was {_num(now[0], unit)} at the start and is {_num(now[-1], unit)} now. "
+                "Write your whole answer to the user again, with what you did and found, and with the printed numbers, or say where the other one comes from."), None
+    if ask:
+        return ask, None
     path = settle(m, session, text)
     led = m.ledger()
     if flags.on("checker") and led and _once(d, "checker"):
@@ -932,8 +1126,9 @@ def stop(m: Mission, session: str | None, text: str, again: bool) -> tuple[str |
     slo = m.raw().get("slo") or {}
     line = "AIPERF record: " + ("nothing was changed" if not all_ else f"{all_} change{'' if all_ == 1 else 's'}, {sum(r['verdict'] == 'accept' for r in led)} made it better"
                                 + (f", {all_ - judged_} not judged" if all_ > judged_ else ""))
-    line += f"; {slo.get('outcome_metric')} is {real:.3g} times better than at the start, as the system printed it" if real else ""
+    line += (f"; {slo.get('outcome_metric')} is {real:.3g} times better than at the start, as the system printed it" if abs(real - 1) >= 0.02 else f"; {slo.get('outcome_metric')} is about as it was at the start") if real else ""
     line += f". Claude's message says {high:.3g} times; the recorded number counts" if high else ""
+    line += f". Claude's message gives {loose} for it, which no command printed" if loose else ""
     return None, line + f". Report: {path}"
 
 
