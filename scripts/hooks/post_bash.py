@@ -30,7 +30,11 @@ def main():
     if (m.root / nudge.DECLINED).exists():
         return
     if trace.on(m, data.get("session_id")):
-        say = trace.after(m, data)
+        try:
+            say = trace.after(m, data)
+        except Exception as e:  # noqa: BLE001
+            trace.trouble(m, "after `" + str(ti["command"])[:200] + "`", e)
+            return
         if say:
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": say}}))
         return

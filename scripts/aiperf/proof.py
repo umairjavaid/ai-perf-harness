@@ -146,6 +146,23 @@ def _size(p: dict) -> str:
     return t + (f" ({p['share']:.0f}%)" if t and "share" in p else f"{p['share']:.3g}%" if "share" in p else "")
 
 
+def without_the_whole(m: Mission, d: Path, rows: list[dict]) -> list[dict]:
+    """The rows with parts only: the user's own number is the whole, under each name that it was printed with, and one number alone is no part of anything. When a command first ran, its whole was often not known yet."""
+    from . import trace
+    slo = m.raw().get("slo") or {}
+    metric, words = slo.get("outcome_metric"), lambda k: frozenset(fields.tokens(k.replace(".", "_")))
+    names = {x for x in (metric, slo.get("also")) if x} | {p[2] for r in rows if (p := trace._pair(r, metric, slo.get("unit")))}
+    whole, out = {words(k) for k in names}, []
+    for r in rows:
+        if r.get("parts"):
+            left = [p for p in r["parts"] if words(p["name"]) not in whole]
+            if len(left) == 1 and len(left) == len(r["parts"]) and left[0]["name"] in (r.get("values") or {}):
+                left = []
+            r = dict({k: v for k, v in r.items() if k != "parts"}, **({"parts": left} if left else {}))
+        out.append(r)
+    return out
+
+
 def _sized(rows: list[dict], upto: int, since: int) -> tuple[list[dict], list[str]]:
     """The parts as they were last measured between two rows, and the commands that printed them."""
     seen: dict = {}
@@ -312,7 +329,7 @@ def six(m: Mission, d: Path, rows: list[dict]) -> list[str]:
     L = ["## The six responsibilities", "", f"- **Goodput** (useful time against waiting and overhead): {_goodput(rows)}."]
     first = next((x for x in todo), None)
     before = first and _sized(rows, first["row"], 0)[0]
-    L.append("- **Profile before the fix**: " + ("nothing was changed." if not todo else f"{len(before)} parts were measured before the first change; the largest was {before[0]['name']}, {_size(before[0])}." if before else "**no part was measured** before the first change."))
+    L.append("- **Profile before the fix**: " + ("nothing was changed." if not todo else f"{len(before)} parts were measured before the first change; the largest was {before[0]['name']}, {_size(before[0])}." if before and len(before) > 1 else f"only one part was measured before the first change ({before[0]['name']}, {_size(before[0])}), so nothing was ranked." if before else "**no part was measured** before the first change."))
     L.append(f"- **All layers**: {_layers(d, rows)}.")
     hard = [str(n) for n, x in enumerate(todo, 1) if MORE_HARDWARE.search(re.sub(r"[_-]", " ", x["what"]))]
     kept = [r for r in led if r["verdict"] == "accept"]
@@ -386,6 +403,9 @@ def beside(m: Mission, d: Path) -> list[str]:
     for x in read_json(d / "shown.json") or []:
         used = [g for g in x["guides"] if f"scenario {g}" in got] + [a for a in [x.get("agent")] if a and (f"agent {a}" in got or a in asked)]
         L.append(f"Shown by AIPERF {'for the largest part, ' + x['part'] if x['part'] else 'after two changes without a gain'}: {', '.join([*x['guides'], *([x['agent'] + ' (specialist)'] if x.get('agent') else [])])}. Used: {', '.join(used) or 'none of them'}.")
+    bad = read_jsonl(d / "trouble.jsonl") if (d / "trouble.jsonl").is_file() else []
+    if bad:
+        L += ["", "**Not written down whole**, because AIPERF itself failed there:", "", *[f"- {_cell(r['where'], 240)}: {_cell(r['what'], 300)}" for r in bad[-20:]]]
     if no:
         L += ["", "Refused before they ran:", "", *[f"- `{short(r.get('input') if isinstance(r.get('input'), str) else json.dumps(r.get('input')), 300)}`: {_cell(r.get('reason'), 300)}" for r in no[-20:]]]
     return L
@@ -401,7 +421,12 @@ def _start(d: Path, metric: str | None) -> tuple[str, int] | None:
         one = trace._same_command(d, metric)
         same = [r for r in had if r["key"] == one] or had
         return same[0]["key"], sum(r["key"] == same[0]["key"] for r in had)
-    if first < len(rows) and rows[first].get("pairs"):
+    if first < len(rows) and (p := trace._pair(rows[first], metric, None)):  # the change printed the number under a name of its own: did a command measure the same one before?
+        of, was = fields._size(p[0], p[2], (rows[first]["pairs"][p[2]]).get("unit"))
+        near = lambda r: any(k_ in (of, None) and abs(x - was) <= 0.05 * abs(was) or abs(v["value"] - p[0]) <= 0.05 * abs(p[0]) and k_ in (of, None) for k, v in (r.get("values") or {}).items() for k_, x in [fields._size(v["value"], k, v.get("unit"))])  # noqa: E731
+        same = [r for r in rows[:first] if near(r)]
+        if same:
+            return same[-1]["key"], sum(r["key"] == same[-1]["key"] for r in same)
         return rows[first]["cmd"], 1
     return None
 

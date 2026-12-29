@@ -65,12 +65,28 @@ def candidates(d: Path, rows: list[dict]) -> list[dict]:
              "named_for_a_change": proof._named(p["name"], words), "printed_by": by[:3]} for p in got]
 
 
+def _still_there(verdicts: list[dict]) -> tuple[list, list, list]:
+    """(changes that are not shown to help and still in place, numbers of those that the system took back itself, numbers of those that a later command undid)."""
+    open_, itself, undone = [], [], []
+    for v in sorted(verdicts, key=lambda x: x.get("iteration") or 0):
+        did = str(v.get("change") or "")
+        if proof.UNDOES.search(did):
+            back = open_[:] if re.search(r"\b(?:all|reset)\b", did, re.I) else open_[-1:]
+            undone += [str(x.get("iteration")) for x in back]
+            open_ = [x for x in open_ if x not in back]
+        elif v.get("taken_back"):
+            itself.append(str(v.get("iteration")))
+        elif v.get("verdict") != "accept":
+            open_.append(v)
+    return open_, itself, undone
+
+
 def evaluate(m: Mission, session: str | None = None) -> dict:
     """The states now. Reads only."""
     raw, d = m.raw(), trace.top(m) / str(m.raw().get("trace") or "none")
     if not d.is_dir():
         return {"schema": SCHEMA, "steps": [], "note": "this mission was not opened with /perf, so its steps are in its ledger: see `perfctl next` and `perfctl report`"}
-    rows, slo = trace.rows(d), raw.get("slo") or {}
+    rows, slo = proof.without_the_whole(m, d, trace.rows(d)), raw.get("slo") or {}
     todo = proof.changes(d, rows)
     metric, first = slo.get("outcome_metric"), todo[0]["row"] if todo else len(rows)
     verdicts = [read_json(p) or {} for p in sorted((m.root / "verdicts").glob("[0-9]*.json"))]
@@ -121,11 +137,12 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
             put("check", "not_measured" if open_ else "done", "; ".join(f"change {v.get('iteration')}: {v.get('reason')}" for v in open_)[:600] or None, verdicts=judged, varies=noise, results_the_same=same)
         else:
             put("check", "missing", "no change was compared yet")
-        bad = [v for v in verdicts if v.get("verdict") != "accept" and not v.get("taken_back")]
-        undone = any(proof.UNDOES.search(x["what"]) for x in todo)
+        bad, itself, undone = _still_there(verdicts)
         by_code = trace._program(d) and bool(verdicts) and not any(v.get("traced") for v in verdicts)
-        if verdicts and (not bad or undone or by_code):
-            put("keep", "done", how="perfctl put the best version in place" if by_code else "every change was kept because it helped" if not bad else "a later command undid a change, by its name")
+        if verdicts and (not bad or by_code):
+            helped = [str(v.get("iteration")) for v in verdicts if v.get("verdict") == "accept"]
+            says = [f"change {', '.join(helped)} helped and was kept"] * bool(helped) + [f"the system took change {', '.join(itself)} back itself"] * bool(itself) + [f"a later command undid change {', '.join(undone)}, by its name"] * bool(undone)
+            put("keep", "done", how="perfctl put the best version in place" if by_code else "; ".join(says) or "nothing had to be taken back")
         else:
             else_told("keep", f"not shown to be taken back: change {', '.join(str(v.get('iteration')) for v in bad)}" if bad else "no change was compared yet")
             if bad and out["keep"]["state"] == "stated":
@@ -136,7 +153,8 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
         else_told("hardware", f"change {', '.join(map(str, hard))} adds hardware by its name, and nobody said why software was not enough") if hard else put("hardware", "done", how="no change adds hardware, by their names")
     seen = read_json(d / "sources.json") or []
     put("sources", "done", opened=seen) if seen else else_told("sources", "no page was opened, and nobody said why none was needed")
-    put("record", "done", report=str(m.root / "reports" / "report.md"), log=str(d / "log.jsonl"))
+    lost = read_jsonl(d / "trouble.jsonl") if (d / "trouble.jsonl").is_file() else []
+    put("record", "missing" if lost else "done", f"AIPERF could not write down everything: {lost[-1]['where']}: {lost[-1]['what']}"[:400] if lost else None, report=str(m.root / "reports" / "report.md"), log=str(d / "log.jsonl"))
     again, needs = proof.again(m, d, rows)
     put("repeat", "done", steps=len(again), needs=needs) if again else put("repeat", "not_applicable", "no command measured or changed something")
     end = trace.course(m, session)
@@ -198,7 +216,7 @@ def following(m: Mission) -> dict:
     now = {x["step"]: x for x in evaluate(m)["steps"]}
     if (now["next"].get("evidence") or {}).get("stop") == "target_met":
         return {"action": "stop", "code": "target_met", "why": "the last printed number meets the user's target", "missing": [k for k, x in now.items() if x["state"] == "missing"]}
-    rows = trace.rows(d)
+    rows = proof.without_the_whole(m, d, trace.rows(d))
     changed = now["change"]["state"] == "done"
     for k in ("baseline", "goodput", "split") if not changed else ():
         if now[k]["state"] == "missing":

@@ -358,6 +358,49 @@ class StoredSessionsTest(ProofBase):
             self.assertEqual((to / "app.py").read_text(), SLOW if works else text)
 
 
+class FalseEntriesTest(ProofBase):
+    """Three entries that code itself got wrong in a job with one change that did not help."""
+
+    def test_a_change_that_the_system_took_back_is_not_called_kept_and_the_whole_is_no_part(self):
+        self.perf("p95 latency must be under 200 ms")
+        self.bash("./ctl bench", "p95 latency: 400 ms")
+        self.bash("./ctl apply cache", json.dumps({"p95_latency_ms_before": 400.0, "p95_latency_ms_after": 404.0, "status": "reverted, no gain"}), why=ReasonTest.WHY + "\n" + FIRST)
+        self.stop("done" + LAST)
+        t = self.report()
+        now = {x["step"]: x for x in read_json(self.m.root / "steps.json")["steps"]}
+        self.assertEqual(self.verdicts()[0][0], "reject")
+        self.assertNotIn("every change was kept", t)
+        self.assertEqual(now["keep"]["evidence"]["how"], "the system took change 1 back itself")
+        self.assertNotIn("### Measured before change 1", t)
+        self.assertIn("**no part was measured** before the first change", t)
+        self.assertNotEqual(now["split"]["state"], "done")
+        self.assertIn("The start was measured with `./ctl bench`, once.", t)
+        self.assertEqual(now["baseline"]["evidence"]["measured_with"], "./ctl bench")
+
+    def test_one_undo_does_not_answer_for_two_changes(self):
+        v = lambda n, verdict, change, **k: dict(iteration=n, verdict=verdict, change=change, **k)  # noqa: E731
+        got = steps._still_there([v(1, "reject", "./ctl set a 1"), v(2, "reject", "./ctl set b 1"), v(3, "reject", "./ctl revert b"), v(4, "accept", "./ctl set c 1")])
+        self.assertEqual(([x["iteration"] for x in got[0]], got[1], got[2]), ([1], [], ["2"]))
+        self.assertEqual(steps._still_there([v(1, "reject", "a"), v(2, "void", "b"), v(3, "reject", "./ctl reset")])[0], [])
+
+
+class TroubleTest(ProofBase):
+    def test_a_look_at_the_files_that_fails_costs_no_command_and_is_named(self):
+        self.perf("p95 must be under 200 ms")
+        self.bash("./ctl bench --json", p95(400))
+        d = trace.folder(self.m)
+        objects = d / "objects"
+        objects.rename(d / "gone")
+        objects.write_text("not a folder")  # the copy of a new file fails
+        (self.p / "new.py").write_text("print(1)")
+        self.bash("./ctl bench --json", p95(410))
+        self.assertEqual([r["values"]["p95_ms"]["value"] for r in trace.rows(d)], [400, 410])
+        self.stop("done" + LAST)
+        now = {x["step"]: x["state"] for x in read_json(self.m.root / "steps.json")["steps"]}
+        self.assertEqual(now["record"], "missing")
+        self.assertIn("Not written down whole", self.report())
+
+
 class GoodputTest(ProofBase):
     def trace_file(self, name, busy):
         x = lambda cat, n, a, b, **k: {"ph": "X", "cat": cat, "name": n, "ts": a, "dur": b - a, "args": k}  # noqa: E731

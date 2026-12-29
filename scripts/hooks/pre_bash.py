@@ -30,9 +30,10 @@ def main():
 
 def write_down(cmd: str, data: dict) -> None:
     """The program as this command will run it, and the time (D-038). A record that fails must not disturb the work."""
+    m = mission_for(data)
     try:
-        m, session = mission_for(data), data.get("session_id")
-        if nudge.watched(session) is None or livecheck.only_reads(cmd) or "perfctl" in cmd:
+        session = data.get("session_id")
+        if nudge.watched(session) is None or livecheck.only_reads(cmd) or not trace.without_perfctl(cmd).strip():
             return
         trace.recover(m)
         trace.wake(m, session, shellwrite.changes_project(cmd, m, data.get("cwd") or os.getcwd()) or trace.changes_system(cmd))
@@ -40,8 +41,8 @@ def write_down(cmd: str, data: dict) -> None:
             why = trace.before(m, data)
             if why:
                 block(why)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001
+        trace.trouble(m, "before a command", e)
 
 
 def gates(cmd: str, data: dict) -> None:

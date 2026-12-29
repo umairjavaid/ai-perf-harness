@@ -258,7 +258,7 @@ def before(m: Mission, data: dict) -> str | None:
     if d is None or not cmd.strip() or livecheck.only_reads(cmd):
         return None
     mended(m)
-    _look(m, d, None)
+    _look_or_say(m, d, None)
     if flags.on("proof") and not data.get("agent_id"):
         system = not outputs.only_says(cmd.split()) and changes_system(cmd)
         files = [] if system else [p for p in shellwrite.targets(cmd, data.get("cwd") or ".") if _is_program(m, p)]
@@ -293,6 +293,24 @@ def _first_steps(m: Mission, d: Path, data: dict):
     return lacking
 
 
+def trouble(m: Mission, where: str, e: BaseException) -> None:
+    """The record could not be written whole. That stands in the record, or nobody would know that something is missing."""
+    try:
+        d = folder(m) if m.tracing() else None
+        if d and not isinstance(e, SystemExit):
+            append_jsonl(d / "trouble.jsonl", {"at": now_iso(), "where": where, "what": likely(f"{type(e).__name__}: {e}")[:400]})
+    except Exception:  # noqa: BLE001  it must not disturb the work
+        pass
+
+
+def _look_or_say(m: Mission, d: Path, during: str | None) -> None:
+    """A look that fails, because a file vanished or the disk is slow, costs the version and not the command and its numbers."""
+    try:
+        _look(m, d, during)
+    except (snapshot.Incomplete, OSError, subprocess.SubprocessError) as e:
+        trouble(m, "copying the program's files", e)
+
+
 def _running(d: Path, data: dict) -> Path:
     """One file for each command: several may run at once."""
     return d / f"running-{re.sub(r'[^A-Za-z0-9_-]', '', str(data.get('tool_use_id')))[-60:]}.json"
@@ -315,7 +333,7 @@ def after(m: Mission, data: dict) -> str | None:
     mine = began.get("id") == data.get("tool_use_id")
     state = tuple(began["state"]) if mine and began.get("state") else _state(d)
     result = data.get("tool_response")
-    _look(m, d, cmd)
+    _look_or_say(m, d, cmd)
     inner = nudge._the_one(cmd) or cmd
     change = not outputs.only_says(cmd.split()) and changes_system(cmd)
     plain = nudge._measures(cmd, result)[0]
@@ -926,7 +944,8 @@ def trail(m: Mission) -> list[str]:
         return []
     look = d / "second-look.md"
     from . import steps
-    L = steps.table(steps.evaluate(m)) + proof.trust(m, d, rows(d)) + proof.section(d, rows(d)) + proof.six(m, d, rows(d)) + proof.account(d) if flags.on("proof") else []
+    split = proof.without_the_whole(m, d, rows(d))
+    L = steps.table(steps.evaluate(m)) + proof.trust(m, d, split) + proof.section(d, split) + proof.six(m, d, split) + proof.account(d) if flags.on("proof") else []
     L += ["## Second look, by an agent that did not do the work", "", look.read_text(encoding="utf-8").strip(), ""] if look.is_file() else []
     all_ = rows(d)
     L += ["## What ran", "", *([f"The last 60 of {len(all_)} commands.", ""] if len(all_) > 60 else []), "| Version | Command | Took | Printed |", "| --- | --- | --- | --- |"]
@@ -1076,7 +1095,7 @@ def stop(m: Mission, session: str | None, text: str, again: bool, transcript: st
     """The end of a turn: (what Claude is sent back with, the line for the user). `again`: Claude was sent back already."""
     d = folder(m)
     mended(m)
-    _look(m, d, None)
+    _look_or_say(m, d, None)
     ask = None
     if flags.on("proof"):
         from . import steps
