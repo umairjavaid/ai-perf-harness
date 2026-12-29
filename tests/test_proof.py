@@ -607,9 +607,8 @@ class ClosedTest(ProofBase):
         d = trace.folder(self.m)
         self.assertEqual(sorted(trace.changed_here(d)), ["work/CMakeLists.txt", "work/config.json"])
         self.assertEqual([r["version"] for r in trace.rows(d)], [0, 1])
-        r = self.perfctl("finish", "less work", "--run", "python3 app.py", "--output", "-", "--less", "none")
-        self.assertIn("--build", r.stderr)
-        r = self.perfctl("finish", "less work", "--run", "python3 app.py", "--output", "-", "--less", "none", "--build", "none")
+        r = self.perfctl("finish", "less work", "--run", "python3 app.py", "--output", "-")
+        self.assertIn("no build was seen here", r.stderr)
         self.assertIn("times better", r.stdout, r.stderr)
 
     @unittest.skipUnless(shutil.which("cmake") and shutil.which("g++") and shutil.which("make"), "no CMake")
@@ -632,7 +631,7 @@ class ClosedTest(ProofBase):
                 self.assertEqual([Path(f).name for f in trace.changed_here(d)], ["CMakeLists.txt" if "cat" in change else "CMakeCache.txt"])
                 self.assertEqual([(r["key"], r["version"]) for r in trace.rows(d)], [("./build/app", 0), ("./build/app", 1)])
                 r = self.perfctl("finish", "wait less", "--less", "none")
-                self.assertIn("faster, and the answer is the same", r.stdout, r.stderr)
+                self.assertIn(" is the same", r.stdout, r.stderr)
 
     def test_a_command_that_ends_with_an_error_is_on_record_with_its_change(self):
         (self.p / "app.py").write_text(SLOW)
@@ -659,9 +658,89 @@ class ClosedTest(ProofBase):
         self.assertEqual(run, "bash -c '. ./env.sh && python3 app.py'")
         r = self.perfctl("finish", "sum", "--run", "python3 -O app.py", "--less", "none")
         self.assertIn("the original was measured with", r.stderr)
-        r = self.perfctl("finish", "sum", "--run", run, "--output", "result.json", "--less", "none")
+        self.assertIn(run, r.stdout, r.stderr)
+
+    def test_finish_compares_what_is_printed_when_nothing_writes_the_named_file(self):
+        (self.p / "app.py").write_text(SLOW)
+        self.perf("make app.py faster")
+        self.bash("python3 app.py")
+        self.edit("app.py", FAST, why=self.REASON)
+        self.edit("app.py", FAST)
+        self.bash("python3 app.py")
+        r = self.perfctl("finish", "sum", "--run", "python3 app.py", "--output", "result.json")
         self.assertIn("no command here was seen writing result.json", r.stderr)
-        self.assertIn("the same", r.stdout, r.stderr)
+        self.assertIn(" is the same", r.stdout, r.stderr)
+        self.assertIn("If so, tell the user", r.stdout)
+
+    def test_small_rows_are_not_the_largest_part(self):
+        rows = [{"key": "./prof", "parts": [{"name": "scan", "share": 4.75}, {"name": "copy", "share": 0.3}]}]
+        self.assertEqual(proof._sized(rows, 1, 0), ([], []))
+        self.assertTrue(proof.says_larger([{"name": "scan", "share": 12.0}], "The parser takes 52% of the time, so it goes first."))
+        self.assertFalse(proof.says_larger([{"name": "scan", "share": 40.0}], "scan takes 40% of the time and this makes it 90% faster"))
+
+    def test_the_written_script_runs_to_its_end(self):
+        """A command with quotes, one with a here-document that ends in an error, and one that was cut for the record."""
+        (self.p / "app.py").write_text(SLOW)
+        self.perf("make app.py faster")
+        self.bash("python3 app.py # it's the start")
+        change = "cat > app.py <<'EOF'\n" + FAST + "EOF\npython3 app.py; false"
+        self.bash(change)
+        self.bash(change, why=self.REASON)
+        d = trace.folder(self.m)
+        rows = trace.rows(d)
+        with (d / "log.jsonl").open("a") as f:
+            f.write(json.dumps(dict(rows[-1], cmd="python3 app.py 'cut here", again=None)) + "\n")
+        to = self.p.parent / "again"
+        r = self.perfctl("reproduce", "--to", str(to))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(subprocess.run(["bash", "-n", str(to / "steps.sh")]).returncode, 0)
+        ran = subprocess.run(["bash", str(to / "steps.sh"), "yes"], capture_output=True, text=True)
+        self.assertEqual((ran.returncode, ran.stdout.count("4499998500000"), ran.stderr), (0, 2, ""), ran.stdout)
+        self.assertIn("left out", ran.stdout)
+
+    def test_a_comment_does_not_hide_the_command_that_measures(self):
+        for typed, plain in {"# Baseline: it's slow\npython3 app.py": "python3 app.py", "python3 app.py  # once more": "python3 app.py", "echo 'a # b' \"c # d\"": "echo 'a # b' \"c # d\"",
+                             "cat > a.py <<'E'\n# kept 'x\nE\n# gone\npython3 a.py#1": "cat > a.py <<'E'\n# kept 'x\nE\n\npython3 a.py#1", "x ${#a} \\# b": "x ${#a} \\# b", "a <<E #c\n#k\nE": "a <<E \n#k\nE"}.items():
+            self.assertEqual(trace.without_comments(typed), plain)
+        (self.p / "app.py").write_text(SLOW)
+        self.perf("make app.py faster")
+        self.bash("# Baseline: it's slow\npython3 app.py")
+        self.assertEqual(trace.rows(trace.folder(self.m))[0]["key"], "python3 app.py")
+
+    def test_the_question_says_that_nothing_ran_and_where_the_original_is(self):
+        (self.p / "app.py").write_text(SLOW)
+        self.perf("make app.py faster")
+        r = self.bash("cp app.py old.py; sed -i s/3000000/3/ app.py")
+        self.assertIn("Nothing in this command ran", r.stderr)
+        to = self.p.parent / "first"
+        self.assertEqual(self.perfctl("reproduce", "--to", str(to)).returncode, 0)
+        self.assertEqual((to / "versions/original/app.py").read_text(), SLOW)
+
+    def test_a_plan_before_the_first_change_is_the_reason_for_the_later_ones_it_names(self):
+        for f in ("load.py", "score.py"):
+            (self.p / f).write_text(SLOW)
+        self.perf("make it faster")
+        self.edit("load.py", FAST, why="load.py takes 60% of the time and score.py 30%, so load.py goes first because it is the largest, then score.py.")
+        self.edit("load.py", FAST)
+        self.bash("python3 load.py")
+        self.edit("bench.py", "print(1)")
+        self.bash("python3 bench.py")
+        (self.p / "score.py").write_text(FAST)
+        trace.note_mine(self.m, [self.p / "score.py"])
+        self.bash("python3 score.py")
+        d = trace.folder(self.m)
+        got = proof.changes(d, trace.rows(d))
+        self.assertEqual([(x["files"], bool(x["text"]), x["new"]) for x in got], [(["load.py"], True, False), (["bench.py"], False, True), (["score.py"], True, False)])
+        self.assertEqual({x["step"]: x["state"] for x in steps.evaluate(self.m)["steps"]}["choice"], "done")
+
+    def test_two_measurements_that_disagree_are_not_done(self):
+        d = self.p / "t"
+        d.mkdir()
+        (d / "v000.json").write_text('{"files": {}, "changed": {}}')
+        (d / "v001.json").write_text('{"files": {}, "changed": {"a.py": "modified"}}')
+        (d / "log.jsonl").write_text("".join(json.dumps({"cmd": "./x", "key": "./x", "version": v, "changes": 0, "ms": ms}) + "\n" for v, ms in ((0, 6600), (1, 1000))))
+        self.assertIn("6.6 times", trace.disagrees(self.m, d, 1.27, "./x"))
+        self.assertIsNone(trace.disagrees(self.m, d, 6.0, "./x"))
 
     def test_a_start_much_better_than_the_first_run_is_doubted(self):
         d = self.p / "t"

@@ -127,10 +127,12 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
     start = proof._start(d, metric)
     if any(metric in (r.get("values") or {}) for r in before) or own or timed or start and start[2] == "user":
         history = read_jsonl(m.baselines_history_path) if m.baselines_history_path.is_file() else []
-        put("baseline", "done", metric=metric, value=(history or [base or {}])[0].get("median") if not start or start[3] is None else f"{start[3]:.5g} (in seconds, or as a rate; near what the user named)", runs=len((history or [{}])[0].get("values") or []) or (start or (0, None))[1], measured_with=(start or [next((r["key"] for r in before if "ms" in r), None)])[0])
+        put("baseline", "done", metric=metric, value=(history or [base or {}])[0].get("median") if not start or start[3] is None else f"{start[3]:.5g} (in seconds, or as a rate; near what the user named)", runs=len((history or [{}])[0].get("values") or []) or (start or (0, None))[1], measured_with=(start or [(raw.get("started_with") or {}).get("command") or trace.command(d)[0]])[0])
     else:
         else_told("baseline", "AIPERF recognised no measurement of the number before the first change" + ("; what the user said about it is no measurement" if re.search(r"\d", str(raw.get("goal_in_the_users_words") or "")) else ""))
     got, by = proof._sized(rows, first, 0)
+    if any(proof.says_larger(got, x["text"]) for x in todo[:1]):
+        got, by = [], []
     if len(got) > 1 or got and proof.CODE.search(got[0]["name"]):  # a profile may show one function alone
         put("split", "done", parts=[{"part": p["name"], "size": proof._size(p)} for p in got[:10]], printed_by=by[:4])
         put("ranking", "done", largest=got[0]["name"], candidates=candidates(d, rows)[:10])
@@ -140,7 +142,10 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
     else:
         else_told("split", "AIPERF recognised no sizes of parts in what was printed before the first change")
         same = out["split"]["state"]
-        put("ranking", "missing" if same in ("missing", "stated") else same, "AIPERF recognised no measured split to rank" if same in ("missing", "stated") else "no split: " + out["split"]["reason"])
+        if same == "stated" and any(x["text"] for x in todo):
+            put("ranking", "stated", "in Claude's words for the split and the changes; code could not compare it with a measurement", by="claude")
+        else:
+            put("ranking", "missing" if same in ("missing", "stated") else same, "AIPERF recognised no measured split to rank" if same in ("missing", "stated") else "no split: " + out["split"]["reason"])
     told = _told(d, "layers")
     by_name = proof._layers(d, rows)
     put("layers", **told, evidence_by_name=by_name) if told else put("layers", "missing", "nothing was measured or named", found_by_name=by_name) if by_name.startswith("numbers or commands about: none. Only named in a reason: none") else put("layers", "done", how=by_name)
@@ -148,7 +153,7 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
         for k in ("choice", "change", "check", "keep", "gains", "hardware"):
             put(k, "not_applicable", "nothing was changed")
     else:
-        silent = [n for n, x in enumerate(todo, 1) if not x["text"]]
+        silent = [n for n, x in enumerate(todo, 1) if not x["text"] and not x.get("new")]
         put("choice", "missing" if silent else "done", f"no reason before change {', '.join(map(str, silent))}" if silent else None, reasons=len(todo) - len(silent), changes=len(todo))
         put("change", "done", changes=[x["what"][:300] for x in todo])
         if verdicts:
@@ -170,6 +175,9 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
                 out["keep"]["evidence"] = {"not_seen": f"no command that takes back change {', '.join(str(v.get('iteration')) for v in bad)} was seen"}
         led = m.ledger()
         put("gains", "done", each_pct=[r["gain_pct"] for r in led if r["verdict"] == "accept"], times_better=trace.gain(m) if not by_code else (raw.get("final_check") or {}).get("times_better"), measured="as the commands printed it" if not by_code else "the original and the best version ran in turn, under the same limits") if led else put("gains", "missing" if not verdicts else "not_measured", "no change has a before and an after")
+        doubt = trace.disagrees(m, d, (raw.get("final_check") or {}).get("times_better"), (raw.get("started_with") or {}).get("command")) if by_code else None
+        if doubt or by_code and read_json(d / "start-doubt.json"):
+            out["gains"].update(state="not_measured", reason=doubt or read_json(d / "start-doubt.json"))
         hard = [n for n, x in enumerate(todo, 1) if proof.MORE_HARDWARE.search(re.sub(r"[_-]", " ", x["what"]))]
         else_told("hardware", f"change {', '.join(map(str, hard))} adds hardware by its name, and nobody said why software was not enough") if hard else put("hardware", "done", how="no change adds hardware, by their names")
     seen, words = read_json(d / "sources.json") or [], str(read_json(d / "last-words.json") or "")

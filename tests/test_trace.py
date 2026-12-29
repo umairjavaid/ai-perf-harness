@@ -218,7 +218,7 @@ class ProgramTest(Base):
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual((self.p / "app.py").read_text(), "import time\nprint(time.time())\n")
         self.assertTrue(self.m.tracing())
-        self.assertIn("--less none", self.perfctl("finish", "x", "--run", "python3 app.py").stderr)
+        self.assertIn("only they can drop it", self.perfctl("finish", "x", "--run", "python3 app.py", "--less", "half the rows").stderr)
 
     def test_a_cut_off_comparison_is_mended_before_the_next_command(self):
         self.perf("make app.py faster")

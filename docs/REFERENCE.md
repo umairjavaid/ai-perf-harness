@@ -180,7 +180,7 @@ Single stages (inventory, baseline, profile, diagnose, plan, verify, one kernel)
 | `perfctl measure` | the baseline if there is none, the before profile and its breakdown, in one command |
 | `perfctl try [--judge]` | before and after runs in turn, the after profile, the mechanism metric and the verdict, in one command |
 | `perfctl close` | end a finished mission: status, memory and report |
-| `perfctl finish [WHAT] [--run C] [--output F] [--less none\|"what"]` | after `/perf`: compare the original and the changed versions in turn, check the answer, write the report |
+| `perfctl finish [WHAT] [--run C] [--output F] [--less none\|"what"]` | after `/perf`: compare the original and the changed versions in turn, check the answer, write the report. Without `--less none` the result asks whether work was dropped |
 | `perfctl review` | the finished record, for an agent or person who did not do the work |
 | `perfctl agent [name]` | print an agent's instructions, or the list; agents are called through the one entry `specialist` |
 | `perfctl skill [name ...]`, `perfctl how` | print skills, or their list; print the light route step by step |

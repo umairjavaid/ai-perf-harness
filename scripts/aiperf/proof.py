@@ -7,10 +7,11 @@ import json
 import re
 import shlex
 import statistics
+import subprocess
 import time
 from pathlib import Path
 
-from . import fields, snapshot
+from . import fields, nudge, snapshot
 from .redact import GONE, likely
 from .state import Mission, append_jsonl, read_json, read_jsonl, write_json
 
@@ -73,6 +74,9 @@ def _whys(d: Path) -> list[dict]:
     return read_jsonl(d / "why.jsonl") if (d / "why.jsonl").is_file() else []
 
 
+NOTHING_RAN = f"Nothing in this command ran, a backup or a measurement in it neither; the original files are stored (`python3 {nudge.PERFCTL} reproduce --to <new folder>` writes them). Then send it again; this comes once"
+
+
 def reason(d: Path, data: dict, state: tuple[int, int], kind: str, what: str, lacking=None) -> str | None:
     """Before a change: note the words that Claude wrote since the change before it. Returns what to send Claude back with, once for a change that has none.
     `lacking`: given all texts so far, the question for steps that should come before the first change."""
@@ -86,7 +90,7 @@ def reason(d: Path, data: dict, state: tuple[int, int], kind: str, what: str, la
             first = lacking([]) if lacking and not past and not UNDOES.search(what) and not (d / "why-asked.json").exists() else None
             if first:
                 write_json(d / "why-asked.json", [me])
-                return f"aiperf: before this change, the record still lacks: {first}. Measure it now if a command can, since after the change it is too late. Then make the change; this comes once"
+                return f"aiperf: before this change, the record still lacks: {first}. Measure it now if a command can, since after the change it is too late. {NOTHING_RAN}"
         if not same:
             append_jsonl(d / "why.jsonl", {"at": list(state), "kind": kind, "what": what, "tool": me, "text": None, "unread": True})
         return None
@@ -103,7 +107,7 @@ def reason(d: Path, data: dict, state: tuple[int, int], kind: str, what: str, la
         write_json(d / "why-asked.json", [*asked, me])
         return ("aiperf: before this change, " + (f"the record still lacks: {first}. Measure it now if a command can, since after the change it is too late, and otherwise write such a line with the reason why it could not be measured or does not apply. " if first else "")
                 + ("No reason for the change is on record either, and one that is written after the result proves nothing" if first else "the record lacks the reason, and one that is written after the result proves nothing") * silent
-                + (". Say in one or two sentences which measured part it goes after and how large that is, why it comes before the others, and what you leave for later. " if silent else "") + "Then make the change; this comes once")
+                + (". Say in one or two sentences which measured part it goes after and how large that is, why it comes before the others, and what you leave for later. " if silent else "") + NOTHING_RAN)
     text = likely("\n".join(texts[-3:]))[-1500:] if texts else None
     if same and not text:
         append_jsonl(d / "why.jsonl", dict(past[-1], what=what, tool=me, text=None, more=True))
@@ -385,7 +389,22 @@ def _sized(rows: list[dict], upto: int, since: int) -> tuple[list[dict], list[st
         if r.get("parts"):
             seen[r["key"]] = r
     got = order([p for r in seen.values() for p in r["parts"]], _whole(rows, upto))
-    return got, [r["key"] for r in seen.values()]
+    return ([], []) if _too_little(got, _whole(rows, upto)) else (got, [r["key"] for r in seen.values()])
+
+
+def _too_little(got: list[dict], whole: float | None) -> bool:
+    """Do these rows cover only a small share of the whole? Then the large part is somewhere else, and the first of them is not the largest."""
+    shares = [p["share"] if "share" in p else 100 * p["s"] / whole if whole and p.get("s") is not None else None for p in got]
+    return bool(got) and None not in shares and max(shares) < 15 and sum(shares) < 40
+
+
+SHARE = re.compile(r"(\d+(?:\.\d+)?)\s?(?:%|percent\b)", re.I)
+
+
+def says_larger(got: list[dict], words: str | None) -> bool:
+    """Does Claude's own split name a part several times as large as the largest one that code recognised? Then code did not recognise the split."""
+    said = [float(x) for x in SHARE.findall(re.sub(r"\d+(?:\.\d+)?\s?% (?:faster|better|less|slower|improvement|gain|speed\w*)", "", words or ""))]
+    return bool(got) and got[0].get("share") is not None and any(3 * got[0]["share"] < x <= 100 for x in said)
 
 
 def _cell(text: str, most: int = 160) -> str:
@@ -404,19 +423,29 @@ def _quote(text: str) -> list[str]:
 
 def changes(d: Path, rows: list[dict]) -> list[dict]:
     """Every change in order, with the words that belong to it and the parts that were measured before it."""
+    from . import trace
     whys, out, since = _whys(d), [], 0
     system = [i for i, r in enumerate(rows) if r.get("change")]
     for c, i in enumerate(system):
         out.append({"row": i, "what": rows[i]["cmd"], "kind": "system", "why": [w for w in whys if w["kind"] == "system" and w["at"][1] == c]})
     for p in sorted(d.glob("v[0-9]*.json"))[1:]:
         v, doc = int(p.stem[1:]), read_json(p) or {}
+        if trace.only_built(d, v):
+            continue  # what a compiler wrote is no change
         i = next((k for k, r in enumerate(rows) if r["version"] >= v), len(rows))
-        out.append({"row": i, "what": ", ".join(f"{f} ({how})" for f, how in (doc.get("changed") or {}).items()), "kind": "file", "version": v, "why": [w for w in whys if w["kind"] == "file" and w["at"][0] == v - 1]})
+        out.append({"row": i, "what": ", ".join(f"{f} ({how})" for f, how in (doc.get("changed") or {}).items()), "kind": "file", "version": v, "files": list(doc.get("changed") or {}), "new": all(how == "added" for how in (doc.get("changed") or {}).values()), "why": [w for w in whys if w["kind"] == "file" and w["at"][0] == v - 1]})
     out.sort(key=lambda x: x["row"])
     for x in out:
         x["parts"], x["by"] = _sized(rows, x["row"], since)
         since = x["row"] if x["parts"] else since
         x["text"] = "\n".join(dict.fromkeys(w["text"] for w in x["why"] if w.get("text"))) or None
+        if says_larger(x["parts"], x["text"]):
+            x["parts"], x["by"] = [], []
+    for n, x in enumerate(out):  # a plan for several changes stands before the first of them
+        stems = {Path(f).stem.lower() for f in x.get("files") or []}
+        early = next((k for k in range(n - 1, -1, -1) if out[k]["text"] and "before" not in out[k] and any(len(s) > 2 and re.search(rf"\b{re.escape(s)}\b", out[k]["text"].lower()) for s in stems)), None) if not x["text"] else None
+        if early is not None:
+            x.update(text=out[early]["text"], before=early + 1)
     return out
 
 
@@ -435,7 +464,10 @@ def section(d: Path, rows: list[dict]) -> list[str]:
             L += [f"### Measured before change {n}", "", *_table(have, x["by"])]
         L += [f"### Change {n}: {short(x['what'], 400)}", ""]
         if x["text"]:
-            L += [f"Reason{', given when it was asked for' if any(w.get('asked') for w in x['why']) else ''}:", "", *_quote(x["text"]), ""]
+            when = ", given when it was asked for" if any(w.get("asked") for w in x["why"]) else f", given before change {x['before']}, where it names this file" if x.get("before") else ""
+            L += [f"Reason{when}:", "", *_quote(x["text"]), ""]
+        elif x.get("new"):
+            L += ["It only adds files, so no reason was asked for.", ""]
         else:
             L += ["**Reason: missing.** " + ("Claude's words could not be read." if any(w.get("unread") for w in x["why"]) or not x["why"] else "Claude gave none before the change."), ""]
         hit = [k for k, p in enumerate(have) if x["text"] and _named(p["name"], x["text"])]
@@ -791,8 +823,8 @@ def again(m: Mission, d: Path, rows: list[dict], n: int | None = None) -> tuple[
             if n is not None and done > n:
                 break
             out.append({"change": done, "run": r["cmd"], "cwd": r.get("cwd"), "gave": r.get("pairs") or {}, "undone": r.get("undone")})
-        elif not trace.ACTS.search(r["cmd"]) and (r.get("values") or r.get("parts") or r.get("quantities")) or "ms" in r and versions_of(d) and r["key"] == best:
-            out.append({"run": r["cmd"], "cwd": r.get("cwd"), "gave": r.get("values") or {}, "ms": r.get("ms")})
+        elif not trace.ACTS.search(r["cmd"]) and (r.get("values") or r.get("parts") or r.get("quantities")) or ("ms" in r or "line_ms" in r) and versions_of(d) and r["key"] == best:
+            out.append({"run": r.get("again") or r["cmd"], "cwd": r.get("cwd"), "gave": r.get("values") or {}, "ms": r.get("ms")})
     if any(x.get("run") and GONE in x["run"] for x in out):
         stop.append("a command held a password or key, which is not stored: put yours in its place")
     if any(len(x.get("run") or "") >= 3990 for x in out):
@@ -829,8 +861,23 @@ def script(m: Mission, d: Path, steps: list[dict]) -> str:
         gave = _gave(x)
         L.append(f"echo {shlex.quote(head + (': printed then: ' + gave if gave else ''))}")
         at = f'cd "$work{"/" + x["cwd"] if x.get("cwd") else ""}"'
-        L += [f'( {at} && from={shlex.quote(str(root))} && run={shlex.quote(x["run"])} && bash -c "${{run//"$from"/"$work"}}" )  # the folder of then is replaced by the one of now', ""] if str(root) in x["run"] else [f'( {at} && {x["run"]}', ")", ""]
-    return "\n".join(L) + "\n"
+        ends = ' || echo "   ended with code $?"'
+        if not _whole_command(x["run"]):
+            L += ["echo '   left out: the record does not hold this command whole'", *["# " + t for t in x["run"].splitlines()], ""]
+        elif str(root) in x["run"]:
+            L += [f'( {at} && from={shlex.quote(str(root))} && run={shlex.quote(x["run"])} && bash -c "${{run//"$from"/"$work"}}" ){ends}  # the folder of then is replaced by the one of now', ""]
+        else:
+            L += [f'( {at} && bash -c {shlex.quote(x["run"])} ){ends}', ""]
+    return "\n".join([*L, "exit 0"]) + "\n"
+
+
+def _whole_command(cmd: str) -> bool:
+    """Can a shell read it? A command that was cut or cleaned for the record may have lost a quote or the end of a here-document."""
+    try:
+        r = subprocess.run(["bash", "-n", "-c", cmd], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    return r.returncode == 0 and "here-document" not in r.stderr
 
 
 def copy(m: Mission, d: Path, steps: list[dict], to: Path) -> list[str]:
@@ -843,7 +890,7 @@ def copy(m: Mission, d: Path, steps: list[dict], to: Path) -> list[str]:
     if to.exists() and any(to.iterdir()):
         raise ValueError(f"{to} is not empty")
     to.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for name, n in [("original", 0)] + [(f"{x['files']:03d}", x["files"]) for x in steps if "files" in x] if versions_of(d) else []:
+    for name, n in [("original", 0)] + [(f"{x['files']:03d}", x["files"]) for x in steps if "files" in x]:
         doc = read_json(d / f"v{n:03d}.json") or {}
         for f, row in doc.get("files", {}).items():
             if n and f not in (doc.get("changed") or {}):

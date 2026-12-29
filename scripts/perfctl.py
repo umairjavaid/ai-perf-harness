@@ -1118,7 +1118,7 @@ def cmd_reproduce(a, m: Mission):
             have = proof.changes(d, trace.rows(d))
             n = max((i for i, x in enumerate(have, 1) if (x["version"] <= v["to"][0] if x["kind"] == "file" else sum(y["kind"] == "system" for y in have[:i]) <= v["to"][1])), default=None) if v.get("to") else None
         steps, stop = proof.again(m, d, trace.rows(d), n)
-        if not steps:
+        if not steps and not a.to:
             sys.exit("perfctl: refused: this record holds no command that measured or changed something, so there is nothing to repeat")
         try:
             folder = Path(a.to).resolve() if a.to else None
@@ -3555,14 +3555,15 @@ def cmd_finish(a, m: Mission):
     trace.look(m, d)
     if not trace.changed_here(d):
         sys.exit("perfctl: no program file here differs from the original, so there is nothing to compare. The record of a system closes by itself when you end your turn")
-    if not a.at_stop and (a.less or "").strip().lower() != "none":
-        sys.exit("perfctl: does the new version skip, shorten, sample or store any work that the original did? If not, add --less none. If it does, put that work back, or ask the user: only they can drop it")
+    if a.less and a.less.strip().lower() != "none":
+        sys.exit("perfctl: work of the original was dropped. Put it back, or ask the user: only they can drop it")
     cmd = a.run or trace.command(d)[0]
     if not cmd:
         sys.exit("perfctl: name the command to make faster with --run")
     _refuse_live(m, cmd, "--run")
     if a.run and (start := trace.start_with(d, a.run)):
-        sys.exit(f"perfctl: the original was measured with `{start}`, and `{a.run}` never ran on it. Compare with the command that printed the start, or a part of your change may stay out of the comparison: --run {shlex.quote(start)}. If yours is the right one, send the same line again")
+        print(f"perfctl: the original was measured with `{start}`, and `{a.run}` never ran on it, so the versions are compared with the first. If yours is the right one, send the same line again", file=sys.stderr)
+        cmd = start
     if re.match(r"[A-Za-z_]\w*=\S*\s", cmd):
         cmd = "env " + cmd
     writes = {f for v in (read_json(d / "results.json") or {}).values() for f in v}
@@ -3574,6 +3575,9 @@ def cmd_finish(a, m: Mission):
     build, at = (a.build, trace.ran_in(m, d, a.build)) if a.build and a.build != "none" else (trace.built_by(m, d) or (None, ".")) if compiled and not a.build else (None, ".")
     if build:
         a.build = build if at == "." and "&&" not in build else f"bash -c {shlex.quote(f'cd {shlex.quote(at)} && {build}')}"
+    if compiled and not a.build and not any(trace.COMPILES.search(p) for r in trace.rows(d) for p, _ in trace._pieces_at(m, r)):
+        a.build = "none"
+        print(f"perfctl: {compiled[0]} takes effect only after a build, and no build was seen here, so the measured command has to build it itself. If it does not: --build \"<command that compiles it>\"", file=sys.stderr)
     if compiled and not a.build:
         sys.exit(f"perfctl: {compiled[0]} takes effect only after a build, so add --build \"<command that compiles it>\", or --build none if the measured command compiles it itself")
     last, doc = trace.versions(d), read_json(d / "begun.json") or {}
@@ -3585,7 +3589,7 @@ def cmd_finish(a, m: Mission):
     lower = a.better != "higher" and not (a.metric and not a.better and light.RATE.search(a.metric))
     target = fields.target(doc.get("wanted"), a.metric or "wall_seconds", a.unit or (None if a.metric else "s"), not lower)
     build = ["--build", a.build] if a.build else []
-    stated = "nobody stated it: perfctl compared the versions by itself, and only their answers show it" if a.at_stop else "stated by Claude with --less none"
+    stated = "nobody stated it: only the compared answers show it" if a.at_stop or not a.less else "stated by Claude with --less none"
     write_json(d / "lent.json", {"back_to": last, "pid": os.getpid()})
     try:
         trace.give_way(m, "`perfctl finish` compares its versions in a mission of their own")
@@ -3652,7 +3656,9 @@ def _finished(a, m: Mission, d: Path, last: int, todo: list, cmd: str) -> None:
     if flags.on("proof"):
         from aiperf import steps
         steps.write(m)
-    doubt = read_json(d / "start-doubt.json")
+    doubt = read_json(d / "start-doubt.json") or trace.disagrees(m, d, final.get("times_better"), cmd)
+    if not a.at_stop and not a.less:
+        L.append("- Does the new version skip, shorten, sample or store work that the original did? If so, tell the user")
     text = "\n".join([f"Result: {head}.", *([f"Doubt, tell the user: {doubt}."] if doubt else []), *L, *[f"{x}." for x in (met, where) if x], f"Report: {m.root / 'reports' / 'report.md'}"])
     if flags.on("checker") and not a.at_stop:
         text += "\n" + trace.check_call(m)

@@ -375,9 +375,13 @@ def _patched(cmd: str, cwd: str) -> list[Path]:
 
 
 def _is_program(m: Mission, p: Path) -> bool:
-    """A file of the program that is there already: a new one is most often a benchmark or a note."""
+    """A file of the program that is there already: a new one is most often a benchmark or a note, and a binary is what a compiler writes."""
     if not p.is_file() or not shellwrite.is_project_code(p, m):
         return False
+    if p.suffix in MADE:
+        with contextlib.suppress(OSError), p.open("rb") as f:
+            if b"\0" in f.read(4096):
+                return False
     if p.suffix.lower() not in snapshot.DATA | {".md", ".txt", ".log"}:
         return True
     d, rel = folder(m), shellwrite.rel_to(p, snapshot.project(m))
@@ -447,12 +451,12 @@ def _in_its_setting(cmd: str) -> str:
     return "bash -c " + shlex.quote(" && ".join([*sets, runs[0]]))
 
 
-PREPARES = re.compile(r"(?:cd|pushd|popd|set|unset|alias|mkdir|git|cmake|ctest|meson|(?:\S*/)?configure|autoreconf|(?:python[\d.]*\s+-m\s+)?pip3?|uv|npm|yarn|apt(?:-get)?|conda)(?=\s|$)")
+PREPARES = re.compile(r"(?:cd|pushd|popd|set|unset|alias|mkdir|git|cmake|ctest|meson|(?:\S*/)?configure|autoreconf|(?:python[\d.]*\s+-m\s+)?pip3?|uv|npm|yarn|apt(?:-get)?|conda|true|false|exit|sleep|wait|rm|cp|mv|ln|touch|chmod|kill|pkill|diff|cmp|md5sum|sha\d+sum)(?=\s|$)")  # beside a run, not the run
 STDIN = re.compile(r"(?:\S*/)?(?:python[\d.]*|bash|sh|zsh)(?:\s+-)?\s*$")
 
 
-def _ran_after(cmd: str, changed: list, cwd: str, root: Path) -> tuple[str, bool] | None:
-    """(the last command of a line that ran after the line had changed these files, was it the only one that ran). None when the change came last, or when one command did both."""
+def _ran_after(cmd: str, changed: list, cwd: str, root: Path) -> tuple[str, bool, str] | None:
+    """(the last command of a line that ran after the line had changed these files, was it the only one that ran, the line without its changes). None when the change came last, or when one command did both."""
     pieces, edits, runs = nudge._pieces(shellwrite._split_heredocs(cmd)[0]), [], []
     paths = [(root / f).resolve() for f in changed]
     for i, p in enumerate(pieces):
@@ -468,7 +472,9 @@ def _ran_after(cmd: str, changed: list, cwd: str, root: Path) -> tuple[str, bool
     last = nudge._without_reader(pieces[runs[-1]])
     sets = [p for p in pieces[:runs[-1]] if SETS.match(p)]
     whole = "bash -c " + shlex.quote(" && ".join([*sets, last])) if sets and not re.search(r"[$`]", " ".join([*sets, last])) else last
-    return whole, len(runs) == 1 and not nudge.LOOP.search(cmd) and not any(COMPILES.match(p) for p in pieces)
+    kept = [p for i, p in enumerate(pieces) if i not in edits or COMPILES.match(p)]
+    again = whole if nudge.LOOP.search(cmd) or not all(p.count("(") == p.count(")") for p in kept) else " && ".join(kept)
+    return whole, len(runs) == 1 and not nudge.LOOP.search(cmd) and not any(COMPILES.match(p) for p in pieces), again
 
 
 def after(m: Mission, data: dict) -> str | None:
@@ -494,12 +500,13 @@ def after(m: Mission, data: dict) -> str | None:
         result = {**result, **{k: fields.without_options(fields.unquoted(str(result[k]), goal)) for k in ("stdout", "stderr") if result.get(k)}} if isinstance(result, dict) else fields.without_options(fields.unquoted(str(result or ""), goal))
     _look_or_say(m, d, cmd, data.get("cwd"))
     inner, alone_ = nudge._the_one(cmd) or _in_its_setting(cmd) or cmd, True
+    again = None
     if _still_original(d, versions(d)):
         state = (0, state[1])
     elif versions(d) > state[0] and (ran := _ran_after(cmd, list(version(d, versions(d))["changed"]), data.get("cwd") or ".", snapshot.project(m))):
-        (inner, alone_), state = ran, (versions(d), state[1])  # the line changed the program and then ran it: its numbers are those of the changed one
+        (inner, alone_, again), state = ran, (versions(d), state[1])  # the line changed the program and then ran it: its numbers are those of the changed one
     if inner == cmd and any(COMPILES.match(p) for p in nudge._pieces(cmd)) and (ran := _ran_after(cmd, [], data.get("cwd") or ".", snapshot.project(m))):
-        inner, alone_ = ran  # it built the program and ran it
+        inner, alone_, _ = ran  # it built the program and ran it
     change = not outputs.only_says(cmd.split()) and changes_system(cmd)
     plain = nudge._measures(cmd, result)[0]
     found = {} if change else nudge._found(result, cmd)
@@ -508,7 +515,7 @@ def after(m: Mission, data: dict) -> str | None:
     own = fields.pairs(nudge.said(result)[:20000]) if change else {}  # some systems measure around a change themselves
     row = {"at": now_iso(), "cmd": likely(cmd)[:4000], "key": likely(key(plain or inner))[:4000], "version": state[0], "changes": state[1],
            **({"ms" if alone_ else "line_ms": round((time.time() - began["t"]) * 1000)} if mine and not (data.get("tool_input") or {}).get("run_in_background") else {}),
-           **({"change": True} if change else {}), **({"values": dict(list(found.items())[:40])} if found else {}), **({"pairs": dict(list(own.items())[:20])} if own else {}), **({"undone": True} if change and UNDONE.search(nudge.said(result)) else {}), "said": _short(likely(told))}
+           **({"again": likely(again)[:4000]} if again else {}), **({"change": True} if change else {}), **({"values": dict(list(found.items())[:40])} if found else {}), **({"pairs": dict(list(own.items())[:20])} if own else {}), **({"undone": True} if change and UNDONE.search(nudge.said(result)) else {}), "said": _short(likely(told))}
     ran = _OUR_RUN.search(typed)
     if ran and ran.group(1) in ("profile", "where", "measure"):  # the profiler slows the program down, and `measure` runs it several times
         row.pop("ms", None)
@@ -689,8 +696,42 @@ _OUR_RUN = re.compile(r"perfctl(?:\.py)?[\"']?\s(?:.*?\s)?(guard|profile|where|t
 PRINTS = {"scenario", "skill", "agent", "how", "roster", "routes", "checklist", "flags", "status", "next", "steps", "commands"}  # these only tell something, so what they said can be had again
 
 
+def without_comments(cmd: str) -> str:
+    """The line without what a shell ignores (`# run it again`), which would hide the one command that measures. Quotes and here-documents stay as they are."""
+    if "#" not in cmd:
+        return cmd
+    out, quote, i, waits = [], "", 0, []
+    while i < len(cmd):
+        c = cmd[i]
+        if c == "\\" and quote != "'":
+            out.append(cmd[i:i + 2])
+            i += 2
+            continue
+        if c in "'\"" and quote in ("", c):
+            quote = "" if quote else c
+        elif not quote and c == "#" and (i == 0 or cmd[i - 1] in " \t\n;&|("):
+            i = end if (end := cmd.find("\n", i)) >= 0 else len(cmd)
+            continue
+        elif not quote and (doc := shellwrite.HEREDOC.match(cmd, i)):
+            waits.append(doc.group(2))
+            out.append(doc.group())
+            i = doc.end()
+            continue
+        out.append(c)
+        i += 1
+        if c == "\n" and not quote:
+            for word in waits:
+                end = re.compile(rf"^[ \t]*{re.escape(word)}[ \t]*$", re.M).search(cmd, i)
+                stop = end.end() if end else len(cmd)
+                out.append(cmd[i:stop])
+                i = stop
+            waits = []
+    return "".join(out).strip()
+
+
 def _spelled_out(cmd: str) -> str:
-    """`P=/x/perfctl.py; python3 $P scenario y` with the path in its place."""
+    """`P=/x/perfctl.py; python3 $P scenario y` with the path in its place, and without comments."""
+    cmd = without_comments(cmd)
     for name, *values in re.findall(r"(?:^|[;&\n]|\bexport)\s*([A-Za-z_]\w*)=(?:\"([^\"]*)\"|'([^']*)'|([^\s;&\"']+))", cmd):
         value = "".join(values)
         if "perfctl" in value or "aiperf" in value:
@@ -896,10 +937,40 @@ def result_file(d: Path, cmd: str) -> str | None:
 MADE = {"", ".o", ".so", ".a", ".d", ".exe", ".class", ".pyd"}  # what a compiler writes: a version with nothing else is the original
 
 
+def only_built(d: Path, n: int) -> bool:
+    """Did only a compiler's output appear in version n?"""
+    first, changed = version(d, 0)["files"], version(d, n)["changed"]
+    return bool(changed) and all(Path(f).suffix in MADE and f not in first for f in changed)
+
+
 def _still_original(d: Path, n: int) -> bool:
-    """Has nothing but a compiler's output appeared up to version n? Then the original was built, and what runs is the original."""
-    first = version(d, 0)["files"]
-    return all(Path(f).suffix in MADE and f not in first for k in range(1, n + 1) for f in version(d, k)["changed"])
+    """Has nothing else appeared up to version n? Then the original was built, and what runs is the original."""
+    return all(only_built(d, k) for k in range(1, n + 1))
+
+
+def disagrees(m: Mission, d: Path, times: float | None, cmd: str | None) -> str | None:
+    """Claude's own first and last run of the measuring command against the comparison in turn. More than a third apart, one of the two is about something else."""
+    mine = [r for r in rows(d) if r["key"] == key(cmd or "") and not r.get("change")]
+    first, last = [r for r in mine if not r["version"]], [r for r in mine if r["version"] == versions(d)]
+    if not times or not first or not last or first[0] is last[-1]:
+        return None
+    a, b = first[0], last[-1]
+    metric = (m.raw().get("slo") or {}).get("outcome_metric")
+    names = [k for k, v in (a.get("values") or {}).items() if k in (b.get("values") or {}) and fields.kind(k, v.get("unit")) in ("time", "rate")]
+    if metric in (a.get("values") or {}) and metric in (b.get("values") or {}) or len(names) == 1:
+        k = metric if metric in (a.get("values") or {}) and metric in (b.get("values") or {}) else names[0]
+        x, y, what = a["values"][k]["value"], b["values"][k]["value"], k
+        rate = fields.kind(k, a["values"][k].get("unit")) == "rate"
+    elif min(a.get("ms") or 0, b.get("ms") or 0) >= 500:
+        x, y, what, rate = a["ms"] / 1000, b["ms"] / 1000, "seconds", False
+    else:
+        return None
+    if x <= 0 or y <= 0:
+        return None
+    own = y / x if rate else x / y
+    if max(own, times) <= 4 / 3 * min(own, times):
+        return None
+    return f"Claude's own runs of `{proof.short(cmd, 160)}` went from {x:.4g} to {y:.4g} ({what}), {own:.3g} times, and the comparison in turn found {times:.3g} times. They differ by more than a third, so do not take either as proven"
 
 
 def judged(d: Path, cmd: str | None) -> list[int]:
