@@ -100,7 +100,7 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
         put(name, **got) if got else put(name, "missing", why)
 
     name_known = metric and (trace.course(m, session) or m.baseline())
-    put("goal", "done", metric=metric, direction=slo.get("direction"), target=slo.get("target"), user_wrote=slo.get("user_wrote")) if name_known else else_told("goal", "AIPERF recognised no printed number that the goal names")
+    put("goal", "done", metric=metric, direction=slo.get("direction"), target=None if slo.get("nobody_named_a_number") else slo.get("target"), user_wrote=slo.get("user_wrote")) if name_known else else_told("goal", "AIPERF recognised no printed number that the goal names")
     good = proof._goodput(rows)
     put("goodput", "done", numbers=good) if not good.startswith("**not") else else_told("goodput", good.replace("**", ""))
     before = [r for r in rows[:first] if not r.get("change")]
@@ -114,7 +114,7 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
     else:
         else_told("baseline", "AIPERF recognised no measurement of the number before the first change" + ("; what the user said about it is no measurement" if re.search(r"\d", str(raw.get("goal_in_the_users_words") or "")) else ""))
     got, by = proof._sized(rows, first, 0)
-    if len(got) > 1:
+    if len(got) > 1 or got and proof.CODE.search(got[0]["name"]):  # a profile may show one function alone
         put("split", "done", parts=[{"part": p["name"], "size": proof._size(p)} for p in got[:10]], printed_by=by[:4])
         put("ranking", "done", largest=got[0]["name"], candidates=candidates(d, rows)[:10])
     else:
@@ -139,7 +139,7 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
         else:
             put("check", "missing", "no change was compared yet")
         bad, itself, undone = _still_there(verdicts)
-        by_code = trace._program(d) and bool(verdicts) and not any(v.get("traced") for v in verdicts)
+        by_code = trace._program(d) and bool(verdicts) and not any(v.get("trace") for v in verdicts)
         if verdicts and (not bad or by_code):
             helped = [str(v.get("iteration")) for v in verdicts if v.get("verdict") == "accept"]
             says = [f"change {', '.join(helped)} helped and was kept"] * bool(helped) + [f"the system took change {', '.join(itself)} back itself"] * bool(itself) + [f"a later command undid change {', '.join(undone)}, by its name"] * bool(undone)
@@ -149,7 +149,7 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
             if bad and out["keep"]["state"] == "stated":
                 out["keep"]["evidence"] = {"not_seen": f"no command that takes back change {', '.join(str(v.get('iteration')) for v in bad)} was seen"}
         led = m.ledger()
-        put("gains", "done", each_pct=[r["gain_pct"] for r in led if r["verdict"] == "accept"], times_better=trace.gain(m) if not by_code else (raw.get("final_check") or {}).get("times_better")) if led else put("gains", "missing" if not verdicts else "not_measured", "no change has a before and an after")
+        put("gains", "done", each_pct=[r["gain_pct"] for r in led if r["verdict"] == "accept"], times_better=trace.gain(m) if not by_code else (raw.get("final_check") or {}).get("times_better"), measured="as the commands printed it" if not by_code else "the original and the best version ran in turn, under the same limits") if led else put("gains", "missing" if not verdicts else "not_measured", "no change has a before and an after")
         hard = [n for n, x in enumerate(todo, 1) if proof.MORE_HARDWARE.search(re.sub(r"[_-]", " ", x["what"]))]
         else_told("hardware", f"change {', '.join(map(str, hard))} adds hardware by its name, and nobody said why software was not enough") if hard else put("hardware", "done", how="no change adds hardware, by their names")
     seen, words = read_json(d / "sources.json") or [], str(read_json(d / "last-words.json") or "")

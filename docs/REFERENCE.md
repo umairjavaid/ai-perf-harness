@@ -30,7 +30,7 @@ As a plugin, the commands carry its name: `/aiperf:perf`, `/aiperf:perf-status` 
 | `/perf` is typed | opens a mission in mode `trace` with your words as the goal and your number as the target, and copies the program's files |
 | before a command | notes the time, and stores a new version when files changed |
 | after a command | notes how long it took and the numbers it printed; when the same command ran before the last change, one line with both numbers |
-| the turn ends, a program changed | `perfctl finish`: the original and the changed versions in turn, answers compared, best version kept, report. For a quick program the hook runs it (flag `trace_loop`, at most three times for one request); otherwise Claude is asked once |
+| the turn ends, a program changed | `perfctl finish`: the original and the changed versions in turn, answers compared, best version kept, report. For a quick program the hook runs it (flag `trace_loop`, at most three times for one request), also when it has to be compiled first. Otherwise the numbers that one command printed on the original and on the last version close the record, and the report says that they were not run in turn. Only without such numbers is Claude asked once |
 | the turn ends, a system changed | a verdict for each change from what the system printed before and after it. perfctl repeats nothing there, and a change without numbers is "not judged" |
 | the turn ends, nothing changed | closes the record with Claude's last words as the reason |
 
@@ -180,7 +180,7 @@ Single stages (inventory, baseline, profile, diagnose, plan, verify, one kernel)
 | `perfctl measure` | the baseline if there is none, the before profile and its breakdown, in one command |
 | `perfctl try [--judge]` | before and after runs in turn, the after profile, the mechanism metric and the verdict, in one command |
 | `perfctl close` | end a finished mission: status, memory and report |
-| `perfctl finish [--command C] [--output F] [--less none\|"what"]` | after `/perf`: compare the original and the changed versions in turn, check the answer, write the report |
+| `perfctl finish [WHAT] [--run C] [--output F] [--less none\|"what"]` | after `/perf`: compare the original and the changed versions in turn, check the answer, write the report |
 | `perfctl review` | the finished record, for an agent or person who did not do the work |
 | `perfctl agent [name]` | print an agent's instructions, or the list; agents are called through the one entry `specialist` |
 | `perfctl skill [name ...]`, `perfctl how` | print skills, or their list; print the light route step by step |

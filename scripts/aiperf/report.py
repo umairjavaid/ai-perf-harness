@@ -174,7 +174,7 @@ def build(m: Mission) -> str:
     check = mi.get("final_check")
     if check:
         L.append(f"- **Closing comparison**: the original and the final version ran once more in turn: {_fmt(check['original'], unit)} and "
-                 f"{_fmt(check['best'], unit)}, {check['times_better']} times better.")
+                 f"{_fmt(check['best'], unit)}, {check['times_better']} times better. This is the total of the record: both ran under perfctl's limits and at low priority, so a run by hand can take less time.")
     recipe = read_json(m.root / "recipes" / "main.json", {}) or {}
     if mi.get("mode") == "light" and light.answer_changed(m, recipe):
         L.append(f"- **Answer check**: {light.answer_changed(m, recipe).split('. Say ')[0]}.")

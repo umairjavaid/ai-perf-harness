@@ -44,6 +44,7 @@ def main():
         return
     m = mission_for(data)
     trace.recover(m)
+    trace.woke(m, data.get("session_id"))  # a command whose end no hook saw
     if trace.on(m, data.get("session_id")):
         back, line = trace.stop(m, data.get("session_id"), str(data.get("last_assistant_message") or ""), bool(data.get("stop_hook_active")), data.get("transcript_path"))
         if back:

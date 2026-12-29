@@ -247,9 +247,59 @@ def table_parts(text: str) -> list[dict]:
                     out.append({"name": b[0][:100], **got})
     return out
 
+CALLGRIND = re.compile(r"^\s*[\d,]+(?:\s+\(\s*([\d.]+)%\))?(?:\s+[\d,.]+(?:\s+\(\s*[\d.]+%\))?)*\s+([^\s:]*[^:\s]):([A-Za-z_~<(][^\[]*?)(?:\s+\[[^\]]*\])?\s*$")
+GPROF = re.compile(r"^\s*(\d+\.\d+)\s+\d+\.\d+\s+(\d+\.\d+)\s+(?:\d+\s+(?:[\d.]+\s+[\d.]+\s+)?)?([A-Za-z_~<].*?)\s*$")
+PPROF = re.compile(r"^\s*(\d[\d.]*)\s?([a-zA-Z\u00b5]*)\s+(\d[\d.]*)%\s+[\d.]+%\s+\d[\d.]*\s?[a-zA-Z\u00b5]*\s+[\d.]+%\s+(\S.*?)\s*$")
+LINES = re.compile(r"^\s*(\d+)\s+\d+\s+[\d.]+\s+[\d.]+\s+(\d+(?:\.\d+)?)\s{2,}(\S.*?)\s*$")
+
+
+def profiler_parts(text: str) -> list[dict]:
+    """The rows of callgrind_annotate, gprof, pprof (Go and gperftools) and line_profiler. Their heads are known, so no name has to be judged."""
+    kind, out, total, of, scale, where = None, [], None, None, 1.0, ""
+    for line in text.splitlines():
+        if re.match(r"\s*Ir\b.*\bfile:function", line):
+            kind = "callgrind"
+        elif re.match(r"\s*%\s+cumulative\s+self\b", line):
+            kind = "gprof"
+        elif re.match(r"\s*flat\s+flat%\s+sum%", line) or re.match(r"\s*\d+\s+[\d.]+%\s+[\d.]+%\s+\d+\s+[\d.]+%\s+\S", line) and not kind:
+            kind = "pprof"
+        elif re.match(r"\s*Line #\s+Hits\s+Time", line):
+            kind = "lines"
+        elif re.match(r"--\s+(?:Auto|User)-annotated source|\s*Call graph\b|\s*granularity:", line):
+            kind = None
+        if got := re.search(r"([\d,]+)(?:\s+\([\d. ]+%\))?.*\bPROGRAM TOTALS", line):
+            total = float(got.group(1).replace(",", ""))
+        if got := re.match(r"\s*Total time:\s*([\d.e-]+)\s*s\b", line):
+            of = float(got.group(1))
+        if got := re.match(r"\s*Function:\s*(\S+)", line):
+            where = got.group(1)
+        got = CALLGRIND.match(line)
+        if got and (kind == "callgrind" or got.group(1)) and "PROGRAM TOTALS" not in line:
+            n = float(re.match(r"\s*([\d,]+)", line).group(1).replace(",", ""))
+            share = float(got.group(1)) if got.group(1) else 100 * n / total if total else None
+            if share and share <= 100:
+                out.append({"name": f"{got.group(3).strip()} ({got.group(2).rsplit('/', 1)[-1]})", "share": share})
+        elif kind == "gprof" and (got := GPROF.match(line)):
+            out.append({"name": got.group(3), "s": float(got.group(2)), "share": float(got.group(1))})
+        elif kind == "pprof" and (got := PPROF.match(line)):
+            unit = {"": None, "mins": 60.0, "min": 60.0}.get(got.group(2), fields.LONG.get(fields.WORD.get(got.group(2), got.group(2))))
+            out.append({"name": got.group(4), **({"s": float(got.group(1)) * unit} if unit else {}), "share": float(got.group(3))})
+        elif kind == "lines" and (got := LINES.match(line)):
+            out.append({"name": f"line {got.group(1)}{' of ' + where if where else ''}: {got.group(3)}", **({"s": of * float(got.group(2)) / 100} if of else {}), "share": float(got.group(2))})
+    seen: dict = {}
+    for p in out:
+        if p["share"] > 0:
+            seen.setdefault(p["name"][:100], dict(p, name=p["name"][:100]))
+    if len({n.split(":")[0].rsplit(" of ", 1)[-1] for n in seen if n.startswith("line ")}) > 1:  # several functions, each with its own whole
+        seen = {k: {x: y for x, y in v.items() if x != "share" or "s" not in v} for k, v in seen.items()}
+    return list(seen.values()) if len(seen) > 1 or seen and kind else []
+
+
 def parts(text: str, values: dict, metric: str | None) -> list[dict]:
     """The parts that an output gives a size for: rows of a profile, shares, and times beside the whole. Largest first, seconds before shares."""
     text = "\n".join(x[:1000] for x in text.splitlines()[:4000])
+    if known := profiler_parts(text):
+        return order(known)[:15]
     out = {p["name"]: {k: v for k, v in p.items() if k != "name"} for p in table_parts(text)}
     tabled = [set(fields.tokens(re.sub(r"\W+", "_", k))) for k in out]
     again_ = lambda k: any(set(fields.tokens(re.sub(r"\W+", "_", k))) <= x for x in tabled)  # noqa: E731  the same row, read a second time
@@ -271,7 +321,7 @@ def parts(text: str, values: dict, metric: str | None) -> list[dict]:
         values = dict(values, **{k: {"value": statistics.median(x[0] for x in v), "unit": v[0][1]} for k, v in often.items()})
     for k, v in values.items():
         of, size = fields._size(v["value"], k, v.get("unit"))
-        if k == metric or size <= 0 or fields.PAST.search(k) or not _is_part(k, of == "share") or again_(k):
+        if k == metric or k.startswith("function_calls") or size <= 0 or fields.PAST.search(k) or not _is_part(k, of == "share") or again_(k):
             continue
         if of == "time":
             out.setdefault(k, {"s": size, **({"share": 100 * size / whole[1]} if whole[0] == "time" and 0 < size <= whole[1] else {})})
@@ -511,7 +561,7 @@ def six(m: Mission, d: Path, rows: list[dict]) -> list[str]:
     hard = [str(n) for n, x in enumerate(todo, 1) if MORE_HARDWARE.search(re.sub(r"[_-]", " ", x["what"]))]
     kept = [r for r in led if r["verdict"] == "accept"]
     metric, unit = slo.get("outcome_metric") or "", slo.get("unit")
-    times = (kept[-1]["after"] / kept[0]["before"] if slo.get("direction") == "higher" else kept[0]["before"] / kept[-1]["after"]) if kept and kept[0].get("before") and kept[-1].get("after") else None
+    times = (m.raw().get("final_check") or {}).get("times_better") or (kept[-1]["after"] / kept[0]["before"] if slo.get("direction") == "higher" else kept[0]["before"] / kept[-1]["after"]) if kept and kept[0].get("before") and kept[-1].get("after") else None
     per_work = fields.kind(metric, unit) == "rate" or bool(re.search(r"step|epoch|train|batch|job|wall|benchmark|program|total", metric, re.I))
     price = PRICE.search(goal)
     cost = ("" if not times or times <= 1 else f" On the same machine the same work needs {100 / times:.0f}% of the machine time of before." if per_work else " The number is a latency, so it does not say what the work costs.")

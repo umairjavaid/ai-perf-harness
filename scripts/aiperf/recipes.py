@@ -205,7 +205,7 @@ def light(a, slo: dict, guards: list, inv: dict, root) -> dict:
     if guards and not a.metric:
         raise SystemExit("perfctl: --guard reads a field the command prints as JSON, so it needs --metric too")
     cmd = shlex.split(a.run)
-    recipe = {"name": "light-main", "device": device, "limits": limits, "timeout_s": a.timeout, "command": cmd, "cwd": "../..",
+    recipe = {"name": "light-main", "device": device, "limits": limits, "timeout_s": a.timeout, "command": cmd, "cwd": "../.." if not getattr(a, "cwd", None) or a.cwd == "." else f"../../{a.cwd}",
               "env": {"PYTHONPATH": "."}, "outcome_metric": metric, "unit": slo.get("unit"), "gpus": 0 if device == "cpu" else 1, "parse": parse,
               **({} if a.metric else {"repeat": 5}),
               **({"device_from": "inventory"} if device != "cpu" and not a.device else {})}  # nobody said that the program uses it: it is guarded as if it did

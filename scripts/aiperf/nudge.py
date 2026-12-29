@@ -59,8 +59,13 @@ WANTS = re.compile(r"\b(?:needs?|want\w*|must|should|target\w*|goal|make|get|bri
 WENT = re.compile(r"\b(?:went|gone|rose|risen|grew|grown|increased|dropped|fell|fallen|jumped|climbed|degraded|regressed|changed|moved|slowed)\b", re.I)  # "it went from 300 to 900 ms" is what happened
 
 
+# Digits that are no target: in a path or an address, and in the version of a language or a library.
+NO_TARGET = re.compile(r"\bhttps?://\S+|(?<!\w)(?:~|\.{1,2})?/[\w.@%+-][\w.@%+/-]*|\b(?:python|pypy|versions?|cuda|rocm|gcc|clang|cmake|pytorch|torch|numpy|node|java|jdk|golang|rust|ubuntu|debian|release)[\s-]*(?:[<>=~]=?\s*)?\d[\d.]*|\bc\+\+\s?\d+", re.I)
+
+
 def wanted(prompt: str) -> str | None:
     """The user's own words around a number that may be the target, such as "under 200 ms"."""
+    prompt = NO_TARGET.sub(lambda t: re.sub(r"\d", "x", t.group()), prompt)
     all_ = list(TARGET.finditer(prompt))
     before = lambda t: prompt[max(prompt.rfind(c, 0, t.start()) for c in ".;!?\n") + 1:t.end()]  # noqa: E731
     went = lambda t: t.group().lower().startswith("from")  # noqa: E731

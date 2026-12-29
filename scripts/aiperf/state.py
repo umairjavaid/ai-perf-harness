@@ -48,14 +48,20 @@ def now_iso() -> str:
 MISSION_NOTE = ".aiperf-mission"
 
 
+RECORD = ("mission.json", "status.jsonl", "trace", "history", "approvals", "declined")  # what makes a .perf folder more than a place for files
+
+
 def perf_dir(start: str | os.PathLike | None = None) -> Path:
     env = os.environ.get("PERF_DIR")
     if env:
         return Path(env)
     base = Path(start or os.getcwd()).resolve()
+    empty = None
     for p in [base, *base.parents]:
         if (p / ".perf").is_dir():
-            return p / ".perf"
+            if any((p / ".perf" / x).exists() for x in RECORD):
+                return p / ".perf"
+            empty = empty or p / ".perf"  # a folder that a command made for its profiles hides no record above it
         if p.name.startswith("aiperf-best-"):  # the best version's copy, made by snapshot.best_copy: its mission is the project's
             try:
                 note = p / MISSION_NOTE
@@ -64,7 +70,7 @@ def perf_dir(start: str | os.PathLike | None = None) -> Path:
                     return home
             except (OSError, AttributeError):
                 pass
-    return base / ".perf"
+    return empty or base / ".perf"
 
 
 def read_json(path: Path, default: Any = None) -> Any:

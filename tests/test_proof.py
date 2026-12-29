@@ -7,7 +7,7 @@ import unittest
 
 from test_trace import FAST, ROOT, SLOW, Base, p95
 
-from aiperf import fields, proof, steps, trace
+from aiperf import fields, nudge, proof, steps, trace
 from aiperf.state import read_json
 
 PROFILE = """         1200 function calls in 3.200 seconds
@@ -402,6 +402,193 @@ class TrialTest(ProofBase):
         edit = lambda: self.hook("pre_edit", tool_name="Write", tool_use_id="9", tool_input={"file_path": str(self.p / "app.py"), "content": FAST})  # noqa: E731
         self.assertIn("`split:`", edit().stderr)
         self.assertEqual(edit().returncode, 0)
+
+
+BUILT = "#include <stdio.h>\n#include <unistd.h>\nint main(void) {\n    usleep(%d);\n    puts(\"42\");\n    return 0;\n}\n"
+
+
+PROFILES = {
+    "callgrind": ("""Ir                      file:function
+--------------------------------------------------------------------------------
+8,000,000,000 (64.80%)  src/app.c:score_all [/home/u/app]
+2,000,000,000 (16.20%)  ./malloc/./malloc.c:_int_malloc [/usr/lib/libc.so.6]
+  900,000,000 ( 7.29%)  ???:std::map<int, int>::find(int const&) [/home/u/app]
+
+--------------------------------------------------------------------------------
+-- Auto-annotated source: src/app.c
+--------------------------------------------------------------------------------
+  1,000,000 ( 0.01%)    for (int i = 0; i < n; i++) x += a ? b:c;
+""", "score_all (app.c)", 64.8, 3),
+    "callgrind without shares": ("""10,000,000  PROGRAM TOTALS
+
+            Ir  file:function
+ 8,000,000  app.c:work [/tmp/app]
+ 1,000,000  ???:strlen [/lib/libc.so]
+""", "work (app.c)", 80, 2),
+    "gprof": ("""Each sample counts as 0.01 seconds.
+  %   cumulative   self              self     total
+ time   seconds   seconds    calls  ms/call  ms/call  name
+ 60.00      0.60     0.60     1000     0.60     0.60  score
+ 30.00      0.90     0.30        1   300.00   900.00  parse_line
+ 10.00      1.00     0.10                             main
+""", "score", 60, 3),
+    "pprof": ("""      flat  flat%   sum%        cum   cum%
+     3.00s 60.00% 60.00%      4.00s 80.00%  main.score
+     1.50s 30.00% 90.00%      1.50s 30.00%  runtime.mallocgc
+""", "main.score", 60, 2),
+    "line_profiler": ("""Total time: 1.5 s
+Function: f at line 3
+Line #      Hits         Time  Per Hit   % Time  Line Contents
+     4         1       1000.0   1000.0     66.7      a = g(x)
+     5         1        500.0    500.0     33.3      b = h(x)
+""", "line 4 of f: a = g(x)", 66.7, 2)}
+
+
+class ProfileTest(unittest.TestCase):
+    def test_the_tables_of_profilers_are_parts(self):
+        for name, (text, first, share, n) in PROFILES.items():
+            got = proof.parts(text, {}, None)
+            self.assertEqual((got[0]["name"], got[0]["share"], len(got)), (first, share, n), name)
+
+    def test_other_text_is_no_profile(self):
+        for text in ("12,000 rows read from data.csv:ok\n", "   10  50.0%  passed\n", "src/app.c:12: warning: unused\n", "2026-12-29 12:00:01 app:started\n1,204 (12.5%) users\n"):
+            self.assertEqual(proof.profiler_parts(text), [], text)
+
+
+class ClosedTest(ProofBase):
+    """What comes after the end of a job, and how a job ends."""
+
+    def closed(self):
+        (self.p / "app.py").write_text(SLOW)
+        self.perf("make app.py faster")
+        self.bash("python3 app.py")
+        self.edit("app.py", FAST, why="The loop takes most of the time because it adds in Python, so it goes first.")
+        self.edit("app.py", FAST)
+        self.bash("python3 app.py")
+        self.stop("done", again=True)
+        self.assertIn(self.m.status(), ("done", "stopped"))
+        return (self.p / ".perf/reports/report.md").read_text(), (self.p / ".perf/steps.json").read_text()
+
+    def test_later_commands_leave_the_closed_record_alone(self):
+        report, steps_ = self.closed()
+        self.assertIn("times better", report)
+        for c in ("python3 -c \"open('result.json','w').write('{}')\"", "cat .perf/reports/report.md > /dev/null; echo x > notes.md", "python3 app.py > out.txt", "printf 'print(1)' > show.py"):
+            self.bash(c)
+            self.stop("The result is in result.json.")
+        self.edit("answer.md", "text")
+        self.assertEqual(len(list((self.p / ".perf/trace").glob("[0-9]*"))), 1)
+        self.assertEqual((self.p / ".perf/reports/report.md").read_text().split("## Commands outside")[0], report.split("## Where the numbers")[0])
+        states = lambda t: [(s["step"], s["state"]) for s in json.loads(t)["steps"] if s["step"] not in steps.LAST]  # noqa: E731
+        self.assertEqual(states((self.p / ".perf/steps.json").read_text()), states(steps_))
+
+    def test_a_later_change_of_the_program_goes_on_from_the_closed_record(self):
+        self.closed()
+        self.bash("sed -i 's/3000000/3000000 + 0/' app.py")
+        d = trace.folder(self.m)
+        self.assertEqual((d.name, trace.versions(d), trace.version(d, 0)["files"]["app.py"]["sha"]), ("002", 2, trace.version(self.p / ".perf/trace/001", 0)["files"]["app.py"]["sha"]))
+
+    @unittest.skipUnless(shutil.which("gcc"), "no compiler")
+    def test_a_compiled_program_in_a_subfolder_is_compared_without_a_question(self):
+        (self.p / "src").mkdir()
+        (self.p / "src/app.c").write_text(BUILT % 400000)
+        self.perf("make src/app.c faster")
+        for wait in (400000, 100000):
+            if wait < 400000:
+                self.edit("src/app.c", BUILT % wait, why="The sleep takes most of the time because it waits for nothing, so it goes first.")
+                self.edit("src/app.c", BUILT % wait)
+            self.bash("cd src && gcc -O2 -o app app.c 2>&1")
+            self.bash("cd src && ./app")
+        out = self.stop("done", again=True)
+        self.assertIn("times better, the same answer", out.stdout + out.stderr)
+        self.assertEqual(len(list((self.p / ".perf/history").glob("*"))), 1)
+
+    def in_folder(self, folder, cmd, says=None):
+        """The same as `bash`, by a Claude whose shell stands in `folder`."""
+        self.n += 1
+        call = {"tool_name": "Bash", "tool_input": {"command": cmd}, "tool_use_id": str(self.n), "cwd": str(folder)}
+        self.says({"type": "tool_use", "id": str(self.n), "name": "Bash", "input": {"command": cmd}})
+        r = self.hook("pre_bash", **call)
+        if r.returncode:
+            return r
+        if says is None:
+            says = subprocess.run(cmd, shell=True, capture_output=True, text=True, cwd=folder, env=self.env).stdout
+        return self.hook("post_bash", tool_response={"stdout": says, "stderr": ""}, **call)
+
+    def test_a_whole_job_from_a_subfolder_with_an_empty_perf_folder_has_one_record(self):
+        w = self.p / "work"
+        w.mkdir()
+        (w / "app.py").write_text(SLOW)
+        self.perf("make work/app.py faster")
+        self.in_folder(w, "mkdir -p .perf/profiles")
+        self.in_folder(w, "python3 app.py")
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/perfctl.py"), "profile", "--", "python3", "app.py"], cwd=w, env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.in_folder(w, f"python3 {ROOT}/scripts/perfctl.py profile -- python3 app.py > .perf/profiles/p.txt; true", "")
+        (w / ".perf/profiles/p.txt").write_text(PROFILES["callgrind"][0])
+        self.in_folder(w, "head -40 .perf/profiles/p.txt")
+        d = trace.folder(self.m)
+        self.assertEqual(trace.rows(d)[-1]["parts"][0]["name"], "score_all (app.c)")
+        self.edit("work/app.py", FAST, why="The loop in score_all takes most of the time because it adds in Python, so it goes first.")
+        self.edit("work/app.py", FAST)
+        self.in_folder(w, "python3 app.py")
+        out = self.stop("done", again=True)
+        self.assertIn("times better, the same answer", out.stdout + out.stderr)
+        for c in ("python3 -c \"open('result.json','w').write('{}')\"", "ls"):
+            self.in_folder(w, c)
+            self.stop("The result is in result.json.")
+        self.assertEqual([x.name for x in (self.p / ".perf/trace").iterdir()], ["001"])
+        self.assertEqual([x.name for x in (w / ".perf").iterdir()], ["profiles"])
+        self.assertIn("times better", self.report())
+
+    def test_a_command_in_a_folder_beside_the_project_belongs_to_the_open_record(self):
+        other = self.p.parent / "elsewhere"
+        other.mkdir()
+        self.perf("p95 must be under 200 ms")
+        self.in_folder(other, "./ctl bench --json", p95(400))
+        self.assertEqual(self.m.raw()["slo"]["outcome_metric"], "p95_ms")
+        self.assertEqual(list(other.iterdir()), [])
+
+    def test_only_a_profile_that_the_job_wrote_is_read_as_one(self):
+        (self.p / "old.txt").write_text(PROFILES["gprof"][0])
+        self.perf("make it faster")
+        (self.p / "new.txt").write_text(PROFILES["gprof"][0])
+        self.edit("mine.txt", PROFILES["gprof"][0])
+        for f, n in (("old.txt", 0), ("mine.txt", 0), ("new.txt", 1)):
+            self.bash(f"cat {f}")
+            self.assertEqual(len(trace.rows(trace.folder(self.m))), n, f)
+
+    def test_versions_paths_and_flags_are_neither_goal_nor_target(self):
+        for text, target in (("make it faster; all of it is under /home/u/run3/app", None), ("it must run on at least python 3.9, and p95 under 200 ms", "under 200 ms"), ("throughput above 300 tokens/s", "above 300 tokens/s")):
+            self.assertEqual(nudge.wanted(text), target)
+        self.perf("make the build faster")
+        self.bash("./tool bench", '{"python_version": 3.12, "match": 1}')
+        self.assertIsNone(self.m.raw()["slo"].get("outcome_metric"))
+        self.bash("./tool bench", '{"python_version": 3.12, "match": 1, "build_s": 4.5}')
+        self.assertEqual(self.m.raw()["slo"]["outcome_metric"], "build_s")
+
+    def test_numbers_that_were_printed_close_the_record_when_no_comparison_is_possible(self):
+        (self.p / "app.rs").write_text("slow")
+        self.perf("make app.rs faster")
+        self.bash("./app", "42")
+        self.edit("app.rs", "fast", why="The loop takes most of the time because it adds one by one, so it goes first.")
+        self.edit("app.rs", "fast")
+        self.bash("./app --bench", "seconds: 1")
+        self.assertIn("perfctl.py finish", self.stop("done" + LAST).stderr)
+        self.setUp()
+        (self.p / "app.rs").write_text("slow")
+        self.perf("make app.rs faster")
+        for s in (2.0, 0.5):
+            if s < 1:
+                self.edit("app.rs", "fast", why="The loop takes most of the time because it adds one by one, so it goes first.")
+                self.edit("app.rs", "fast")
+            for x in (s, s * 1.01, s * 0.99):
+                self.bash("./app --bench", f"run_seconds: {x}")
+        out = self.stop("done", again=True)
+        self.assertNotIn("perfctl.py finish", out.stderr)
+        self.assertEqual(self.m.status(), "stopped")
+        report = (self.p / ".perf/reports/report.md").read_text()
+        self.assertIn("The versions were not run in turn", report)
+        self.assertIn("own runs of './app --bench'", report)
 
 
 class InRecordTest(ProofBase):

@@ -48,22 +48,22 @@ def main():
     prompt = str(data.get("prompt") or "").lstrip()
     if nudge.called(prompt):
         nudge.watch(data.get("session_id"), prompt)
-        (mission_for(data).root / nudge.DECLINED).unlink(missing_ok=True)
+        (mission_for(data, here=True).root / nudge.DECLINED).unlink(missing_ok=True)
         if hint := liveload.hint(prompt):
             print(hint)
         if nudge.wants_no_record(prompt):
-            decline(mission_for(data))
+            decline(mission_for(data, here=True))
         else:
-            keep(mission_for(data), data.get("session_id"))
+            keep(mission_for(data, here=True), data.get("session_id"))
     else:
-        if re.match(r"/(?:[\w-]+:)?perf-(?:mission|team)\b", prompt) and (m := mission_for(data)).tracing():
+        if re.match(r"/(?:[\w-]+:)?perf-(?:mission|team)\b", prompt) and (m := mission_for(data, here=True)).tracing():
             trace.replaced(m)  # the user chose the route with contracts, so its `init` finds no other record in the way
         nudge.more(data.get("session_id"), prompt)  # "it serves live users" may come later
         if nudge.watched(data.get("session_id")) is not None and nudge.wants_no_record(prompt):
-            decline(mission_for(data))
+            decline(mission_for(data, here=True))
     if not at_least("standard"):
         return
-    m = mission_for(data)
+    m = mission_for(data, here=True)
     if prompt.startswith("/") or (m.exists() and m.mission().get("status") not in ("done", "stopped")):
         return  # a command already chose its path; an open mission has its own gates
     if intent.performance_request(prompt):

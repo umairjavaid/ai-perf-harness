@@ -17,6 +17,7 @@ import statistics
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 from . import ending, fields, flags, heavycheck, journal, light, livecheck, liveload, nudge, outputs, proof, scenarios, shellwrite, snapshot, stats
@@ -46,11 +47,11 @@ def folder(m: Mission) -> Path | None:
     return d if d and not (d / "closed.json").exists() else None
 
 
-def where(m: Mission, named: bool = False) -> Mission:
-    """The mission for a perfctl command: the open record of this Claude session goes before what lies above the current folder, so that work in another folder opens no second one."""
-    if named or os.environ.get("PERF_DIR") or m.tracing():
+def where(m: Mission, named: bool = False, session: str | None = None) -> Mission:
+    """The mission for a command: the open record of this Claude session goes before what lies above the current folder, so that work in another folder opens no second one."""
+    if named or os.environ.get("PERF_DIR") or m.exists() and m.status() in ("draft", "active"):
         return m
-    root = (nudge.watched(os.environ.get("CLAUDE_CODE_SESSION_ID")) or {}).get("record")
+    root = (nudge.watched(session or os.environ.get("CLAUDE_CODE_SESSION_ID")) or {}).get("record")
     mine = Mission(Path(root)) if root and Path(root).is_dir() else None
     return mine if mine and mine.tracing() and folder(mine) else m
 
@@ -122,7 +123,7 @@ def reopen(m: Mission, d: Path) -> None:
 GO_ON = re.compile(r"\s*(?:please\s+)?(?:continue|resume|go\s+on|carry\s+on)(?:\s+(?:with\s+)?(?:the\s+|this\s+|that\s+)?(?:work|job|record|mission))?\s*[.!]?\s*$", re.I)
 
 
-def begin(m: Mission, session: str | None, goal: str = "", after: Path | None = None) -> bool:
+def begin(m: Mission, session: str | None, goal: str = "", after: Path | None = None, files: dict | None = None) -> bool:
     """Called with /perf, before anything ran. `after`: the closed record that this one goes on from, so that the original stays the original."""
     if not flags.on("trace") or m.exists() and m.status() not in ("done", "stopped") and not m.tracing() or m.switches().get("paused"):
         return False
@@ -155,7 +156,7 @@ def begin(m: Mission, session: str | None, goal: str = "", after: Path | None = 
     goal, words = (old.get("goal") or "", old.get("wanted")) if after else (likely(goal)[:1200], likely(words) if words else None)
     doc = {"goal": goal, "at": now_iso(), "session": session, "round": old.get("round", 0) + 1 if after else 1, **({"wanted": words} if words else {})}
     try:
-        files = _files(m, d)
+        files = files or _files(m, d)
         if after and versions(after):
             for f in (after / "objects").iterdir():
                 if not (d / "objects" / f.name).exists():
@@ -177,7 +178,7 @@ def begin(m: Mission, session: str | None, goal: str = "", after: Path | None = 
     return True
 
 
-def wake(m: Mission, session: str | None, changes: bool) -> None:
+def wake(m: Mission, session: str | None, changes: bool, path: Path | None = None) -> None:
     """Claude goes on after its record was closed. One that says "nothing was changed", or a system's, is opened again; after a comparison the next one starts from the same original."""
     if not flags.on("trace") or nudge.watched(session) is None or (m.root / nudge.DECLINED).exists() or not m.exists() or m.status() not in ("done", "stopped"):
         return
@@ -188,8 +189,29 @@ def wake(m: Mission, session: str | None, changes: bool) -> None:
     if raw.get("mode") == MODE:
         (d / "closed.json").unlink(missing_ok=True)
         m.set_status({k: v for k, v in raw.items() if k != "stopped_because"}, "active")
-    else:
-        begin(m, session, after=d)
+    elif path is not None:
+        rel = shellwrite.rel_to(path, snapshot.project(m))
+        if rel is not None and _is_known_program(d, rel.as_posix()):
+            begin(m, session, after=d)
+    else:  # writing a result file or showing the report is no new work: whether the program changed shows after the command
+        write_json(d / "after-close.json", {"files": _files(m, d, read_json(d / "seen.json"))})
+
+
+def _is_known_program(d: Path, f: str) -> bool:
+    return f in changed_here(d) or f in version(d, 0)["files"] and Path(f).suffix.lower() not in snapshot.DATA and not _is_answer(f, (read_json(d / "begun.json") or {}).get("goal") or "")
+
+
+def woke(m: Mission, session: str | None) -> None:
+    """After a command that came when the comparison was closed: a new record opens only if the command changed the program. Otherwise the closed one and its report stay as they are."""
+    if not flags.on("trace") or not m.exists() or m.status() not in ("done", "stopped") or m.tracing():
+        return
+    d = top(m) / str(m.raw().get("trace") or "none")
+    was = read_json(d / "after-close.json")
+    if not was or (read_json(d / "begun.json") or {}).get("session") != session:
+        return
+    (d / "after-close.json").unlink(missing_ok=True)
+    if any(_is_known_program(d, f) for f in _diff(was["files"], _files(m, d, was["files"]))):
+        begin(m, session, after=d, files=was["files"])
 
 
 def rows(d: Path) -> list[dict]:
@@ -254,11 +276,13 @@ def _look(m: Mission, d: Path, during: str | None) -> dict:
     return found
 
 
-def note_mine(m: Mission, paths: list) -> None:
-    """Claude is about to write these files."""
+def note_mine(m: Mission, paths: list, words: bool = False) -> None:
+    """Claude is about to write these files. `words`: with its own text, by the Edit or Write tool, and not with what a command prints."""
     d = folder(m) if m.tracing() else None
     if d:
         root, had = snapshot.project(m), read_json(d / "mine.json") or []
+        if words:
+            write_json(d / "written.json", [*(read_json(d / "written.json") or []), *(str(Path(p).resolve()) for p in paths)][-500:])
         new = [r.as_posix() for p in paths if (r := shellwrite.rel_to(p, root)) is not None and r.as_posix() not in had]
         if new:
             write_json(d / "mine.json", had + new)
@@ -343,8 +367,10 @@ def after(m: Mission, data: dict) -> str | None:
     """Write the command down. A remark comes only when there is something to compare."""
     d, typed = folder(m), _spelled_out(str((data.get("tool_input") or {}).get("command") or ""))
     cmd = without_perfctl(typed)
-    if d is None or not cmd.strip() or livecheck.only_reads(cmd) or len(rows(d)) >= MOST_ROWS:
+    if d is None or not cmd.strip() or len(rows(d)) >= MOST_ROWS:
         return None
+    if livecheck.only_reads(cmd):
+        return _read_a_profile(m, d, data, cmd) if flags.on("proof") else None
     began = read_json(_running(d, data)) or {}
     _running(d, data).unlink(missing_ok=True)
     mine = began.get("id") == data.get("tool_use_id")
@@ -394,6 +420,31 @@ def after(m: Mission, data: dict) -> str | None:
     _name_the_number(m, d, data.get("session_id"), row)
     remark = _remark(d, data.get("session_id"), past, row)
     return remark if not flags.on("quiet") else None if data.get("agent_id") or not flags.on("proof") else _from_the_book(m, d, row, "gained nothing" in (remark or ""))
+
+
+def _read_a_profile(m: Mission, d: Path, data: dict, cmd: str) -> None:
+    """A profile that a command of this job wrote to a file is measured when Claude reads it: its parts and shares go on record, and nothing else does. A file that Claude wrote itself, or that was there before, is none."""
+    here, top_ = Path(data.get("cwd") or "."), snapshot.project(m)
+    began, mine, old = datetime.fromisoformat((read_json(d / "begun.json") or {})["at"]).timestamp(), set(read_json(d / "written.json") or []), version(d, 0)["files"]
+
+    def new(t: str) -> bool:
+        p = here / Path(t).expanduser()
+        rel = shellwrite.rel_to(p, top_)
+        name = rel.as_posix() if rel is not None else None
+        return p.is_file() and p.stat().st_mtime > began and p.suffix.lower() not in (".md", ".py", ".sh") and str(p.resolve()) not in mine and name not in old and not re.search(r"answer|notes?\b|summary|findings|solution", p.name, re.I)
+    try:
+        if not any(new(t) for p, _ in _pieces_at(m, {"cmd": cmd, "cwd": "."}) for t in shlex.split(p)[1:] if not t.startswith("-")):
+            return None
+    except (ValueError, OSError):
+        return None
+    text = nudge.said(data.get("tool_response"))[:200000]
+    found = nudge._found(data.get("tool_response"), cmd)
+    sizes = proof.parts(text, {k: v for k, v in found.items() if fields.kind(k, v.get("unit")) in ("time", "share")}, (m.raw().get("slo") or {}).get("outcome_metric"))
+    said_ = {k: v for k, v in found.items() if proof.USEFUL.search(k) or proof.WAITS.search(k) and fields.kind(k, v.get("unit")) in ("time", "share")}
+    if len(sizes) > 1 or said_:
+        state = _state(d)
+        append_jsonl(d / "log.jsonl", {"at": now_iso(), "cmd": likely(cmd)[:4000], "key": likely(cmd)[:4000], "version": state[0], "changes": state[1], "read": True, **({"values": said_} if said_ else {}), **({"parts": sizes} if len(sizes) > 1 else {}), "said": _short(likely(text))})
+    return None
 
 
 def _from_the_book(m: Mission, d: Path, row: dict, stuck: bool) -> str | None:
@@ -594,16 +645,17 @@ def changes_system(cmd: str) -> bool:
     return False
 
 
-COUNTS = re.compile(r"(?:^|_)(?:trials?|repeats?|runs|iterations?|iters?|warm_?ups?|seed|threads|workers|batch_size|size|n|num_\w+|count)$", re.I)  # settings of a benchmark
+COUNTS = re.compile(r"(?:^|_)(?:trials?|repeats?|runs|iterations?|iters?|warm_?ups?|seed|threads|workers|batch_size|size|n|num_\w+|count|"
+                    r"\w*versions?(?:_\w+)?|requires\w*|\w*python|cmake|revision|release|port|pid|year|(?:\w+_)?(?:match(?:es|ed)?|identical|ok|valid|verified|correct|equal|same))$", re.I)  # settings of a benchmark, versions, and flags that say yes or no
 
 
 def _number(d: Path, session: str | None, row: dict) -> str | None:
     """The printed number that the user's words mean. None when that would be a guess."""
     seen = nudge.watched(session) or {}
-    got = row.get("values") or {}
+    got = {k: v for k, v in (row.get("values") or {}).items() if not COUNTS.search(k) or fields.kind(k, v.get("unit"))}
     name, others = nudge._metric(seen.get("goal") or (read_json(d / "begun.json") or {}).get("goal") or "", got, seen.get("wanted"))
     sure = name and (fields.kind(name, got[name].get("unit")) or nudge.BENCH.search(row.get("cmd") or ""))  # a list of what there is prints numbers too
-    return name if sure and not others and not (COUNTS.search(name) and not fields.kind(name, got[name].get("unit"))) else None
+    return name if sure and not others else None
 
 
 MORE = re.compile(r"\b(?:rais\w*|increas\w*|higher|more|improv\w*|maximi[sz]e|above|over|at\s+least|exceed\w*|better)\b", re.I)
@@ -670,7 +722,7 @@ def command(d: Path) -> tuple[str | None, list]:
     """(the command that measures the program, others that could): the one that ran on most versions, then most often. Never one whose words only the shell understands."""
     count: dict = {}
     for r in rows(d):
-        if r.get("change") or re.search(r"[|<>;&$`\n]", r["key"]) or re.match(r"(?:git|pip3?|ls|find|sed|awk|python[\d.]*\s+-c|which|make)\b", r["key"]):
+        if r.get("change") or COMPILES.match(r["key"]) or re.search(r"[|<>;&$`\n]", r["key"]) or re.match(r"(?:git|pip3?|ls|find|sed|awk|python[\d.]*\s+-c|which|make)\b", r["key"]):
             continue
         c = count.setdefault(r["key"], [set(), 0])
         c[0].add(r["version"])
@@ -696,11 +748,17 @@ def result_file(d: Path, cmd: str) -> str | None:
     return got[0] if len(got) == 1 else None
 
 
+MADE = {"", ".o", ".so", ".a", ".d", ".exe", ".class", ".pyd"}  # what a compiler writes: a version with nothing else is the original
+
+
 def judged(d: Path, cmd: str | None) -> list[int]:
     """The versions that `finish` runs: those on which the command ran, a few of them, and the last one."""
     last, mine = versions(d), [r for r in rows(d) if r["key"] == cmd]
+    if len({r["version"] for r in mine}) < 2:  # `finish` was given another wording of the command: what measured the program on each version counts
+        other = command(d)[0]
+        mine = [r for r in rows(d) if r["key"] == other] or mine
     slow = max((r.get("ms") or 0 for r in mine), default=0) > LONG_RUN_MS
-    ran = sorted({r["version"] for r in mine if 0 < r["version"] < last} | ({1} if last > 1 and version(d, 1).get("from") else set()))
+    ran = sorted({r["version"] for r in mine if 0 < r["version"] < last and any(Path(f).suffix not in MADE or f in version(d, 0)["files"] for f in changed_up_to(d, r["version"]))} | ({1} if last > 1 and version(d, 1).get("from") else set()))
     return ([] if slow else ran[-(MOST_JUDGED - 1):]) + [last]
 
 
@@ -757,11 +815,17 @@ def recover(m: Mission) -> None:
         reopen(m, d)
 
 
+def _vals(r: dict, metric: str | None) -> dict:
+    """What a row printed, with the time that the hooks took of a run of the program where that is the number."""
+    got = r.get("values") or {}
+    return got if metric != WALL or "ms" not in r or metric in got else {**got, metric: {"value": r["ms"] / 1000, "unit": "s"}}
+
+
 def _same_command(d: Path, metric: str | None) -> str | None:
     """The command that showed the metric on most states: numbers of another one are not compared with its."""
     by: dict = {}
     for r in rows(d):
-        if metric and metric in (r.get("values") or {}) and not r.get("change"):
+        if metric and metric in _vals(r, metric) and not r.get("change"):
             by.setdefault(r["key"], []).append((r["version"], r["changes"]))
     return max(by, key=lambda k: (len(set(by[k])), len(by[k])), default=None)
 
@@ -770,8 +834,8 @@ def _readings(d: Path, metric: str | None) -> list[tuple[tuple, list[float], lis
     """[(state, the metric's values, all fields)] in order, from the command that showed the metric on most states."""
     by: dict = {}
     for r in rows(d):
-        if metric and metric in (r.get("values") or {}) and not r.get("change"):
-            by.setdefault(r["key"], {}).setdefault((r["version"], r["changes"]), []).append(r["values"])
+        if metric and metric in _vals(r, metric) and not r.get("change"):
+            by.setdefault(r["key"], {}).setdefault((r["version"], r["changes"]), []).append(_vals(r, metric))
     best = by.get(_same_command(d, metric)) or {}
     return [(k, [v[metric]["value"] for v in best[k]], best[k]) for k in sorted(best)]
 
@@ -853,10 +917,10 @@ def _course(d: Path, metric: str | None, unit: str | None, lower: bool, also: st
                 out[here] = [p[0]]
             out[then] = [p[0] if _taken_back(r, p, lower) else p[1]]
             said |= {here, then}
-        elif not r.get("change") and r["key"] == one and metric in (r.get("values") or {}):
+        elif not r.get("change") and r["key"] == one and metric in _vals(r, metric):
             at = (r["version"], r["changes"])
             if at not in said:
-                out.setdefault(at, []).append(r["values"][metric]["value"])
+                out.setdefault(at, []).append(_vals(r, metric)[metric]["value"])
     for at, v, _ in _readings(d, also) if out and also and not one else []:
         if at not in said and at > min(out):
             out[at] = v
@@ -898,7 +962,8 @@ def enter(m: Mission, session: str | None) -> list[dict]:
     d = folder(m)
     metric, slo = _metric_of(m, d, session), dict(m.raw().get("slo") or {})
     known = read_json(d / "entered.json") or []
-    got = [] if _program(d) else _readings(d, metric)
+    alone = read_json(d / "as-printed.json") if _program(d) else None  # Claude's own runs before and after count, because no comparison was possible
+    got = [] if _program(d) and not alone else _readings(d, metric)
     lower, changes = slo.get("direction") != "higher", [r for r in rows(d) if r.get("change")]
     own = {} if _program(d) else _own(d, metric, slo.get("unit"))
     if own and not got and slo.get("also"):
@@ -921,7 +986,8 @@ def enter(m: Mission, session: str | None) -> list[dict]:
         if _taken_back(changes[i], p, lower):
             res.update(taken_back=True, reason=f"{res['reason']}. The system took the change back itself")
         todo.append(((0, i), (0, i + 1), res, [changes[i]["cmd"]]))
-    todo += [(a[0], b[0], _judge(a, b, metric, lower), None) for a, b in zip(got, got[1:])]
+    ran = f"Claude's own runs of `{proof.short(_same_command(d, metric) or '', 200)}` printed" + f". The versions were not run in turn{': ' + alone['why'] if alone.get('why') else ''}, and their answers were not compared" if alone else ""
+    todo += [(a[0], b[0], _judge(a, b, metric, lower, ran), None) for a, b in zip(got, got[1:])]
     end, start = _state(d), (0, 0)
     if got and got[0][0] != start:
         todo.append((start, got[0][0], {"verdict": "void", "reason": "nothing was measured before it"}, None))
@@ -954,6 +1020,63 @@ def enter(m: Mission, session: str | None) -> list[dict]:
         new.append(res)
     write_json(d / "entered.json", known)
     return new
+
+
+def as_printed(m: Mission, d: Path, session: str | None, why: str) -> bool:
+    """Close with what Claude's own runs printed, when one command gave the same number for the original and for the last version. The report says that nobody repeated them."""
+    slo, by, last = m.raw().get("slo") or {}, {}, versions(d)
+    for r in rows(d):
+        if not r.get("change") and not ACTS.search(r["key"]):
+            by.setdefault(r["key"], {}).setdefault(r["version"], []).append(r)
+    both = [k for k, v in by.items() if 0 in v and last in v]
+    name = lambda k, n: all(any(n in _vals(r, n) for r in by[k][v]) for v in (0, last))  # noqa: E731
+    metric = slo.get("outcome_metric") if any(name(k, slo.get("outcome_metric")) for k in both) else None
+    if not metric:
+        cmd = command(d)[0]
+        alone = cmd in both and all(re.sub(r"^\s*cd\s+[^&;]+(?:&&|;)\s*", "", r["cmd"]).strip() == cmd for r in by[cmd][0] + by[cmd][last])  # a line that also compiles has no time of its own
+        if not alone or not name(cmd, WALL):
+            return False
+        raw = m.raw()
+        write_json(m.mission_path, dict(raw, slo=dict(slo, outcome_metric=WALL, unit="s", direction="lower")))
+    write_json(d / "as-printed.json", {"why": " ".join(why.split())[-400:]})
+    return True
+
+
+WALL = "wall_seconds"
+COMPILES = re.compile(r"^(?:\S*/)?(?:gcc|g\+\+|cc|c\+\+|clang(?:\+\+)?|nvcc|rustc|cargo\s+build|go\s+build|make|cmake\s+--build|ninja|javac|cythonize|python[\d.]*\s+setup\.py\s+build\w*)(?=\s|$)")
+
+
+def _pieces_at(m: Mission, r: dict) -> list[tuple[str, str]]:
+    """[(a command of the line, the folder in the project where it ran)]"""
+    top_, here, out = snapshot.project(m).resolve(), Path(r.get("cwd") or "."), []
+    for p in nudge._pieces(r["cmd"]):
+        if go := re.fullmatch(r"\(?\s*cd\s+[\"']?([^\"'$`]+?)[\"']?\s*", p):
+            to = Path(os.path.normpath(top_ / here / go.group(1)))
+            here = to.relative_to(top_) if to == top_ or top_ in to.parents else here
+        else:
+            out.append((p, here.as_posix()))
+    return out
+
+
+def built_by(m: Mission, d: Path) -> tuple[str, str] | None:
+    """(the command that compiled the program last, its folder), as Claude ran it."""
+    for r in reversed(rows(d)):
+        got = [(re.sub(r"\s*(?:\d?>&?\s*\S+)", "", _stages(p)[0]).strip(), at) for p, at in _pieces_at(m, r)]
+        got = [(p, at) for p, at in got if COMPILES.match(p) and not ACTS.search(p) and not re.search(r"[$`<>|;&(){}*?]", p)]
+        if got and len({at for _, at in got}) == 1:
+            return got[0][0] if len(got) == 1 else " && ".join(p for p, _ in got), got[0][1]
+    return None
+
+
+def ran_in(m: Mission, d: Path, cmd: str) -> str:
+    """The folder in the project where this command ran last; without one the current folder, if the command names a file there and none in the project's own."""
+    for r in reversed(rows(d)):
+        for p, at in reversed(_pieces_at(m, r)):
+            if r["key"] == key(cmd) and key(_stages(p)[0]).startswith(key(cmd)) or key(p) == key(cmd):
+                return at
+    top_, here = snapshot.project(m).resolve(), Path.cwd().resolve()
+    named = lambda f: any((f / t).is_file() for t in cmd.split() if not t.startswith("-"))  # noqa: E731
+    return here.relative_to(top_).as_posix() if top_ in here.parents and named(here) and not named(top_) else "."
 
 
 def _program(d: Path) -> bool:
@@ -1023,7 +1146,7 @@ def report(m: Mission) -> str:
         for v in found:
             o = v.get("outcome") or {}
             L.append(f"| {v.get('iteration')} | {_cell(v.get('change'), 300)} | " + (f"{_num(o['before']['median'], unit)} | {_num(o['after']['median'], unit)} ({o['gain_pct']:+.1f}%)" if o else "| ") + f" | {word.get(v.get('verdict'))}: {_cell(v.get('reason'), 300)}. " + (f"Beside it: {_cell(v['beside'])}" if v.get("beside") else "Nothing was printed that shows whether the work stayed the same" if o else "") + " |")
-        L += ["", "perfctl cannot take back a change that was made in a system. Where one did not help, look in the list below whether it was undone.", ""]
+        L += [""] if d.is_dir() and _program(d) else ["", "perfctl cannot take back a change that was made in a system. Where one did not help, look in the list below whether it was undone.", ""]
     return "\n".join(L + trail(m)) + "\n"
 
 
@@ -1087,7 +1210,8 @@ def _compare(m: Mission, d: Path, session: str | None, text: str) -> tuple[bool,
     """(done, what it said): run the original and the changed versions in turn here and now, when the program is quick and one command measures it. Claude ran that command itself, so it is allowed."""
     cmd, _ = command(d)
     mine = [r["ms"] for r in rows(d) if r["key"] == cmd and r.get("ms")]
-    if not cmd or not mine or not repeatable(d, cmd) or any(Path(f).suffix in snapshot.BUILT_FROM for f in changed_here(d)) or heavycheck.classify(cmd):
+    compiled = any(Path(f).suffix in snapshot.BUILT_FROM for f in changed_here(d))
+    if not cmd or not mine or not repeatable(d, cmd) or compiled and not built_by(m, d) or heavycheck.classify(cmd):
         return False, ""
     if statistics.median(mine) / 1000 * (7 + 11 * len(judged(d, cmd))) > FAST_ENOUGH_S or liveload.refusal(m, (nudge.watched(session) or {}).get("live"), cmd) or not livecheck.decide(cmd, m)["allow"]:
         return False, ""
@@ -1223,7 +1347,7 @@ def stop(m: Mission, session: str | None, text: str, again: bool, transcript: st
                         f"compared the same way ({left} more time{'' if left == 1 else 's'}). Otherwise say what is left and why it stays." if left > 0 else "These were the last automatic comparisons for this request: finish with this result.")
                 return ("aiperf ran the original and your versions in turn and closed the record. Tell the user these numbers, not your own:\n" + why[:3500]
                         + "\nNobody has said whether the new code still does all the work of the original. If it skips, shortens, samples or stores some, tell the user. " + more + (f"\n{check_call(m)}" if flags.on("checker") else "")), None
-        if not again and _once(d, f"finish {versions(d)}"):
+        if not (flags.on("trace_loop") and as_printed(m, d, session, why)) and not again and _once(d, f"finish {versions(d)}"):
             return _ask_to_finish(d, why), None
     real = gain(m)
     high = _claims_more(m, text, real)
@@ -1247,7 +1371,7 @@ def stop(m: Mission, session: str | None, text: str, again: bool, transcript: st
     slo = m.raw().get("slo") or {}
     line = "AIPERF record: " + ("nothing was changed" if not all_ else f"{all_} change{'' if all_ == 1 else 's'}, {sum(r['verdict'] == 'accept' for r in led)} made it better"
                                 + (f", {all_ - judged_} not judged" if all_ > judged_ else ""))
-    line += (f"; {slo.get('outcome_metric')} is {real:.3g} times better than at the start, as the system printed it" if abs(real - 1) >= 0.02 else f"; {slo.get('outcome_metric')} is about as it was at the start") if real else ""
+    line += (f"; {slo.get('outcome_metric')} is {real:.3g} times better than at the start, as {'its own runs' if (d / 'as-printed.json').exists() else 'the system'} printed it" if abs(real - 1) >= 0.02 else f"; {slo.get('outcome_metric')} is about as it was at the start") if real else ""
     line += f". Claude's message says {high:.3g} times; the recorded number counts" if high else ""
     line += f". Claude's message gives {loose} for it, which no command printed" if loose else ""
     return None, line + f". Report: {path}"

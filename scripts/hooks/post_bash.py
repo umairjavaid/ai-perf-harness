@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """PostToolUse(Bash|Skill): after /perf was called, write down each command that perfctl does not see, and say beside a command's result what the record still lacks. In every profile. Never refuses."""
+import contextlib
 import json
 
 from _common import disabled, mission_for, read_input
@@ -15,8 +16,8 @@ def main():
     if data.get("tool_name") == "Skill":
         if nudge.called("/" + str(ti.get("skill") or "")):
             nudge.watch(data.get("session_id"), str(ti.get("args") or ""))
-            (mission_for(data).root / nudge.DECLINED).unlink(missing_ok=True)
-            trace.begin(mission_for(data), data.get("session_id"), str(ti.get("args") or ""))
+            (mission_for(data, here=True).root / nudge.DECLINED).unlink(missing_ok=True)
+            trace.begin(mission_for(data, here=True), data.get("session_id"), str(ti.get("args") or ""))
         return
     if not ti.get("command"):
         return
@@ -29,6 +30,8 @@ def main():
     nudge.see(data.get("session_id"), data.get("tool_response"), ti["command"])
     if (m.root / nudge.DECLINED).exists():
         return
+    with contextlib.suppress(Exception):  # a record that fails must not disturb the work
+        trace.woke(m, data.get("session_id"))
     if trace.on(m, data.get("session_id")):
         try:
             say = trace.after(m, data)

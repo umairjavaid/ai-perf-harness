@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import statistics
 import sys
 import time
@@ -736,7 +737,8 @@ def _build(m: Mission, command: str, recipe_file: str) -> None:
     recipe = load(recipe_file)
     _refuse_live(m, command, "--build")
     pf = preflight.check(m, recipe, Path(recipe_file))
-    if not pf["ok"]:
+    pf["failures"] = [f for f in pf["failures"] if not re.match(r"(?:command|script) '.*' not found", f)]  # the build makes it
+    if pf["failures"]:
         sys.exit("perfctl: preflight refused to build:\n  - " + "\n  - ".join(pf["failures"]))
     g = platforms.get(pf["budget"].get("platform")).run(shlex.split(command), pf["budget"], cwd=snapshot.project(m), env=jobenv.build(recipe), timeout=3600)
     if g["guard"]["killed"] or g["returncode"] != 0:
@@ -1110,7 +1112,7 @@ def cmd_reproduce(a, m: Mission):
     v = read_json(m.verdict_path(a.iteration)) if a.iteration else None
     if a.iteration and not v:
         sys.exit(f"perfctl: refused: there is no verdict on iteration {a.iteration}")
-    if d and d.is_dir() and (v is None or v.get("traced")):
+    if d and d.is_dir() and (v is None or v.get("trace")):
         n = None
         if v:
             have = proof.changes(d, trace.rows(d))
@@ -2794,6 +2796,8 @@ def _light_measure(a, m: Mission):
     if slo.get("target_ratio_to_baseline") is not None:
         raw = read_json(m.mission_path)
         raw["slo"]["target"] = round(s["median"] * slo["target_ratio_to_baseline"], 6)
+        if slo.get("nobody_named_a_number"):
+            raw["target_is"] = "perfctl's own mark, half of the way to nothing or twice the rate: nobody asked for this number"
         writes.append((m.mission_path, raw, False))
     journal.commit(m.root, "setting the baseline", writes)
     other, tel = light.answer_changed(m, recipe), run.get("telemetry") or {}
@@ -3558,6 +3562,10 @@ def cmd_finish(a, m: Mission):
         sys.exit("perfctl: name the command to make faster with --run")
     _refuse_live(m, cmd, "--run")
     compiled = sorted(f for f in trace.changed_here(d) if Path(f).suffix in snapshot.BUILT_FROM)
+    where = trace.ran_in(m, d, cmd)
+    build, at = (a.build, trace.ran_in(m, d, a.build)) if a.build and a.build != "none" else (trace.built_by(m, d) or (None, ".")) if compiled and not a.build else (None, ".")
+    if build:
+        a.build = build if at == "." and "&&" not in build else f"bash -c {shlex.quote(f'cd {shlex.quote(at)} && {build}')}"
     if compiled and not a.build:
         sys.exit(f"perfctl: {compiled[0]} is compiled, so add --build \"<command that compiles it>\", or --build none if the measured command compiles it itself")
     last, doc = trace.versions(d), read_json(d / "begun.json") or {}
@@ -3574,7 +3582,7 @@ def cmd_finish(a, m: Mission):
     try:
         trace.give_way(m, "`perfctl finish` compares its versions in a mission of their own")
         trace.put(m, d, 0, leave)
-        _step(m, "start", goal[:200], "--run", cmd, "--output", a.output or trace.result_file(d, cmd) or outputs.PRINTED, "--keep", "all the work that the original program did", *target,
+        _step(m, "start", goal[:200], "--run", cmd, "--output", a.output or trace.result_file(d, cmd) or outputs.PRINTED, "--keep", "all the work that the original program did", "--cwd", where, *target,
               *[x for k in ("compare", "rtol", "metric", "unit", "better") if getattr(a, k) is not None for x in (f"--{k}", str(getattr(a, k)))], *[x for g in a.guard or [] for x in ("--guard", g)])
         write_json(m.mission_path, dict(read_json(m.mission_path), trace=d.name))
         if a.build and a.build != "none":
@@ -3593,8 +3601,12 @@ def cmd_finish(a, m: Mission):
     except BaseException as e:
         if m.exists() and light.on(m) and m.status() not in ("done", "stopped"):
             m.set_status(dict(read_json(m.mission_path), stopped_because=f"the comparison did not finish: {str(e)[:300]}"), "stopped")
+        nothing = not m.exists() or not m.baseline()
         trace.put(m, d, last)
+        gone = m.archive() if nothing else None  # nothing was measured in it, so it is no part of the history
         trace.reopen(m, d)
+        if gone:
+            shutil.rmtree(gone)
         raise
     finally:
         (d / "lent.json").unlink(missing_ok=True)
@@ -3885,7 +3897,7 @@ def main(argv=None):
     s.add_argument("--target", type=float); s.add_argument("--ratio", type=float, help="target as a share of today's value (default 0.5)")
     s.add_argument("--guard", action="append", metavar="NAME=KIND:LIMIT", help="another printed field that must hold, such as errors=max:0")
     s.add_argument("--device", choices=["gpu", "tpu", "cpu"]); s.add_argument("--memory-gb", type=float); s.add_argument("--vram-gb", type=float)
-    s.add_argument("--port", type=int, action="append"); s.add_argument("--timeout", type=float, default=1800); s.add_argument("--keep", action="append", metavar="WORK", help="work the program must go on doing, in the user's words; repeat for more")
+    s.add_argument("--port", type=int, action="append"); s.add_argument("--timeout", type=float, default=1800); s.add_argument("--cwd", help=argparse.SUPPRESS); s.add_argument("--keep", action="append", metavar="WORK", help="work the program must go on doing, in the user's words; repeat for more")
     s.add_argument("--pass-env", action="append", metavar="NAME", help="a variable of this shell the program needs, such as DATABASE_URL or HF_TOKEN; its value is not stored"); s.set_defaults(f=cmd_start)
     s = sub.add_parser("check", help="light mission: time the program as it is now, compare its answer, keep it or put the best version back")
     s.add_argument("change", help="what you changed and why it should help, in one line")

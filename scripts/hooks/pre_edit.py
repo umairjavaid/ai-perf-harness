@@ -68,9 +68,9 @@ def check(data: dict, m, path, ti: dict) -> None:
         block(f"aiperf: you are asked as an adviser, so {path} stays as it is: name the change in your answer. The main session makes it and measures it.")
     with contextlib.suppress(Exception):  # a record that fails must not disturb the work
         if not data.get("agent_id") and shellwrite.is_project_code(Path(path), m):
-            trace.wake(m, data.get("session_id"), True)
+            trace.wake(m, data.get("session_id"), True, Path(path))
         trace.recover(m)
-        trace.note_mine(m, [Path(path)])
+        trace.note_mine(m, [Path(path)], words=True)
         why = trace.on(m, data.get("session_id")) and trace.before_edit(m, data, Path(path))
         if why:
             block(why)
