@@ -159,6 +159,8 @@ def confirmed(m: Mission) -> str:
     who = m.switches().get("slo_confirmed") or {}
     if not who and m.mission().get("provisional"):
         return PROVISIONAL.format(what="changes that a command can undo, and note that command" if in_system(m) else "the files here, which perfctl can put back")
+    if not m.mission().get("confirmed_by_user"):
+        return f"changed after {who['by']} confirmed it, so it needs a new yes" if who.get("by") else "never confirmed by the user"
     return f"confirmed by {who.get('by')} on {str(who.get('at'))[:16].replace('T', ' ')} UTC; nothing is left to confirm"
 
 
@@ -258,7 +260,8 @@ def judge(before: dict, after: dict, th: dict, direction: str, guards: list, out
         if not k:
             return dict(res, verdict="reject", reason="the two versions' rounds do not belong together")
         what = ("given up before it was decided" if o.get("undecided") else "not faster" if o["round_gain_high_pct"] <= 0 else
-                f"not shown to be faster by {o['min_effect_pct']:.1f}% or more")
+                f"not kept because the rounds differ too much to be sure of a gain, not because the gain is small ({sum(o['round_gains_pct']) / k:.1f}% on average)" if sum(o["round_gains_pct"]) / k > o["min_effect_pct"] else
+                f"the gain is under the smallest one that counts, {o['min_effect_pct']:.1f}%")
         return dict(res, verdict="reject", reason=f"{what}: {span}", flags=["undecided"] if o["round_gain_high_pct"] >= o["min_effect_pct"] else [])
     lower = direction == "lower"
     apart = max(a) < min(b) if lower else min(a) > max(b)
@@ -852,6 +855,11 @@ def earlier(m: Mission, most: int = 8) -> list[str]:
         for r in reversed(read_jsonl(d / "ledger.jsonl")):
             rows.append(f"{'kept' if r['verdict'] == 'accept' else 'dropped'} ({r['gain_pct']:+.0f}%, {r['bottleneck']}): {r['change']}")
     return rows[:most]
+
+
+def earlier_records(m: Mission, most: int = 3) -> list[str]:
+    """Where the whole story of those missions is: the changed files, the numbers and the reasons."""
+    return [str(p) for d in sorted((m.root / "history").glob("[0-9]*"), reverse=True) if (p := d / "reports" / "report.md").is_file()][:most]
 
 
 def reach(m: Mission) -> str:

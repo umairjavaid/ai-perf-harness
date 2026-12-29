@@ -58,10 +58,12 @@ def words_count(m: Mission) -> bool:
 
 
 def calls(m: Mission) -> list[dict]:
-    """[{agent, at}] of the specialists asked in this mission: from the hook, or from the briefs when no hook runs."""
+    """[{agent, at}] of the specialists asked in this mission: from the hook, or from the briefs when no hook runs. Another agent, such as the report writer, is no specialist call."""
+    advise = {*NEXT, "profiling-triage", *scenarios.specialists()}
     known = roster.agent_ids()
     rows = [{"agent": delegation.role_of(r.get("subagent_type") or "", known), "at": str(r.get("at") or "")} for r in m.delegations() if r.get("phase", "requested") == "requested"]
-    return [r for r in rows if r["agent"]] or [{"agent": r["agent"], "at": r["at"]} for r in read_jsonl(m.root / "briefs.jsonl")]
+    rows = [r for r in rows if r["agent"]] or [{"agent": r["agent"], "at": r["at"]} for r in read_jsonl(m.root / "briefs.jsonl")]
+    return [r for r in rows if r["agent"] in advise]
 
 
 def card(m: Mission, part: str) -> str | None:
@@ -134,7 +136,7 @@ def due(m: Mission) -> dict | None:
 def _unsplit(m: Mission, asked: list, first) -> dict | None:
     """A system that was measured, and nothing says where the number comes from. The goal's words name a symptom, not a cause (in open training goals one
     guide was the nearest for very different causes), so the agent that finds the largest part looks first, in its own context. A guide that Claude chose names its own agent."""
-    b, chosen = m.baseline(), [g for g in light.guided(m, shown=False) if g not in ALONE and scenarios.exists(g)]
+    b, chosen = m.baseline(), [g for g in light.guided(m, ever=True, shown=False) if g not in ALONE and scenarios.exists(g)]
     why = dict(part="", why=f"nothing says yet where the {b['median']:.4g} {b.get('unit') or ''}".rstrip() + " come from")
     return chosen and first((scenarios.stuck_agent(chosen[-1]),), chosen[-1], **why) or (None if asked else first(("profiling-triage",), None, **why))
 
@@ -149,8 +151,8 @@ def call(m: Mission) -> str | None:
                 + ". Read that one, or another of the list: `perfctl scenario <id>`." if d["choose"] else "No name is near: `perfctl scenario` lists them, then `perfctl scenario <id>`.") + " After it `next` names its specialist")
     other = f" (by the guide {d['card']}; if another guide fits better, read that one first and `next` names its agent)" if d["card"] else ""
     run = f"python3 {shlex.quote(str(HARNESS / 'scripts' / 'perfctl.py'))} --perf-dir {shlex.quote(str(m.root.resolve()))} brief {d['agent']}"
-    return (f"{d['why'][0].upper() + d['why'][1:]}{other}: before the next change call the Agent tool once with subagent_type \"aiperf:{d['agent']}\" and prompt \"Run `{run}` and answer as it says.\" "
-            "It reads in its own context and answers in a few lines with the cause, the proof and the change to try. You make that change and check it, or say what you measured against it")
+    return (f"{d['why'][0].upper() + d['why'][1:]}{other}: before the next change, as a step of this mission that the user asked for with /perf, call the Agent tool once with subagent_type \"aiperf:{d['agent']}\" and prompt \"Run `{run}` and answer as it says.\" "
+            "It reads in its own context and answers in a few lines with the cause, the proof and the change to try. Wait for the answer; do not take the same readings yourself meanwhile. You make that change and check it, or say what you measured against it")
 
 
 def _machine(m: Mission) -> str:

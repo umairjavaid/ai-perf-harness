@@ -24,6 +24,8 @@
 - The report says what the answer check was: a comparison by perfctl, or only a field that the measuring command prints. It also says when the record was changed outside perfctl.
 
 ### Changed
+- Eighteen findings of an eighth independent review (`tests/test_review_eighth.py`). A change behind `docker exec`, `ssh` or `timeout`, or a `sed -i` in the same line, is never taken for the measurement. `check --outside` waits for the user's yes while the goal is provisional. `1.23k`, percentile rows, `min/avg/max` and "from 900 ms to 300 ms" are read right, and a target is left out when the field does not say its unit. More ordinary sentences say that a system is live, and "it doesn't serve live users" says that it is not.
+- After a third round of model sessions: a user who speaks of real traffic and asks for a fix gets the fix, and only a load test waits for their yes. A list of possible causes counts as reading. A refused text that names a human-only command says how to write it. A version whose rounds differ too much is no longer called a small gain. `start` names the reports of earlier missions. The line at the start of a session no longer makes Claude load `/perf` twice.
 - What a system prints makes it "live" only when it says so of itself. Help texts and lists of possible changes that mention production no longer refuse later benchmarks.
 - `step_s` is read as a time, `steps_s` as a rate.
 - A mission learns from earlier ones on the same program (the same folder, or the same command with the same files): `start` names what was tried, and `next` says it for the part at hand, kept or not, with the number.

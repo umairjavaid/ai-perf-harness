@@ -78,6 +78,7 @@ def tell(m: Mission, session: str | None, text: str) -> str | None:
         line = f"AIPERF: the record is open, but its goal was never confirmed, so nothing was measured or compared by perfctl. What the system printed itself: {said}."
     elif not m.baseline():
         line = "AIPERF: the mission was closed before anything was measured." if status in ("done", "stopped") else "AIPERF: the record is open, and nothing is measured yet."
+        line += " The goal was never confirmed." if m.mission().get("provisional") else ""
     else:
         kept, led, real = sum(r["verdict"] == "accept" for r in m.ledger()), m.ledger(), recorded(m)
         gain = f"{real:.3g} times better than the original" if real and kept else "no version was kept"
