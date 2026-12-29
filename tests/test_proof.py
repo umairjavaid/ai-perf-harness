@@ -1,5 +1,6 @@
 """The record as the engineer's proof (D-040): sizes, reasons, order, the six responsibilities, and the way to do it again."""
 import json
+import shutil
 import subprocess
 import sys
 import unittest
@@ -285,18 +286,18 @@ class ReplayTest(ProofBase):
         self.perf("p95 must be under 200 ms")
         pc = f"{ROOT}/scripts/perfctl.py"
         guide = self.perfctl("scenario", "kv-cache-pressure").stdout + "\np95 of 32 ms\n"
-        for cmd in (f"python3 {pc} how; ./ctl bench --json", f"P={pc}; python3 $P how; ./ctl bench --json"):
+        for cmd in (f"python3 {pc} how; ./ctl bench --json", f"P={pc}; python3 $P how; ./ctl bench --json", f'P="python3 {pc}"; $P how; ./ctl bench --json'):
             told = subprocess.run([sys.executable, pc, "how"], cwd=self.p, env=self.env, capture_output=True, text=True).stdout
             self.bash(cmd, told + "p95: 400 ms\n")
         self.bash(f"for g in a b; do python3 {pc} scenario $g; done; ./ctl bench --json", guide)
         got = trace.rows(trace.folder(self.m))
-        self.assertEqual([list((r.get("values") or {}).items()) for r in got], [[("p95", {"value": 400, "unit": "ms"})]] * 2 + [[]])
+        self.assertEqual([list((r.get("values") or {}).items()) for r in got], [[("p95", {"value": 400, "unit": "ms"})]] * 3 + [[]])
         self.assertNotIn("32 ms", got[-1]["said"])
 
     def test_commands_that_only_tell_are_no_changes(self):
-        for c in ("./tool start | head -40", "./tool start 2>&1 | head", "./tool vocab --actions | head", "./tool vocab restart", "./tool apply --help|head -3", "(./tool apply --help)", "./tool actions | grep set", "./tool apply x -h; ./tool help apply"):
+        for c in ("./tool start | head -40", "./tool start 2>&1 | head", "./tool vocab --actions | head", "./tool vocab restart", "./tool apply --help|head -3", "(./tool apply --help)", "./tool actions | grep set", "./tool apply x -h; ./tool help apply", "./tool apply | head", "./tool apply 2>&1 | head -5", "./tool apply '--help'"):
             self.assertFalse(trace.changes_system(c), c)
-        for c in ("./tool start web | head", "./tool apply x 2>&1 | head -4", "echo 3 | ./tool set batch", "cat f.yaml | kubectl apply -f -", "./tool vocab; ./tool apply x --value 3 | head", "./tool apply vocab_size 3"):
+        for c in ("./tool start web | head", "./tool apply x 2>&1 | head -4", "echo 3 | ./tool set batch", "echo cache | ./tool apply", "terraform apply", "./tool restart", "cat f.yaml | kubectl apply -f -", "./tool vocab; ./tool apply x --value 3 | head", "./tool apply vocab_size 3"):
             self.assertTrue(trace.changes_system(c), c)
 
     def test_the_start_that_was_printed_in_a_table_before_the_change_printed_its_own(self):
@@ -305,6 +306,32 @@ class ReplayTest(ProofBase):
         self.bash("./ctl apply cache", json.dumps({"p95_latency_ms": {"before": 400, "after": 180}}), why=ReasonTest.WHY + "\n" + FIRST)
         self.stop("The decode is left, 60 ms, which is too small to matter now.")
         self.assertIn("A value within 5% of the start was printed before the change by `./ctl overview`", self.report())
+
+    def test_the_users_own_figure_is_no_measurement(self):
+        goal = "Our training step time is about 7,578 ms on 8 GPUs and has to go below 5,000 ms"
+        self.perf(goal)
+        self.bash("./tool begin | head -40", json.dumps({"task": goal + ".\nPlease help.", "nodes": 4}))
+        self.bash("cat task.txt; ./tool info", goal.replace(" on 8", "\non 8") + "\nnodes: 4")
+        r = self.bash("./tool apply cache", "ok", why=ReasonTest.WHY)
+        self.assertIn("`baseline:`", r.stderr)
+        table = "timing over 50 steps (ms): rank fwd  data_wait  total   (world size 2)\n  r0  4180.7  3410.4  7591.1\n  r1  4180.2  3409.0  7589.2"
+        self.bash("./tool ranks", table)
+        self.bash("./tool apply cache", "ok", why=ReasonTest.WHY)
+        self.stop("The forward part is left, which needs another model to get any faster.")
+        now = {x["step"]: x for x in json.loads(self.perfctl("--json", "steps").stdout)["steps"]}
+        self.assertEqual((now["baseline"]["state"], now["baseline"]["evidence"]["measured_with"]), ("done", "./tool ranks"))
+        self.assertIn("near what the user named", now["baseline"]["evidence"]["value"])
+
+    def test_a_quotation_needs_a_number(self):
+        goal = "The time until ready to serve is about 11 minutes and must be under 40 s"
+        self.assertEqual(fields.unquoted("time until ready to serve: 612 s", goal), "time until ready to serve: 612 s")
+        self.assertNotIn("11", fields.unquoted("It says: time until ready to serve is about 11 minutes", goal))
+
+    def test_the_largest_part_is_ranked_inside_one_whole(self):
+        first = lambda rows, whole=None: [p["name"] for p in proof.order(rows, whole)]  # noqa: E731
+        self.assertEqual(first([{"name": "gap", "s": 0.006}, {"name": "kernel", "share": 98.1}]), ["kernel", "gap"])
+        self.assertEqual(first([{"name": "load", "s": 12}, {"name": "wait", "s": 0.472, "share": 90}, {"name": "gemm", "s": 0.1, "share": 95}], 0.524), ["wait", "gemm", "load"])
+        self.assertEqual(first([{"name": "a", "s": 1}, {"name": "b", "s": 2}]), ["b", "a"])
 
     def test_spread_and_results_that_were_printed_are_seen(self):
         self.perf("step time must be under 200 ms")
@@ -332,6 +359,117 @@ class ReplayTest(ProofBase):
         t = self.report()
         self.assertIn("> p95 fell from 400 ms to 150 ms.", t)
         self.assertIn("| sources | stated | claude | from memory only", t)
+
+
+class TrialTest(ProofBase):
+    """What the first session with a model showed: a program with a benchmark that prints JSON."""
+
+    def test_help_trials_checksums_the_answer_file_and_the_copy(self):
+        (self.p / "app.py").write_text(SLOW)
+        self.perf("make app.py faster; the answer goes to answer.json")
+        self.bash("python3 bench.py --help", "usage: bench.py [--trials N]\n  --trials 5   how often it runs\n  --size 100")
+        self.bash("cat README; python3 app.py --help", "Run: python3 bench.py --trials 5 --size 100")
+        self.assertFalse(any(r.get("values") for r in trace.rows(trace.folder(self.m))))
+        self.assertIsNone(self.m.raw()["slo"].get("outcome_metric"))
+        out = lambda s: json.dumps({"median_s": s, "trials": [s, s * 1.02, s * 0.99], "match": True, "checksum": "ab12cd34ef"})  # noqa: E731
+        bench = f"cd {self.p} && python3 bench.py --app {self.p}/app.py"
+        self.bash(bench, out(2.0))
+        r = self.edit("app.py", FAST, why="The loop takes most of the time because it adds in Python, so it goes first.")
+        self.assertIn("`split:`", r.stderr)
+        self.edit("app.py", FAST)
+        self.bash(bench, out(0.5))
+        self.edit("answer.json", "{}")
+        self.bash("echo done")
+        d = trace.folder(self.m)
+        self.assertEqual(trace.versions(d), 1)
+        noise, same, start = proof.sure(self.m, d)
+        self.assertIn("3 readings from 1.98 to 2.04", noise)
+        self.assertRegex(same, "checksum ab12cd34ef before and ab12cd34ef after")
+        self.stop("done" + LAST, again=True)
+        to = self.p.parent / "again"
+        self.assertEqual(self.perfctl("reproduce", "--to", str(to)).returncode, 0)
+        (self.p / "bench.py").unlink(missing_ok=True)
+        (self.p / "app.py").write_text("print('the original folder')")
+        text = (to / "steps.sh").read_text().replace("python3 bench.py --app", "python3")
+        (to / "steps.sh").write_text(text)
+        done = subprocess.run(["bash", str(to / "steps.sh"), "yes"], capture_output=True, text=True)
+        self.assertEqual((done.stdout.count("4499998500000"), "original folder" in done.stdout), (2, False), done.stdout + done.stderr)
+
+    def test_without_a_transcript_the_missing_parts_are_still_asked_for_once(self):
+        (self.p / "app.py").write_text(SLOW)
+        self.perf("make app.py faster")
+        self.log.unlink()
+        edit = lambda: self.hook("pre_edit", tool_name="Write", tool_use_id="9", tool_input={"file_path": str(self.p / "app.py"), "content": FAST})  # noqa: E731
+        self.assertIn("`split:`", edit().stderr)
+        self.assertEqual(edit().returncode, 0)
+
+
+class InRecordTest(ProofBase):
+    """While /perf keeps the record no command leads to a second mission or to its gates."""
+    PC = f"python3 {ROOT}/scripts/perfctl.py"
+
+    def pc(self, *argv, cwd=None):
+        return subprocess.run([sys.executable, str(ROOT / "scripts/perfctl.py"), *argv], cwd=cwd or self.p, env=dict(self.env, CLAUDE_CODE_SESSION_ID="s"), capture_output=True, text=True)
+
+    def test_the_question_before_the_first_change_leads_to_a_profile_and_on(self):
+        (self.p / "app.py").write_text(SLOW)
+        self.perf("make app.py faster")
+        self.bash("python3 app.py")
+        r = self.edit("app.py", FAST, why="The loop takes most of the time because it adds in Python, so it goes first.")
+        self.assertIn("perfctl.py profile -- <command>", r.stderr)
+        self.assertNotIn("`baseline:`", r.stderr)
+        done = self.pc("profile", "--", "python3", "app.py")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.bash(f"{self.PC} profile -- python3 app.py", done.stdout).returncode, 0)
+        d = trace.folder(self.m)
+        self.assertEqual((trace.rows(d)[-1]["key"], "ms" in trace.rows(d)[-1]), ("python3 app.py", False))
+        self.assertIn("app.py", trace.rows(d)[-1]["parts"][0]["name"])
+        self.assertEqual(self.edit("app.py", FAST).returncode, 0)
+        self.assertNotIn("split", steps.lacking(self.m, steps.FIRST))
+        out = self.pc("measure", "--", "python3", "app.py").stdout
+        self.bash(f"{self.PC} measure -- python3 app.py", out)
+        self.assertIn("5 readings", trace.rows(d)[-1]["spread"])
+        self.assertIsNotNone(trace.folder(self.m))
+
+    def test_a_command_that_only_waits_for_another_process_is_no_split(self):
+        (self.p / "app.py").write_text("import time\ntime.sleep(1)\n")
+        (self.p / "bench.py").write_text("import subprocess, sys\nsubprocess.run([sys.executable, 'app.py'])\nprint('median_s: 1.0')\n")
+        self.perf("make app.py faster")
+        r = self.pc("profile", "--", "python3", "bench.py")
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("Give the command that it starts", r.stderr)
+
+    def test_no_command_opens_a_second_record_from_another_folder(self):
+        self.perf("make app.py faster")
+        other = self.p.parent / "elsewhere"
+        other.mkdir()
+        for argv in (["init", "--title", "x"], ["start", "faster", "--run", "python3 app.py", "--output", "-"], ["capture", "--recipe", "x"], ["contract", "next"], ["use", "best"], ["check", "x"], ["close"], ["mode", "full"]):
+            r = self.pc(*argv, cwd=other)
+            self.assertEqual(r.returncode, 1, argv)
+            self.assertIn("not needed here", r.stderr, argv)
+            self.assertNotRegex(r.stderr, r"perfctl(?:\.py)? (?:init|start|confirm-slo|measure first|next)\b(?!:)", argv)
+        self.assertEqual((list(other.iterdir()), self.m.tracing()), ([], True))
+        (self.p / "app.py").write_text("print(sum(range(9)))\n")
+        self.assertEqual(self.pc("profile", "--", "python3", str(self.p / "app.py"), cwd=other).returncode, 0)
+        self.assertEqual(list(other.iterdir()), [])
+
+    def test_the_team_commands_of_the_user_replace_the_record(self):
+        for typed in ("/perf-mission make app.py faster", "/aiperf:perf-team make app.py faster"):
+            self.perf("make app.py faster")
+            self.assertEqual(self.pc("init", "--title", "x").returncode, 1)
+            self.hook("prompt_submit", prompt=typed)
+            r = self.pc("init", "--title", "x")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            shutil.rmtree(self.p / ".perf")
+
+    def test_help_is_never_refused_and_never_decides(self):
+        self.perf("make app.py faster")
+        for c in (f"for c in use approve; do {self.PC} $c -h; done", f"{self.PC} approve -h", f"{self.PC} $c --help"):
+            self.assertEqual(self.bash(c, "usage").returncode, 0, c)
+        for c in (f"{self.PC} $c", f"{self.PC} approve 1 kubectl", f'c=approve; bash -c "{self.PC} $c" -h', f"{self.PC} $c > -h", f"{self.PC} $c # -h", f"{self.PC} $c \\\n -h; {self.PC} $c", f"{self.PC} approve --iteration 1 -- kubectl $(x) -h; {self.PC} pause"):
+            self.assertEqual(self.bash(c, "").returncode, 2, c)
+        r = self.pc("approve", "--iteration", "1", "--", "kubectl", "-h")
+        self.assertEqual((r.returncode, r.stdout[:6]), (0, "usage:"))
 
 
 class ValuesTest(ProofBase):

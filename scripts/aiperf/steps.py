@@ -17,7 +17,7 @@ NAMES = ("goal", "goodput", "baseline", "split", "ranking", "layers", "choice", 
 STATES = ("done", "stated", "not_applicable", "not_measured", "missing")
 FIRST = ("goodput", "baseline", "split")  # asked for before the first change
 LAST = ("goodput", "split", "keep", "hardware", "sources", "next")  # asked for when the turn ends, those of FIRST only if they were not asked before
-ASK = {"goodput": "the useful share of the time and what the rest waits for (a GPU: from a trace of the PyTorch profiler or Nsight Systems, which `perfctl goodput <file>` reads; not from nvidia-smi)", "baseline": "the number of now, from a command", "split": "a measured split of the time into parts",
+ASK = {"goodput": f"the useful share of the time and what the rest waits for (a GPU: from a trace of the PyTorch profiler or Nsight Systems, which `python3 {nudge.PERFCTL} goodput <file>` reads; not from nvidia-smi)", "baseline": "the number of now, from a command", "split": f"a measured split of the time into parts (a Python program: `python3 {nudge.PERFCTL} profile -- <command>`, with nothing to set up; another one: its own profiler or timers)",
        "layers": "which layers you looked at and which not (GPU, CPU, memory, storage, network, libraries, algorithm, scheduling)", "keep": "whether each change that did not help was taken back",
        "hardware": "the numbers that show why software was not enough", "sources": "the current source for what you said about a version, or why none was needed", "next": "what is left, largest first, and why you stop here"}
 LINE = re.compile(rf"^[\s>*_`|#-]*({'|'.join(NAMES)})[\s*_`|]*(?::|\||\u2014|-\s)[\s*_`|]*(\S.*?)[\s|]*$", re.I | re.M)
@@ -105,14 +105,14 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
     put("goodput", "done", numbers=good) if not good.startswith("**not") else else_told("goodput", good.replace("**", ""))
     before = [r for r in rows[:first] if not r.get("change")]
     own = next((r for r in rows if r.get("change")), {}).get("pairs")
-    timed = trace._program(d) and any("ms" in r and r["version"] == 0 for r in before)
+    timed = (trace._program(d) or slo.get("nobody_named_a_number") and not any(r.get("change") for r in rows)) and trace.command(d)[0] and any("ms" in r and r["version"] == 0 for r in before)
     base = m.baseline()
-    if any(metric in (r.get("values") or {}) for r in before) or own or timed:
-        start = proof._start(d, metric)
+    start = proof._start(d, metric)
+    if any(metric in (r.get("values") or {}) for r in before) or own or timed or start and start[2] == "user":
         history = read_jsonl(m.baselines_history_path) if m.baselines_history_path.is_file() else []
-        put("baseline", "done", metric=metric, value=(history or [base or {}])[0].get("median"), runs=len((history or [{}])[0].get("values") or []) or (start or (0, None))[1], measured_with=(start or [next((r["key"] for r in before if "ms" in r), None)])[0])
+        put("baseline", "done", metric=metric, value=(history or [base or {}])[0].get("median") if not start or start[3] is None else f"{start[3]:.5g} (in seconds, or as a rate; near what the user named)", runs=len((history or [{}])[0].get("values") or []) or (start or (0, None))[1], measured_with=(start or [next((r["key"] for r in before if "ms" in r), None)])[0])
     else:
-        else_told("baseline", "AIPERF recognised no measurement of the number before the first change")
+        else_told("baseline", "AIPERF recognised no measurement of the number before the first change" + ("; what the user said about it is no measurement" if re.search(r"\d", str(raw.get("goal_in_the_users_words") or "")) else ""))
     got, by = proof._sized(rows, first, 0)
     if len(got) > 1:
         put("split", "done", parts=[{"part": p["name"], "size": proof._size(p)} for p in got[:10]], printed_by=by[:4])

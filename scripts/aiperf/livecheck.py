@@ -210,6 +210,9 @@ def _acting_hits(s: dict) -> list[dict]:
     return [{"scope": scope, "what": desc} for pat, scope, desc in ACTING_PATTERNS if re.search(pat, flat)]
 
 
+ONLY_HELP = re.compile(r"""(?:do\s+)?(?:[\w./-]*python[\d.]*\s+)?["']?[\w./-]*\bperfctl(?:\.py)?["']?\s+["']?\$\{?\w+\}?["']?\s+(?:-h|--help)(?:\s+2>&1)?""")
+
+
 def _human_hits(s: dict) -> list[dict]:
     """A human-only perfctl command whose program name is hidden: in a variable, a pattern, a copy, or inline Python."""
     toks = s["tokens"]
@@ -224,6 +227,8 @@ def _human_hits(s: dict) -> list[dict]:
     hidden = any(UNKNOWN.search(t) for t in toks[i:i + 3])
     inline = re.search(r"\b(confirm-slo|approve-fallback)\b|\b(cmd_(approve|confirm_slo|sandbox|pause|resume)|slo_confirmed|_switch)\b", s["text"])
     k = next((k for k, t in enumerate(toks) if re.search(r"(^|/)perfctl(\.py)?$", t)), None)
+    if not s["nested"] and ONLY_HELP.fullmatch(s["text"].strip()):
+        return []  # perfctl answers any line that ends so with its help
     unknown = k is not None and len(toks) > k + 1 and re.match(r"[$`]", toks[k + 1])  # which command it is can only be seen when it runs
     if inline or unknown or (hidden and words & HUMAN_COMMANDS):
         return [{"scope": "approval", "what": HUMAN_ONLY}]
@@ -559,6 +564,8 @@ def human_only_reason(cmd: str, m: Mission | None) -> str:
     me = Path(__file__).resolve().parents[1] / "perfctl.py"
     text = "nothing in this command line ran, so run its other commands again without the human-only one. "
     mission = m.mission() if m is not None and m.exists() else {}
+    if "confirm-slo" in cmd and m is not None and m.tracing():
+        return text + "In a session with /perf nothing has to be confirmed: go on with the work"
     if "confirm-slo" not in cmd:
         return text + "Tell the user the exact command and why it is needed, and ask them to run it themselves (`! python3 " + f"{me} ...`)"
     if mission.get("confirmed_by_user"):

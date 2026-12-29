@@ -106,6 +106,45 @@ def in_words(text: str) -> dict:
     return out
 
 
+_WORDS = re.compile(r"[A-Za-z\d][\w.,%$/'-]*")
+RUN = 5  # words in a row that make a quotation
+
+
+def unquoted(text: str, goal: str) -> str:
+    """The text without what it repeats of the user's own words: "it is about 400 ms" in the task is no measurement, wherever it is printed again."""
+    plain = lambda w: w.lower().strip(".,'-/")  # noqa: E731
+    said = [plain(w) for w in _WORDS.findall(goal)]
+    runs = {tuple(said[i:i + RUN]) for i in range(len(said) - RUN + 1)}
+    if not runs:
+        return text
+    text = text.replace("\\n", "  ")  # inside JSON
+    found = list(_WORDS.finditer(text))
+    words, gone = [plain(x.group()) for x in found], set()
+    for i in range(len(words) - RUN + 1):
+        if tuple(words[i:i + RUN]) in runs:
+            gone.update(range(i, i + RUN))
+    stretch, some = [], set()
+    for i in [*sorted(gone), None]:  # only a quotation with a number in it: the name alone may stand beside a real one
+        if stretch and i != stretch[-1] + 1:
+            some |= set(stretch) if any(re.search(r"\d", words[k]) for k in stretch) else set()
+            stretch = []
+        stretch += [i]
+    gone = some
+    out, at = [], 0
+    for i in sorted(gone):
+        out += [text[at:found[i].start()], "" if i - 1 in gone else " ... "]
+        at = found[i].end()
+    return "".join([*out, text[at:]])
+
+
+OPTION = re.compile(r"(?<![^\s\[(,|])--?[A-Za-z][\w-]*(?:[ =]+(?:\[?<?[A-Z][A-Z_]*>?\]?|-?\d[\w.,]*))?|\(default:?[^()]*\)|\[default:?[^\[\]]*\]", re.I)
+
+
+def without_options(text: str) -> str:
+    """The text without options and their example values: `--trials 5` in a help text or in an echoed command is a setting."""
+    return "\n".join(OPTION.sub(" ", x) if "-" in x and not x.lstrip().startswith(("{", "[", '"')) else x for x in text.splitlines() if not re.match(r"\s*usage:", x, re.I))
+
+
 LONGEST = 1500  # characters of a line of words: these patterns take far too long on a page in one line
 
 

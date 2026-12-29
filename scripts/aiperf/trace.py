@@ -46,6 +46,15 @@ def folder(m: Mission) -> Path | None:
     return d if d and not (d / "closed.json").exists() else None
 
 
+def where(m: Mission, named: bool = False) -> Mission:
+    """The mission for a perfctl command: the open record of this Claude session goes before what lies above the current folder, so that work in another folder opens no second one."""
+    if named or os.environ.get("PERF_DIR") or m.tracing():
+        return m
+    root = (nudge.watched(os.environ.get("CLAUDE_CODE_SESSION_ID")) or {}).get("record")
+    mine = Mission(Path(root)) if root and Path(root).is_dir() else None
+    return mine if mine and mine.tracing() and folder(mine) else m
+
+
 def on(m: Mission, session: str | None = None) -> bool:
     """Is this work being written down now? A mission that somebody opened with `start` or `init` has its own record."""
     return (flags.on("trace") and m.tracing() and folder(m) is not None and not (m.root / nudge.DECLINED).exists()
@@ -164,7 +173,7 @@ def begin(m: Mission, session: str | None, goal: str = "", after: Path | None = 
     _open(m, d, goal, words)
     seen = nudge.watched(session)
     if seen is not None:
-        write_json(nudge._store(session), dict(seen, had_one=True))
+        write_json(nudge._store(session), dict(seen, had_one=True, record=str(m.root.resolve())))
     return True
 
 
@@ -209,6 +218,12 @@ def _diff(old: dict, new: dict) -> dict:
             if (sha(old, f) != sha(new, f) or runs(old, f) != runs(new, f)) and not any(str(sha(x, f)).startswith("unstored:") for x in (old, new))}
 
 
+def _is_answer(f: str, goal: str) -> bool:
+    """Is this new file what the user asked to be told, or a note? Then it is no change of the program."""
+    p = Path(f)
+    return p.suffix.lower() in snapshot.DATA and not any(p.match(x) for x in snapshot.SETTINGS) and (p.name in goal or p.suffix.lower() in (".md", ".txt", ".log") or bool(re.search(r"(?:^|[_.-])(?:answers?|results?|reports?|notes?|summary|findings|outputs?|solution)(?:[_.-]|$)", p.name, re.I)))
+
+
 def _look(m: Mission, d: Path, during: str | None) -> dict:
     """Has the program changed since the last look? What a command wrote (`during`) is its result, unless the command is one that writes that file; code always counts."""
     if (read_json(d / "begun.json") or {}).get("no_copy"):
@@ -230,6 +245,8 @@ def _look(m: Mission, d: Path, during: str | None) -> dict:
         if others:
             write_json(d / "others.json", sorted({*(read_json(d / "others.json") or []), *others}))
         found = {f: how for f, how in found.items() if f in mine}
+    known, asked = version(d, 0)["files"], (read_json(d / "begun.json") or {}).get("goal") or ""
+    found = {f: how for f, how in found.items() if f in known or not _is_answer(f, asked)}
     if not found:
         return {}
     n = versions(d)
@@ -333,6 +350,13 @@ def after(m: Mission, data: dict) -> str | None:
     mine = began.get("id") == data.get("tool_use_id")
     state = tuple(began["state"]) if mine and began.get("state") else _state(d)
     result = not_ours(m, typed, data.get("tool_response"))
+    told, change_ = nudge.said(result), changes_system(cmd)  # what a change says of itself is no quotation
+    goal = str((nudge.watched(data.get("session_id")) or {}).get("goal") or (read_json(d / "begun.json") or {}).get("goal") or "")
+    alone = not change_ and all(ONLY_ASKS.search(p) or livecheck.only_reads(p) for p in nudge._pieces(cmd))  # a help text or a list alone holds no measurement
+    if alone and any(ONLY_ASKS.search(p) for p in nudge._pieces(cmd)):
+        result = {"stdout": "", "stderr": ""}
+    elif not change_:
+        result = {**result, **{k: fields.without_options(fields.unquoted(str(result[k]), goal)) for k in ("stdout", "stderr") if result.get(k)}} if isinstance(result, dict) else fields.without_options(fields.unquoted(str(result or ""), goal))
     _look_or_say(m, d, cmd)
     inner = nudge._the_one(cmd) or cmd
     change = not outputs.only_says(cmd.split()) and changes_system(cmd)
@@ -343,10 +367,20 @@ def after(m: Mission, data: dict) -> str | None:
     own = fields.pairs(nudge.said(result)[:20000]) if change else {}  # some systems measure around a change themselves
     row = {"at": now_iso(), "cmd": likely(cmd)[:4000], "key": likely(key(plain or inner))[:4000], "version": state[0], "changes": state[1],
            **({"ms": round((time.time() - began["t"]) * 1000)} if mine and not (data.get("tool_input") or {}).get("run_in_background") else {}),
-           **({"change": True} if change else {}), **({"values": dict(list(found.items())[:40])} if found else {}), **({"pairs": dict(list(own.items())[:20])} if own else {}), **({"undone": True} if change and UNDONE.search(nudge.said(result)) else {}), "said": _short(likely(nudge.said(result)))}
+           **({"change": True} if change else {}), **({"values": dict(list(found.items())[:40])} if found else {}), **({"pairs": dict(list(own.items())[:20])} if own else {}), **({"undone": True} if change and UNDONE.search(nudge.said(result)) else {}), "said": _short(likely(told))}
+    ran = _OUR_RUN.search(typed)
+    if ran and ran.group(1) in ("profile", "where", "measure"):  # the profiler slows the program down, and `measure` runs it several times
+        row.pop("ms", None)
+        if ran.group(1) == "measure" and found.get("median_wall_s"):
+            row["ms"] = round(found["median_wall_s"]["value"] * 1000)
     sizes = proof.parts(nudge.said(result)[:200000], found, (m.raw().get("slo") or {}).get("outcome_metric")) if not change and flags.on("proof") and not outputs.only_says(cmd.split()) else []
     where = shellwrite.rel_to(Path(data.get("cwd") or "."), snapshot.project(m))
-    row.update(**({"parts": sizes} if sizes else {}), **({"cwd": where.as_posix()} if where is not None and where.as_posix() != "." else {}))
+    sizes_of = proof.quantities(nudge.said(result)[:200000], found) if flags.on("proof") and not change and not outputs.only_says(cmd.split()) else {}
+    whole = found.get((m.raw().get("slo") or {}).get("outcome_metric") or "")
+    of = fields._size(whole["value"], m.raw()["slo"]["outcome_metric"], whole.get("unit")) if whole else (None, 0)
+    shown = nudge.said(result)[:200000] if flags.on("proof") and not outputs.only_says(cmd.split()) else ""
+    spread, same = None if change else proof.spread_in(shown), {} if change else proof.results_in(shown)
+    row.update(**({"parts": sizes} if sizes else {}), **({"spread": spread} if spread else {}), **({"results": same} if same else {}), **({"quantities": sizes_of} if sizes_of else {}), **({"whole": of[1]} if of[0] == "time" and of[1] > 0 else {}), **({"cwd": where.as_posix()} if where is not None and where.as_posix() != "." else {}))
     past = rows(d)
     here = _beside(cmd, result) if change and not own else None
     if here:  # one line that measures and changes: two rows, in the order in which they ran
@@ -480,12 +514,14 @@ def _asks(p: str) -> bool:
     return bool(ASKS.match(first)) or bool(A_NOUN.search(first)) or bool(re.match(r"\S+" + READ_FIRST.pattern, first + " ")) and first.split()[0].rsplit("/", 1)[-1] not in nudge.CHANGERS
 
 
+_OUR_RUN = re.compile(r"perfctl(?:\.py)?[\"']?\s(?:.*?\s)?(guard|profile|where|time|measure)\s")  # they run a command of the user's
 PRINTS = {"scenario", "skill", "agent", "how", "roster", "routes", "checklist", "flags", "status", "next", "steps", "commands"}  # these only tell something, so what they said can be had again
 
 
 def _spelled_out(cmd: str) -> str:
     """`P=/x/perfctl.py; python3 $P scenario y` with the path in its place."""
-    for name, value in re.findall(r"(?:^|[;&\n]|\bexport)\s*([A-Za-z_]\w*)=[\"']?([^\s;&\"']+)", cmd):
+    for name, *values in re.findall(r"(?:^|[;&\n]|\bexport)\s*([A-Za-z_]\w*)=(?:\"([^\"]*)\"|'([^']*)'|([^\s;&\"']+))", cmd):
+        value = "".join(values)
         if "perfctl" in value or "aiperf" in value:
             cmd = re.sub(rf"[\"']?\$(?:{name}\b|{{{name}}})[\"']?", lambda _, v=value: v, cmd)
     return cmd
@@ -505,7 +541,7 @@ def not_ours(m: Mission, cmd: str, result):
         except ValueError:
             return None
         word = next((a for a in args if not a.startswith("-")), None)
-        if word in ("guard", "profile") and "--" in args:
+        if word in ("guard", "profile", "where", "time", "measure") and "--" in args:
             continue
         if word not in PRINTS or any("$" in a for a in args):
             return None
@@ -526,12 +562,13 @@ def without_perfctl(cmd: str) -> str:
     for p in nudge._pieces(cmd):
         if "perfctl" not in p or re.search(r"perfctl(?:\.py)?[\"']?\s(?:.*\s)?goodput\s", p):  # it reads a profile, so what it prints is a measurement
             out.append(p)
-        elif re.search(r"perfctl(?:\.py)?[\"']?\s(?:.*\s)?(?:guard|profile)\s", p) and " -- " in p:
+        elif _OUR_RUN.search(p) and " -- " in p:
             out.append(p.split(" -- ", 1)[1].strip())
     return "; ".join(out)
 
 
-ONLY_ASKS = re.compile(r"\s(?:--help|-h|help|--usage|--list(?:-\w+)*|--version)(?=[\s)\"']|$)|\s(?:list|ls|show|describe|options)[\s)]*$|^[\s(]*(?:(?:python[\d.]*|bash|sh)\s+)?[^\s;|&]+\s+(?:vocab(?:ulary)?|words|actions|options|choices|menu|glossary|commands|names|knobs|catalog(?:ue)?)(?=[\s)]|$)", re.I)  # `tool apply --help` changes nothing, nor does `tool vocab apply`
+BARE_VERB = re.compile(r"[\s(]*(?:(?:python[\d.]*|bash|sh)\s+)?[^\s;|&]+\s+(?:apply|set|unset|scale|edit|assign|change|resize)(?:\s+\d?>&?\s?\S+)*[\s)]*$")  # nothing is named that it should change, so it prints how it is used
+ONLY_ASKS = re.compile(r"\s[\"']?(?:--?help|-h|-\?|help|--usage|--list(?:-\w+)*|--version)(?=[\s)\"'<>]|$)|\s(?:list|ls|show|describe|options)[\s)]*$|^[\s(]*(?:(?:python[\d.]*|bash|sh)\s+)?[^\s;|&]+\s+(?:vocab(?:ulary)?|words|actions|options|choices|menu|glossary|commands|names|knobs|catalog(?:ue)?)(?=[\s)]|$)", re.I)  # `tool apply --help` changes nothing, nor does `tool vocab apply`
 NOTHING_DONE = re.compile(r"(?:[^\n]*\n){0,2}\s*usage:|\s*(?:usage|error|unknown (?:action|option|command)|invalid)\b", re.I)
 
 
@@ -549,12 +586,15 @@ def _stages(p: str) -> list[str]:
 
 def changes_system(cmd: str) -> bool:
     """Did this line change something that is not a file here? Files are seen by their content."""
-    for p in [s for x in nudge._pieces(cmd) for s in _stages(x)]:
-        if livecheck.only_reads(p) or re.match(r"tee\b", p) or outputs.only_says(p.split()) or _asks(p) or BARE_START.match(p) or ONLY_ASKS.search(p) or livecheck.DRY_RUN.search(p):
+    for first, p in [(not i, s) for x in nudge._pieces(cmd) for i, s in enumerate(_stages(x))]:
+        if first and BARE_VERB.match(p) and p.split()[0].rsplit("/", 1)[-1] not in nudge.CHANGERS or livecheck.only_reads(p) or re.match(r"tee\b", p) or outputs.only_says(p.split()) or _asks(p) or BARE_START.match(p) or ONLY_ASKS.search(p) or livecheck.DRY_RUN.search(p):
             continue
         if livecheck.classify(p)["hits"] or nudge._changes(p) and not shellwrite.targets(p, ".") and not re.match(r"\s*(?:mkdir|git|touch|chmod|rm|cp|mv|ln|pip3?|python[\d.]*|bash|sh)\b", p):
             return True
     return False
+
+
+COUNTS = re.compile(r"(?:^|_)(?:trials?|repeats?|runs|iterations?|iters?|warm_?ups?|seed|threads|workers|batch_size|size|n|num_\w+|count)$", re.I)  # settings of a benchmark
 
 
 def _number(d: Path, session: str | None, row: dict) -> str | None:
@@ -563,7 +603,7 @@ def _number(d: Path, session: str | None, row: dict) -> str | None:
     got = row.get("values") or {}
     name, others = nudge._metric(seen.get("goal") or (read_json(d / "begun.json") or {}).get("goal") or "", got, seen.get("wanted"))
     sure = name and (fields.kind(name, got[name].get("unit")) or nudge.BENCH.search(row.get("cmd") or ""))  # a list of what there is prints numbers too
-    return name if sure and not others else None
+    return name if sure and not others and not (COUNTS.search(name) and not fields.kind(name, got[name].get("unit"))) else None
 
 
 MORE = re.compile(r"\b(?:rais\w*|increas\w*|higher|more|improv\w*|maximi[sz]e|above|over|at\s+least|exceed\w*|better)\b", re.I)

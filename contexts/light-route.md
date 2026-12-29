@@ -1,6 +1,6 @@
 # The light route, step by step
 
-For work that you want perfctl to judge while it goes on. After /perf this is not needed: code keeps the record, and `perfctl finish` compares afterwards. `perfctl start` replaces that record with a mission of its own.
+For work that you want perfctl to judge while it goes on. After /perf this is not needed: code keeps the record, and `perfctl finish` compares afterwards. While that record is open, `perfctl start` needs `--replace-record`, which ends it: only when the user asked for this route.
 
 **The aim is steady improvement from the largest part to the smallest, each change timed, checked and recorded, down to the fastest version with the same answer.** Use everything you know; perfctl does the timing, the same-answer check and the record. `next` may name one specialist for the largest part: call it then, exactly as written, before your change. It reads in its own context and advises; you change and check.
 

@@ -22,9 +22,9 @@ Every `/perf` job goes through the same steps. Code decides the state of each st
 | --- | --- | --- | --- | --- |
 | `goal` | the user's words | metric, direction, target, what has to stay | `/perf`, `perfctl start` | Exists |
 | `goodput` | printed useful, waiting and overhead time | first and last value | `perfctl goodput FILE` reads a trace of the PyTorch profiler or an Nsight Systems export: the share in which the GPU works, copies and waits, and what runs on the host meanwhile. For the rest `perfctl steps` takes what was printed. Utilization from nvidia-smi does not count | Partial: Claude starts the profiler; not tried on a GPU |
-| `baseline` | the command to make faster | median, runs, noise | `perfctl measure`; after `/perf` the first printed number | Exists. A system's number often has one run, and the report says so |
-| `split` | output of a profiler or of timers | parts with time or share of one whole | `perfctl profile`, `perfctl time`; after `/perf` a printed profile, a list of times, or a table with one row for each part, rank, GPU or step. Percentiles, hit rates, start-up and the benchmark's own running time are no parts | Exists. A table that does not say its unit is not read |
-| `ranking` | the split | parts by size, with the most that each can gain | `perfctl --json steps`: the `candidates` | Exists |
+| `baseline` | the command to make faster. A number that only repeats the user's words is no measurement | median, runs, noise | `perfctl measure`; after `/perf` the first printed number | Exists. A system's number often has one run, and the report says so |
+| `split` | output of a profiler or of timers | parts with time or share of one whole | `perfctl profile -- <command>` for a Python program; after `/perf` also a printed profile, a list of times, or a table with one row for each part, rank, GPU or step. Percentiles, hit rates, start-up and the benchmark's own running time are no parts | Exists. A table that does not say its unit is not read |
+| `ranking` | the split | parts by size within the time that is split, with the most that each can gain. A time that fits into no known whole comes last | `perfctl --json steps`: the `candidates` | Exists |
 | `layers` | what was measured and said | layers that commands, printed names and reasons point to, and layers where nothing was recognised | code, by words; a line of Claude's goes before it | Partial: code cannot tell how well a layer was looked at |
 | `choice` | the ranking | one part, and the reason, written before the change | taken from Claude's words; `perfctl check --because` | Exists |
 | `change` | the choice | files with a copy of each version, or the command | hooks; `perfctl snapshot` | Exists. A system has no copy |
@@ -34,7 +34,7 @@ Every `/perf` job goes through the same steps. Code decides the state of each st
 | `hardware` | the changes, a price if one is named | software first, effect on cost | `perfctl steps` | Partial: by the names of the changes |
 | `sources` | pages opened; what Claude says about versions | address and day, or that none was opened | read from the session. Without a page and without a sentence about what a version does it does not apply | Partial: such a sentence is found by words |
 | `record` | all of it | `.perf/reports/report.md`, `.perf/verdicts/`, `.perf/steps.json` | hooks, `perfctl report` | Exists |
-| `repeat` | the record | the steps as a list and a script | `perfctl reproduce` | Exists. A system has to be brought back to its first state by hand |
+| `repeat` | the record | the steps as a list and a script, which works on a copy | `perfctl reproduce` | Exists. A system has to be brought back to its first state by hand |
 | `next` | states, limits, target, what is left | the next step, or the reason to stop | `perfctl next`, `perfctl stop-check` | Exists |
 
 ## For a program that drives the steps

@@ -241,7 +241,7 @@ class ProgramTest(Base):
 
     def test_start_takes_over_from_the_record(self):
         self.perf("make app.py faster")
-        r = self.perfctl("start", "faster", "--run", "python3 app.py", "--output", "-", "--keep", "all")
+        r = self.perfctl("start", "faster", "--replace-record", "--run", "python3 app.py", "--output", "-", "--keep", "all")
         self.assertEqual((r.returncode, self.m.raw()["mode"]), (0, "light"), r.stderr)
 
     def test_the_loop_is_a_switch(self):

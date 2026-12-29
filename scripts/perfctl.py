@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shlex
+import statistics
 import sys
 import time
 from pathlib import Path
@@ -2035,6 +2036,59 @@ def cmd_guard(a, m):
     sys.exit(g["returncode"] if not g["guard"]["killed"] else 137)
 
 
+def _in_record(argv: list, m: Mission) -> None:
+    """`profile`, `where`, `time` and `measure` on a plain command while the record of /perf is open: under the guard, with nothing to set up. The hook writes down what they print."""
+    import os
+    from aiperf import inrecord
+    name = next(x for x in argv if not x.startswith("-"))
+    cmd, opt = inrecord.the_command(argv)
+    if not cmd:
+        best = trace.command(trace.folder(m))[0]
+        cmd = shlex.split(best) if best else []
+    if not cmd:
+        sys.exit(f"perfctl {name}: give the command: perfctl {name} -- <command>")
+    run = inrecord.profiled(cmd) if name in ("profile", "where") else cmd
+    if run is None:
+        sys.exit(f"perfctl {name}: this times the functions of a Python program. For another one use its own profiler, `perf record` and `perf report`, or timers around its phases that print `<part>: <seconds> s`; "
+                 "on a GPU the PyTorch profiler or Nsight Systems, whose trace `perfctl goodput <file>` reads. What they print is written down")
+    if preflight.needs_inventory(m):
+        write_json(preflight.inventory_path(m), hwprobe.probe())
+    inv = read_json(preflight.inventory_path(m)) or {}
+    if not opt.get("device") and inv.get("gpus"):
+        sys.exit(f"perfctl {name}: this machine has a GPU: say --device gpu or --device cpu before --")
+    memory = float(opt.get("memory-gb") or max(round((inv.get("memory") or {}).get("available_gb", 2) * 0.5, 1), 0.5))
+    limits = {"memory_gb": memory, "cpus": None, **({"vram_gb": float(opt["vram-gb"])} if opt.get("vram-gb") else {})}
+    pf = preflight.check(m, {"device": opt.get("device") or "cpu", "limits": limits, "ports": [], "command": run})
+    if not pf["ok"]:
+        sys.exit(f"perfctl {name}: refused:\n  - " + "\n  - ".join(pf["failures"]))
+
+    def once() -> tuple:
+        at = time.time()
+        g = guard.run(run, pf["budget"], env=jobenv.build(None, _budget_env(pf)), timeout=float(opt.get("timeout") or 540))
+        if g["returncode"] or g["guard"]["killed"]:
+            print((g["stdout"] or "")[-3000:] + (g["stderr"] or "")[-3000:], file=sys.stderr)
+            sys.exit(f"perfctl {name}: the command failed ({'stopped by the guard: ' + str(g['guard']['killed']) if g['guard']['killed'] else 'exit %s' % g['returncode']})")
+        return time.time() - at, g
+    try:
+        took, g = once()
+        if name == "time":
+            print((g["stdout"] or "") + (g["stderr"] or ""), end="")
+        elif name == "measure":
+            runs = [took]
+            while len(runs) < int(opt.get("runs") or (5 if took < 10 else 3)) and sum(runs) + took < 400:
+                runs.append(once()[0])
+            print((g["stdout"] or "")[-3000:].rstrip())
+            print(f"wall_seconds: {', '.join('%.4g' % x for x in runs)}\nmedian_wall_s: {statistics.median(runs):.4g} s")
+        else:
+            shown = inrecord.table(g["stdout"] or "") or sys.exit("perfctl: the profiler printed no table; time the phases of the program instead")
+            if inrecord.elsewhere(shown):
+                sys.exit(f"perfctl {name}: this command waits for another process or thread most of the time. Give the command that it starts, or time the phases inside that program")
+            print(shown)
+            print("Own time of each function (tottime) in the main process; the profiler slows small functions down. Other processes and threads are not in it.")
+    except guard.GuardRefused as e:
+        sys.exit(f"perfctl {name}: refused: {e}")
+
+
 def cmd_mechanism(a, m):
     """Add a mechanism metric to a captured run from a registered profile: the sample share of matching frames.
 
@@ -3944,10 +3998,25 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--json" in argv and not {"guard", "profile", "session", "cluster"} & set(argv):  # accept it after the subcommand too
         argv = ["--json", *[x for x in argv if x != "--json"]]
+    typed = [x for i, x in enumerate(argv) if not (x == "--perf-dir" or i and argv[i - 1] == "--perf-dir")]
+    word = next((x for x in typed if not x.startswith("-")), None)
+    if word in livecheck.HUMAN_COMMANDS and argv[-1] in ("-h", "--help"):
+        argv = [word, "-h"]  # a question never decides anything, whatever stands before it
+    elif word and not {"-h", "--help"} & set(typed[:typed.index("--")] if "--" in typed else typed):
+        from aiperf import inrecord
+        m = trace.where(Mission(Path(argv[argv.index("--perf-dir") + 1]) if "--perf-dir" in argv[:-1] else None), "--perf-dir" in argv)
+        if m.tracing() and trace.folder(m):
+            plain = f"python3 {Path(__file__).resolve()}"
+            if (no := inrecord.instead(typed, plain)):
+                sys.exit(f"perfctl {word}: {no}")
+            if word in inrecord.WORKS:
+                tools.add_to_path()
+                return _in_record(typed, m)
+    argv = [x for x in argv if x != "--replace-record"]
     a = p.parse_args(argv)
     COMMAND = COMMAND or a.cmd  # the command that was typed, not the steps it runs
     tools.add_to_path()
-    m = Mission(Path(a.perf_dir) if a.perf_dir else None)
+    m = trace.where(Mission(Path(a.perf_dir) if a.perf_dir else None), bool(a.perf_dir))
     if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "goodput", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "skill", "agent", "how", "allow-live-load", "decline") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     try:

@@ -305,7 +305,7 @@ class MoreTest(Base):
         # has already stopped and archived the trace record, and leaves no mission at all.
         self.perf("p95 must be under 200 ms")
         self.bash("./ctl bench --json", p95(400))
-        r = self.perfctl("start", "faster", "--run", "python3 app.py", "--output", "-", "--keep", "all", "--guard", "bad=nope:1")
+        r = self.perfctl("start", "faster", "--replace-record", "--run", "python3 app.py", "--output", "-", "--keep", "all", "--guard", "bad=nope:1")
         self.assertNotEqual(r.returncode, 0)
         self.assertTrue(self.m.tracing(), f"a failed start closed the trace record: {r.stderr[-300:]}")
 

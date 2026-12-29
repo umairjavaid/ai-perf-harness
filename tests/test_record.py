@@ -55,7 +55,7 @@ class RecordTest(unittest.TestCase):
                 ran(f"{tool} set wait {value}")
 
             hook("prompt_submit.py", {"prompt": "/aiperf:perf shorter steps", "cwd": str(project), "session_id": "s1"}, s.env)
-            res = s.run(f'start "steps under 900 ms" --system --run "{tool} bench" --metric step_ms --guard completed=min:1 --changes-with "{tool} set" --keep "all data" --device cpu --memory-gb 0.5')
+            res = s.run(f'start "steps under 900 ms" --replace-record --system --run "{tool} bench" --metric step_ms --guard completed=min:1 --changes-with "{tool} set" --keep "all data" --device cpu --memory-gb 0.5')
             self.assertIn('your goal says "under 900 ms"', res["no_target_yet"])
             s.run("confirm-slo --by dana", human=True)
             s.run("measure")

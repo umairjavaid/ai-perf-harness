@@ -80,6 +80,13 @@ def reason(d: Path, data: dict, state: tuple[int, int], kind: str, what: str, la
     same = kind == "file" and past and past[-1]["kind"] == "file" and past[-1]["at"] == list(state)
     all_ = said(data.get("transcript_path"), me, since=(read_json(d / "begun.json") or {}).get("at")) if me else None
     if all_ is None:
+        try:
+            open(data.get("transcript_path") or "", "rb").close()
+        except OSError:  # Claude's words cannot be had at all, what was measured is known without them
+            first = lacking([]) if lacking and not past and not UNDOES.search(what) and not (d / "why-asked.json").exists() else None
+            if first:
+                write_json(d / "why-asked.json", [me])
+                return f"aiperf: before this change, the record still lacks: {first}. Measure it now if a command can, since after the change it is too late. Then make the change; this comes once"
         if not same:
             append_jsonl(d / "why.jsonl", {"at": list(state), "kind": kind, "what": what, "tool": me, "text": None, "unread": True})
         return None
@@ -125,6 +132,45 @@ def _is_part(name: str, share_only: bool) -> bool:
     words = set(fields.tokens(n))
     left = {w for w in words - fields.EMPTY - fields.ANY_NAME - A_WHOLE if not w.isdigit()}
     return bool(left) and not NO_PART.search(n) and not (share_only and MEMORY.search(n))
+
+
+def order(rows: list[dict], whole: float | None = None) -> list[dict]:
+    """Largest first, like with like. `whole`: the time that is split, in seconds. What is within it is ranked by its time; a longer one, such as a profile of many steps, by its own share.
+    A time that has no share and does not fit into the whole comes last: nobody knows what it is a part of."""
+    shares = any("share" in p for p in rows)
+
+    def place(p: dict) -> tuple:
+        s, share = p.get("s"), p.get("share")
+        if whole and s is not None and s <= 1.05 * whole:
+            return (1, 100 * s / whole, s)
+        return (1, share, s or 0) if share is not None else (0 if whole or shares else 1, s or 0, 0)
+    return sorted(rows, key=place, reverse=True)
+
+
+QUANTITY = re.compile(rf"(?<![\w.])({fields._NUM})\s?({fields._UNIT})(?![\w])")
+NAMED = re.compile(rf"(?<![A-Za-z\d])([A-Za-z][\w.]*_(?:ns|us|ms|s|sec|seconds|per_s|per_sec|per_second))[\"']?\s*[:=]\s*\[?\s*({fields._NUM}(?:\s*,\s+{fields._NUM})*)")
+BARE = re.compile(r"(?<![\w.])\d[\d,]*\.\d+(?![\w.%])")
+
+
+def quantities(text: str, values: dict | None = None) -> dict:
+    """{time or rate: the sizes that were printed}, wherever they stand: also in tables and lists that are not read as fields."""
+    out: dict = {}
+    put = lambda got: got[0] in ("time", "rate") and got[1] and out.setdefault(got[0], {}).setdefault(float(f"{got[1]:.5g}"))  # noqa: E731
+    number, unit = lambda n: float(n.replace(",", "")), None  # noqa: E731
+    for k, v in (values or {}).items():
+        put(fields._size(v["value"], k, v.get("unit")))
+    for line in text.splitlines()[:2000]:
+        line, had = line[:1000], unit
+        for n, u in QUANTITY.findall(line):
+            put(fields._size(number(n), "", u))
+        for name, many in NAMED.findall(line):
+            for n in re.findall(fields._NUM, many):
+                put(fields._size(number(n), name, None))
+        head = IN_ALL.search(line)
+        unit = next((u for u in head.groups() if u), None) if head else had if re.search(r"\d", line) else None  # a unit in the head holds for the rows below it
+        for n in BARE.findall(line) if unit and unit != "%" else ():
+            put(fields._size(number(n), "", unit))
+    return {k: list(v)[:120] for k, v in out.items()}
 
 
 def _cells(line: str) -> list[str]:
@@ -235,7 +281,7 @@ def parts(text: str, values: dict, metric: str | None) -> list[dict]:
     shares = [x["share"] for x in rows if "share" in x and "s" not in x and x["name"] in values]
     if sum(shares) > 110:  # more than one whole: how busy or full several things are
         rows = [x for x in rows if "s" in x or x["name"] not in values]
-    return sorted(rows, key=lambda x: (-x.get("s", 0), -x.get("share", 0)))[:15] if len(rows) > 1 else rows
+    return order(rows, whole[1] if whole[0] == "time" else None)[:15] if len(rows) > 1 else rows
 
 
 def _named(name: str, text: str) -> bool:
@@ -267,13 +313,20 @@ def without_the_whole(m: Mission, d: Path, rows: list[dict]) -> list[dict]:
     return out
 
 
+def _whole(rows: list[dict], upto: int) -> float | None:
+    """The time that the parts are parts of, in seconds: the user's number as it was printed last, or else the total of a table with a share for each part."""
+    got = [r["whole"] for r in rows[:upto] if r.get("whole")]
+    of = [100 * p["s"] / p["share"] for r in rows[:upto] for p in r.get("parts") or [] if p.get("s") and p.get("share", 0) >= 1]
+    return got[-1] if got else statistics.median(of) if of else None
+
+
 def _sized(rows: list[dict], upto: int, since: int) -> tuple[list[dict], list[str]]:
-    """The parts as they were last measured between two rows, and the commands that printed them."""
+    """The parts as they were last measured between two rows, in order, and the commands that printed them."""
     seen: dict = {}
     for r in rows[since:upto]:
         if r.get("parts"):
             seen[r["key"]] = r
-    got = sorted((p for r in seen.values() for p in r["parts"]), key=lambda x: (-x.get("s", 0), -x.get("share", 0)))
+    got = order([p for r in seen.values() for p in r["parts"]], _whole(rows, upto))
     return got, [r["key"] for r in seen.values()]
 
 
@@ -340,7 +393,7 @@ def section(d: Path, rows: list[dict]) -> list[str]:
             L.append("- Why it came before others: **missing**.")
         L.append("")
     everything = {p["name"]: p for r in rows for p in r.get("parts") or []}
-    left = sorted((p for p in everything.values() if p["name"] not in named), key=lambda x: (-x.get("s", 0), -x.get("share", 0)))
+    left = order([p for p in everything.values() if p["name"] not in named], _whole(rows, len(rows)))
     if left:
         L += ["### Measured and not named as the reason for any change", "", ", ".join(f"{p['name']} {_size(p)}" for p in left[:10]) + ". Why they were left stands only in Claude's words, if anywhere.", ""]
     return L
@@ -363,7 +416,7 @@ LAYERS = {  # by the words of commands, of printed names and of reasons
     "algorithm and model": r"algorithm|precision|quanti\w*|fp8|bf16|speculative|attention|batch\w*|model|sequence|complexity|loop",
     "serving and scheduling": r"queue\w*|schedul\w*|concurrency|replica\w*|prefill|decoding|router|batching|admission|autoscal\w*",
 }
-USEFUL = re.compile(r"goodput|useful|productive|gpu_(?:working|busy|active)", re.I)
+USEFUL = re.compile(r"goodput|useful|productive|(?:gpu|tpu|sm|compute)_(?:\w+_)?(?:working|busy|active)|duty_cycle", re.I)
 SAMPLED = re.compile(r"nvidia-smi|nvtop|dcgmi|gpustat|rocm-smi", re.I)  # utilization in samples: no share of useful work
 WAITS = re.compile(r"(?:^|_)(?:wait\w*|idle|stall\w*|blocked|overhead|starv\w*|queue\w*|sync|barrier)(?:_|$)", re.I)
 MORE_HARDWARE = re.compile(r"\b(?:add(?:ing)?|more|extra|additional|bigger|larger|buy|scale[ _-]?(?:up|out))[ _-]+(?:\w+[ _-]+){0,2}(?:gpus?|nodes?|machines?|replicas?|instances?|hardware|servers?)\b", re.I)
@@ -429,7 +482,7 @@ def _goodput(rows: list[dict]) -> str:
     if useful:
         return tell(useful) + (f". Waiting and overhead: {tell(waits)}" if waits else "") + (". That the GPU works is no proof that nothing can be gained" if any(re.search("gpu", k, re.I) for k in useful) else "")
     if waits:
-        return "the useful share itself was not measured. Waiting and overhead were: " + tell(waits)
+        return "AIPERF recognised what waits, and no figure for the useful share itself: " + tell(waits)
     busy = course(lambda k, v: re.search(r"util", k, re.I))
     return "**not measured**" + (f". Only utilization was ({tell(busy)}), which also counts time without useful work" if busy else ". AIPERF recognised no useful share of the time, and no time spent waiting, in what was printed")
 
@@ -535,11 +588,8 @@ def beside(m: Mission, d: Path) -> list[str]:
     return L
 
 
-QUANTITY = re.compile(rf"(?<![\w.])({fields._NUM})\s?({fields._UNIT})(?![\w])")
-
-
-def _start(d: Path, metric: str | None) -> tuple[str, int, bool] | None:
-    """(the command that measured the start, how often it did before the first change, is it only known by its value)."""
+def _start(d: Path, metric: str | None) -> tuple[str, int, str | None, float | None] | None:
+    """(the command that measured the start, how often it did before the first change, whose value it is near if it is known by its value only, that value in seconds or as a rate)."""
     from . import trace
     rows = trace.rows(d) if d.is_dir() else []
     first = next((i for i, r in enumerate(rows) if r.get("change") or r["version"]), len(rows))
@@ -547,21 +597,29 @@ def _start(d: Path, metric: str | None) -> tuple[str, int, bool] | None:
     if had:
         one = trace._same_command(d, metric)
         same = [r for r in had if r["key"] == one] or had
-        return same[0]["key"], sum(r["key"] == same[0]["key"] for r in had), False
+        return same[0]["key"], sum(r["key"] == same[0]["key"] for r in had), None, None
     if first < len(rows) and (p := trace._pair(rows[first], metric, None)):  # the change printed the number under a name of its own: did a command measure the same one before?
         of, was = fields._size(p[0], p[2], (rows[first]["pairs"][p[2]]).get("unit"))
         near = lambda r: any(k_ in (of, None) and abs(x - was) <= 0.05 * abs(was) or abs(v["value"] - p[0]) <= 0.05 * abs(p[0]) and k_ in (of, None) for k, v in (r.get("values") or {}).items() for k_, x in [fields._size(v["value"], k, v.get("unit"))])  # noqa: E731
-        typed = lambda r: of and any(k_ == of and abs(x - was) <= 0.05 * abs(was) for n, u in QUANTITY.findall(str(r.get("said") or "")) for k_, x in [fields._size(float(n.replace(",", "")), "", u)])  # noqa: E731  in a table or a sentence that is not read as fields
+        typed = lambda r: any(abs(x - was) <= 0.05 * abs(was) for x in (r.get("quantities") or {}).get(of, []))  # noqa: E731  in a table or a sentence that is not read as fields
         same = [r for r in rows[:first] if near(r)] or [r for r in rows[:first] if typed(r)]
         if same:
-            return same[-1]["key"], sum(r["key"] == same[-1]["key"] for r in same), True
-        return rows[first]["cmd"], 1, False
+            return same[-1]["key"], sum(r["key"] == same[-1]["key"] for r in same), "change", None
+        return rows[first]["cmd"], 1, None, None
+    doc = read_json(d / "begun.json") or {}
+    if not any(r.get("pairs") for r in rows):  # the user said where it stands: did a command print about that?
+        aim = {x for v in quantities(str(doc.get("wanted") or "")).values() for x in v}
+        for of, stated in quantities(str(doc.get("goal") or "")).items():
+            for was in stated if of == "time" or fields.kind(metric or "", None) == "rate" else ():
+                same = [r for r in rows[:first] if was not in aim and any(abs(x - was) <= 0.05 * was for x in (r.get("quantities") or {}).get(of, []))]
+                if same:
+                    return same[-1]["key"], sum(r["key"] == same[-1]["key"] for r in same), "user", min(same[-1]["quantities"][of], key=lambda x: abs(x - was))
     return None
 
 
 def started_by(d: Path, metric: str | None) -> str:
     got = _start(d, metric)
-    return f" {'A value within 5% of the start was printed before the change by' if got[2] else 'The start was measured with'} `{re.sub(r'[$][{]?[A-Za-z_0-9]+[}]?', '...', short(got[0], 300))}`{', %d times' % got[1] if got[1] > 1 else ', once'}." if got else " AIPERF recognised no measurement of the start in what was printed before the first change."
+    return f" {'A value within 5% of the start was printed before the change by' if got[2] == 'change' else 'A value within 5% of the start that the user named was printed by' if got[2] else 'The start was measured with'} `{re.sub(r'[$][{]?[A-Za-z_0-9]+[}]?', '...', short(got[0], 300))}`{', %d times' % got[1] if got[1] > 1 else ', once'}." if got else " AIPERF recognised no measurement of the start in what was printed before the first change."
 
 
 def trust(m: Mission, d: Path, rows: list[dict]) -> list[str]:
@@ -571,7 +629,28 @@ def trust(m: Mission, d: Path, rows: list[dict]) -> list[str]:
 
 
 SPREAD = re.compile(r"(?:\b(?:std(?:\s?dev|ev)?|stdev|mdev|standard deviation)\b[\s:=(]*|\u00b1\s*|\+/-\s*)\d[\d.,]*\s?(?:%|[a-zA-Z\u00b5]{1,3}\b)?", re.I)
-RESULT = re.compile(r"(?<!packet )(?<!packet_)\b((?:\w+_)?(?:loss|accuracy|perplexity|bleu|f1|exact[_ ]match|checksum|sha256|md5|digest)(?:_\w+)?)[\s\"'|:=]{1,5}([\da-f]{32,64}\b|-?\d+(?:\.\d+)?(?:e-?\d+)?)", re.I)
+RESULT = re.compile(r"(?<!packet )(?<!packet_)\b((?:\w+_)?(?:loss|accuracy|perplexity|bleu|f1|exact[_ ]match|checksum|sha\d*|sha256sum|md5|digest|hash|crc\d*)(?:_\w+)?)[\s\"'|:=]{1,5}((?=[\da-f]*\d)[\da-f]{8,128}\b|-?\d+(?:\.\d+)?(?:e-?\d+)?)", re.I)
+
+
+FLAG = re.compile(r"\b((?:\w+_)?(?:match(?:es|ed)?|identical|same(?:_\w+)?|correct|verified|valid|equal))[\"']?\s*[:=]\s*[\"']?(true|false|yes|no|ok|failed|passed)\b", re.I)
+READINGS = re.compile(rf"[\"']?\b((?:\w+[_ ])?(?:trials?|runs?|samples?|times?|timings?|readings?|repeats?|values|seconds|laps?|all)(?:_(?:ms|s|us|ns|sec|seconds))?)\b[\"']?\s*(?:\((\w+)\))?\s*[:=]\s*\[?\s*({fields._NUM}(?:\s*[,;]\s*{fields._NUM}){{2,}})", re.I)
+
+
+def results_in(text: str) -> dict:
+    """{name: value} of what tells whether the results are the same: a loss, an accuracy, a checksum, a flag."""
+    return dict([(k.lower(), v.lower()) for k, v in [*RESULT.findall(text), *FLAG.findall(text)]][-12:])
+
+
+def spread_in(text: str) -> str | None:
+    """How much a benchmark says that its own runs differ."""
+    one = SPREAD.search(text)
+    if one:
+        return _cell(one.group(), 60)
+    for name, unit, many in READINGS.findall(text):
+        got = [float(x.replace(",", "")) for x in re.findall(r"-?\d+(?:\.\d+)?", many)] if not re.search(r"\d,\d{3}(?!\d)", many) else [float(x.replace(",", "")) for x in re.findall(fields._NUM, many)]
+        if min(got) > 0 and max(got) <= 10 * min(got):
+            return f"{len(got)} readings from {min(got):.4g} to {max(got):.4g}{' ' + unit if unit else ''} ({name})"
+    return None
 
 
 def _results(rows: list[dict]) -> str | None:
@@ -581,9 +660,9 @@ def _results(rows: list[dict]) -> str | None:
     if first is None:
         return None
     until = max(at + [i for i in range(1, len(rows)) if rows[i]["version"] != rows[i - 1]["version"]] + [first])
-    take = lambda part: {k.lower(): v for r in part if not r.get("change") for k, v in RESULT.findall(str(r.get("said") or ""))}  # noqa: E731
+    take = lambda part: {k.lower(): v for r in part if not r.get("change") for k, v in (r.get("results") or {}).items()}  # noqa: E731
     a, b = take(rows[:first]), take(rows[until:])
-    return "; ".join(f"{k} {a[k][:16]} before and {b[k][:16]} after" for k in a if k in b) or None
+    return "; ".join(f"{k} {a[k][:16]} before and {b[k][:16]} after" for k in a if k in b) or "; ".join(f"{k} {v[:16]} after, not printed before" for k, v in b.items()) or None
 
 
 def sure(m: Mission, d: Path) -> tuple[str, str, str]:
@@ -600,16 +679,16 @@ def sure(m: Mission, d: Path) -> tuple[str, str, str]:
         same = "not checked, no answer was compared" if not checks else "yes, every compared answer was the same" if all(g.get("held") for g in checks) else "not for every version: " + "; ".join(f"version {v.get('iteration')}, {g['name']}" for v in found for g in v.get("guards") or [] if not g.get("held"))
         return noise, same, start
     got = _start(d, slo.get("outcome_metric"))
-    start = f"{'a value within 5% of it was printed by' if got[2] else 'measured with'} `{short(got[0], 300)}`, {'once' if got[1] == 1 else '%d times' % got[1]}" if got else "AIPERF recognised **no measurement** of it before the first change"
+    start = f"{'a value within 5% of what the user named was printed by' if got[2] == 'user' else 'a value within 5% of it was printed by' if got[2] else 'measured with'} `{short(got[0], 300)}`, {'once' if got[1] == 1 else '%d times' % got[1]}" if got else "AIPERF recognised **no measurement** of it before the first change"
     from . import trace
     many = [vals for _, vals, _ in trace._readings(d, slo.get("outcome_metric")) if len(vals) > 1]
     rows = trace.rows(d) if d.is_dir() else []
-    own = next(((r, x.group()) for r in rows if not r.get("change") and slo.get("outcome_metric") in (r.get("values") or {}) and (x := SPREAD.search(str(r.get("said") or "")))), None)
+    own = next(((r, r["spread"]) for r in rows if not r.get("change") and r.get("spread") and (slo.get("outcome_metric") in (r.get("values") or {}) or got and r["key"] == got[0])), None) or next(((r, r["spread"]) for r in rows if r.get("spread")), None)
     noise = ("read more than once without a change between: " + "; ".join(f"{len(v)} readings from {num(min(v))} to {num(max(v))}" for v in many[:4])) if many else f"the benchmark printed a spread itself: {_cell(own[1], 60)} (`{short(own[0]['key'], 120)}`)" if own else "**not known**, AIPERF recognised no second reading and no printed spread of the user's number, so a small difference may be chance"
     told = [f"change {v.get('iteration')}: {_cell(v['beside'], 200)}" for v in found if v.get("beside")]
     result = _results(rows)
     told += [result] if result else []
-    same = "nothing was changed" if not found else ("by what was printed beside the number: " + "; ".join(told)) if told else "**not known**, AIPERF recognised nothing in what was printed that shows it"
+    same = "nothing was changed" if not found and not told else ("by what was printed beside the number: " + "; ".join(told)) if told else "**not known**, AIPERF recognised nothing in what was printed that shows it"
     return noise, same, start
 
 
@@ -634,7 +713,8 @@ def environment(m: Mission) -> dict:
 def again(m: Mission, d: Path, rows: list[dict], n: int | None = None) -> tuple[list[dict], list[str]]:
     """(the steps that do the work again, what stands in the way). `n`: up to the n-th change and what was measured after it."""
     out, stop, done = [], [], 0
-    todo = changes(d, rows)
+    from . import trace
+    todo, best = changes(d, rows), trace.command(d)[0]
     files = {x["row"]: x for x in todo if x["kind"] == "file"}
     order = {id(x): i for i, x in enumerate(todo, 1)}
     system = {x["row"]: x for x in todo if x["kind"] == "system"}
@@ -651,7 +731,7 @@ def again(m: Mission, d: Path, rows: list[dict], n: int | None = None) -> tuple[
             if n is not None and done > n:
                 break
             out.append({"change": done, "run": r["cmd"], "cwd": r.get("cwd"), "gave": r.get("pairs") or {}, "undone": r.get("undone")})
-        elif r.get("values") or r.get("parts") or "ms" in r and versions_of(d):
+        elif not trace.ACTS.search(r["cmd"]) and (r.get("values") or r.get("parts") or r.get("quantities")) or "ms" in r and versions_of(d) and r["key"] == best:
             out.append({"run": r["cmd"], "cwd": r.get("cwd"), "gave": r.get("values") or {}, "ms": r.get("ms")})
     if any(x.get("run") and GONE in x["run"] for x in out):
         stop.append("a command held a password or key, which is not stored: put yours in its place")
@@ -687,7 +767,9 @@ def script(m: Mission, d: Path, steps: list[dict]) -> str:
             continue
         head = f"== change {x['change']}" if "change" in x else "== measure"
         gave = _gave(x)
-        L += [f"echo {shlex.quote(head + (': printed then: ' + gave if gave else ''))}", f'( cd "$work{"/" + x["cwd"] if x.get("cwd") else ""}" && {x["run"]}', ")", ""]
+        L.append(f"echo {shlex.quote(head + (': printed then: ' + gave if gave else ''))}")
+        at = f'cd "$work{"/" + x["cwd"] if x.get("cwd") else ""}"'
+        L += [f'( {at} && from={shlex.quote(str(root))} && run={shlex.quote(x["run"])} && bash -c "${{run//"$from"/"$work"}}" )  # the folder of then is replaced by the one of now', ""] if str(root) in x["run"] else [f'( {at} && {x["run"]}', ")", ""]
     return "\n".join(L) + "\n"
 
 

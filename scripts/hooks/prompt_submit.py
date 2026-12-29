@@ -3,6 +3,7 @@
 
 Never refuses a prompt. What it prints is added to Claude's context for that turn.
 """
+import re
 import sys
 
 from _common import ROOT, at_least, disabled, mission_for, read_input
@@ -55,6 +56,8 @@ def main():
         else:
             keep(mission_for(data), data.get("session_id"))
     else:
+        if re.match(r"/(?:[\w-]+:)?perf-(?:mission|team)\b", prompt) and (m := mission_for(data)).tracing():
+            trace.replaced(m)  # the user chose the route with contracts, so its `init` finds no other record in the way
         nudge.more(data.get("session_id"), prompt)  # "it serves live users" may come later
         if nudge.watched(data.get("session_id")) is not None and nudge.wants_no_record(prompt):
             decline(mission_for(data))
