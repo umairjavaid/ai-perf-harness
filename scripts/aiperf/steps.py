@@ -16,7 +16,7 @@ SCHEMA = "aiperf.steps/1"
 NAMES = ("goal", "goodput", "baseline", "split", "ranking", "layers", "choice", "change", "check", "keep", "gains", "hardware", "sources", "record", "repeat", "next")
 STATES = ("done", "stated", "not_applicable", "not_measured", "missing")
 FIRST = ("goodput", "baseline", "split")  # asked for before the first change
-LAST = ("goodput", "split", "layers", "keep", "hardware", "sources", "next")  # asked for when the turn ends
+LAST = ("goodput", "split", "keep", "hardware", "sources", "next")  # asked for when the turn ends, those of FIRST only if they were not asked before
 ASK = {"goodput": "the useful share of the time and what the rest waits for (a GPU: from a trace of the PyTorch profiler or Nsight Systems, which `perfctl goodput <file>` reads; not from nvidia-smi)", "baseline": "the number of now, from a command", "split": "a measured split of the time into parts",
        "layers": "which layers you looked at and which not (GPU, CPU, memory, storage, network, libraries, algorithm, scheduling)", "keep": "whether each change that did not help was taken back",
        "hardware": "the numbers that show why software was not enough", "sources": "the current source for what you said about a version, or why none was needed", "next": "what is left, largest first, and why you stop here"}
@@ -100,7 +100,7 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
         put(name, **got) if got else put(name, "missing", why)
 
     name_known = metric and (trace.course(m, session) or m.baseline())
-    put("goal", "done", metric=metric, direction=slo.get("direction"), target=slo.get("target"), user_wrote=slo.get("user_wrote")) if name_known else else_told("goal", "no command printed a number that the goal names")
+    put("goal", "done", metric=metric, direction=slo.get("direction"), target=slo.get("target"), user_wrote=slo.get("user_wrote")) if name_known else else_told("goal", "AIPERF recognised no printed number that the goal names")
     good = proof._goodput(rows)
     put("goodput", "done", numbers=good) if not good.startswith("**not") else else_told("goodput", good.replace("**", ""))
     before = [r for r in rows[:first] if not r.get("change")]
@@ -112,17 +112,18 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
         history = read_jsonl(m.baselines_history_path) if m.baselines_history_path.is_file() else []
         put("baseline", "done", metric=metric, value=(history or [base or {}])[0].get("median"), runs=len((history or [{}])[0].get("values") or []) or (start or (0, None))[1], measured_with=(start or [next((r["key"] for r in before if "ms" in r), None)])[0])
     else:
-        else_told("baseline", "no command printed the number before the first change")
+        else_told("baseline", "AIPERF recognised no measurement of the number before the first change")
     got, by = proof._sized(rows, first, 0)
     if len(got) > 1:
         put("split", "done", parts=[{"part": p["name"], "size": proof._size(p)} for p in got[:10]], printed_by=by[:4])
         put("ranking", "done", largest=got[0]["name"], candidates=candidates(d, rows)[:10])
     else:
-        else_told("split", "no command printed the sizes of parts before the first change")
+        else_told("split", "AIPERF recognised no sizes of parts in what was printed before the first change")
         same = out["split"]["state"]
-        put("ranking", "missing" if same in ("missing", "stated") else same, "there is no measured split to rank" if same in ("missing", "stated") else "no split: " + out["split"]["reason"])
+        put("ranking", "missing" if same in ("missing", "stated") else same, "AIPERF recognised no measured split to rank" if same in ("missing", "stated") else "no split: " + out["split"]["reason"])
     told = _told(d, "layers")
-    put("layers", **told, evidence_by_name=proof._layers(d, rows)) if told else put("layers", "missing", "nobody said which layers were looked at", found_by_name=proof._layers(d, rows))
+    by_name = proof._layers(d, rows)
+    put("layers", **told, evidence_by_name=by_name) if told else put("layers", "missing", "nothing was measured or named", found_by_name=by_name) if by_name.startswith("numbers or commands about: none. Only named in a reason: none") else put("layers", "done", how=by_name)
     if not todo:
         for k in ("choice", "change", "check", "keep", "gains", "hardware"):
             put(k, "not_applicable", "nothing was changed")
@@ -151,15 +152,25 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
         put("gains", "done", each_pct=[r["gain_pct"] for r in led if r["verdict"] == "accept"], times_better=trace.gain(m) if not by_code else (raw.get("final_check") or {}).get("times_better")) if led else put("gains", "missing" if not verdicts else "not_measured", "no change has a before and an after")
         hard = [n for n, x in enumerate(todo, 1) if proof.MORE_HARDWARE.search(re.sub(r"[_-]", " ", x["what"]))]
         else_told("hardware", f"change {', '.join(map(str, hard))} adds hardware by its name, and nobody said why software was not enough") if hard else put("hardware", "done", how="no change adds hardware, by their names")
-    seen = read_json(d / "sources.json") or []
-    put("sources", "done", opened=seen) if seen else else_told("sources", "no page was opened, and nobody said why none was needed")
+    seen, words = read_json(d / "sources.json") or [], str(read_json(d / "last-words.json") or "")
+    claim = proof.needs_a_source(d, words)
+    if seen or claim or _told(d, "sources"):
+        put("sources", "done", opened=seen) if seen else else_told("sources", f"no page was opened for what Claude said about a version: {claim}")
+    else:
+        put("sources", "not_applicable", "no page was opened, and AIPERF recognised no sentence of Claude about what a version does")
     lost = read_jsonl(d / "trouble.jsonl") if (d / "trouble.jsonl").is_file() else []
     put("record", "missing" if lost else "done", f"AIPERF could not write down everything: {lost[-1]['where']}: {lost[-1]['what']}"[:400] if lost else None, report=str(m.root / "reports" / "report.md"), log=str(d / "log.jsonl"))
     again, needs = proof.again(m, d, rows)
     put("repeat", "done", steps=len(again), needs=needs) if again else put("repeat", "not_applicable", "no command measured or changed something")
     end = trace.course(m, session)
     met = slo.get("target") is not None and end and (end[-1] >= slo["target"] if slo.get("direction") == "higher" else end[-1] <= slo["target"])
-    put("next", "done", stop="target_met") if met and not trace._program(d) else else_told("next", "nobody said what is left and why the work stops")
+    left = proof.what_is_left(words)
+    if met and not trace._program(d):
+        put("next", "done", stop="target_met")
+    elif left and not _told(d, "next"):
+        put("next", "stated", left, "claude")
+    else:
+        else_told("next", "AIPERF recognised no sentence that says what is left and why the work stops")
     return {"schema": SCHEMA, "mission": raw.get("title"), "status": m.status(), "closed": (d / "closed.json").exists(), "steps": [out[k] for k in NAMES], "missing": [k for k in NAMES if out[k]["state"] == "missing"]}
 
 

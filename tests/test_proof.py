@@ -6,7 +6,7 @@ import unittest
 
 from test_trace import FAST, ROOT, SLOW, Base, p95
 
-from aiperf import proof, steps, trace
+from aiperf import fields, proof, steps, trace
 from aiperf.state import read_json
 
 PROFILE = """         1200 function calls in 3.200 seconds
@@ -87,7 +87,7 @@ class ReasonTest(ProofBase):
         self.assertIn("it names queue_wait, 300 ms, number 1 of 3 by size", t)
         self.assertIn("decode 60 ms", t[t.index("not named as the reason for any change"):])
         self.assertIn("https://docs.example.org/engine/0.9 (2099-01-02)", t)
-        self.assertIn("**Not looked at**", t)
+        self.assertIn("**Nothing recognised about**", t)
         self.assertIn("The user named a price of $2.50 per hour", t)
         self.assertIn("completed 200 and then 200", t)
         self.assertNotIn("missing", t)
@@ -102,7 +102,7 @@ class ReasonTest(ProofBase):
         self.bash("./ctl bench --json", p95(150))
         self.stop("done" + LAST)
         self.assertIn("**Reason: missing.**", self.report())
-        self.assertIn("no part was measured before it", self.report())
+        self.assertIn("recognised no size of a part in what was printed before it", self.report())
 
     def test_the_words_after_the_question_count(self):
         self.perf("p95 must be under 200 ms")
@@ -184,12 +184,14 @@ class StepsTest(ProofBase):
         self.assertEqual(self.bash("./ctl set batch 16", "ok", why="Batching should reduce the wait further, because requests queue.").returncode, 0)
         r = self.stop("done")
         self.assertEqual(r.returncode, 2)
-        self.assertIn("`layers:`", r.stderr)
+        self.assertIn("`next:`", r.stderr)
+        self.assertNotRegex(r.stderr, "`(layers|goodput|split|sources):`")  # code knows the first and the last, and the others were asked for before the change
         self.assertEqual(self.stop("done", again=True).returncode, 0)
         now = self.states()
-        self.assertEqual([now[k] for k in ("goodput", "baseline", "split", "ranking", "layers", "sources", "next")], ["missing"] * 7)
+        self.assertEqual([now[k] for k in ("goodput", "baseline", "split", "ranking", "next")], ["missing"] * 5)
+        self.assertEqual((now["layers"], now["sources"]), ("done", "not_applicable"))
         self.assertEqual((now["choice"], now["change"], now["check"]), ("done", "done", "not_measured"))
-        self.assertIn("| layers | **missing**", self.report())
+        self.assertIn("| next | **missing**", self.report())
 
     def test_a_reason_counts_and_an_empty_phrase_does_not(self):
         got = steps.lines(["**goodput**: not measured, the tool prints no busy time\n- layers: n/a\nsources: does not apply to this job\nnext: does not apply to this job\n| keep | the second change was set back |"])
@@ -249,6 +251,87 @@ class SizesTest(unittest.TestCase):
     def test_words(self):
         for t, yes in (("Now I apply the change.", False), ("Let me run the benchmark again to see.", False), ("Data loading waits on one worker, 41% of the step, so more workers come first.", True)):
             self.assertEqual(proof.is_reason(t), yes, t)
+
+
+    def test_a_table_is_split_by_rank_or_by_part(self):
+        ranks = "per-rank timing over 50 steps (ms): rank fwd+bwd  optimizer  data_wait  total   (world size 4)\n  r0   180.7   8.5   60.6   250.3\n  r1   179.4   8.5   61.3   250.9\n  ... 2 more ranks within 2% of the median\n"
+        names = lambda t, metric=None: [(p["name"], proof._size(p)) for p in proof.parts(t, fields.read(t), metric)]  # noqa: E731
+        self.assertEqual(names(ranks), [("fwd_bwd", "180 ms (72%)"), ("data_wait", "61 ms (24%)"), ("optimizer", "8.5 ms (3%)")])
+        self.assertEqual(names("time (ms): rank fwd  data_wait  total   (world size 1)\n  r0   180.0   60.0   240.0"), [("fwd", "180 ms (75%)"), ("data_wait", "60 ms (25%)")])
+        self.assertEqual(names("| Stage | Time (ms) | Share |\n|---|---|---|\n| load | 120 | 40% |\n| decode | 90 | 30% |\n| total | 300 | 100% |"), [("load", "120 ms (40%)"), ("decode", "90 ms (30%)")])
+        self.assertEqual(names("step 1: data 10 ms, forward 30 ms\nstep 2: data 12 ms, forward 30 ms"), [("forward", "30 ms"), ("data", "11 ms")])
+        self.assertEqual(names(" Time (%)  Total Time (ns)  Instances  Name\n     70.0      700,000,000        100   void gemm(int, float*)\n     30.0      300,000,000         50   softmax\n"),
+                         [("void gemm(int, float*)", "700 ms (70%)"), ("softmax", "300 ms (30%)")])
+
+    def test_numbers_that_are_no_parts_of_one_whole(self):
+        for t in ("p99 TTFT: 900 ms\nmean TTFT: 300 ms\np99 TPOT: 30 ms\nstartup time: 12 s\nduration: 60 s", "gpu kv cache usage: 90%\nprefix cache hit rate: 41%", "mean 811.1 ms  stdev 7.1 ms  (0.9%)", "GPU: 90%\nCPU: 50%\nmemory: 70%",
+                  "concurrency  ttft_ms  p99_ms  tokens\n1   100  200  50\n8   120  400  300", "config    ms\nbaseline   120\nbatch8      90", "real 1.2 s\nuser 1.0 s\nsys 0.1 s", "Numa_Hit 94%  Numa_Miss 6%"):
+            self.assertEqual(proof.parts(t, fields.read(t), None), [], t)
+
+
+    def test_long_output_is_read_in_a_moment(self):
+        import time
+        for t in ("x" * 200_000, "name with words and more words " * 6000, "| a | 1 | 2 | 3 |\n" * 9000, "Name  Self  Total\n" + "foo 1.2ms 3.4ms\n" * 9000):
+            at = time.time()
+            proof.parts(t, fields.read(t), None)
+            fields.pairs(t[:20000])
+            self.assertLess(time.time() - at, 5, t[:20])
+
+
+class ReplayTest(ProofBase):
+    """What a replay of stored sessions found wrong in the version before."""
+
+    def test_a_guide_beside_a_benchmark_is_no_measurement(self):
+        self.perf("p95 must be under 200 ms")
+        pc = f"{ROOT}/scripts/perfctl.py"
+        guide = self.perfctl("scenario", "kv-cache-pressure").stdout + "\np95 of 32 ms\n"
+        for cmd in (f"python3 {pc} how; ./ctl bench --json", f"P={pc}; python3 $P how; ./ctl bench --json"):
+            told = subprocess.run([sys.executable, pc, "how"], cwd=self.p, env=self.env, capture_output=True, text=True).stdout
+            self.bash(cmd, told + "p95: 400 ms\n")
+        self.bash(f"for g in a b; do python3 {pc} scenario $g; done; ./ctl bench --json", guide)
+        got = trace.rows(trace.folder(self.m))
+        self.assertEqual([list((r.get("values") or {}).items()) for r in got], [[("p95", {"value": 400, "unit": "ms"})]] * 2 + [[]])
+        self.assertNotIn("32 ms", got[-1]["said"])
+
+    def test_commands_that_only_tell_are_no_changes(self):
+        for c in ("./tool start | head -40", "./tool start 2>&1 | head", "./tool vocab --actions | head", "./tool vocab restart", "./tool apply --help|head -3", "(./tool apply --help)", "./tool actions | grep set", "./tool apply x -h; ./tool help apply"):
+            self.assertFalse(trace.changes_system(c), c)
+        for c in ("./tool start web | head", "./tool apply x 2>&1 | head -4", "echo 3 | ./tool set batch", "cat f.yaml | kubectl apply -f -", "./tool vocab; ./tool apply x --value 3 | head", "./tool apply vocab_size 3"):
+            self.assertTrue(trace.changes_system(c), c)
+
+    def test_the_start_that_was_printed_in_a_table_before_the_change_printed_its_own(self):
+        self.perf("p95 latency must be under 200 ms")
+        self.bash("./ctl overview", "service   p95        p50\nweb       401 ms   120 ms\napi       90 ms    20 ms")
+        self.bash("./ctl apply cache", json.dumps({"p95_latency_ms": {"before": 400, "after": 180}}), why=ReasonTest.WHY + "\n" + FIRST)
+        self.stop("The decode is left, 60 ms, which is too small to matter now.")
+        self.assertIn("A value within 5% of the start was printed before the change by `./ctl overview`", self.report())
+
+    def test_spread_and_results_that_were_printed_are_seen(self):
+        self.perf("step time must be under 200 ms")
+        for cmd, ms, loss in (("./ctl bench", 400, 2.58), ("./ctl set loader 8", None, None), ("./ctl bench", 150, 2.57)):
+            self.bash(cmd, "ok" if ms is None else f"step 100 loss {loss + 0.2}\nstep 200 loss {loss}\nstep_time: {ms} ms\nstdev 3.1 ms", why=ReasonTest.WHY + "\n" + FIRST)
+        self.stop("The decode is left, 60 ms, which is too small to matter now.")
+        t = self.report()
+        self.assertIn("the benchmark printed a spread itself: stdev 3.1 ms", t)
+        self.assertIn("loss 2.58 before and 2.57 after", t)
+
+    def test_the_question_at_the_end_comes_only_for_what_is_missing_and_costs_no_second_answer(self):
+        def job(words):
+            self.setUp()
+            self.perf("p95 must be under 100 ms")
+            self.bash("./ctl bench --json", p95(400, queue_wait_ms=300, decode_ms=60))
+            self.bash("./ctl set batch 8", "ok", why=ReasonTest.WHY)
+            self.bash("./ctl bench --json", p95(150, queue_wait_ms=20, decode_ms=60))
+            return self.stop(words)
+        self.assertEqual(job("p95 fell from 400 ms to 150 ms. The decode is left, 60 ms, and it needs another model.").returncode, 0)
+        r = job("p95 fell from 400 ms to 150 ms. vLLM 0.9 supports a faster decoder by default.")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("reply with these lines only", r.stderr)
+        self.assertEqual(sorted(k for k in steps.NAMES if f"`{k}:`" in r.stderr), ["next", "sources"])
+        self.assertEqual(self.stop("sources: from memory only, nobody opened the release notes\nnext: decode takes 60 ms and needs another model", again=True).returncode, 0)
+        t = self.report()
+        self.assertIn("> p95 fell from 400 ms to 150 ms.", t)
+        self.assertIn("| sources | stated | claude | from memory only", t)
 
 
 class ValuesTest(ProofBase):
@@ -372,7 +455,7 @@ class FalseEntriesTest(ProofBase):
         self.assertNotIn("every change was kept", t)
         self.assertEqual(now["keep"]["evidence"]["how"], "the system took change 1 back itself")
         self.assertNotIn("### Measured before change 1", t)
-        self.assertIn("**no part was measured** before the first change", t)
+        self.assertIn("**no sizes of parts** in what was printed before the first change", t)
         self.assertNotEqual(now["split"]["state"], "done")
         self.assertIn("The start was measured with `./ctl bench`, once.", t)
         self.assertEqual(now["baseline"]["evidence"]["measured_with"], "./ctl bench")

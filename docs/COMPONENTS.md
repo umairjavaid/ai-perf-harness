@@ -23,16 +23,16 @@ Every `/perf` job goes through the same steps. Code decides the state of each st
 | `goal` | the user's words | metric, direction, target, what has to stay | `/perf`, `perfctl start` | Exists |
 | `goodput` | printed useful, waiting and overhead time | first and last value | `perfctl goodput FILE` reads a trace of the PyTorch profiler or an Nsight Systems export: the share in which the GPU works, copies and waits, and what runs on the host meanwhile. For the rest `perfctl steps` takes what was printed. Utilization from nvidia-smi does not count | Partial: Claude starts the profiler; not tried on a GPU |
 | `baseline` | the command to make faster | median, runs, noise | `perfctl measure`; after `/perf` the first printed number | Exists. A system's number often has one run, and the report says so |
-| `split` | output of a profiler or of timers | parts with time or share | `perfctl profile`, `perfctl time`; after `/perf` any printed profile | Exists |
+| `split` | output of a profiler or of timers | parts with time or share of one whole | `perfctl profile`, `perfctl time`; after `/perf` a printed profile, a list of times, or a table with one row for each part, rank, GPU or step. Percentiles, hit rates, start-up and the benchmark's own running time are no parts | Exists. A table that does not say its unit is not read |
 | `ranking` | the split | parts by size, with the most that each can gain | `perfctl --json steps`: the `candidates` | Exists |
-| `layers` | what was measured and said | layers looked at and not looked at | a line of Claude's; code adds what it found by name | Partial: code cannot tell how well a layer was looked at |
+| `layers` | what was measured and said | layers that commands, printed names and reasons point to, and layers where nothing was recognised | code, by words; a line of Claude's goes before it | Partial: code cannot tell how well a layer was looked at |
 | `choice` | the ranking | one part, and the reason, written before the change | taken from Claude's words; `perfctl check --because` | Exists |
 | `change` | the choice | files with a copy of each version, or the command | hooks; `perfctl snapshot` | Exists. A system has no copy |
 | `check` | the version, the same command | before, after, noise, same answer, verdict | `perfctl check`, `perfctl finish`; for a system what it printed | Exists for programs, partial for systems |
 | `keep` | the verdict | kept, or taken back | `perfctl use`, `perfctl finish` | Exists for programs. In a system Claude takes it back |
 | `gains` | all verdicts | each gain and the total | `perfctl steps`, the report | Exists |
 | `hardware` | the changes, a price if one is named | software first, effect on cost | `perfctl steps` | Partial: by the names of the changes |
-| `sources` | pages opened | address and day | read from the session | Exists |
+| `sources` | pages opened; what Claude says about versions | address and day, or that none was opened | read from the session. Without a page and without a sentence about what a version does it does not apply | Partial: such a sentence is found by words |
 | `record` | all of it | `.perf/reports/report.md`, `.perf/verdicts/`, `.perf/steps.json` | hooks, `perfctl report` | Exists |
 | `repeat` | the record | the steps as a list and a script | `perfctl reproduce` | Exists. A system has to be brought back to its first state by hand |
 | `next` | states, limits, target, what is left | the next step, or the reason to stop | `perfctl next`, `perfctl stop-check` | Exists |
@@ -56,4 +56,4 @@ Once a command printed the sizes of parts, code names one or two guides near the
 
 ## Where a job is asked
 
-Code asks at most twice, and only for what is missing: before the first change (`goodput`, `baseline`, `split` and the reason), and when Claude ends its turn (`layers`, `keep`, `sources`, `next`). Each change without a reason is sent back once. What does not come stays `missing` in the record.
+Code asks at most twice, and only for what is missing: before the first change (`goodput`, `baseline`, `split` and the reason), and when Claude ends its turn (`keep`, `hardware`, `sources`, `next`; `goodput` and `split` only if they were not asked before). A sentence in Claude's answer that says what is left counts as `next`. The user has the answer by then, so Claude replies with the missing lines only, unless a program called Claude Code and reads just the last message. In 100 simulated jobs, by script and with a last answer that says what is left, the question at the end came in 9. Each change without a reason is sent back once. What does not come stays `missing` in the record.

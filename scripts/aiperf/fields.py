@@ -76,7 +76,7 @@ def in_words(text: str) -> dict:
     for line in text.splitlines():
         if line.lstrip().startswith("#"):  # a comment, as in what a metrics endpoint prints
             continue
-        line = ASIDE.sub("", line)
+        line = ASIDE.sub("", line[:LONGEST])
         big = not re.search(r"mem|rss|disk|size|cache|buffer|heap", line, re.I)  # `512M` of memory stays as printed
         line = THOUSANDS.sub(lambda x: f"{float(x.group(1)) * {'k': 1e3, 'M': 1e6, 'G': 1e9}[x.group(2).replace('K', 'k')]:.12g}" if big or x.group(2) in "kK" else x.group(), line)
         top = TOP.match(line)
@@ -106,6 +106,9 @@ def in_words(text: str) -> dict:
     return out
 
 
+LONGEST = 1500  # characters of a line of words: these patterns take far too long on a page in one line
+
+
 PAIR = re.compile(rf"([A-Za-z][\w./%() -]{{0,60}}?)\s*[:=]?\s+(?:(?:went|fell|dropped|rose|improved|changed|moved|goes)\s+)?(?:from\s+)?({_NUM})\s?({_UNIT})?\s*(?:-+>|=>|→|\bto\b)\s*({_NUM})\s?({_UNIT})?(?![\w/]|\.\d)")
 WAS, IS = re.compile(r"(?<![a-z])(?:before|old|previous)(?![a-z])", re.I), ("after", "new", "current")
 
@@ -119,7 +122,7 @@ def pairs(text: str) -> dict:
             other = WAS.sub(word, k)
             if other in flat:
                 out.setdefault(re.sub(r"[._ ]{2,}", "_", WAS.sub("", k)).strip("._ "), {"before": v, "after": flat[other], "unit": None})
-    for name, a, u, b, w in PAIR.findall(text.replace("\\u2192", "→")):
+    for name, a, u, b, w in PAIR.findall("\n".join(x[:LONGEST] for x in text.replace("\\u2192", "→").splitlines())):
         name = re.split(r"[.!?;]\s+", name)[-1]  # "Applied x. Step time 9 ms -> 8 ms": the sentence before is not part of the name
         known = next((x for x in (w, u) if x and any(p.search(x) for p in KINDS.values())), None)
         if _name(name) and (u == w or not u or not w or kind("", u) == kind("", w) == "time"):

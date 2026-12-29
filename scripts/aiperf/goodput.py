@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 
 LARGEST = 400 * 2 ** 20
-NOTE = "The GPU working all the time does not show that nothing can be gained: its kernels may be slow, too many or not needed"
+NOTE = "The base is the time from the first to the last event in the trace, without the start-up and shutdown of the program. The GPU working all the time does not show that nothing can be gained: its kernels may be slow, too many or not needed"
 KERNELS, COPIES, HOST = {"kernel", "concurrent_kernel"}, {"gpu_memcpy", "gpu_memset"}, {"cpu_op", "user_annotation", "python_function", "cuda_runtime"}
 
 
@@ -87,7 +87,7 @@ def nsight(path: Path) -> tuple[dict, dict, list]:
 
 
 def read(path: Path) -> dict:
-    """The shares, in percent of the time between the first and the last event. ValueError says why there are none."""
+    """The shares, in percent of the time between the first and the last event in the trace. ValueError says why there are none."""
     if not path.is_file():
         raise ValueError(f"{path} is no file")
     if path.suffix == ".nsys-rep":
@@ -125,5 +125,5 @@ def read(path: Path) -> dict:
 
 def text(doc: dict) -> str:
     L = [f"gpu_working_share_pct={doc['gpu_working_share_pct']}", f"gpu_copy_share_pct={doc['gpu_copy_share_pct']}", f"gpu_idle_share_pct={doc['gpu_idle_share_pct']}"]
-    L.append(f"Of {doc['seconds']:.3g} s in the trace, {doc['gpus']} GPU(s), read from the {doc['from']}. On the host while the GPU waits (names overlap):" if doc["host_while_the_gpu_waits"] else f"Of {doc['seconds']:.3g} s in the trace. The file names nothing on the host for the time in which the GPU waits.")
+    L.append(f"Of the {doc['seconds']:.3g} s from the first to the last event in the trace, {doc['gpus']} GPU(s), read from the {doc['from']}. On the host while the GPU waits (names overlap):" if doc["host_while_the_gpu_waits"] else f"Of the {doc['seconds']:.3g} s from the first to the last event in the trace. The file names nothing on the host for the time in which the GPU waits.")
     return "\n".join([*L, *[f"  {x['share_pct']}% {x['name']}" for x in doc["host_while_the_gpu_waits"]], doc["note"] + "."])

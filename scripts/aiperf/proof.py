@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import statistics
 import time
 from pathlib import Path
 
@@ -106,10 +107,107 @@ def reason(d: Path, data: dict, state: tuple[int, int], kind: str, what: str, la
 
 # ---- sizes
 
+NO_PART = re.compile(r"(?:^|_)(?:ttft|tpot|itl|e2e|p\d\d\w*|max|min|std\w*|mdev|stdev|variance|largest|longest|smallest|worst|best|peak|any|time_to\w*|time_per\w*|warm_?up\w*|start_?up\w*|boot|cold_start|hits?|miss\w*|rate|ratio|util\w*|usage|used|accura\w*|"
+                     r"errors?|fail\w*|loss|efficien\w*|score|match|speed_?up|duration|elapsed|total|wall|took|real|uptime|trials?|interval|timeout|deadline|target|limit|gain\w*|vs|faster|slower|change[sd]?|confidence|free|available|progress|done|more|within|than|the|is|are|was|about|under|below|above|over|must|should|until|ready|(?:step|iteration|epoch|total|run)_time)(?:_|$)", re.I)  # no part of one whole
+MEMORY = re.compile(r"(?:^|_)(?:mem|memory|ram|vram|rss|disk|swap|cache|cpu|gpu|sm)$", re.I)  # a share of these is mostly how full or busy they are
+A_WHOLE = {"step", "iteration", "iter", "epoch", "request", "batch", "job", "query", "call", "user", "sy", "sys", "id", "wa", "st", "ni", "hi", "si", "us"}  # alone: the whole itself, or a column of top and vmstat
+CODE = re.compile(r"\.so\b|::|\.py\b|\w\(|\[[.k]\]")  # names of functions, which any word may be part of
+WHOSE = re.compile(r"^(?:local_|global_|world_)?(?:rank|gpu|node|worker|host|device|replica|pod|step|iter|iteration|epoch|batch|request|run|shard|core|thread|process|pid)s?(?:_?id)?$", re.I)  # a row is one of these, so its columns are the parts
+A_PART = re.compile(r"^(?:part|stage|phase|name|component|function|op|operator|operation|kernel|section|span|symbol|layer|module|region|category|area|where|what|activity|event)s?$", re.I)
+CELL = re.compile(r"^[~<]?(-?\d[\d,]*(?:\.\d+)?)\s?(ns|us|\u00b5s|ms|s|%)?$")
+IN_ALL = re.compile(r"[(\[](?:in\s+)?(ns|us|\u00b5s|ms|s|sec|seconds|milliseconds|%)[)\]]|\bin\s+(ms|seconds|milliseconds|us|ns)\b")
+
+
+def _is_part(name: str, share_only: bool) -> bool:
+    """Can this be a part of one whole? A percentile, a hit rate, the time to start or the benchmark's own running time is none."""
+    n = re.sub(r"[^A-Za-z\d]+", "_", name).strip("_")
+    n = re.sub(r"_(?:ns|us|ms|s|sec|seconds|pct|percent|share)$", "", n)
+    words = set(fields.tokens(n))
+    left = {w for w in words - fields.EMPTY - fields.ANY_NAME - A_WHOLE if not w.isdigit()}
+    return bool(left) and not NO_PART.search(n) and not (share_only and MEMORY.search(n))
+
+
+def _cells(line: str) -> list[str]:
+    line = line.strip()
+    if line.count("|") > 1:
+        return [c.strip(" *`") for c in line.strip("|").split("|")]
+    return [c.strip() for c in re.split(r"\s{2,}|\t+", line) if c.strip()]
+
+
+def _columns(head: str, n: int) -> tuple[list[str], str | None]:
+    """The names over n cells, and the unit that the line gives for all of them. Prose before a colon is no name."""
+    unit = IN_ALL.search(head) if ":" in head else None
+    for text in dict.fromkeys((head, head.rsplit(":", 1)[-1])):
+        text = re.sub(r"\s*\([^()]*\d[^()]*\)\s*$", "", text)
+        for got in (_cells(text), text.split()):
+            if len(got) == n:
+                return got, next((u for u in unit.groups() if u), None) if unit else None
+    return [], None
+
+
+def table_parts(text: str) -> list[dict]:
+    """The parts in a table: its columns where a row is one rank, GPU or step (their median), its rows where a row is one part. A table that does not say its unit is left alone."""
+    out, lines, i = [], [re.sub(r"\s+\[\w+\]\s*$", "", x) for x in text.splitlines()[:4000] if x.strip() and not re.fullmatch(r"[\s|:+=-]+", x)], 0
+
+    def row(line: str, name_last: bool) -> list[str] | None:
+        """The cells of a row, its name first."""
+        for cells in (line.split(), _cells(line)) if line.count("|") < 2 else (_cells(line),):
+            cells = [cells[-1], *cells[:-1]] if name_last and cells else cells
+            if len(cells) > 1 and all(CELL.match(c) for c in cells[1:]):
+                return cells
+        return None
+    while i < len(lines):
+        head, body, names, unit = _cells(lines[i]), [], [], None
+        a_part = lambda c: bool(A_PART.match(re.sub(r"\s*\(.*$", "", c)))  # noqa: E731
+        named, last = bool(head) and a_part(head[0]), len(head) > 2 and a_part(head[-1]) and not a_part(head[0])
+        j = i + 1 + (named and i + 2 < len(lines) and not row(lines[i + 1], last))  # a remark may stand under the head
+        while j < len(lines) and (cells := row(lines[j], last)) and (not body or len(cells) == len(body[0])):
+            body.append(cells)
+            j += 1
+        if body and not row(lines[i], last):
+            names, unit = _columns(lines[i], len(body[0]))
+            names = names if len(body) > 1 or names and WHOSE.match(re.sub(r"\W+", "_", names[0]).strip("_")) else []  # one row alone is a table only for one rank or GPU
+            names = [names[-1], *names[:-1]] if last and names else names
+        if not names:
+            i = max(j, i + 1) if body else i + 1  # none of those rows is the head of another table
+            continue
+        i = j
+
+        def column(k):
+            """(values in seconds or percent, is it a share)"""
+            u = re.search(r"(%)|(?:^|[\s_(\[])(ns|us|\u00b5s|ms|s|sec|seconds)[)\]]?$", names[k], re.I)
+            got = [CELL.match(b[k]) for b in body]
+            units = [(g.group(2) if g else None) or (("%" if u.group(1) else u.group(2).lower()) if u else unit) for g in got]
+            if not all(got) or not all(units):
+                return None
+            share = units[0] == "%"
+            vals = [float(g.group(1).replace(",", "")) for g in got]
+            return ([v if share else v * fields.LONG.get(fields.WORD.get(x, x), 1.0) for v, x in zip(vals, units)], share)
+        cols = {k: c for k in range(1, len(names)) if (c := column(k))}
+        first = re.sub(r"\W+", "_", names[0]).strip("_")
+        if WHOSE.match(first):
+            whole = next((statistics.median(c[0]) for k, c in cols.items() if not c[1] and re.search(r"total|wall|step|e2e|elapsed", names[k], re.I)), 0)
+            for k, (vals, share) in cols.items():
+                v, name = statistics.median(vals), re.sub(r"\W+", "_", re.sub(r"\s*[(\[].*$", "", names[k])).strip("_").lower()
+                if v > 0 and _is_part(name, share) and not re.search(r"^(?:step|iter|epoch|request|batch)(?:_(?:time|ms|s))?$", name):
+                    out.append({"name": name, **({"share": v} if share else {"s": v, **({"share": 100 * v / whole} if 0 < v <= whole else {})})})
+        elif last or A_PART.match(first):
+            rank = lambda k: next((n for n, w in enumerate((r"self|own|exclusive", r"total|sum|^(?:time|ms|s|seconds|duration)\b|time", r"")) if re.search(w, names[k], re.I)), 9)  # noqa: E731
+            use = [k for k in cols if not re.search(r"\b(?:avg|average|mean|min|max|med|p\d\d|call|std)", names[k], re.I)]
+            time_, share = min((k for k in use if not cols[k][1]), key=rank, default=None), min((k for k in use if cols[k][1]), key=rank, default=None)
+            for n, b in enumerate(body):
+                got = {**({"s": cols[time_][0][n]} if time_ else {}), **({"share": cols[share][0][n]} if share else {})}
+                if got and max(got.values()) > 0 and not re.match(r"(?:total|sum|all|whole|step|overall)\b", b[0], re.I) and (CODE.search(b[0]) or _is_part(b[0], "s" not in got)):
+                    out.append({"name": b[0][:100], **got})
+    return out
+
 def parts(text: str, values: dict, metric: str | None) -> list[dict]:
     """The parts that an output gives a size for: rows of a profile, shares, and times beside the whole. Largest first, seconds before shares."""
-    out: dict = {}
-    for line in text.splitlines()[:4000]:
+    text = "\n".join(x[:1000] for x in text.splitlines()[:4000])
+    out = {p["name"]: {k: v for k, v in p.items() if k != "name"} for p in table_parts(text)}
+    tabled = [set(fields.tokens(re.sub(r"\W+", "_", k))) for k in out]
+    again_ = lambda k: any(set(fields.tokens(re.sub(r"\W+", "_", k))) <= x for x in tabled)  # noqa: E731  the same row, read a second time
+    for line in text.splitlines():
         if m := CPROFILE.match(line):
             where = re.match(r"(.*?)([^/\\]+):(\d+)\((.+)\)$", m.group(2))
             name = f"{where.group(4)} ({where.group(2)}:{where.group(3)})" if where else m.group(2).strip("{}")
@@ -117,20 +215,26 @@ def parts(text: str, values: dict, metric: str | None) -> list[dict]:
                 out.setdefault(name[:100], {"s": float(m.group(1))})
         elif (m := PERCENT_FIRST.match(line)) or (n := PERCENT_LAST.match(line)):
             name, share = (m.group(2), m.group(1)) if m else (n.group(1), n.group(2))
-            if 0 < float(share) <= 100:
+            if 0 < float(share) <= 100 and (CODE.search(line) or _is_part(name, True)) and not again_(name):
                 out.setdefault(" ".join(name.split())[:100], {"share": float(share)})
     whole = values.get(metric or "")
     whole = fields._size(whole["value"], metric, whole.get("unit")) if whole else (None, 0)
+    tabled += [set(fields.tokens(re.sub(r"\W+", "_", k))) for k in out]
+    often = {k: v for k, v in fields.in_words(text[:100000]).items() if len(v) > 1 and k not in values and all(fields.kind(k, x[1]) == "time" for x in v) and len({x[1] for x in v}) == 1 and _is_part(k, False)}
+    if len(often) > 1:  # one line for each step
+        values = dict(values, **{k: {"value": statistics.median(x[0] for x in v), "unit": v[0][1]} for k, v in often.items()})
     for k, v in values.items():
         of, size = fields._size(v["value"], k, v.get("unit"))
-        words = set(fields.tokens(k.replace(".", "_")))
-        if k == metric or size <= 0 or fields.PAST.search(k) or fields.STAT.search(k.lower()) and fields.kind(k, v.get("unit")) == "time" and not words - fields.EMPTY - fields.ANY_NAME - {w for w in words if fields.STAT.fullmatch(w)}:
+        if k == metric or size <= 0 or fields.PAST.search(k) or not _is_part(k, of == "share") or again_(k):
             continue
         if of == "time":
             out.setdefault(k, {"s": size, **({"share": 100 * size / whole[1]} if whole[0] == "time" and 0 < size <= whole[1] else {})})
-        elif of == "share" and size <= 100:
+        elif of == "share" and size < 100:
             out.setdefault(k, {"share": size})
     rows = [{"name": k, **v} for k, v in out.items()]
+    shares = [x["share"] for x in rows if "share" in x and "s" not in x and x["name"] in values]
+    if sum(shares) > 110:  # more than one whole: how busy or full several things are
+        rows = [x for x in rows if "s" in x or x["name"] not in values]
     return sorted(rows, key=lambda x: (-x.get("s", 0), -x.get("share", 0)))[:15] if len(rows) > 1 else rows
 
 
@@ -211,7 +315,7 @@ def section(d: Path, rows: list[dict]) -> list[str]:
     L = ["## What was slow, and why each change was made", "", "The sizes are what the commands printed; parts may overlap. The reasons are Claude's own words from before the change. Code compared them only by name with what was measured.", ""]
     if not todo:
         got, by = _sized(rows, len(rows), 0)
-        return L + (_table(got, by) if got else ["No command printed the size of any part.", ""])
+        return L + (_table(got, by) if got else ["AIPERF recognised no sizes of parts in what was printed.", ""])
     named: list = []
     have: list = []
     for n, x in enumerate(todo, 1):
@@ -225,7 +329,7 @@ def section(d: Path, rows: list[dict]) -> list[str]:
             L += ["**Reason: missing.** " + ("Claude's words could not be read." if any(w.get("unread") for w in x["why"]) or not x["why"] else "Claude gave none before the change."), ""]
         hit = [k for k, p in enumerate(have) if x["text"] and _named(p["name"], x["text"])]
         if not have:
-            L.append("- Order: no part was measured before it, so nobody can tell whether this was the largest.")
+            L.append("- Order: AIPERF recognised no size of a part in what was printed before it, so the record cannot show whether this was the largest.")
         elif not hit:
             L.append(f"- Order: {'its words name none of the measured parts' if x['text'] else 'not explained'}. The largest one was {have[0]['name']}, {_size(have[0])}.")
         else:
@@ -266,6 +370,26 @@ MORE_HARDWARE = re.compile(r"\b(?:add(?:ing)?|more|extra|additional|bigger|large
 PRICE = re.compile(r"(?:[$€£]\s?\d[\d,.]*|\d[\d,.]*\s?(?:dollars?|euros?|usd|eur))\s*(?:/|per|an?)\s*(?:\w+[ -])?(?:h|hr|hour|gpu|month|day|token)\w*", re.I)
 
 
+CLAIM = re.compile(r"\b(?:v(?:ersion)?\s?\d|\d+\.\d+(?:\.\d+)?\b(?!\s?(?:%|x\b|ms|us|s\b|sec|times|[GMKT]i?B)))", re.I)
+OF_NOW = re.compile(r"\b(?:supports?|supported|since|introduced|new in|added in|fixed in|deprecat\w*|recommend\w*|by default|known (?:bug|issue|problem|regression)|regress\w*|latest|newest|current release|changelog|release notes)\b", re.I)
+
+
+def needs_a_source(d: Path, words: str) -> str | None:
+    """A sentence of Claude that says what a version does or needs. That changes from month to month, and what a command printed does not show it."""
+    for part in re.split(r"\n|(?<=[.!?])\s+", "\n".join([w["text"] for w in _whys(d) if w.get("text")] + [words])):
+        if CLAIM.search(part) and OF_NOW.search(part):
+            return _cell(part, 200)
+    return None
+
+
+LEFT = re.compile(r"\b(?:left|remain\w*|next step|next would|still (?:to|open|the|takes)|further (?:gain|step|work|improve\w*)|not worth|beyond that|follow[- ]up|stop(?:ped|ping)? here|what is next|later step|could also|would be the next)\b", re.I)
+
+
+def what_is_left(words: str) -> str | None:
+    """The sentence in Claude's answer that says what is left or why the work stops."""
+    return next((_cell(p, 400) for p in re.split(r"\n|(?<=[.!?])\s+", words) if LEFT.search(p) and len(re.findall(r"[A-Za-z]{2,}", p)) >= 6), None)
+
+
 def sources(path: str | None, since: str | None) -> list[dict]:
     """Pages and searches that Claude opened in this work, with the day."""
     out: list = []
@@ -295,8 +419,8 @@ def _goodput(rows: list[dict]) -> str:
                 if test(k, v) and not SAMPLED.search(r["cmd"]):
                     got.setdefault(k, []).append((v["value"], v.get("unit") or ""))
             for p in r.get("parts") or []:
-                if "share" in p and p["name"] not in (r.get("values") or {}) and test(p["name"], {"unit": "%"}):
-                    got.setdefault(p["name"], []).append((round(p["share"], 3), "%"))
+                if p["name"] not in (r.get("values") or {}) and test(p["name"].replace(" ", "_"), {"unit": "%" if "share" in p else "s"}):
+                    got.setdefault(p["name"], []).append((round(p["share"], 3), "%") if "share" in p else (float(f"{p['s'] * 1000:.4g}"), " ms"))
         return got
     of = lambda k, v: f"{v[0]:.4g}{v[1] or ('%' if k.endswith('_pct') else '')}"  # noqa: E731
     tell = lambda got: "; ".join(f"{k} {of(k, x[0])}" + (f" at the first reading, {of(k, x[-1])} at the last" if len(x) > 1 else " (read once)") for k, x in list(got.items())[:4])  # noqa: E731
@@ -307,7 +431,7 @@ def _goodput(rows: list[dict]) -> str:
     if waits:
         return "the useful share itself was not measured. Waiting and overhead were: " + tell(waits)
     busy = course(lambda k, v: re.search(r"util", k, re.I))
-    return "**not measured**" + (f". Only utilization was ({tell(busy)}), which also counts time without useful work" if busy else ". No command printed the useful share of the time, or the time spent waiting")
+    return "**not measured**" + (f". Only utilization was ({tell(busy)}), which also counts time without useful work" if busy else ". AIPERF recognised no useful share of the time, and no time spent waiting, in what was printed")
 
 
 def _layers(d: Path, rows: list[dict]) -> str:
@@ -318,7 +442,7 @@ def _layers(d: Path, rows: list[dict]) -> str:
         test = re.compile(rf"(?<![a-z])(?:{words})(?![a-z])", re.I)
         seen[name] = "measured" if test.search(text.replace("-", "_")) else "named" if test.search(whys) else None
     says = lambda how: ", ".join(k for k, v in seen.items() if v == how) or "none"  # noqa: E731
-    return f"numbers or commands about: {says('measured')}. Only named in a reason: {says('named')}. **Not looked at**: {says(None)}. Found by words, so take it as a hint"
+    return f"numbers or commands about: {says('measured')}. Only named in a reason: {says('named')}. **Nothing recognised about**: {says(None)}. Found by words, so take it as a hint"
 
 
 def six(m: Mission, d: Path, rows: list[dict]) -> list[str]:
@@ -329,7 +453,7 @@ def six(m: Mission, d: Path, rows: list[dict]) -> list[str]:
     L = ["## The six responsibilities", "", f"- **Goodput** (useful time against waiting and overhead): {_goodput(rows)}."]
     first = next((x for x in todo), None)
     before = first and _sized(rows, first["row"], 0)[0]
-    L.append("- **Profile before the fix**: " + ("nothing was changed." if not todo else f"{len(before)} parts were measured before the first change; the largest was {before[0]['name']}, {_size(before[0])}." if before and len(before) > 1 else f"only one part was measured before the first change ({before[0]['name']}, {_size(before[0])}), so nothing was ranked." if before else "**no part was measured** before the first change."))
+    L.append("- **Profile before the fix**: " + ("nothing was changed." if not todo else f"{len(before)} parts were measured before the first change; the largest was {before[0]['name']}, {_size(before[0])}." if before and len(before) > 1 else f"only one part was measured before the first change ({before[0]['name']}, {_size(before[0])}), so nothing was ranked." if before else "AIPERF recognised **no sizes of parts** in what was printed before the first change."))
     L.append(f"- **All layers**: {_layers(d, rows)}.")
     hard = [str(n) for n, x in enumerate(todo, 1) if MORE_HARDWARE.search(re.sub(r"[_-]", " ", x["what"]))]
     kept = [r for r in led if r["verdict"] == "accept"]
@@ -343,7 +467,7 @@ def six(m: Mission, d: Path, rows: list[dict]) -> list[str]:
     small = [r for r in kept if r["gain_pct"] < 10]
     L.append("- **Small gains added up**: " + (f"{len(kept)} change{'' if len(kept) == 1 else 's'} made it better ({', '.join('%+.1f%%' % r['gain_pct'] for r in kept[:12])}), {len(small)} of them by less than 10%" + (f"; together {times:.3g} times." if times else ".") if kept else "no change was shown to make it better."))
     got = read_json(d / "sources.json") or []
-    L.append("- **Current sources**: " + (f"{'; '.join(_cell(x['what'], 160) + ' (' + (x['at'] or 'day not known') + ')' for x in got[:8])}." if got else "none was opened, so what was said about versions of hardware or libraries comes from Claude's training."))
+    L.append("- **Current sources**: " + (f"{'; '.join(_cell(x['what'], 160) + ' (' + (x['at'] or 'day not known') + ')' for x in got[:8])}." if got else "no page was opened, so anything that was said about what a version of hardware or a library does comes from Claude's training."))
     return L + [""]
 
 
@@ -411,8 +535,11 @@ def beside(m: Mission, d: Path) -> list[str]:
     return L
 
 
-def _start(d: Path, metric: str | None) -> tuple[str, int] | None:
-    """(the command that measured the start, how often it did before the first change)."""
+QUANTITY = re.compile(rf"(?<![\w.])({fields._NUM})\s?({fields._UNIT})(?![\w])")
+
+
+def _start(d: Path, metric: str | None) -> tuple[str, int, bool] | None:
+    """(the command that measured the start, how often it did before the first change, is it only known by its value)."""
     from . import trace
     rows = trace.rows(d) if d.is_dir() else []
     first = next((i for i, r in enumerate(rows) if r.get("change") or r["version"]), len(rows))
@@ -420,26 +547,43 @@ def _start(d: Path, metric: str | None) -> tuple[str, int] | None:
     if had:
         one = trace._same_command(d, metric)
         same = [r for r in had if r["key"] == one] or had
-        return same[0]["key"], sum(r["key"] == same[0]["key"] for r in had)
+        return same[0]["key"], sum(r["key"] == same[0]["key"] for r in had), False
     if first < len(rows) and (p := trace._pair(rows[first], metric, None)):  # the change printed the number under a name of its own: did a command measure the same one before?
         of, was = fields._size(p[0], p[2], (rows[first]["pairs"][p[2]]).get("unit"))
         near = lambda r: any(k_ in (of, None) and abs(x - was) <= 0.05 * abs(was) or abs(v["value"] - p[0]) <= 0.05 * abs(p[0]) and k_ in (of, None) for k, v in (r.get("values") or {}).items() for k_, x in [fields._size(v["value"], k, v.get("unit"))])  # noqa: E731
-        same = [r for r in rows[:first] if near(r)]
+        typed = lambda r: of and any(k_ == of and abs(x - was) <= 0.05 * abs(was) for n, u in QUANTITY.findall(str(r.get("said") or "")) for k_, x in [fields._size(float(n.replace(",", "")), "", u)])  # noqa: E731  in a table or a sentence that is not read as fields
+        same = [r for r in rows[:first] if near(r)] or [r for r in rows[:first] if typed(r)]
         if same:
-            return same[-1]["key"], sum(r["key"] == same[-1]["key"] for r in same)
-        return rows[first]["cmd"], 1
+            return same[-1]["key"], sum(r["key"] == same[-1]["key"] for r in same), True
+        return rows[first]["cmd"], 1, False
     return None
 
 
 def started_by(d: Path, metric: str | None) -> str:
     got = _start(d, metric)
-    return f" The start was measured with `{re.sub(r'[$][{]?[A-Za-z_0-9]+[}]?', '...', short(got[0], 300))}`{', %d times' % got[1] if got[1] > 1 else ', once'}." if got else " No command printed the start before the first change."
+    return f" {'A value within 5% of the start was printed before the change by' if got[2] else 'The start was measured with'} `{re.sub(r'[$][{]?[A-Za-z_0-9]+[}]?', '...', short(got[0], 300))}`{', %d times' % got[1] if got[1] > 1 else ', once'}." if got else " AIPERF recognised no measurement of the start in what was printed before the first change."
 
 
 def trust(m: Mission, d: Path, rows: list[dict]) -> list[str]:
     """How much a measurement differs from one run to the next, and whether the results stayed the same: known, or openly not."""
     noise, same, start = sure(m, d)
     return ["## How sure the numbers are", "", f"- **The start**: {start}.", f"- **How much it varies**: {noise}.", f"- **Did the results stay the same**: {same}.", ""]
+
+
+SPREAD = re.compile(r"(?:\b(?:std(?:\s?dev|ev)?|stdev|mdev|standard deviation)\b[\s:=(]*|\u00b1\s*|\+/-\s*)\d[\d.,]*\s?(?:%|[a-zA-Z\u00b5]{1,3}\b)?", re.I)
+RESULT = re.compile(r"(?<!packet )(?<!packet_)\b((?:\w+_)?(?:loss|accuracy|perplexity|bleu|f1|exact[_ ]match|checksum|sha256|md5|digest)(?:_\w+)?)[\s\"'|:=]{1,5}([\da-f]{32,64}\b|-?\d+(?:\.\d+)?(?:e-?\d+)?)", re.I)
+
+
+def _results(rows: list[dict]) -> str | None:
+    """Loss, accuracy or a checksum as it was printed last before the first change and last after the last one."""
+    at = [i for i, r in enumerate(rows) if r.get("change")]
+    first = min(at + [i for i, r in enumerate(rows) if r["version"]], default=None)
+    if first is None:
+        return None
+    until = max(at + [i for i in range(1, len(rows)) if rows[i]["version"] != rows[i - 1]["version"]] + [first])
+    take = lambda part: {k.lower(): v for r in part if not r.get("change") for k, v in RESULT.findall(str(r.get("said") or ""))}  # noqa: E731
+    a, b = take(rows[:first]), take(rows[until:])
+    return "; ".join(f"{k} {a[k][:16]} before and {b[k][:16]} after" for k in a if k in b) or None
 
 
 def sure(m: Mission, d: Path) -> tuple[str, str, str]:
@@ -456,12 +600,16 @@ def sure(m: Mission, d: Path) -> tuple[str, str, str]:
         same = "not checked, no answer was compared" if not checks else "yes, every compared answer was the same" if all(g.get("held") for g in checks) else "not for every version: " + "; ".join(f"version {v.get('iteration')}, {g['name']}" for v in found for g in v.get("guards") or [] if not g.get("held"))
         return noise, same, start
     got = _start(d, slo.get("outcome_metric"))
-    start = f"measured with `{short(got[0], 300)}`, {'once' if got[1] == 1 else '%d times' % got[1]}" if got else "**not measured** before the first change"
+    start = f"{'a value within 5% of it was printed by' if got[2] else 'measured with'} `{short(got[0], 300)}`, {'once' if got[1] == 1 else '%d times' % got[1]}" if got else "AIPERF recognised **no measurement** of it before the first change"
     from . import trace
     many = [vals for _, vals, _ in trace._readings(d, slo.get("outcome_metric")) if len(vals) > 1]
-    noise = ("read more than once without a change between: " + "; ".join(f"{len(v)} readings from {num(min(v))} to {num(max(v))}" for v in many[:4])) if many else "**not known**, no number was read twice without a change between, so a small difference may be chance"
+    rows = trace.rows(d) if d.is_dir() else []
+    own = next(((r, x.group()) for r in rows if not r.get("change") and slo.get("outcome_metric") in (r.get("values") or {}) and (x := SPREAD.search(str(r.get("said") or "")))), None)
+    noise = ("read more than once without a change between: " + "; ".join(f"{len(v)} readings from {num(min(v))} to {num(max(v))}" for v in many[:4])) if many else f"the benchmark printed a spread itself: {_cell(own[1], 60)} (`{short(own[0]['key'], 120)}`)" if own else "**not known**, AIPERF recognised no second reading and no printed spread of the user's number, so a small difference may be chance"
     told = [f"change {v.get('iteration')}: {_cell(v['beside'], 200)}" for v in found if v.get("beside")]
-    same = "nothing was changed" if not found else ("by what was printed beside the number: " + "; ".join(told)) if told else "**not known**, no command printed anything that shows it"
+    result = _results(rows)
+    told += [result] if result else []
+    same = "nothing was changed" if not found else ("by what was printed beside the number: " + "; ".join(told)) if told else "**not known**, AIPERF recognised nothing in what was printed that shows it"
     return noise, same, start
 
 

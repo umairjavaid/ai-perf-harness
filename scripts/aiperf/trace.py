@@ -254,7 +254,7 @@ def _state(d: Path) -> tuple[int, int]:
 
 def before(m: Mission, data: dict) -> str | None:
     """Before a command: the program as it will run, and the time. Returns why it is sent back: a change without a reason, once."""
-    d, cmd = folder(m), without_perfctl(str((data.get("tool_input") or {}).get("command") or ""))
+    d, cmd = folder(m), without_perfctl(_spelled_out(str((data.get("tool_input") or {}).get("command") or "")))
     if d is None or not cmd.strip() or livecheck.only_reads(cmd):
         return None
     mended(m)
@@ -324,7 +324,7 @@ def key(cmd: str) -> str:
 
 def after(m: Mission, data: dict) -> str | None:
     """Write the command down. A remark comes only when there is something to compare."""
-    d, typed = folder(m), str((data.get("tool_input") or {}).get("command") or "")
+    d, typed = folder(m), _spelled_out(str((data.get("tool_input") or {}).get("command") or ""))
     cmd = without_perfctl(typed)
     if d is None or not cmd.strip() or livecheck.only_reads(cmd) or len(rows(d)) >= MOST_ROWS:
         return None
@@ -332,7 +332,7 @@ def after(m: Mission, data: dict) -> str | None:
     _running(d, data).unlink(missing_ok=True)
     mine = began.get("id") == data.get("tool_use_id")
     state = tuple(began["state"]) if mine and began.get("state") else _state(d)
-    result = data.get("tool_response")
+    result = not_ours(m, typed, data.get("tool_response"))
     _look_or_say(m, d, cmd)
     inner = nudge._the_one(cmd) or cmd
     change = not outputs.only_says(cmd.split()) and changes_system(cmd)
@@ -457,7 +457,7 @@ def _is_another(d: Path, metric: str | None, unit: str | None, row: dict) -> str
     return p[2] if not alike or seen and _far(seen[-1], p[0]) else None
 
 
-BARE_START = re.compile(r"\s*(?:(?:python[\d.]*|bash|sh)\s+)?[^\s;|&]+\s+start\s*$")  # `./tool start`: it sets the work up and names nothing that it alters
+BARE_START = re.compile(r"[\s(]*(?:(?:python[\d.]*|bash|sh)\s+)?[^\s;|&]+\s+start(?:\s+\d?>&?\s?\S+)*[\s)]*$")  # `./tool start`: it sets the work up and names nothing that it alters
 
 
 # `systemctl status`, `ip addr show`, `sysctl -n vm.swappiness`: programs that can change a machine, asked what it is like
@@ -480,6 +480,44 @@ def _asks(p: str) -> bool:
     return bool(ASKS.match(first)) or bool(A_NOUN.search(first)) or bool(re.match(r"\S+" + READ_FIRST.pattern, first + " ")) and first.split()[0].rsplit("/", 1)[-1] not in nudge.CHANGERS
 
 
+PRINTS = {"scenario", "skill", "agent", "how", "roster", "routes", "checklist", "flags", "status", "next", "steps", "commands"}  # these only tell something, so what they said can be had again
+
+
+def _spelled_out(cmd: str) -> str:
+    """`P=/x/perfctl.py; python3 $P scenario y` with the path in its place."""
+    for name, value in re.findall(r"(?:^|[;&\n]|\bexport)\s*([A-Za-z_]\w*)=[\"']?([^\s;&\"']+)", cmd):
+        if "perfctl" in value or "aiperf" in value:
+            cmd = re.sub(rf"[\"']?\$(?:{name}\b|{{{name}}})[\"']?", lambda _, v=value: v, cmd)
+    return cmd
+
+
+def not_ours(m: Mission, cmd: str, result):
+    """The result without the lines that AIPERF itself printed there: an example in a guide is no measurement. None when nobody can tell which lines those are."""
+    if "perfctl" not in cmd or without_perfctl(cmd) == cmd:
+        return result
+    ours: set = set()
+    for p in nudge._pieces(cmd):
+        if "perfctl" not in p or p in nudge._pieces(without_perfctl(cmd)) or livecheck.ASSIGN.match(p):
+            continue
+        got = re.search(r"perfctl(?:\.py)?[\"']?\s+(.*)$", nudge._without_reader(p), re.S)
+        try:
+            args = shlex.split(re.sub(r"\s*\d?>&?\s*\S+", "", got.group(1).split("|")[0])) if got else []
+        except ValueError:
+            return None
+        word = next((a for a in args if not a.startswith("-")), None)
+        if word in ("guard", "profile") and "--" in args:
+            continue
+        if word not in PRINTS or any("$" in a for a in args):
+            return None
+        try:
+            r = subprocess.run([sys.executable, str(nudge.PERFCTL), *(["--perf-dir", str(m.root)] if "--perf-dir" not in args else []), *args], cwd=m.root.parent, capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        ours |= {x.strip() for x in (r.stdout + "\n" + r.stderr).splitlines() if x.strip()}
+    clean = lambda t: "\n".join(x for x in str(t).splitlines() if x.strip() not in ours)  # noqa: E731
+    return {**result, **{k: clean(result[k]) for k in ("stdout", "stderr") if result.get(k)}} if isinstance(result, dict) else clean(result or "")
+
+
 def without_perfctl(cmd: str) -> str:
     """The line without its own calls of perfctl, and with the command that the guard runs in place of the guard: that one is the user's."""
     if "perfctl" not in cmd:
@@ -493,14 +531,26 @@ def without_perfctl(cmd: str) -> str:
     return "; ".join(out)
 
 
-ONLY_ASKS = re.compile(r"\s(?:--help|-h|help|--list|--version)(?:\s|$)|\s(?:list|ls|show|describe|options)\s*$")  # `tool apply --help` changes nothing
-NOTHING_DONE = re.compile(r"\s*(?:usage|error|unknown (?:action|option|command)|invalid)\b", re.I)
+ONLY_ASKS = re.compile(r"\s(?:--help|-h|help|--usage|--list(?:-\w+)*|--version)(?=[\s)\"']|$)|\s(?:list|ls|show|describe|options)[\s)]*$|^[\s(]*(?:(?:python[\d.]*|bash|sh)\s+)?[^\s;|&]+\s+(?:vocab(?:ulary)?|words|actions|options|choices|menu|glossary|commands|names|knobs|catalog(?:ue)?)(?=[\s)]|$)", re.I)  # `tool apply --help` changes nothing, nor does `tool vocab apply`
+NOTHING_DONE = re.compile(r"(?:[^\n]*\n){0,2}\s*usage:|\s*(?:usage|error|unknown (?:action|option|command)|invalid)\b", re.I)
+
+
+def _stages(p: str) -> list[str]:
+    """The programs of one pipe: `./tool start | head` is `./tool start` and `head`."""
+    out, cur, quote = [], "", ""
+    for i, c in enumerate(p):
+        quote = "" if quote == c else quote or c if c in "'\"" else quote
+        if c == "|" and not quote and p[i - 1:i] != "\\":
+            out, cur = [*out, cur], ""
+        else:
+            cur += c
+    return [x for y in [*out, cur] if (x := re.sub(r"^&", "", y).strip())]
 
 
 def changes_system(cmd: str) -> bool:
     """Did this line change something that is not a file here? Files are seen by their content."""
-    for p in nudge._pieces(cmd):
-        if livecheck.only_reads(p) or outputs.only_says(p.split()) or _asks(p) or BARE_START.match(p) or ONLY_ASKS.search(p) or livecheck.DRY_RUN.search(p):
+    for p in [s for x in nudge._pieces(cmd) for s in _stages(x)]:
+        if livecheck.only_reads(p) or re.match(r"tee\b", p) or outputs.only_says(p.split()) or _asks(p) or BARE_START.match(p) or ONLY_ASKS.search(p) or livecheck.DRY_RUN.search(p):
             continue
         if livecheck.classify(p)["hits"] or nudge._changes(p) and not shellwrite.targets(p, ".") and not re.match(r"\s*(?:mkdir|git|touch|chmod|rm|cp|mv|ln|pip3?|python[\d.]*|bash|sh)\b", p):
             return True
@@ -1096,6 +1146,10 @@ def stop(m: Mission, session: str | None, text: str, again: bool, transcript: st
     d = folder(m)
     mended(m)
     _look_or_say(m, d, None)
+    kept = d / "answer-before-the-lines.json"
+    if kept.exists():  # this turn only adds the lines that were asked for: the answer is the one before
+        text = f"{read_json(kept) or ''}\n\n{text}"
+        kept.unlink()
     ask = None
     if flags.on("proof"):
         from . import steps
@@ -1104,12 +1158,18 @@ def stop(m: Mission, session: str | None, text: str, again: bool, transcript: st
         if not _program(d):
             enter(m, session)
         worked = _program(d) or any(r.get("change") or r.get("values") or r.get("parts") for r in rows(d))
-        names = [k for k in steps.lacking(m, steps.LAST, session) if not (k == "keep" and _program(d))] if worked and not again else []
+        had = steps.FIRST if (d / "why-asked.json").exists() else ()  # asked before the first change: once is enough
+        names = [k for k in steps.lacking(m, steps.LAST, session) if not (k == "keep" and _program(d)) and k not in had] if worked and not again else []
         if names and _once(d, "steps"):
-            ask = ("aiperf: the record of this job still lacks steps that only you can tell. End your answer with one line for each, true and specific to this job, also when it does not apply or could not be measured, with the reason: "
-                   + steps.request(names) + ". Write your whole answer to the user again with these lines at its end.")
+            whole = os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk")  # a program that called Claude Code gets only the last message
+            ask = ("aiperf: the record of this job still lacks steps that only you can tell. Write one line for each, true and specific to this job, also when it does not apply or could not be measured, with the reason: "
+                   + steps.request(names) + ". ")
+            lines_only = ask + ("Write your whole answer to the user again with these lines at its end." if whole else "The user has your answer already: reply with these lines only.")
+            ask += "Put these lines at the end."
             if _program(d):
-                return ask, None
+                if not whole:
+                    write_json(kept, text)
+                return lines_only, None
     if _program(d):
         why = ""
         if flags.on("trace_loop") and (read_json(d / "begun.json") or {}).get("round", 1) <= MOST_ROUNDS and _once(d, f"compared {versions(d)}"):
@@ -1136,7 +1196,9 @@ def stop(m: Mission, session: str | None, text: str, again: bool, transcript: st
         return (ask + "\n" if ask else "") + (f"aiperf: your message gives {loose} for {name}, and no command printed that. By what was printed it was {_num(now[0], unit)} at the start and is {_num(now[-1], unit)} now. "
                 "Write your whole answer to the user again, with what you did and found, and with the printed numbers, or say where the other one comes from."), None
     if ask:
-        return ask, None
+        if not whole:
+            write_json(kept, text)
+        return lines_only, None
     path = settle(m, session, text)
     led = m.ledger()
     if flags.on("checker") and led and _once(d, "checker"):
