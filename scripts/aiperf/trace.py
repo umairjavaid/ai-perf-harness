@@ -1908,7 +1908,7 @@ def uneven(m: Mission) -> str | None:
     if len(led) != 1 or not times or not led[0].get("after") or not led[0].get("before"):
         return None
     of, moved = fields._size(abs(led[0]["after"] - ((m.raw().get("final_check") or {}).get("best") or led[0]["after"])), (m.raw().get("slo") or {}).get("outcome_metric") or "", (m.raw().get("slo") or {}).get("unit"))
-    if of == "time" and moved < 0.01:  # a few milliseconds are the start of a process, whatever the ratio
+    if of == "time" and moved < 0.05:  # that much a process start varies on a busy machine, whatever the ratio
         return None
     one_ = max(led[0]["before"], led[0]["after"]) / min(led[0]["before"], led[0]["after"])
     return f"the comparison of this version found {one_:.3g} times, and the last run in turn {times:.3g} times. The program's times are uneven here, so the size of the gain is not sure" if max(one_, times) > 1.5 * min(one_, times) else None
