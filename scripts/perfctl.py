@@ -3639,7 +3639,7 @@ def cmd_finish(a, m: Mission):
         for n in todo:
             trace.put(m, d, n, leave)
             files = ", ".join(trace.changed_up_to(d, n))
-            what = (f"in Claude's words: {a.did}" if n == todo[-1] and a.did and not proof._figures(d, a.did).get("figures", {}).get("not_measured") else f"the program as it was after change {n}" if n != todo[-1] else "the program at the end") + f" ({files})"
+            what = (f"in Claude's words: {a.did}" if n == todo[-1] and a.did and not a.at_stop and not proof._figures(d, a.did).get("figures", {}).get("not_measured") else f"the program as it was after change {n}" if n != todo[-1] else "the program at the end") + f" ({files})"
             for _ in range(4):  # an undecided pair goes on in the next call
                 _step(m, "check", what[:400], "--part", light.EVERYTHING, "--less", "none", "--from-record", "--untimed", "compared after the work; " + ("the commands that timed parts are listed in the report" if timed else "no part was timed"),
                       "--does", stated, "--because", "not asked: compared after the work", *build)

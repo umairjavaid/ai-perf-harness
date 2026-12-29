@@ -12,13 +12,17 @@ from .state import read_json, write_json
 
 NUM = r"\d[\d,]*(?:\.\d+)?|\.\d+"
 UNIT = (r"%|percent\b|(?:ns|us|\u00b5s|ms|msec|milliseconds?|microseconds?|nanoseconds?|sec|secs|seconds?|s|min|minutes?|m(?=\d)|hours?|h)\b|(?:[KMGT]i?B|[KMGT]bps|[KMGT]iB/s|bytes)(?:/s)?\b|"
-        r"(?:tokens?|tok|requests?|req|rows?|items?|images?|samples?|steps?|frames?|ops|queries|iterations?|it)\s?(?:/|per )\s?(?:s|sec|second)\b|(?:fps|rps|qps|W|MHz|GHz)\b|[x\u00d7](?![\w])|times\b(?=\s+(?:as|better|faster|more|less|slower|smaller|larger|fewer|quicker|the|higher|lower|cheaper))|-?fold\b")
+        r"(?:tokens?|tok|requests?|req|rows?|items?|images?|samples?|steps?|frames?|ops|queries|iterations?|it)\s?(?:/|per )\s?(?:s|sec|second)\b|(?:fps|rps|qps|W|MHz|GHz)\b|[x\u00d7](?![\w]|\s*\d)|times\b(?=\s+(?:as|better|faster|more|less|slower|smaller|larger|fewer|quicker|the|higher|lower|cheaper))|-?fold\b")
 FIGURE = re.compile(rf"(?<![\w.])({NUM})(?:\s?[-\u2013]?\s?({UNIT}))?", re.I)
 RANGE = re.compile(rf"(?<![\w.])({NUM})(\s*(?:to|and|or|-|\u2013|\u2192|->|vs\.?|instead of|down to)\s*)(?=(?:{NUM})\s?({UNIT}))", re.I)
 ABOUT = re.compile(r"(?:~|\u2248|\babout|\baround|\broughly|\bnearly|\balmost|\bapprox\w*\.?|\bover|\bunder|\bsome)\s*$", re.I)
 TIME = {"ns": 1e-9, "nanosecond": 1e-9, "us": 1e-6, "\u00b5s": 1e-6, "microsecond": 1e-6, "ms": 1e-3, "msec": 1e-3, "millisecond": 1e-3, "s": 1, "sec": 1, "second": 1, "min": 60, "m": 60, "minute": 60, "h": 3600, "hour": 3600}
 BYTES = {f"{p}{i}b": (1024 if i else 1000) ** (n + 1) for n, p in enumerate("kmgt") for i in ("", "i")}
 MOST = 20_000
+WORDS = re.compile(r"[A-Za-z\u00b5%][A-Za-z\u00b5%/]*")
+HINTS = [("time", re.compile(r"lat(?:ency|encies)?|time|duration|elapsed|took|wall|real|user|sys|ttft|tpot|itl|rtt|cumtime|tottime|percall|p\d\d(?:\d)?|mean|median|avg|average|max|min|std\w*", re.I)),
+         ("%", re.compile(r"ratio|share|frac\w*|util\w*|usage|pct|percent|rate|efficiency|accuracy|hit\w*|miss\w*|overhead|busy|idle|wait\w*", re.I)), ("/s", re.compile(r"throughput|goodput|rate|tps|rps|qps|iops|fps|bandwidth|speed", re.I)),
+         ("bytes", re.compile(r"mem\w*|rss|size|bytes|heap|vram|alloc\w*|buffers?|cache", re.I)), ("x", re.compile(r"speedup|times|faster|ratio|factor", re.I))]
 
 
 def _unit(u: str | None) -> tuple[str, float]:
@@ -50,22 +54,77 @@ def _load(d: Path) -> dict:
     return read_json(d / "figures.json") or {"printed": {}, "typed": {}}
 
 
+def _units_in(name: str) -> list[tuple[str, float]]:
+    """What a bare number under this name or column head may count: `p95_ms` says milliseconds, `latency` only that it is a time ("time?"). A name that says nothing backs no unit."""
+    name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name.replace("_", " "))
+    words = WORDS.findall(name)
+    exact = [_unit(w) for i, w in enumerate(words) if re.fullmatch(UNIT, w, re.I) and w.lower() not in ("x", "min", "times", "m", "h", "it", "ops") or w.lower() in ("pct",)]
+    exact = [("%", 1.0) if of == "pct" else (of, by) for of, by in exact]
+    if m := re.search(r"\b(\w+?)s? (?:per |/ ?)s(?:ec(?:ond)?)?\b", name, re.I):
+        exact = [(f"{m.group(1).lower()}/s", 1), ("/s?", 1)]
+    return exact or [(of + "?", 1) for of, p in HINTS if any(p.fullmatch(w) for w in re.findall(r"[A-Za-z]+\d*", name))]
+
+
+def _cells(line: str) -> list[str]:
+    return [c.strip() for c in (line.strip().strip("|").split("|") if "|" in line else line.split(",") if "," in line else re.split(r"\s{2,}|\t", line.strip()))]
+
+
 def _numbers(text: str) -> dict:
-    return {_name(n, u): None for n, u, _ in _all(str(text)[:300_000])}
+    """{number with its unit: [the words that stood with it]}. A bare number has the unit that its own name says, or the head of its column."""
+    out: dict = {}
+    head, last = "", ""
+    for line in str(text)[:300_000].splitlines():
+        line, here = line[:4000], []
+        found = list(FIGURE.finditer(line))
+        if not found:
+            head = line if len(WORDS.findall(line)) > 1 else head
+            last = line if WORDS.search(line) else last
+            continue
+        for n, u, _ in _all(line):
+            if u:
+                here.append((_name(n, u), ""))
+        cells, heads, end = _cells(line), _cells(head), 0
+        for x in found:
+            before, end = re.split(r"[,;{}|]", line[end:x.start()])[-1], x.end()
+            name = " ".join(WORDS.findall(before.replace("_", " "))[-8:])
+            if x.group(2):
+                here = [(k, w or name) for k, w in here]
+                continue
+            num, value = x.group(1).replace(",", ""), x.group(0).strip()
+            at = next((i for i, c in enumerate(cells) if value in re.split(r"[\s\"':=]+", c)), None)
+            above = heads[at] if at is not None and len(cells) == len(heads) else head
+            own = _units_in(before) or (_units_in(above) if above and len(found) > 0 else []) or ([] if name else _units_in(last))
+            here += [(f"{float(num):.12g} {of} {by:g}", name or above) for of, by in own]
+        if len(found) == 1 and len(WORDS.findall(line)) > 0 and not found[0].group(2):
+            last = line
+        for k, w in here:
+            if (w := w.lower()) not in out.setdefault(k, []) and len(out[k]) < 8:
+                out[k].append(w)
+    return out
+
+
+def _same_name(a: str, b: str) -> bool:
+    """`timeout` and `p95 latency` are two numbers, although both are 200 ms. Without a name on one side nobody can tell."""
+    x, y = ({w for w in s.split() if not re.fullmatch(UNIT, w, re.I) and w not in ("to", "of", "in", "is", "at", "the", "a", "p")} for s in (a, b))
+    return not x or not y or bool(x & y)
 
 
 def typed(d: Path, text: str) -> None:
     """Claude wrote these numbers itself, in a command or a file: when they come back in an output, nothing measured them."""
     doc = _load(d)
-    new = {k: 1 for k in _numbers(text) if k not in doc["printed"] and k not in doc["typed"]}
+    old = doc["typed"]
+    new = {k: [*old.get(k, []), *w][:12] for k, w in _numbers(text).items() if k not in doc["printed"] and set(w) - set(old.get(k, []))}
     if new and len(doc["typed"]) < MOST:
         doc["typed"].update(new)
         write_json(d / "figures.json", doc)
 
 
-def printed(d: Path, text: str, cmd: str) -> None:
+def printed(d: Path, text: str, cmd: str, sources: list[str] = ()) -> None:
+    """`sources`: the command and the files behind it that Claude wrote. A number under the same name in them came from there and not from a measurement."""
     doc = _load(d)
-    new = {k: cmd[:200] for k in _numbers(text) if k not in doc["printed"] and k not in doc["typed"]}
+    own = _numbers("\n".join(sources))
+    wrote = lambda k: [*doc["typed"].get(k, []), *own.get(k, [])]  # noqa: E731
+    new = {k: cmd[:200] for k, w in _numbers(text).items() if k not in doc["printed"] and not ((has := wrote(k)) and all(any(_same_name(a, b) for a in has) for b in w))}
     if new and len(doc["printed"]) < MOST:
         doc["printed"].update(new)
         write_json(d / "figures.json", doc)
@@ -80,20 +139,23 @@ def as_typed(text: str, sources: list[str]) -> str:
 def _fits(claim: tuple[str, str, str], num: float, kind: str, factor: float, by_us: bool = False) -> bool:
     n, u, says = claim
     of, by = _unit(u)
-    v, digits = float(n), len(n.replace(".", "").strip("0"))
+    v = float(n)
     near = 0.5 * 10 ** -len(n.partition(".")[2]) * 1.0001
     if says.startswith("about") and not by_us:
         near = max(near, 0.05 * v)
     if of == kind:
         return abs(num * factor / by - v) <= near
-    if kind == "" and of != "x" and digits >= 2:  # a column of a table has its unit in the head
-        return abs(num - v) <= near or of == "%" and 0 < num < 1 and abs(num * 100 - v) <= near
+    if kind.endswith("?") and (of == kind[:-1] or kind == "/s?" and of.endswith("/s") or kind == "bytes?" and of.startswith("bytes")):  # `latency 412`, `ratio 0.42`: the name says what it is and not in which unit
+        if of == "%":
+            return abs(num - v) <= near or 0 < num < 1 and abs(num * 100 - v) <= near
+        scales = (1, 1e3, 1e-3) if of == "time" and len(n.replace(".", "").strip("0")) > 1 else (1,)  # 0.116 under `p99` may be seconds and 116 ms in Claude's words
+        return any(abs(num * k - v) <= near for k in scales)
     return False
 
 
 def check(d: Path, text: str | None, goal: str = "") -> dict:
     """{"printed": {figure: command}, "not_measured": [figure]} for the figures in these words. Those of the user's own request are left out."""
-    claims = {c[2]: c for c in _all(text or "") if c[1]}
+    claims = {c[2]: c for c in _all(text or "") if c[1] and not (float(c[0]) == 100 and _unit(c[1])[0] == "%")}  # "at 100%" is a way of speaking
     wanted = [(float(n), *_unit(u)) for n, u, _ in _all(goal) if u]
     known = [(*_split(k), by) for k, by in [*_own(d).items(), *_load(d)["printed"].items()]] if claims else []
     out: dict = {"printed": {}, "not_measured": []}
@@ -118,16 +180,18 @@ def _own(d: Path) -> dict:
     """What AIPERF's code measured or worked out itself."""
     root, got = d.parent.parent, {}
     final = (read_json(root / "mission.json") or {}).get("final_check") or {}
-    unit = ((read_json(root / "mission.json") or {}).get("slo") or {}).get("unit") or ""
+    slo = (read_json(root / "mission.json") or {}).get("slo") or {}
+    unit = slo.get("unit") or ""
+    of, by = next(iter([] if unit else _units_in(str(slo.get("outcome_metric") or ""))), _unit(unit))  # `p95_ms` says its unit itself
     for x, u in [(final.get("original"), unit), (final.get("best"), unit), (final.get("times_better"), "x")]:
         if isinstance(x, (int, float)) and x > 0:
-            got[_name(f"{x:.12f}", u)] = "AIPERF's own comparison"
+            got[f"{x:.12g} {of} {by:g}" if u == unit else _name(f"{x:.12f}", u)] = "AIPERF's own comparison"
     for p in sorted((root / "verdicts").glob("[0-9]*.json")):
         o = (read_json(p) or {}).get("outcome") or {}
         a, b = ((o.get(k) or {}).get("median") for k in ("before", "after"))
         for x, u in [(a, unit), (b, unit), *([(max(a, b) / min(a, b), "x"), (abs(a - b) / a * 100, "%")] if a and b and min(a, b) > 0 else [])]:
             if isinstance(x, (int, float)) and x > 0:
-                got[_name(f"{x:.12f}", u)] = "AIPERF's own comparison"
+                got[f"{x:.12g} {of} {by:g}" if u == unit else _name(f"{x:.12f}", u)] = "AIPERF's own comparison"
     return got
 
 

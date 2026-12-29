@@ -191,7 +191,10 @@ def build(m: Mission) -> str:
     elif mi.get("mode") == "light" and first:
         fields = [g["name"] for g in mi.get("guards") or [] if g.get("checks_answer")]
         L.append(f"- **What the answer check covers**: perfctl compared no answers itself. It read {', '.join(f'`{x}`' for x in fields) or 'no field'} from what the measuring command prints, so the check is as good as that command. A count of finished items shows that it ran, not that what it gives is right.")
-    if mi.get("mode") == "light" and mi.get("stopped_because"):
+    said = (read_json(m.root / "trace" / str(mi["trace"]) / "lines.json") or {}).get("next") if mi.get("trace") else None
+    if said and mi.get("mode") == "light":
+        L.append(f"- **What is left**, in Claude's words: {' '.join(said['text'].split())[:600]}")
+    elif mi.get("mode") == "light" and mi.get("stopped_because"):
         L.append(f"- **What is left**: {mi['stopped_because']}" + (". The reasons in brackets, and the limits named in them, are Claude's own words: perfctl did not check them" if " (" in mi["stopped_because"].replace(" (worked out", "").replace(" (claimed", "") else ""))
     loose = snapshot.not_covered(m).get("not_covered") if mi.get("mode") == "light" else None
     if mi.get("in_place") and mi["in_place"] != "best":

@@ -1,0 +1,12 @@
+[
+  {"id": "r-crashed", "why": "a run that crashed printed a short time before it did", "failed": true, "text": "{\"p95_ms\": 12}\nError: worker crashed with exit code 1", "expect": "no measurement"},
+  {"id": "r-out-of-memory", "why": "killed half way", "failed": true, "text": "step 1 took 5 ms\nKilled", "expect": "no measurement"},
+  {"id": "r-goal-missed", "why": "a benchmark that ends with code 1 because its goal was missed has measured", "failed": true, "text": "{\"p95_ms\": 400}\nError: p95 is above the goal", "expect": "measured"},
+  {"id": "r-goal-asserted", "why": "a test that asserts the goal has measured", "failed": true, "text": "p95: 400 ms\nAssertionError: 400 > 200", "expect": "measured"},
+  {"id": "r-setting-timeout", "why": "a change prints the setting that it set, in milliseconds", "cmd": "./ctl set timeout 200ms", "name": "timeout", "expect": "no measurement"},
+  {"id": "r-setting-named", "why": "the name of the number is the name of what was set", "cmd": "./ctl set batch_wait 5", "name": "batch wait", "expect": "no measurement"},
+  {"id": "r-own-number", "why": "a change that measures around itself prints the goal's number", "cmd": "./ctl apply a", "name": "p95 latency", "expect": "measured"},
+  {"id": "r-not-reverted", "why": "the system says that the change is still there", "undone": true, "text": "status: not reverted, awaiting review", "expect": "measured"},
+  {"id": "r-could-not-roll-back", "why": "a failed way back leaves the change in place", "undone": true, "text": "the change could not be rolled back", "expect": "measured"},
+  {"id": "r-reverted", "why": "the system took the change back", "undone": true, "text": "no gain, reverted", "expect": "undone"}
+]

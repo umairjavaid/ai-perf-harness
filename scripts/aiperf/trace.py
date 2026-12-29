@@ -10,6 +10,7 @@ What to measure, the cause and the fix are not decided here. Flags: `trace`, `tr
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -173,7 +174,17 @@ def begin(m: Mission, session: str | None, goal: str = "", after: Path | None = 
                 write_json(nudge._store(session), dict({k: v for k, v in seen.items() if k != "wanted"}, had_one=True, goal=doc.get("goal") or "", **({"wanted": doc["wanted"]} if doc.get("wanted") else {})))
             return True
         if doc.get("session") == session:
-            return True  # the same work goes on
+            ours, new_ = doc.get("goal") or "", likely(goal)[:1200]
+            if not ours or not new_.strip() or " ".join(new_.split()) == " ".join(ours.split()):
+                return True  # the same work goes on
+            if _program(d):  # its versions are still to be compared, so this record keeps its goal; the new request is added to it
+                seen = nudge.watched(session)
+                if seen is not None:
+                    write_json(nudge._store(session), dict({k: v for k, v in seen.items() if k != "wanted"}, goal=ours, **({"wanted": doc["wanted"]} if doc.get("wanted") else {})))
+                write_json(d / "begun.json", dict(doc, asked_later=[*(doc.get("asked_later") or []), new_]))
+                return True
+            settle(m, None, "the user asked for something else")  # its numbers belong to the goal that it was opened with
+            d = None
     if d:  # nothing happened in it, or the session that kept it is gone
         if rows(d) or versions(d):
             settle(m, None, "the session ended before the work did")
@@ -401,9 +412,6 @@ def _is_program(m: Mission, p: Path) -> bool:
 def before_edit(m: Mission, data: dict, p: Path) -> str | None:
     """The same for an edit."""
     d = folder(m)
-    if d is not None and flags.on("proof"):
-        ti = data.get("tool_input") or {}
-        figures.typed(d, "\n".join(str(x) for x in [ti.get("content") or "", ti.get("new_string") or "", *[e.get("new_string") or "" for e in ti.get("edits") or [] if isinstance(e, dict)]]))
     if d is None or not flags.on("proof") or data.get("agent_id") or not _is_program(m, p):
         return None
     return proof.reason(d, data, _state(d), "file", p.name, _first_steps(m, d, data))
@@ -449,6 +457,30 @@ def key(cmd: str) -> str:
     """The same measurement typed with another reader, `time` or folder in front is one command."""
     cmd = re.sub(r"^\s*cd\s+[^;&|]+&&\s*", "", cmd)
     return " ".join(nudge._without_reader(cmd).split())
+
+
+ANYWHERE = re.compile(r"(?:\S*/)?(?:curl|wrk2?|hey|ab|oha|k6|kubectl|docker|podman|ssh|redis-cli|redis-benchmark|psql|mysql|iperf3?|netperf|nvidia-smi|aws|gcloud|systemctl)\s")  # their answer does not depend on the folder
+
+
+def place(m: Mission, cmd: str, cwd: str | None) -> str:
+    """The folder that the line went to before it measured, "" for the project's own: `cd full && python3 bench.py` and `cd small && python3 bench.py` are two measurements."""
+    top_ = Path(os.path.normpath(snapshot.project(m)))
+    here = Path(os.path.normpath(top_ / (cwd or ".")))
+    if ANYWHERE.match(key(cmd)):
+        return ""
+    for p in nudge._pieces(cmd):
+        if not (go := re.fullmatch(r"\(?\s*(?:cd|pushd)\s+[\"']?([^\"'$`]+?)[\"']?\s*", p)):
+            break
+        to = Path(os.path.normpath(here / os.path.expanduser(go.group(1))))
+        if not to.is_dir() and here.as_posix().endswith("/" + os.path.normpath(go.group(1))):
+            to = here  # the shell is there already
+        here = to
+    return "" if here == top_ else here.relative_to(top_).as_posix() if top_ in here.parents else here.as_posix()
+
+
+def one(r: dict) -> tuple[str, str]:
+    """What has to be equal before two runs are compared: the command and its folder."""
+    return r["key"], r.get("place") or ""
 
 
 SETS = re.compile(r"(?:source|\.|export)\s|(?:conda|mamba|micromamba)\s+activate\s")
@@ -511,6 +543,17 @@ SHOWS = re.compile(r"(?:sed\s+-n\s+(?:-e\s+)?[\"']?[\d,$; p+~]+[\"']?|nl|less|mo
 FAILED = re.compile(r"\bcommand not found\b|(?:^|[\s:])(?:fatal )?error:|\bNo such file or directory\b|^make(?:\[\d+\])?: \*\*\*|\bbuild stopped\b|^collect2:", re.M | re.I)
 
 
+CRASH = re.compile(r"\bcrash(?:ed|es|ing)?\b|segmentation fault|core dumped|^\s*(?:\S+:\s*)?(?:line \d+:\s*)?(?:\d+\s+)?(?:killed|aborted|terminated)\b|\bpanic(?:ked)?\b|out of memory|\bOOM\b|timed out|exit(?:ed)?(?: with)?(?: code| status)?:? (?:1(?:2[4-9]|[3-9]\d)|2[0-5]\d)\b", re.I | re.M)
+AN_ERROR = re.compile(r"^\s*(?:[\w.]+\.)?\w*(?:Error|Exception|Fatal)\b\s*:.*$|^Traceback \(most recent", re.I | re.M)
+MISSED = re.compile(r"AssertionError|\b(?:goal|target|slo|threshold|budget|above|below|exceed\w*|too slow|missed|regress\w*)\b", re.I)
+
+
+def _broke(text: str) -> bool:
+    """A command that ended with an error: did it break, so that its numbers measure nothing? A benchmark that only says that the goal was missed has measured."""
+    errors = [x.group() for x in AN_ERROR.finditer(text)]
+    return bool(CRASH.search(text)) or any(not MISSED.search(x) for x in errors if not x.lstrip().startswith("Traceback")) or bool(errors) and all(x.lstrip().startswith("Traceback") for x in errors)
+
+
 def _only_shows(cmd: str) -> bool:
     """`cat a.json && sed -n 1,400p bench.py` prints files. The numbers in them were not measured now, whatever names stand in the line."""
     parts = [q.strip() for p in nudge._pieces(cmd) for q in re.split(r"(?<!\|)\|(?!\|)", p)]
@@ -538,21 +581,60 @@ def _compared(cmd: str, told: str, failed: bool) -> dict:
 STARTS = re.compile(r"(?:start|warm|boot)[\s_-]?(?:up)?(?:$|[\s_-])", re.I)  # beside the other parts of a run that they add up with, the start is a part too
 
 
-def _measured_only(d: Path, typed: str, cmd: str, result, cwd: str | None):
+def _measured_only(d: Path, typed: str, cmd: str, result, cwd: str | None, counts: bool = True):
     """The output without what Claude typed itself: a line that stands word for word in the command or in the script that it runs was not measured. The rest is noted, so that a figure in Claude's words can be traced."""
-    figures.typed(d, typed)
+    if re.search(r"<<|\b(?:echo|printf|tee)\b", typed) and not re.search(r">\s*\S+\.md\b", typed):
+        figures.typed(d, typed)
     code = [typed]
     shown = [t for p in nudge._pieces(cmd) if SHOWS.match(p) for t in p.split()[1:]]  # `cat notes.json && ./bench`: what stood in a file before the job was not measured now
     begun = datetime.fromisoformat((read_json(d / "begun.json") or {})["at"]).timestamp() if shown else 0
     for name in list(dict.fromkeys([*re.findall(r"[^\s'\"=;&|<>()]+\.(?:py|sh)\b", cmd), *shown]))[:12]:
         with contextlib.suppress(OSError):
             p = Path(cwd or ".") / os.path.expanduser(name.strip("'\""))
+            if (go := re.match(r"\s*cd\s+[\"']?([^\"'$`;&|]+?)[\"']?\s*(?:&&|;)", cmd)) and not p.is_file():
+                p = Path(cwd or ".") / os.path.expanduser(go.group(1)) / name.strip("'\"")
             if p.is_file() and p.stat().st_size < 300_000 and (p.suffix in (".py", ".sh") or p.suffix in shellwrite.CODE_SUFFIXES or p.stat().st_mtime < begun):
                 code.append(p.read_text(errors="replace"))
     clean = lambda x: figures.as_typed(str(x), code)  # noqa: E731
     result = {**result, **{k: clean(result[k]) for k in ("stdout", "stderr") if result.get(k)}} if isinstance(result, dict) else clean(result or "")
-    figures.printed(d, nudge.said(result), likely(cmd))
+    if counts:
+        text = "\n".join(code)
+        for f in read_json(d / "written.json") or []:  # `python3 show.py` prints what stands in results.json, and Claude wrote that
+            with contextlib.suppress(OSError):
+                if Path(f).name in text and Path(f).suffix != ".md" and Path(f).stat().st_size < 300_000:
+                    code.append(Path(f).read_text(errors="replace"))
+        figures.printed(d, nudge.said(result), likely(cmd), code)
     return result
+
+
+TEMPS = ("/tmp/", "/var/tmp/", "/private/tmp/", "/dev/shm/")
+SYSTEM = ("/usr/", "/etc/", "/bin/", "/sbin/", "/lib", "/opt/", "/proc/", "/sys/", "/dev/")
+
+
+def outside(m: Mission, d: Path, cmd: str) -> dict:
+    """Timers and saved answers often lie in /tmp, where a restart deletes them. {"outside": {path: content stored}, "outside_not_kept": [path]} for the files outside the project that this line names."""
+    from . import provenance
+    top_, begun = snapshot.project(m), datetime.fromisoformat((read_json(d / "begun.json") or {})["at"]).timestamp()
+    kept, left = {}, []
+    named = lambda text: list(dict.fromkeys(x.rstrip(",:") for x in re.findall(r"(?<![\w.$}~/*:])/[^\s'\"=;&|<>()$`*{}]+", text)))  # noqa: E731
+    todo = named(cmd)
+    for t in todo:  # it grows: a timer names files too
+        with contextlib.suppress(OSError):
+            p = Path(t)
+            if not p.exists() or top_ in p.parents or p == top_ or not t.startswith(TEMPS) and (t.startswith(SYSTEM) or p.stat().st_mtime < begun or os.access(p, os.X_OK)):
+                continue
+            if not p.is_file() or p.stat().st_size > 1_000_000 or provenance._private(t):
+                left += [] if p.is_dir() and (p in top_.parents or t.rstrip("/") + "/" in TEMPS) else [t]
+                continue
+            data = p.read_bytes()
+            sha = hashlib.sha256(data).hexdigest()
+            if not (d / "objects" / sha).exists():
+                (d / "objects" / sha).write_bytes(data)
+            kept[t] = sha
+            if (p.suffix in shellwrite.CODE_SUFFIXES or p.suffix in (".py", ".sh")) and len(todo) < 60:
+                text = data.decode("utf-8", "replace")
+                todo += [x for x in [*named(text)[:20], *(str(q) for q in sorted(p.parent.iterdir())[:200] if q.is_file() and re.search(rf"[\"'/]{re.escape(q.name)}[\"']", text))] if x not in todo]
+    return {**({"outside": dict(list(kept.items())[:20])} if kept else {}), **({"outside_not_kept": left[:20]} if left else {})}
 
 
 def after(m: Mission, data: dict) -> str | None:
@@ -572,11 +654,13 @@ def after(m: Mission, data: dict) -> str | None:
     mine = began.get("id") == data.get("tool_use_id")
     state = tuple(began["state"]) if mine and began.get("state") else _state(d)
     result = not_ours(m, typed, data.get("tool_response"))
+    asks = lambda p: ONLY_ASKS.search(p) or LISTS.match(p)  # noqa: E731
+    only_asks = any(asks(p) for p in nudge._pieces(cmd)) and all(asks(p) or livecheck.only_reads(p) for p in nudge._pieces(cmd))
+    broke = data.get("hook_event_name") == "PostToolUseFailure" and _broke(nudge.said(result))
     if flags.on("proof"):
-        result = _measured_only(d, typed, cmd, result, data.get("cwd"))
+        result = _measured_only(d, typed, cmd, result, data.get("cwd"), not only_asks and not broke)
     told, change_ = nudge.said(result), changes_system(cmd)  # what a change says of itself is no quotation
     goal = str((nudge.watched(data.get("session_id")) or {}).get("goal") or (read_json(d / "begun.json") or {}).get("goal") or "")
-    asks = lambda p: ONLY_ASKS.search(p) or LISTS.match(p)  # noqa: E731
     alone = not change_ and all(asks(p) or livecheck.only_reads(p) for p in nudge._pieces(cmd))  # a help text or a list alone holds no measurement
     if alone and any(asks(p) for p in nudge._pieces(cmd)):
         result = {"stdout": "", "stderr": ""}
@@ -601,19 +685,29 @@ def after(m: Mission, data: dict) -> str | None:
     found = {} if change else nudge._found(result, cmd)
     if change and ((fields.whole_json(nudge.said(result)) or {}).get("error") or NOTHING_DONE.match(nudge.said(result))):
         change = False  # the system refused it, so nothing was changed
-    own = fields.pairs(nudge.said(result)[:20000]) if change else {}  # some systems measure around a change themselves
+    own = {k: v for k, v in fields.pairs(nudge.said(result)[:20000]).items() if not fields.settings(cmd, k, goal)} if change and not broke else {}  # some systems measure around a change themselves
+    if broke:
+        found = {}
     row = {"at": now_iso(), "cmd": likely(cmd)[:4000], "key": likely(key(plain or inner))[:4000], "version": state[0], "changes": state[1],
            **({"ms" if alone_ else "line_ms": round((time.time() - began["t"]) * 1000)} if mine and not (data.get("tool_input") or {}).get("run_in_background") else {}),
-           **({"again": likely(again)[:4000]} if again else {}), **({"change": True} if change else {}), **({"values": dict(list(found.items())[:40])} if found else {}), **({"pairs": dict(list(own.items())[:20])} if own else {}), **({"failed": True} if data.get("hook_event_name") == "PostToolUseFailure" or FAILED.search(nudge.said(result)) and any(COMPILES.match(p) for p in nudge._pieces(cmd)) else {}), **({"undone": True} if change and UNDONE.search(nudge.said(result)) else {}), "said": _short(likely(told))}
+           **({"again": likely(again)[:4000]} if again else {}), **({"change": True} if change else {}), **({"values": dict(list(found.items())[:40])} if found else {}), **({"pairs": dict(list(own.items())[:20])} if own else {}), **({"failed": True} if data.get("hook_event_name") == "PostToolUseFailure" or FAILED.search(nudge.said(result)) and any(COMPILES.match(p) for p in nudge._pieces(cmd)) else {}), **({"undone": True} if change and says_undone(nudge.said(result)) else {}), "said": _short(likely(told))}
     ran = _OUR_RUN.search(typed)
     if ran and ran.group(1) in ("profile", "where", "measure"):  # the profiler slows the program down, and `measure` runs it several times
         row.pop("ms", None)
         row.pop("line_ms", None)
         if ran.group(1) == "measure" and found.get("median_wall_s"):
             row["ms"] = round(found["median_wall_s"]["value"] * 1000)
-    sizes = proof.parts(nudge.said(result)[:200000], found, (m.raw().get("slo") or {}).get("outcome_metric")) if not change and flags.on("proof") and not outputs.only_says(cmd.split()) else []
+    if broke:  # its time says nothing about the program
+        row["broke"] = True
+        row.pop("ms", None)
+        row.pop("line_ms", None)
+    if flags.on("proof"):
+        row.update(outside(m, d, typed))
+    if folder_ := place(m, cmd, data.get("cwd")):
+        row["place"] = folder_
+    sizes = [] if broke else proof.parts(nudge.said(result)[:200000], found, (m.raw().get("slo") or {}).get("outcome_metric")) if not change and flags.on("proof") and not outputs.only_says(cmd.split()) else []
     where = shellwrite.rel_to(Path(data.get("cwd") or "."), snapshot.project(m))
-    sizes_of = proof.quantities(nudge.said(result)[:200000], found) if flags.on("proof") and not change and not outputs.only_says(cmd.split()) else {}
+    sizes_of = proof.quantities(nudge.said(result)[:200000], found) if flags.on("proof") and not change and not broke and not outputs.only_says(cmd.split()) else {}
     whole = found.get((m.raw().get("slo") or {}).get("outcome_metric") or "")
     of = fields._size(whole["value"], m.raw()["slo"]["outcome_metric"], whole.get("unit")) if whole else (None, 0)
     shown = nudge.said(result)[:200000] if flags.on("proof") and not outputs.only_says(cmd.split()) else ""
@@ -964,7 +1058,7 @@ def _remark(d: Path, session: str | None, past: list, row: dict) -> str | None:
     if row.get("change") and not row.get("pairs") and not any(r.get("values") or r.get("change") for r in past):
         return ("aiperf wrote down: a change, and no number was measured before it, so nothing can show what it gained. If it can be taken back and measuring is allowed, take it back, measure, "
                 "and make it again. Otherwise tell the user that the gain is not known.")
-    same = [r for r in past if r["key"] == row["key"] and not r.get("change")]
+    same = [r for r in past if one(r) == one(row) and not r.get("change")]
     here = (row["version"], row["changes"])
     if row.get("change") or not same or (same[-1]["version"], same[-1]["changes"]) == here:
         return None
@@ -1007,7 +1101,7 @@ def command(d: Path) -> tuple[str | None, list]:
     Never one whose words only the shell understands, and never a list, a reading or a line that only prints."""
     count: dict = {}
     for r in rows(d):
-        if r.get("change") or _no_run(r["key"]) or COMPILES.match(r["key"]) or re.search(r"[|<>$`\n]" if r["key"].startswith("bash -c ") else r"[|<>;&$`\n]", r["key"]) or re.match(r"(?:git|pip3?|ls|find|sed|awk|python[\d.]*\s+-c|which|make)\b", r["key"]):
+        if r.get("change") or r.get("broke") or _no_run(r["key"]) or COMPILES.match(r["key"]) or re.search(r"[|<>$`\n]" if r["key"].startswith("bash -c ") else r"[|<>;&$`\n]", r["key"]) or re.match(r"(?:git|pip3?|ls|find|sed|awk|python[\d.]*\s+-c|which|make)\b", r["key"]):
             continue
         c = count.setdefault(r["key"], [set(), 0])
         c[0].add(r["version"])
@@ -1062,9 +1156,9 @@ def _still_original(d: Path, n: int) -> bool:
 
 def disagrees(m: Mission, d: Path, times: float | None, cmd: str | None) -> str | None:
     """Claude's own first and last run of the measuring command against the comparison in turn. More than a third apart, one of the two is about something else."""
-    mine = [r for r in rows(d) if r["key"] == key(cmd or "") and not r.get("change")] or [r for r in rows(d) if r["key"] == command(d)[0] and not r.get("change")]
+    mine = [r for r in rows(d) if r["key"] == key(cmd or "") and not r.get("change") and not r.get("broke")] or [r for r in rows(d) if r["key"] == command(d)[0] and not r.get("change") and not r.get("broke")]
     first, last = [r for r in mine if not r["version"]], [r for r in mine if r["version"] == versions(d)]
-    if not times or not first or not last or first[0] is last[-1]:
+    if not times or not first or not last or first[0] is last[-1] or one(first[0]) != one(last[-1]):
         return None
     a, b = first[0], last[-1]
     metric = (m.raw().get("slo") or {}).get("outcome_metric")
@@ -1085,7 +1179,7 @@ def disagrees(m: Mission, d: Path, times: float | None, cmd: str | None) -> str 
     own = y / x if rate else x / y
     if max(own, times) <= 4 / 3 * min(own, times):
         return None
-    return f"Claude's own runs of `{proof.short(a['key'], 160)}` went from {x:.4g} to {y:.4g} ({what}), {own:.3g} times, and the comparison in turn found {times:.3g} times. They differ by more than a third, so do not take either as proven"
+    return f"Claude's own runs of `{proof.short(a['key'], 160)}` went from {x:.4g} to {y:.4g} ({what}), {own:.3g} times, and the comparison in turn found {times:.3g} times. They differ by more than a third" + (": the program varies or its own runs had other conditions. The comparison in turn is the better evidence, and the size of the gain is less sure" if min(own, times) > 1.05 else ", so do not take either as proven")
 
 
 def judged(d: Path, cmd: str | None) -> list[int]:
@@ -1160,12 +1254,18 @@ def _vals(r: dict, metric: str | None) -> dict:
 
 def _same_command(d: Path, metric: str | None) -> str | None:
     """The command that showed the metric on most states: numbers of another one are not compared with its."""
-    if metric == WALL and (cmd := command(d)[0]) and any(r["key"] == cmd and metric in _vals(r, metric) for r in rows(d)):
-        return cmd  # every command takes time, a compiler too
+    return (_same_run(d, metric) or (None,))[0]
+
+
+def _same_run(d: Path, metric: str | None) -> tuple[str, str] | None:
+    """The command and its folder."""
     by: dict = {}
+    of = command(d)[0] if metric == WALL else None  # every command takes time, a compiler too
+    if of and not any(r["key"] == of and metric in _vals(r, metric) for r in rows(d)):
+        of = None
     for r in rows(d):
-        if metric and metric in _vals(r, metric) and not r.get("change"):
-            by.setdefault(r["key"], []).append((r["version"], r["changes"]))
+        if metric and metric in _vals(r, metric) and not r.get("change") and (not of or r["key"] == of):
+            by.setdefault(one(r), []).append((r["version"], r["changes"]))
     return max(by, key=lambda k: (len(set(by[k])), len(by[k])), default=None)
 
 
@@ -1174,8 +1274,8 @@ def _readings(d: Path, metric: str | None) -> list[tuple[tuple, list[float], lis
     by: dict = {}
     for r in rows(d):
         if metric and metric in _vals(r, metric) and not r.get("change"):
-            by.setdefault(r["key"], {}).setdefault((r["version"], r["changes"]), []).append(_vals(r, metric))
-    best = by.get(_same_command(d, metric)) or {}
+            by.setdefault(one(r), {}).setdefault((r["version"], r["changes"]), []).append(_vals(r, metric))
+    best = by.get(_same_run(d, metric)) or {}
     return [(k, [v[metric]["value"] for v in best[k]], best[k]) for k in sorted(best)]
 
 
@@ -1238,6 +1338,18 @@ def _own(d: Path, metric: str | None, unit: str | None) -> dict:
 UNDONE = re.compile(r"\b(?:revert\w*|roll(?:ed|ing)?[ -]?back|undone|restored)\b", re.I)
 
 
+BUT_NOT = re.compile(r"(?:\b(?:not|never|no|none|cannot|can|could|may|might|will|would|should|must|if|how|without|fail\w*|unable|to(?:\s+be)?)|n't)\b(?:\s+[\w-]+){0,2}\s*[\"']?\s*$", re.I)
+
+
+def says_undone(text: str) -> bool:
+    """"reverted, no gain" says it; "not reverted", "could not be rolled back" and `"reverted": false` do not."""
+    for x in UNDONE.finditer(text):
+        before_ = re.split(r"[.,;:\n{}]", text[max(0, x.start() - 60):x.start()])[-1]
+        if not BUT_NOT.search(before_) and not re.search(r"/[\w.-]+\s+$", text[max(0, x.start() - 60):x.start()]) and not re.match(r"[\"']?\s*[:=]\s*[\"']?(?:false|no|0|null|none)\b", text[x.end():], re.I):
+            return True
+    return False
+
+
 def _taken_back(r: dict, p: tuple, lower: bool) -> bool:
     """Did the system itself undo this change, by its own words, because it gained nothing?"""
     return bool(r.get("undone")) and bool(p[0]) and (p[0] - p[1] if lower else p[1] - p[0]) / abs(p[0]) < GAINED
@@ -1247,7 +1359,8 @@ def _course(d: Path, metric: str | None, unit: str | None, lower: bool, also: st
     """The metric over time, one value for each state: what a change said of itself, as its verdict has it, and where no change said anything what a measuring command printed."""
     out: dict = {}
     said: set = set()
-    one, own, i = _same_command(d, metric), _own(d, metric, unit), -1
+    run, own, i = _same_run(d, metric), _own(d, metric, unit), -1
+    back: dict = {}
     for r in rows(d):
         i += bool(r.get("change"))
         if r.get("change") and (p := own.get(i)):
@@ -1255,12 +1368,15 @@ def _course(d: Path, metric: str | None, unit: str | None, lower: bool, also: st
             if here not in said:
                 out[here] = [p[0]]
             out[then] = [p[0] if _taken_back(r, p, lower) else p[1]]
+            back[then] = _taken_back(r, p, lower)
             said |= {here, then}
-        elif not r.get("change") and r["key"] == one and metric in _vals(r, metric):
+        elif not r.get("change") and one(r) == run and metric in _vals(r, metric):
             at = (r["version"], r["changes"])
+            if back.pop(at, False) and _far(_vals(r, metric)[metric]["value"], out[at][0]):  # measured afterwards, it is not back
+                out[at] = [_vals(r, metric)[metric]["value"]]
             if at not in said:
                 out.setdefault(at, []).append(_vals(r, metric)[metric]["value"])
-    for at, v, _ in _readings(d, also) if out and also and not one else []:
+    for at, v, _ in _readings(d, also) if out and also and not run else []:
         if at not in said and at > min(out):
             out[at] = v
     return [statistics.median(out[k]) for k in sorted(out)]
@@ -1275,7 +1391,21 @@ def course(m: Mission, session: str | None = None) -> list[float]:
 def gain(m: Mission) -> float | None:
     """How many times better the user's number is now than at the start, by what the system printed."""
     got = course(m)
+    if _unsure(m, folder_of(m)):
+        return None
     return light.times(got[0], got[-1], (m.raw().get("slo") or {}).get("direction") or "lower") if len(got) > 1 else None
+
+
+def folder_of(m: Mission) -> Path:
+    return top(m) / str(m.raw().get("trace") or "none")
+
+
+def _unsure(m: Mission, d: Path) -> bool:
+    """Neither the number's name and unit nor the user's words say whether less or more is better."""
+    slo = m.raw().get("slo") or {}
+    name, goal = slo.get("outcome_metric") or "", (read_json(d / "begun.json") or {}).get("goal") or ""
+    return bool(name) and not (fields.kind(name, slo.get("unit")) or slo.get("target") is not None or slo.get("target_ratio_to_baseline") or LESS.search(goal) or MORE.search(goal) or GOOD_HIGH.search(name) or nudge.MUST_NOT_RISE.search(name)
+                               or nudge.MUST_NOT_FALL.search(name) or re.search(r"miss|cost|loss|wait|stall|idle|size|memory|rss|bytes|count|calls|cycles|instructions|depth|queue|lag", name, re.I))
 
 
 def _judge(a: tuple, b: tuple, metric: str, lower: bool, how: str = "") -> dict:
@@ -1326,7 +1456,15 @@ def enter(m: Mission, session: str | None) -> list[dict]:
             res.update(taken_back=True, reason=f"{res['reason']}. The system took the change back itself")
         todo.append(((0, i), (0, i + 1), res, [changes[i]["cmd"]]))
     ran = f"Claude's own runs of `{proof.short(_same_command(d, metric) or '', 200)}` printed" + f". The versions were not run in turn{': ' + alone['why'] if alone.get('why') else ''}, and their answers were not compared" if alone else ""
-    todo += [(a[0], b[0], _judge(a, b, metric, lower, ran), None) for a, b in zip(got, got[1:])]
+    for a, b in zip(got, got[1:]):
+        between = [i for i in own if a[0][1] <= i < b[0][1]]
+        if between and _did(d, a[0], b[0], set(own)):  # one of these changes measured itself: the rest of the way cannot be set against the command's own numbers
+            res = {"verdict": "void", "reason": f"another change in between was measured only by its own output ({own[between[-1]][1]:.4g} after it), so what this one did alone is not known"}
+        else:
+            res = _judge(a, b, metric, lower, ran)
+        todo.append((a[0], b[0], res, None))
+    if _unsure(m, d):
+        todo = [(a, b, res if res["verdict"] == "void" else {"verdict": "void", "reason": f"nothing says whether more or less {metric} is better: {res['outcome']['before']['median']:.4g} before, {res['outcome']['after']['median']:.4g} after"}, did) for a, b, res, did in todo]
     end, start = _state(d), (0, 0)
     if got and got[0][0] != start:
         todo.append((start, got[0][0], {"verdict": "void", "reason": "nothing was measured before it"}, None))
@@ -1374,13 +1512,13 @@ def as_printed(m: Mission, d: Path, session: str | None, why: str) -> bool:
     while last > 1 and only_built(d, last):  # what a compiler wrote is no version of its own
         last -= 1
     for r in rows(d):
-        if not r.get("change") and not ACTS.search(r["key"]):
-            by.setdefault(r["key"], {}).setdefault(min(r["version"], last), []).append(r)
+        if not r.get("change") and not r.get("broke") and not ACTS.search(r["key"]):
+            by.setdefault(one(r), {}).setdefault(min(r["version"], last), []).append(r)
     both = [k for k, v in by.items() if 0 in v and last in v]
     name = lambda k, n: all(any(n in _vals(r, n) for r in by[k][v]) for v in (0, last))  # noqa: E731
     metric = slo.get("outcome_metric") if any(name(k, slo.get("outcome_metric")) for k in both) else None
     if not metric:
-        cmd = command(d)[0]
+        cmd = next((k for k in both if k[0] == command(d)[0]), None)
         alone = cmd in both and all(r.get("ms") for r in by[cmd][0] + by[cmd][last])  # a line that also compiles has no time of its own
         if not alone or not name(cmd, WALL):
             return False

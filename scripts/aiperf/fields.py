@@ -16,10 +16,10 @@ LIST = re.compile(rf"([A-Za-z][\w./% -]{{0,60}}?)\s*[:=]\s*\[?\s*({_NUM}(?:\s*(?
 SINGLE = re.compile(rf"(?<![\w.])([A-Za-z][\w./%-]*(?: [A-Za-z(][\w./%()-]*){{0,4}})(?:\s*[:=]\s*|\s+(?=-?\d[\d.,]*\s?(?:{_UNIT})?))({_NUM})(?![\w.]*[:-]\d)(?:\s?({_UNIT})(?![\w=]))?")
 COUNT = re.compile(rf"(?<![\w.,])({_NUM})\s+(errors?|failures?|failed|dropped|timeouts?|completed|succeeded|successful)\b", re.I)  # "0 errors, 200 completed"
 KINDS = {"time": re.compile(r"^(?:ns|us|µs|ms|s|secs?|seconds?|milliseconds?|microseconds?|min|minutes?)$", re.I),
-         "rate": re.compile(r"/(?:s|sec|second|min|minute|h)$|^(?:[tqr]ps|k?hz)$|^(?:.*_)?per_(?:s|sec|second)$", re.I),
+         "rate": re.compile(r"/(?:s|sec|second|min|minute|h)$|^(?:[tqrf]ps|k?iops|k?hz)$|^(?:.*_)?per_(?:s|sec|second)$", re.I),
          "size": re.compile(r"^[kmgt]?i?b(?:ytes)?$", re.I), "share": re.compile(r"^%$|^(?:pct|percent)$", re.I)}
 _THINGS = r"(?:tok(?:en)?s?|reqs?|requests?|items|images|imgs?|samples|steps|its?|frames|rows|[kmg]i?b)"  # `step_s` is a time
-RATE_NAME = re.compile(rf"(?:^|[_.]){_THINGS}_s(?:ec)?$|(?:^|[_.])(?:per_s(?:ec(?:ond)?)?|throughput|goodput|tps|rps|qps|bandwidth)(?:[_.]|$)", re.I)
+RATE_NAME = re.compile(rf"(?:^|[_.]){_THINGS}_s(?:ec)?$|(?:^|[_.])(?:per_s(?:ec(?:ond)?)?|throughput|goodput|tps|rps|qps|iops|fps|[kmg]bps|bandwidth)(?:[_.]|$)", re.I)
 TIME_NAME = re.compile(r"(?:^|[_.])(?:ns|us|ms|s|secs?|seconds?|latency|lat|ttft|tpot|itl|time|duration)(?:[_.]|$)", re.I)
 SAME = [(r"time[ _-]to[ _-](?:the[ _-])?first[ _-]token", "ttft"), (r"(?:inter|between)[ _-]tokens?(?:[ _-]latency)?", "itl"), (r"time[ _-]per[ _-](?:output[ _-])?token", "tpot"),
         (r"\b(\d\d)(?:th|st|nd|rd)[ _-]percentile\b", r"p\1"), (r"\bpercentile[ _-](\d\d)\b", r"p\1"), (r"\bmedian\b", "p50"), (r"\bq(?:uerie|uery|p)s?\b", "req s"), (r"\brps\b", "req s"), (r"\btps\b", "tok s"),
@@ -76,7 +76,9 @@ def in_words(text: str) -> dict:
     for line in text.splitlines():
         if line.lstrip().startswith("#"):  # a comment, as in what a metrics endpoint prints
             continue
-        line = ASIDE.sub("", line[:LONGEST])
+        if RANGE_ROW.match(line):
+            continue
+        line = ASIDE.sub("", SPREAD.sub("", MEAN.sub(" mean", line[:LONGEST])))
         line = re.sub(r"(?<![\w.])(\d+)m(\d+(?:\.\d+)?)s\b", lambda x: f"{int(x.group(1)) * 60 + float(x.group(2)):.6g} s", line)  # `real 0m8.121s`, as `time` prints it
         big = not re.search(r"mem|rss|disk|size|cache|buffer|heap", line, re.I)  # `512M` of memory stays as printed
         line = THOUSANDS.sub(lambda x: f"{float(x.group(1)) * {'k': 1e3, 'M': 1e6, 'G': 1e9}[x.group(2).replace('K', 'k')]:.12g}" if big or x.group(2) in "kK" else x.group(), line)
@@ -107,6 +109,8 @@ def in_words(text: str) -> dict:
     return out
 
 
+MEAN, SPREAD = re.compile(r"\s*\(mean\s*±\s*(?:σ|sd|std\w*)\)", re.I), re.compile(rf"\s*(?:±|\+/-)\s*{_NUM}\s?(?:{_UNIT})?(?:\s*\[User:[^\]]*\])?")  # `Time (mean ± σ):  1.234 s ± 0.015 s  [User: 1.1 s, System: 0.1 s]`, as hyperfine prints it
+RANGE_ROW = re.compile(r"\s*Range\s*\(min\s*(?:…|\.\.+)\s*max\)", re.I)
 _WORDS = re.compile(r"[A-Za-z\d][\w.,%$/'-]*")
 RUN = 5  # words in a row that make a quotation
 
@@ -173,6 +177,17 @@ def pairs(text: str) -> dict:
     return {k: v for k, v in out.items() if not PLANNED.search(k)}  # "p95 target 100 ms -> 50 ms" is a plan
 
 
+SETTING = re.compile(r"(?:^|_)(?:timeouts?|ttl|keep_?alive|interval|grace|back_?off|delay|window|lease|cool_?down|period|deadline|retry\w*|expir\w*|linger|poll\w*|heartbeat)(?:_|$)", re.I)
+
+
+def settings(cmd: str, name: str, goal: str = "") -> bool:
+    """Is this pair what the change set, and no measurement? `set timeout 200ms` prints "timeout 500 ms -> 200 ms"."""
+    words = set(tokens(name.replace(".", "_"))) - EMPTY
+    if words & (set(tokens(goal)) - EMPTY):
+        return False
+    return bool(SETTING.search(_name(name))) or bool(words) and words <= set(tokens(re.sub(r"[^A-Za-z\d]+", " ", cmd)))
+
+
 OWN_TIME = {"elapsed", "total", "wall", "took", "real", "user", "sys", "uptime", "apply", "restart", "deploy", "wait"}  # how long the change itself took
 ONE_OF = ({"ttft", "tpot", "itl", "e2e"}, {"p50", "p90", "p95", "p99", "mean", "max", "min"})
 PLANNED = re.compile(r"(?:^|_)(?:target|goal|limit|budget|slo|expected|threshold|planned|desired)(?:_|$)", re.I)
@@ -209,12 +224,31 @@ def whole_json(text: str) -> dict | None:
     return doc if isinstance(doc, dict) else None
 
 
+CONFIG = re.compile(r"\b(?:config\w*|settings?|args|arguments|options?|param\w*|namespace|flags)\b[^{\n]*$", re.I)
+
+
+def without_config(text: str) -> str:
+    """The text without a JSON object that only lists settings, before the results: `Config: {"timeout_ms": 5000}`."""
+    begin = text.find("{")
+    if begin < 0:
+        return text
+    try:
+        doc, size = json.JSONDecoder().raw_decode(text[begin:])
+    except ValueError:
+        return text
+    rest, before = text[begin + size:], text[:begin].rsplit("\n", 1)[-1]
+    names = _flat(doc) if isinstance(doc, dict) else {}
+    only = names and all(SETTING.search(_name(k)) or PLANNED.search(_name(k)) for k in names)
+    return text[:begin] + rest if re.search(r"\d", rest) and (CONFIG.search(before) or only) else text
+
+
 def read(text: str, several: bool = False) -> dict:
     """{name: {value, unit}} of what the command printed: from JSON lines (the median over them), one JSON object, or sentences. A name that stands in several sentences
     is left out, because it may be about different things, unless the command ran `several` times in one line."""
     found: dict = {}
     rows: dict = {}
     says: set = set()
+    text = without_config(text)
     for line in text.splitlines():
         if line.lstrip().startswith("{"):
             try:

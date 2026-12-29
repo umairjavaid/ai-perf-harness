@@ -1,5 +1,7 @@
 """The record as the engineer's proof (D-040): sizes, reasons, order, the six responsibilities, and the way to do it again."""
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -8,7 +10,7 @@ from pathlib import Path
 
 from test_trace import FAST, ROOT, SLOW, Base, p95
 
-from aiperf import fields, nudge, outputs, proof, steps, trace
+from aiperf import fields, figures, nudge, outputs, proof, steps, trace
 from aiperf.state import read_json
 
 PROFILE = """         1200 function calls in 3.200 seconds
@@ -1200,7 +1202,7 @@ class StoredSessionsTest(ProofBase):
         import shutil
         self.program()
         t = self.report()
-        self.assertIn("no part was timed", t)
+        self.assertIn("**What is left**, in Claude's words", t)
         self.assertNotIn("a change to the whole program", t)
         for name, text, works in (("copy", None, True), ("other", "print('somebody else')\n", False)):
             to = self.p.parent / name
@@ -1307,6 +1309,143 @@ class BookTest(ProofBase):
         self.stop("done" + LAST)
         self.assertRegex(self.report(), r"for the largest part, data_wait_ms: gpu-waits-for-data.*Used: gpu-waits-for-data\.")
         self.assertRegex(self.report(), r"after two changes without a gain: .*Used: none of them")
+
+
+class ReviewTest(ProofBase):
+    """What an independent review of the record found: a number counts only when the same command, in the same folder, finished and printed the same named metric."""
+    B, WHY = "./ctl bench --json", "This goes first because it looked like the main delay."
+
+    def job(self, goal, *cmds, says="done"):
+        self.perf(goal)
+        for cmd, out, *broken in cmds:
+            if re.search(r" (?:set|apply|revert|reset-\w+) ", cmd + " "):
+                self.bash(cmd, out, why=self.WHY)  # the first one may be asked for the missing steps
+            if broken:
+                self.n += 1
+                call = {"tool_name": "Bash", "tool_input": {"command": cmd}, "tool_use_id": str(self.n)}
+                self.hook("pre_bash", **call)
+                self.hook("post_bash", hook_event_name="PostToolUseFailure", error=out, **call)
+            elif not re.search(r" (?:set|apply|revert|reset-\w+) ", cmd + " ") or not [r for r in trace.rows(trace.folder(self.m)) if r["cmd"] == cmd]:
+                self.bash(cmd, out)
+        self.stop(says + LAST, again=True)
+        return [(v["verdict"], (v.get("outcome") or {}).get("metric"), ((v.get("outcome") or {}).get("after") or {}).get("median")) for v in
+                (json.loads(p.read_text()) for p in sorted((self.m.root / "verdicts").glob("[0-9]*.json")))]
+
+    P95 = "p95 latency must be under 200 ms"
+
+    def p95(self, n):
+        return json.dumps({"p95_ms": n, "completed": 200})
+
+    def test_a_run_that_crashed_measures_nothing(self):
+        got = self.job(self.P95, (self.B, self.p95(400)), ("./ctl set pool 1", "ok"), (self.B, self.p95(12) + "\nError: worker crashed with exit code 1", 1), (self.B, self.p95(390)))
+        self.assertEqual(got, [("reject", "p95_ms", 390)])
+
+    def test_a_missed_goal_is_no_crash(self):
+        for text in ("SLO missed", "Error: p95 is above the goal", "AssertionError: 400 > 200", "errors: 0\nError rate: 0.1"):
+            self.assertFalse(trace._broke(text), text)
+        for text in ("Traceback (most recent call last):\nValueError: x", "Segmentation fault (core dumped)", "Killed", "Error: connection refused", "Exit code 137"):
+            self.assertTrue(trace._broke(text), text)
+
+    def test_a_setting_is_no_measurement(self):
+        got = self.job(self.P95, (self.B, self.p95(400)), ("./ctl set timeout 200ms", "Applied config. timeout 500 ms -> 200 ms"))
+        self.assertEqual([x[0] for x in got], ["void"])
+        self.assertEqual(self.m.raw()["slo"]["outcome_metric"], "p95_ms")
+        self.assertTrue(fields.settings("./ctl set batch_wait 5", "batch wait"))
+        self.assertFalse(fields.settings("./ctl tune --metric p95", "p95", self.P95))
+
+    def test_a_change_gets_nothing_of_the_gain_before_it(self):
+        got = self.job(self.P95, (self.B, self.p95(400)), ("./ctl apply a", "p95_ms 400 ms -> 200 ms"), ("./ctl apply b", "ok"), (self.B, self.p95(250)))
+        self.assertEqual([x[0] for x in got], ["accept", "void"])
+
+    def test_words_that_say_the_opposite(self):
+        for text in ("reverted, no gain", "no gain, so rolled back", '{"status": "reverted"}', "change restored"):
+            self.assertTrue(trace.says_undone(text), text)
+        for text in ("not reverted, awaiting review", '{"reverted": false}', "could not be rolled back", "can be reverted with ./ctl revert", "never restored", "failed to roll back"):
+            self.assertFalse(trace.says_undone(text), text)
+
+    def test_another_folder_is_another_measurement(self):
+        for x in ("full", "small"):
+            (self.p / x).mkdir()
+        got = self.job(self.P95, ("cd full && python3 bench.py", self.p95(800)), ("./ctl set a 1", "ok"), ("cd small && python3 bench.py", self.p95(80)))
+        self.assertEqual([x[0] for x in got], ["void"])
+        self.assertEqual(trace.place(self.m, "cd full && curl http://x/metrics", "."), "")
+        self.assertEqual(trace.place(self.m, "cd full && ./bench", str(self.p / "full")), "full")
+        self.assertEqual(trace.place(self.m, f"cd {self.p} && ./bench", "full"), "")
+
+    def test_more_is_better_for_a_rate_and_unknown_names_are_not_judged(self):
+        self.assertEqual(self.job("make storage iops faster", (self.B, '{"iops": 5000}'), ("./ctl set queue 1", "ok"), (self.B, '{"iops": 2000}')), [("reject", "iops", 2000)])
+
+    def test_a_figure_is_backed_by_the_same_unit_only(self):
+        d = self.p
+        figures.typed(d, "./ctl set timeout 200ms")
+        figures.printed(d, '{"p95_ms": 412, "completed": 150, "ratio": 0.42}', "bench")
+        figures.printed(d, "part   time (ms)\nparse   88\np95 latency: 200 ms\ntimeout 200 ms", "table")
+        got = figures.check(d, "p95 is 412 ms, 150 GB, 42% of it, parse 88 ms, 88 GB, and 200 ms")
+        self.assertEqual(got["not_measured"], ["150 GB", "88 GB"])
+        figures.printed(d, "step   mean (ms)\nforward   4546.9\nttft_seconds p50=0.05 p99=0.116\ntpot_seconds p99=0.0094\nqueue 0.6 ms\nread 364.02 GB/s", "more")
+        self.assertEqual(figures.check(d, "about 4.5 s, 116 ms, 9.4 ms, about 0.6 ms, 364 GB/s, micro-batch 2 x 8 devices at 100% MFU").get("not_measured"), None)
+        figures.printed(d, "p99_ms: 777", "show", ["python3 show.py", '{"p99_ms": 777}'])
+        self.assertEqual(figures.check(d, "777 ms and 117 ms"), {"not_measured": ["777 ms", "117 ms"]})
+        self.assertEqual(got["printed"], {"412 ms": "bench", "42%": "bench", "88 ms": "table", "200 ms": "table"})
+
+    def test_help_and_old_logs_back_nothing(self):
+        (self.p / "logs").mkdir()
+        (self.p / "logs/old.log").write_text("p95 latency: 333 ms\n")
+        os.utime(self.p / "logs/old.log", (1600000000, 1600000000))
+        self.perf(self.P95)
+        self.bash("./ctl bench --help", "usage: ctl bench\nExample output: p95 123 ms")
+        self.bash("docker images", "REPOSITORY SIZE\nmyimg 4.5 GB")
+        self.bash("cd logs && cat old.log", "p95 latency: 333 ms")
+        self.assertEqual(figures.check(trace.folder(self.m), "123 ms, 4.5 GB and 333 ms"), {"not_measured": ["123 ms", "4.5 GB", "333 ms"]})
+
+    def test_what_tools_print(self):
+        wrk = ("Running 10s test @ http://localhost\n  Thread Stats   Avg   Stdev   Max   +/- Stdev\n    Latency 45.20ms 12.30ms 120.50ms 85.00%\n    Req/Sec 110.50 15.20 150.00 72.00%\n"
+               "  1234 requests in 10.02s, 1.23MB read\nRequests/sec: 123.4")
+        self.assertEqual(proof.parts(wrk, fields.read(wrk), "p99"), [])
+        self.assertEqual(fields.read('Config: {"target_ms": 200, "timeout_ms": 5000}\np95 latency: 800 ms')["p95_latency"]["value"], 800)
+        self.assertEqual(fields.read('done\n{"p95_ms": 5}\n'), {"p95_ms": {"value": 5, "unit": None}})
+        hyper = "Benchmark 1: ./app\n  Time (mean ± σ):     1.234 s ±  0.015 s    [User: 1.100 s, System: 0.120 s]\n  Range (min … max):   1.210 s …  1.260 s    10 runs"
+        self.assertEqual({k: v["value"] for k, v in fields.read(hyper).items() if v["unit"]}, {"time_mean": 1.234})
+
+    def test_an_undo_reaches_what_it_names(self):
+        open_ = [{"iteration": 1, "change": "./ctl set batch 8"}, {"iteration": 2, "change": "./ctl set prefetch 2"}]
+        for did, back in (("./ctl reset-cache", []), ("./ctl revert prefetch", [2]), ("./ctl revert batch", [1]), ("./ctl reset", [1, 2]), ("./ctl undo", [2]), ("./ctl rollback 3", [2]), ("./ctl undo --all", [1, 2])):
+            self.assertEqual([x["iteration"] for x in steps._undoes(did, open_)], back, did)
+
+    def test_a_total_stands_only_while_it_holds(self):
+        self.job(self.P95, (self.B, self.p95(400)), ("./ctl set a 1", "ok"), (self.B, self.p95(200)), ("./ctl set b 1", "ok"), (self.B, self.p95(500)))
+        self.assertNotIn("together 2 times", self.report())
+        self.assertIn("still in place", self.report())
+
+    def test_a_second_request_gets_a_record_of_its_own(self):
+        self.perf(self.P95)
+        self.bash(self.B, self.p95(400))
+        self.perf("increase throughput above 1000 req/s")
+        self.assertEqual(self.m.raw()["goal_in_the_users_words"], "increase throughput above 1000 req/s")
+        self.assertEqual(trace.rows(trace.folder(self.m)), [])
+        self.assertEqual(len(list((self.m.root / "history").iterdir())), 1)
+
+    def test_a_timer_outside_the_project_comes_along(self):
+        away = self.p.parent / "timers"
+        away.mkdir()
+        (self.p / "app.py").write_text(SLOW)
+        (away / "parts.py").write_text(f"import subprocess, sys\nout = subprocess.run([sys.executable, 'app.py'], capture_output=True, text=True, cwd={str(self.p)!r}).stdout\n"
+                                       f"print('same' if out == open({str(away / 'first.txt')!r}).read() else 'other', 'load 0.2 s, sum 0.1 s')\n")
+        self.perf("make app.py faster")
+        self.bash(f"python3 app.py > {away}/first.txt")
+        self.bash(f"python3 {away}/parts.py")
+        self.edit("app.py", FAST, why=self.WHY)
+        self.edit("app.py", FAST)
+        self.bash(f"python3 {away}/parts.py")
+        shutil.rmtree(away)
+        to = self.p.parent / "again"
+        r = self.perfctl("reproduce", "--to", str(to))
+        self.assertIn("parts.py", r.stdout, r.stderr)
+        shutil.move(to, to := self.p.parent / "moved")
+        r = subprocess.run(["bash", str(to / "steps.sh"), "yes"], capture_output=True, text=True)
+        self.assertNotIn("ended with", r.stdout, r.stderr)
+        self.assertEqual(r.stdout.count("same load"), 2, r.stdout + r.stderr)
+        self.assertFalse(away.exists())
 
 
 if __name__ == "__main__":

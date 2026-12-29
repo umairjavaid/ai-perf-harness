@@ -11,7 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import fields, figures, nudge, snapshot
+from . import fields, figures, nudge, shellwrite, snapshot
 from .redact import GONE, likely
 from .state import Mission, append_jsonl, read_json, read_jsonl, write_json
 
@@ -351,9 +351,22 @@ def once(rows: list[dict]) -> list[dict]:
     return out
 
 
+def _no_load_generator(lines: list) -> list:
+    """Without the lines of `wrk` and its like that say how long the test ran and how much its samples spread: they are no parts of the time."""
+    out, table = [], False
+    for x in lines:
+        if re.search(r"\bStdev\b", x) and not re.search(r"\d", x):
+            table = True
+            continue
+        table = table and bool(re.match(r"\s+(?:Latency|Req/Sec)\b", x))
+        if not table and not re.match(r"\s*(?:Running \S+ test\b|\d+ requests in\b)", x):
+            out.append(x)
+    return out
+
+
 def parts(text: str, values: dict, metric: str | None) -> list[dict]:
     """The parts that an output gives a size for: rows of a profile, shares, and times beside the whole. Largest first, seconds before shares."""
-    text = "\n".join(x[:1000] for x in text.splitlines()[:4000])
+    text = "\n".join(x[:1000] for x in _no_load_generator(text.splitlines()[:4000]))
     if known := profiler_parts(text):
         return order(known)[:15]
     out = {p["name"]: {k: v for k, v in p.items() if k != "name"} for p in table_parts(text)}
@@ -377,7 +390,7 @@ def parts(text: str, values: dict, metric: str | None) -> list[dict]:
         values = dict(values, **{k: {"value": statistics.median(x[0] for x in v), "unit": v[0][1]} for k, v in often.items()})
     for k, v in values.items():
         of, size = fields._size(v["value"], k, v.get("unit"))
-        if k == metric or k.startswith("function_calls") or size <= 0 or fields.PAST.search(k) or not _is_part(k, of == "share") or again_(k):
+        if k == metric or k in ("requests_in", "running") or k.startswith("function_calls") or size <= 0 or fields.PAST.search(k) or not _is_part(k, of == "share") or again_(k):
             continue
         if of == "time":
             out.setdefault(k, {"s": size, **({"share": 100 * size / whole[1]} if whole[0] == "time" and 0 < size <= whole[1] else {})})
@@ -637,6 +650,11 @@ def _layers(d: Path, rows: list[dict]) -> str:
     return f"numbers or commands about: {says('measured')}. Only named in a reason: {says('named')}. **Nothing recognised about**: {says(None)}. Found by words, so take it as a hint"
 
 
+def trace_gain(m: Mission) -> float | None:
+    from . import trace
+    return trace.gain(m)
+
+
 def six(m: Mission, d: Path, rows: list[dict]) -> list[str]:
     """What the record shows of each of the six responsibilities, and openly what it does not."""
     raw, led = m.raw(), m.ledger()
@@ -651,13 +669,16 @@ def six(m: Mission, d: Path, rows: list[dict]) -> list[str]:
     kept = [r for r in led if r["verdict"] == "accept"]
     metric, unit = slo.get("outcome_metric") or "", slo.get("unit")
     times = (m.raw().get("final_check") or {}).get("times_better") or (kept[-1]["after"] / kept[0]["before"] if slo.get("direction") == "higher" else kept[0]["before"] / kept[-1]["after"]) if kept and kept[0].get("before") and kept[-1].get("after") else None
+    now = trace_gain(m) if not raw.get("final_check") else None
+    worse = bool(times and now and now < times * 0.95)  # a change that did not help is still in place
+    times = now if worse else times
     per_work = fields.kind(metric, unit) == "rate" or bool(re.search(r"step|epoch|train|batch|job|wall|benchmark|program|total", metric, re.I))
     price = PRICE.search(goal)
     cost = ("" if not times or times <= 1 else f" On the same machine the same work needs {100 / times:.0f}% of the machine time of before." if per_work else " The number is a latency, so it does not say what the work costs.")
     cost += (f" The user named a price of {price.group().strip()}" + (f": what cost 100 of it now costs {100 / times:.0f}, if the machine stays busy." if times and times > 1 and per_work else ".")) if price else " No price was named, so no amount is given."
     L.append("- **Software before hardware**: " + ("nothing was changed." if not todo else f"change {', '.join(hard)} adds hardware, by its name." if hard else "no change adds hardware, by their names.") + cost)
     small = [r for r in kept if r["gain_pct"] < 10]
-    L.append("- **Small gains added up**: " + (f"{len(kept)} change{'' if len(kept) == 1 else 's'} made it better ({', '.join('%+.1f%%' % r['gain_pct'] for r in kept[:12])}), {len(small)} of them by less than 10%" + (f"; together {times:.3g} times." if times else ".") if kept else "no change was shown to make it better."))
+    L.append("- **Small gains added up**: " + (f"{len(kept)} change{'' if len(kept) == 1 else 's'} made it better ({', '.join('%+.1f%%' % r['gain_pct'] for r in kept[:12])}), {len(small)} of them by less than 10%" + (f"; but the last number is {times:.3g} times as good as the first, because a change that did not help was still in place." if worse else f"; together {times:.3g} times." if times else ".") if kept else "no change was shown to make it better."))
     got = read_json(d / "sources.json") or []
     L.append("- **Current sources**: " + (f"{'; '.join(_cell(x['what'], 160) + ' (' + (x['at'] or 'day not known') + ')' for x in got[:8])}." if got else "no page was opened, so anything that was said about what a version of hardware or a library does comes from Claude's training."))
     return L + [""]
@@ -848,7 +869,7 @@ def sure(m: Mission, d: Path) -> tuple[str, str, str]:
         one = next((v["outcome"]["before"] for v in found if v.get("outcome")), None)
         noise = f"{one['n']} runs of the original lay between {num(one['min'])} and {num(one['max'])}, the median was {num(one['median'])}" if one else "not known, no pair of versions was timed"
         checks = [g for v in found for g in v.get("guards") or []]
-        same = "not checked, no answer was compared" if not checks else "yes, every compared answer was the same" if all(g.get("held") for g in checks) else "not for every version: " + "; ".join(f"version {v.get('iteration')}, {g['name']}" for v in found for g in v.get("guards") or [] if not g.get("held"))
+        same = "not checked, no answer was compared" if not checks else "yes, every compared answer was the same" if all(g.get("held") for g in checks) else ("yes for the version that was kept; " if (kept_ := [v for v in found if v.get("verdict") == "accept"]) and all(g.get("held") for g in kept_[-1].get("guards") or []) and kept_[-1].get("guards") else "") + "not for " + "; ".join(f"version {v.get('iteration')}, {g['name']}" for v in found for g in v.get("guards") or [] if not g.get("held"))
         return noise, same, start
     got = _start(d, slo.get("outcome_metric"))
     start = f"{'a value within 5% of what the user named was printed by' if got[2] == 'user' else 'a value within 5% of it was printed by' if got[2] else 'measured with'} `{short(got[0], 300)}`, {'once' if got[1] == 1 else '%d times' % got[1]}" if got else "AIPERF recognised **no measurement** of it before the first change"
@@ -903,14 +924,16 @@ def again(m: Mission, d: Path, rows: list[dict], n: int | None = None) -> tuple[
             done = order[id(system[i])]
             if n is not None and done > n:
                 break
-            out.append({"change": done, "run": r["cmd"], "cwd": r.get("cwd"), "gave": r.get("pairs") or {}, "undone": r.get("undone")})
+            out.append({"change": done, "run": r["cmd"], "cwd": r.get("cwd"), "gave": r.get("pairs") or {}, "undone": r.get("undone"), "outside": r.get("outside"), "outside_not_kept": r.get("outside_not_kept")})
         elif not trace.ACTS.search(r["cmd"]) and (r.get("values") or r.get("parts") or r.get("quantities")) or ("ms" in r or "line_ms" in r) and versions_of(d) and r["key"] == best:
-            out.append({"run": r.get("again") or r["cmd"], "cwd": r.get("cwd"), "gave": r.get("values") or {}, "ms": r.get("ms"), "of_best": r["key"] == best})
+            out.append({"run": r.get("again") or r["cmd"], "cwd": r.get("cwd"), "gave": r.get("values") or {}, "ms": r.get("ms"), "of_best": r["key"] == best, "outside": r.get("outside"), "outside_not_kept": r.get("outside_not_kept")})
     ran = [i for i, x in enumerate(out) if x.get("of_best")]
     if n is None and ran and any("files" in x for x in out[ran[-1]:]):  # a change that was taken back came last: end with the time of the final version
         out.append(dict(out[ran[-1]], gave={}, ms=None, last=True))
     if any(x.get("run") and GONE in x["run"] for x in out):
         stop.append("a command held a password or key, which is not stored: put yours in its place")
+    if gone := list(dict.fromkeys(f for x in out for f in x.get("outside_not_kept") or [])):
+        stop.append(f"files outside the project that are not stored, because they are folders, too large or private: {', '.join(gone[:10])}")
     if any(len(x.get("run") or "") >= 3990 for x in out):
         stop.append("a command was too long to keep whole")
     if any("run" in x and "change" in x for x in out):
@@ -929,6 +952,22 @@ def _gave(x: dict) -> str:
     return ", ".join(got) or (f"took {x['ms'] / 1000:.3g} s" if x.get("ms") else "")
 
 
+def _spots(m: Mission, steps: list[dict]) -> list[tuple[str, str]]:
+    """[(a folder of then, its mark in the script)], the longest first: the project, and the folders outside it that held a timer or a saved answer."""
+    dirs = sorted({str(Path(f).parent) for x in steps for f in x.get("outside") or {}} - {str(snapshot.project(m))})
+    return sorted([(str(snapshot.project(m)), "@WORK@"), *((x, f"@OUTSIDE{i}@") for i, x in enumerate(dirs, 1))], key=lambda x: -len(x[0])) if dirs else []
+
+
+def _marked(text: str, spots: list) -> str:
+    for folder, mark in spots:
+        text = re.sub(re.escape(folder) + r"(?=/|$|[\s'\"])", mark, text)
+    return text
+
+
+def _is_code(f: str) -> bool:
+    return Path(f).suffix in shellwrite.CODE_SUFFIXES | {".py", ".sh"}
+
+
 def script(m: Mission, d: Path, steps: list[dict]) -> str:
     """The same steps as a shell script. It asks for a yes, because it makes the changes."""
     root, k = snapshot.project(m), 0
@@ -937,6 +976,13 @@ def script(m: Mission, d: Path, steps: list[dict]) -> str:
     if versions_of(d):
         L += ['mkdir -p "$work" && cp -R "$here/versions/original/." "$work/"', ""]
     L.append('failed=""')
+    spots = _spots(m, steps)
+    if spots:  # what lay outside the project, in /tmp for example, comes along in a folder beside this script
+        marks = [k_ for _, k_ in spots]
+        to = lambda k_: '$work' if k_ == "@WORK@" else f'$here/outside/{k_.strip("@OUTSIDE")}'  # noqa: E731
+        L += ["now() { local t; t=\"$(cat; echo .)\"; t=\"${t%.}\"; " + " ".join(f't="${{t//{k_}/"{to(k_)}"}}";' for k_ in marks) + ' printf %s "$t"; }  # the folders of then are replaced by those of now',
+              'put() { mkdir -p "$(dirname "$2")"; if [ "$3" = code ]; then now < "$here/from-outside/$1" > "$2"; elif [ ! -e "$2" ]; then cp "$here/from-outside/$1" "$2"; fi; }',
+              *[f'mkdir -p "{to(k_)}"' for k_ in marks if k_ != "@WORK@"], ""]
     for x in steps:
         if "files" in x:
             gone = [f for f, how in (read_json(d / f"v{x['files']:03d}.json") or {}).get("changed", {}).items() if how in ("deleted", "removed")]
@@ -950,6 +996,10 @@ def script(m: Mission, d: Path, steps: list[dict]) -> str:
         ends = f' || {{ echo "   ended with code $?"; failed="$failed, {k}"; }}'
         if not _whole_command(x["run"]):
             L += ["echo '   left out: the record does not hold this command whole'", *["# " + t for t in x["run"].splitlines()], ""]
+        elif spots and _marked(x["run"], spots) != x["run"]:
+            for f, sha in (x.get("outside") or {}).items():
+                L.append(f'put {sha} "$(printf %s {shlex.quote(_marked(f, spots))} | now)" {"code" if _is_code(f) else "data"}')
+            L += [f'( {at} && bash -c "$(printf %s {shlex.quote(_marked(x["run"], spots))} | now)" ){ends}', ""]
         elif str(root) in x["run"]:
             L += [f'( {at} && from={shlex.quote(str(root))} && run={shlex.quote(x["run"])} && bash -c "${{run//"$from"/"$work"}}" ){ends}  # the folder of then is replaced by the one of now', ""]
         else:
@@ -990,6 +1040,11 @@ def copy(m: Mission, d: Path, steps: list[dict], to: Path) -> list[str]:
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes((d / "objects" / row["sha"]).read_bytes())
                 p.chmod(row["mode"])
+    spots = _spots(m, steps)
+    for f, sha in {(f, sha) for x in steps for f, sha in (x.get("outside") or {}).items()}:
+        data = (d / "objects" / sha).read_bytes()
+        (to / "from-outside").mkdir(exist_ok=True)
+        (to / "from-outside" / sha).write_bytes(_marked(data.decode("utf-8", "surrogateescape"), spots).encode("utf-8", "surrogateescape") if _is_code(f) else data)
     (to / "steps.sh").write_text(script(m, d, steps), encoding="utf-8")
     return sorted(set(left))
 
@@ -998,7 +1053,9 @@ def readme(m: Mission, d: Path, steps: list[dict], stop: list[str], perfctl: str
     env = read_json(d / "environment.json") or {}
     raw = m.raw()
     L = [f"# How to do this work again{f', up to change {n}' if n else ''}", "", f"Goal: {_cell(raw.get('goal_in_the_users_words') or raw.get('title') or 'not named', 600)}", "", "## What it needs", ""]
-    L += [f"- {x[0].upper()}{x[1:]}." for x in stop] or ["- Nothing that the record knows of."]
+    away = list(dict.fromkeys(f for x in steps for f in x.get("outside") or {}))
+    L += [f"- {x[0].upper()}{x[1:]}." for x in stop] or ([] if away else ["- Nothing that the record knows of."])
+    L += [f"- Files that lay outside the project: {', '.join(away[:20])}. " + ("They are in `from-outside`, and the script puts them into a folder of its own." if folder else "`--to <new folder>` writes them beside the script.")] if away else []
     L += [f"- Not in the copies, because they are too large or may hold a secret: {', '.join(left[:20])}."] if left else []
     if env.get("host"):
         flat = lambda x: ", ".join(f"{k} {v}" for k, v in (x or {}).items() if isinstance(v, (str, int, float)) and not isinstance(v, bool) and v != "")  # noqa: E731

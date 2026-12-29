@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import perfctl  # noqa: E402
-from aiperf import doubts, heavycheck, hwprobe, intent, light, shellwrite  # noqa: E402
+from aiperf import doubts, fields, heavycheck, hwprobe, intent, light, shellwrite, trace  # noqa: E402
 from aiperf.state import Mission, append_jsonl, confirmed_hash, read_json, recipe_hash, write_json  # noqa: E402
 
 CASES = ROOT / "evals" / "cases"
@@ -53,7 +53,9 @@ PERMISSIVE = {"verdict": "accept", "contract": "ok", "gate": "allow", "stop": "s
               # A version is timed while nobody knows the parts, or nobody said where the work that has to stay is done.
               "ask": "judge",
               # The largest part is given up after one idea, or with numbers that perfctl's own record contradicts.
-              "closing": "nothing"}
+              "closing": "nothing",
+              # A crash, a setting or a change that is still in place is read as a measured gain or as undone.
+              "reading": "measured"}
 
 # A healthy CPU-only machine, so results do not depend on the hardware the evals run on.
 HARDWARE = {"accelerator": {"status": "none", "summary": "no accelerator"}, "findings": [], "display": {"graphical_session": False}}
@@ -430,9 +432,18 @@ def solve_ask(tmp: Path, case: dict) -> str:
     return light.before_judging(case["keep"], case["does"], case.get("changed", True), case["times_known"], case.get("untimed"), case.get("listed", True)) or "judge"
 
 
+def solve_reading(tmp: Path, case: dict) -> str:
+    """What the record of /perf takes from an output: a measurement, nothing, or a change that the system took back."""
+    if "undone" in case:
+        return "undone" if trace.says_undone(case["text"]) else "measured"
+    if "name" in case:
+        return "no measurement" if fields.settings(case["cmd"], case["name"], case.get("goal", "")) else "measured"
+    return "no measurement" if case.get("failed") and trace._broke(case["text"]) else "measured"
+
+
 SOLVERS = {"verdict": solve_verdict, "contract": solve_contract, "gate": solve_gate, "stop": solve_stop,
            "platform": solve_platform, "handoff": solve_handoff, "model": solve_model,
-           "request": solve_request, "light": solve_light, "doubt": solve_doubt, "finish": solve_finish, "ask": solve_ask, "closing": solve_closing}
+           "request": solve_request, "light": solve_light, "doubt": solve_doubt, "finish": solve_finish, "ask": solve_ask, "closing": solve_closing, "reading": solve_reading}
 
 
 def load_cases() -> list[dict]:
