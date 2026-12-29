@@ -408,6 +408,7 @@ def parts(text: str, values: dict, metric: str | None) -> list[dict]:
     return order(rows, whole[1] if whole[0] == "time" else None)[:15] if len(rows) > 1 else rows
 
 
+NO_WHOLE = re.compile(r"(?:^|_)(?:total|wall|elapsed|working)(?:_|$)", re.I)  # the name of a whole, not of a part
 WHOLE_NAME = re.compile(r"(?:^|_)(?:step|iter(?:ation)?|epoch|batch|request|latency|e2e|end_to_end|total|wall)(?:_(?:time|total))?(?:_(?:ns|us|ms|s|sec|seconds))?$", re.I)
 
 

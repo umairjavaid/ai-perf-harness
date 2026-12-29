@@ -1,8 +1,8 @@
 """The machine and the well-known settings, brought into a `/perf` job where they fit the largest measured part (D-041).
 
-Code reads the machine once (only reading, `hwprobe`) and keeps what it found in the record. When the time is split for the first time, the findings and the items of spec/checklist.json that belong to the
-field of the largest part are shown, MOST at most, without those that the code already sets. None is a change: each is something to check, and what alters the host or the accuracy needs the user's yes.
-For an ordinary program without a GPU nothing is shown."""
+Code reads the machine once (only reading, `hwprobe`) and keeps what it found in the record. When the time is split, the findings and the items of spec/checklist.json that belong to the
+field of the largest part are shown, MOST at a time, those that something printed points to first, without those already in place. None is a change: each is something to check, and what alters the host or the accuracy needs the user's yes.
+Which takeaway of the book leads to which item is in spec/takeaways.json. For an ordinary program that names no GPU and no AI library nothing is shown."""
 from __future__ import annotations
 
 import re
@@ -12,25 +12,34 @@ from . import checklist, hwprobe, nudge, proof, roster, trace
 from .redact import likely
 from .state import Mission, now_iso, read_json, write_json
 
-MOST = 4
+MOST, TIMES = 4, 3
 MACHINE, SHOWN = "machine.json", "settings.json"
 FIELDS = {  # of the largest part, by the words of its name
-    "data": r"data\w*|dataset|load\w*|read\w*|disk|io|storage|input|preproc\w*|fetch\w*|decode_(?:image|jpeg)\w*|collate",
-    "copy": r"cop(?:y|ies)|h2d|d2h|memcpy|transfers?|to_device|to_gpu|pin\w*",
-    "cpu": r"cpu|token[iz]\w*|preproc\w*|collate|host|python|numa|threads?",
-    "network": r"network|comm\w*|nccl|all_?reduce|all_?gather|all_?to_?all|reduce_scatter|broadcast|collective\w*|grad\w*_sync|rdma",
-    "compute": r"forward|fwd|backward|bwd|matmul|attention|optimi[sz]er|model|kernels?|compute|conv\w*|gemm",
-    "memory": r"vram|kv\w*|oom|offload\w*|evict\w*|preempt\w*",
-    "serving": r"queue\w*|prefill|decode|schedul\w*|ttft|batching",
-    "start": r"start\w*|init\w*|launch\w*|driver|cold\w*|load_(?:model|weights)|weights",
-    "wait": r"idle|stall\w*|sync\w*|wait\w*",
+    "data": r"data\w*|dataset|load(?:er|ing)?|read\w*|disk|io|storage|input|preproc\w*|fetch\w*|(?:decode|resize)_(?:image|jpeg)\w*|(?:image|jpeg)_decode|collate|augment\w*",
+    "copy": r"cop(?:y|ies)|h2d|d2h|memcpy\w*|transfers?|to_device|to_gpu|upload|download|pin\w*",
+    "cpu": r"cpu|token[iz]\w*|preproc\w*|collate|augment\w*|host|python|numa|threads?",
+    "network": r"network|comm\w*|nccl\w*|all_?reduce|all_?gather|all_?to_?all|reduce_scatter|broadcast|collectives?|grad\w*_sync|sync_grad\w*|exchange|rdma|kv_transfer",
+    "compute": r"forward|fwd|backward|bwd|matmul|gemm|attention|attn|mlp|optimi[sz]er|opt_step|model|kernels?|compute|conv\w*|gpu_(?:work|busy|time)|denois\w*|unet",
+    "kernel": r"kernels?|stencil|\w*_kernel|\w*_cu",
+    "launch": r"launch\w*|dispatch\w*|enqueue|overhead|python|framework|small_ops|eager",
+    "compile": r"(?:re)?compil\w*|jit|xla_compile|warm_?up|dynamo|inductor",
+    "memory": r"vram|kv_cache|cache_full|oom|offload\w*|evict\w*|preempt\w*|alloc\w*|malloc|free",
+    "prefill": r"prefill|ttft|prompt\w*|first_token",
+    "decode": r"decode|decoding|tpot|itl|generat\w*|per_token|inter_token|sampling",
+    "queue": r"queue\w*|schedul\w*|batching|admission|backlog|waiting_requests",
+    "start": r"start\w*|init\w*|launch_server|cold\w*|load_(?:model|weights)|weights|image_pull|pull",
+    "wait": r"idle|stall\w*|sync\w*|wait\w*|barrier\w*|blocked|gap",
+    "checkpoint": r"checkpoint\w*|ckpt|sav(?:e|ing)|log(?:s|ging)?",
+    "power": r"throttl\w*|clock\w*|thermal",
     "shared": r"other_process\w*|neighbou?r\w*|contention",
 }
-AI = re.compile(r"\b(?:torch|jax|tensorflow|cupy|vllm|sglang|cuda|gpus?|training|inference|llms?)\b", re.I)
+KERNEL = re.compile(r"@triton\.jit|\bCUDAExtension\b|\bRawKernel\(|\bElementwiseKernel\(|\b__global__\b|\bload_inline\(")  # the program brings a kernel of its own, so its computing is one
+AI = re.compile(r"\b(?:torch|jax|tensorflow|cupy|vllm|sglang|triton|cuda|gpus?|nvidia\S*|training|inference|llms?|ttft|tpot)\b|__global__", re.I)
 FINDINGS = {  # those of hwprobe that belong to a field; the ones for "any" make every measurement doubtful
     "ON_BATTERY": "any", "POWER_SAVER": "any", "MEMORY_PRESSURE": "any", "GPU_PRESENT_UNUSABLE": "any", "PCIE_LINK_DEGRADED": "copy data", "MEMLOCK_LOW": "copy network", "MULTI_NUMA": "cpu copy data",
     "CPU_GOVERNOR": "cpu data start", "THP_ALWAYS": "cpu", "GPU_PERSISTENCE_OFF": "start", "MIG_ENABLED": "compute memory", "GPU_MEMORY_IN_USE": "memory compute", "CGROUP_LIMITS": "cpu data",
 }
+ENGINES = ("vllm", "sglang", "tensorrt-llm", "triton inference", "llama.cpp", "ollama", "torchserve")
 INSTEAD = {"numa-pinning": "MULTI_NUMA", "gpu-persistence": "GPU_PERSISTENCE_OFF", "thp-setting": "THP_ALWAYS"}  # items that the reading of the machine answers: shown by the finding, or not at all
 HOST = {"CPU_GOVERNOR", "THP_ALWAYS", "GPU_PERSISTENCE_OFF", "POWER_SAVER"}
 ANSWER = (("tried", r"\btried\b|\bset (?:it|to|now)\b|\bchanged\b|\bkept\b|\bmeasured\b|\bfaster\b|\bslower\b"), ("already set", r"\balready\b|\bis (?:on|set|enabled)\b"),
@@ -52,9 +61,17 @@ def machine(d: Path) -> dict:
 
 
 def field(part: str) -> set[str]:
-    name = re.sub(r"\s*\(.*$", "", part).lower()
+    """The fields that the name of a part belongs to. `queue wait` is a queue and `data wait` is data: `wait` alone says the least, so it only counts when nothing else fits."""
+    name = re.sub(r"\s*\(.*$", "", re.sub(r"(?<=[a-z\d])(?=[A-Z])", "_", part)).lower()
     name = re.sub(r"[^a-z\d]+", "_", name).strip("_")
-    return {k for k, words in FIELDS.items() if re.search(rf"(?:^|_)(?:{words})(?:_|$)", name)}
+    got = {k for k, words in FIELDS.items() if re.search(rf"(?:^|_)(?:{words})(?:_|$)", name)}
+    if re.search(r"(?:^|_)(?:load_(?:model|weights)|weights)(?:_|$)", name):
+        got.discard("data")
+    if re.search(r"(?:^|_)(?:kv_transfer|kv_cache_transfer|cache_transfer)(?:_|$)", name):
+        got = {"network", "copy"}
+    if re.search(r"(?:^|_)(?:grad\w*|all)_(?:sync|reduce)", name):
+        got = {"network"}
+    return got - {"wait"} or got
 
 
 def _source(d: Path) -> str:
@@ -66,49 +83,89 @@ def _source(d: Path) -> str:
 
 def _facts(m: Mission, hw: dict, about: str, here: bool) -> dict:
     f = roster.facts(m, hw if here else {})
-    many = re.search(r"\b(\d+)\s?(?:x\s?)?(?:[\w-]+\s){0,2}(gpus|nodes)\b", about, re.I)
-    if not here:
-        f["has"] = ["nvidia_gpu"] * (not re.search(r"\btpus?\b", about, re.I)) + ["tpu"] * bool(re.search(r"\btpus?\b", about, re.I))
-        f["inventory"] = True
-        f["gpus"], f["nodes"] = 1 if many and many.group(1) == "1" else 99, 99  # not known: it may have several
-    f["task"] = f["task"] or ("training" if re.search(r"\btrain\w*", about, re.I) else "inference" if re.search(r"\b(?:serv\w+|inference|vllm|sglang|ttft)\b", about, re.I) else None)
+    if not here:  # what the system has is known from the words only, and what they do not say excludes nothing
+        many = re.search(r"\b(\d+)\s?(?:x\s?)?(?:[\w-]+\s){0,2}(gpu|node)s?\b", about, re.I)
+        one = bool(many and many.group(1) == "1" or re.search(r"\b(?:one|a single|single) (?:[\w-]+ )?gpu\b", about, re.I))
+        tpu = bool(re.search(r"\btpus?\b", about, re.I))
+        f.update(has=["tpu"] if tpu else ["nvidia_gpu", "container"], inventory=True, gpus=1 if one else 99, nodes=1 if one or re.search(r"\b(?:one|1|single) (?:node|machine|server)\b", about, re.I) else 99)
+    words = "training" if re.search(r"\btrain\w*|\boptimizer\.step\b|\.backward\(", about, re.I) else "inference" if re.search(r"\b(?:serv(?:e|es|ing)|inference|vllm|sglang|ttft|tpot|requests?|generate|p9\d)\b", about, re.I) else None
+    f["task"] = f["task"] or words
     return f
 
 
-def show(m: Mission, d: Path, part: str) -> str | None:
-    """At the first split: note the machine, and say what is worth a check for this part. Once in a job."""
-    if (d / SHOWN).exists():
+def pick(fits: set[str], facts: dict, codes: set[str], here: bool, code: str, cmds: str, said: str, read: bool, now: str = "") -> tuple[list[dict], list[str]]:
+    """(the items of the checklist that fit, best first, and the ids of those already in place). What a sign points to goes first, then what this field is the main one of.
+    What is already in place is read from the code and the commands (`cmds`), or from an output that calls it on. `said`: the goal, the commands and what they printed; `now`: what the last command printed."""
+    found, already = [], []
+    for n, x in enumerate(checklist.items()):
+        of, all_ = x.get("fits") or [], f"{code}\n{said}"
+        if not of or not ("any" in of or fits & set(of)):
+            continue
+        need = {k: v for k, v in x["applies_when"].items() if k != "engine"}
+        engine = x["applies_when"].get("engine")
+        sign = x.get("sign") and re.search(x["sign"], all_, re.I)
+        named = {e for e in ENGINES if e in all_.lower()}
+        if (roster.why_not({"applies_when": need}, facts) or need.get("task") and facts["task"] and facts["task"] not in need["task"]
+                or engine and named and not named & set(engine) or x.get("sign") and not sign or here and x["id"] in INSTEAD and read
+                or here and x.get("only") and not re.search(x["only"], code) or x.get("container") and not re.search(r"\b(?:docker|podman|kubectl|container\w*|pods?)\b", all_, re.I)):
+            continue
+        if x.get("seen") and (re.search(x["seen"], f"{code}\n{cmds}", re.I) or re.search(rf"(?:{x['seen']})[\"']?\s*[=:]?\s*[\"']?(?:on|true|yes|enabled)\b", said, re.I)):
+            already.append(x["id"])
+        else:
+            find = x.get("sign") or x.get("hint")
+            words = len({k.group().lower() for k in re.finditer(find, said, re.I)}) if find else 0
+            fresh = bool(now and find and re.search(find, now, re.I))
+            found.append((-3 * fresh - 2 * min(words, 2) - 2 * (of[0] in fits) + (0 if not x.get("only") else -1 if here else 1), n, x))
+    return [x for _, _, x in sorted(found, key=lambda k: k[:2])], already
+
+
+def show(m: Mission, d: Path, row: dict, part: str | None, text: str = "") -> str | None:
+    """When the time is split for the first time: note the machine, and say what is worth a check for this part. Later again when another field becomes the largest, or a tool prints a sign of something new. TIMES at most."""
+    doc = read_json(d / SHOWN) or {}
+    if doc.get("off") or len(doc.get("moments") or []) >= TIMES or not part and not (doc and row.get("values")):
         return None
-    here = not nudge._no_program(m)
-    cmds = " ".join(r["cmd"] for r in trace.rows(d))
+    here, rows = not nudge._no_program(m), trace.rows(d)
     code = _source(d) if here else ""
-    about = f"{(read_json(d / 'begun.json') or {}).get('goal') or ''} {cmds}"
-    hw = machine(d) if here else {}
-    fits, doc = field(part), {"at": now_iso(), "part": part, "here": here, "row": len(trace.rows(d)), "shown": [], "already": []}
-    if AI.search(f"{about} {code}"):
-        for x in hw.get("findings") or []:
-            of = FINDINGS.get(x["code"], "").split()
-            if "any" in of or fits & set(of):
-                doc["shown"].append({"id": x["code"].lower().replace("_", "-"), "text": x["message"], "asks": x["code"] in HOST, "from": "this machine"})
-        facts = _facts(m, hw, about, here)
-        items = [x for x in checklist.items() if fits & set(x.get("fits") or [])]
-        for x in sorted(items, key=lambda x: x["fits"][0] not in fits):
-            engine = x["applies_when"].get("engine")
-            if (roster.why_not({"applies_when": {k: v for k, v in x["applies_when"].items() if k != "engine"}}, facts) or engine and not any(e in about.lower() for e in engine)
-                    or here and x["id"] in INSTEAD and hw.get("findings") is not None or here and x.get("only") and not re.search(x["only"], code)
-                    or x.get("container") and not re.search(r"\b(?:docker|podman|kubectl|container\w*|pods?)\b", about, re.I)):
-                continue
-            if x.get("seen") and re.search(x["seen"], f"{code}\n{cmds}", re.I):
-                doc["already"].append(x["id"])
-            else:
-                doc["shown"].append({"id": x["id"], "text": f"{x['title']}. {x['how_to_check']}", "asks": bool(x.get("asks")), "from": "the checklist", "chapters": x["book_ref"]})
-        doc["shown"] = doc["shown"][:MOST]
-    write_json(d / SHOWN, doc)
-    if not doc["shown"]:
+    goal = (read_json(d / "begun.json") or {}).get("goal") or ""
+    said = "\n".join([goal, *(r["cmd"] for r in rows), *(str(r.get("said") or "") for r in rows[-20:]), text[:20000]])
+    if not AI.search(f"{goal} {' '.join(r['cmd'] for r in rows)} {code}"):
+        write_json(d / SHOWN, {"at": now_iso(), "off": "no GPU and no AI library is named", "shown": [], "already": []})
         return None
-    cut = lambda t: t if len(t) <= 170 else t[:170].rsplit(" ", 1)[0] + " ..."  # noqa: E731
-    return ("aiperf: worth a check for this part, not a change to make unseen: " + "; ".join(f"`{x['id']}`{' (needs the user' + chr(39) + 's yes)' if x['asks'] else ''} {cut(x['text']).rstrip('.')}" for x in doc["shown"])
-            + ". Take only what a measurement supports, and end with one line `checks:` that says for each name: tried, already set, does not apply, or left and why.")
+    fits = field(part) if part else set()
+    if doc and not fits:  # a tool's own numbers, not a part of the time
+        part = None
+    if KERNEL.search(code) and fits & {"compute"}:
+        fits.add("kernel")
+    before = {x["id"] for x in doc.get("shown") or []}
+    later, fresh = bool(doc), fits - set(doc.get("seen_fields") or [])
+    if later and part and part == doc.get("part") and not fresh:
+        part = None  # the same part again: only a new sign counts
+    hw = machine(d) if here else {}
+    items, already = pick(fits | set(doc.get("seen_fields") or []), _facts(m, hw, f"{said} {code}", here), {x["code"] for x in hw.get("findings") or []}, here, code, "\n".join(r["cmd"] for r in rows), said, hw.get("findings") is not None, text if later else "")
+    if later:
+        new = fresh if part else set()
+        items = [x for x in items if x.get("sign") and re.search(x["sign"], text[:20000], re.I) and x["fits"][0] in fits | set(doc.get("seen_fields") or []) or new & set(x["fits"])]
+    out = []
+    for x in hw.get("findings") or []:
+        of = FINDINGS.get(x["code"], "").split()
+        if "any" in of or fits & set(of):
+            out.append({"id": x["code"].lower().replace("_", "-"), "text": x["message"], "asks": x["code"] in HOST and "host", "from": "this machine"})
+    out += [{"id": x["id"], "text": f"{x['title']}. {x['how_to_check']}", "asks": x.get("asks") or False, "from": "the checklist", "chapters": x["book_ref"], **({"tool": x["tool"]} if x.get("tool") else {})} for x in items]
+    out = [x for x in out if x["id"] not in before][:MOST]
+    if later and not out:
+        return None
+    write_json(d / SHOWN, {"at": doc.get("at") or now_iso(), "here": here, "row": doc.get("row", len(rows)), "part": part or doc.get("part"), "fields": sorted(fits or doc.get("fields") or []), "seen_fields": sorted(set(doc.get("seen_fields") or []) | fits),
+                           "shown": [*(doc.get("shown") or []), *out], "already": sorted({*(doc.get("already") or []), *already} - before - {x["id"] for x in out}),
+                           "moments": [*(doc.get("moments") or []), *([{"at": now_iso(), "part": part or doc.get("part"), "ids": [x["id"] for x in out]}] if out else [])]})
+    if not out:
+        return None
+    cut = lambda t: t if len(t) <= 230 else t[:230].rsplit(" ", 1)[0] + " ..."  # noqa: E731
+    yes = {"host": " (changes the machine or the service: needs the user's yes)", "accuracy": " (can change the answers: needs the user's yes and a quality check)"}
+    names = {x["tool"] for x in out if x.get("tool") in hwprobe.TOOLS}
+    have = hw.get("tools") or {}
+    lack = sorted(x for x in names if have and not have.get(x))
+    return (f"aiperf: worth a check for {part or 'what this shows'}, from the book's practices and this machine: " + "; ".join(f"`{x['id']}`{yes.get(x['asks'], '')} {cut(x['text']).rstrip('.')}" for x in out)
+            + "." + (f" Not installed here: {', '.join(lack)} (`python3 {nudge.PERFCTL} tools`)." if lack else "") + " Take only what a measurement supports. End with one line `checks:` that says for each name: tried, already set, does not apply, or left and why.")
 
 
 def states(d: Path, rows: list[dict], changed: str, told: str | None) -> tuple[list[dict], dict]:

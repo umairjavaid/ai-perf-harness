@@ -742,8 +742,12 @@ def after(m: Mission, data: dict) -> str | None:
     append_jsonl(d / "log.jsonl", row)
     _name_the_number(m, d, data.get("session_id"), row)
     remark = _remark(d, data.get("session_id"), past, row)
+    checks = None
+    if flags.on("proof") and flags.on("practices") and not change and not broke and not data.get("agent_id"):
+        from . import settings
+        checks = settings.show(m, d, row, next((p["name"] for p in row.get("parts") or [] if not proof.NO_WHOLE.search(p["name"])), None) if len(row.get("parts") or []) > 1 else None, nudge.said(result)[:200000])
     more = remark if not flags.on("quiet") else None if data.get("agent_id") or not flags.on("proof") else _from_the_book(m, d, row, "gained nothing" in (remark or ""))
-    return "\n".join(x for x in (slow if not data.get("agent_id") else None, more) if x) or None
+    return "\n".join(x for x in (slow if not data.get("agent_id") else None, more, checks) if x) or None
 
 
 def _read_a_profile(m: Mission, d: Path, data: dict, cmd: str) -> None:
@@ -780,7 +784,7 @@ def _from_the_book(m: Mission, d: Path, row: dict, stuck: bool) -> str | None:
         write_json(d / "shown.json", [*shown, {"why": "no gain", "part": None, "guides": [], "agent": agent, "at": now_iso()}])
         return (f"aiperf: two changes in a row gained nothing. For a second look from its own context, call the Agent tool with subagent_type \"aiperf:specialist\" and prompt \"{agent}: <what you measured, what you tried, your question>\""
                 " (another one if the field is another). Its advice is a guess until you measure it.")
-    parts = [p for p in row.get("parts") or [] if not re.search(r"(?:^|_)(?:total|wall|elapsed|working)(?:_|$)", p["name"], re.I)]
+    parts = [p for p in row.get("parts") or [] if not proof.NO_WHOLE.search(p["name"])]
     if len(parts) < 2 or any(x["why"] == "split" for x in shown):
         return None
     if any(re.search(r"\(\S+:\d+\)$", p["name"]) for p in parts):  # functions of a program: their names say nothing about a field
@@ -789,15 +793,11 @@ def _from_the_book(m: Mission, d: Path, row: dict, stuck: bool) -> str | None:
     else:
         name = parts[0]["name"]
         near = scenarios.candidates(re.sub(r"_(?:ns|us|ms|s|pct)$", "", name).replace("_", " "), (read_json(d / "begun.json") or {}).get("goal") or "", 2)
-    more = None
-    if flags.on("practices"):
-        from . import settings
-        more = settings.show(m, d, name)
     if not near:
-        return more
+        return None
     write_json(d / "shown.json", [*shown, {"why": "split", "part": name, "guides": [s["id"] for s in near], "agent": near[0]["stuck"], "at": now_iso()}])
     return (f"aiperf: the largest measured part is {name}, {proof._size(parts[0])}. Guides near it by name: " + "; ".join(f"`{s['id']}` ({s['title']}, specialist {s['stuck']})" for s in near)
-            + f". Read one only if it fits what you measured: `python3 {nudge.PERFCTL} scenario <id>`." + (f"\n{more}" if more else ""))
+            + f". Read one only if it fits what you measured: `python3 {nudge.PERFCTL} scenario <id>`.")
 
 
 def _beside(cmd: str, result) -> tuple[bool, str, dict] | None:
@@ -928,7 +928,7 @@ def _asks(p: str) -> bool:
 
 
 _OUR_RUN = re.compile(r"perfctl(?:\.py)?[\"']?\s(?:.*?\s)?(guard|profile|where|time|measure)\s")  # they run a command of the user's
-PRINTS = {"scenario", "skill", "agent", "how", "roster", "routes", "checklist", "flags", "status", "next", "steps", "commands"}  # these only tell something, so what they said can be had again
+PRINTS = {"scenario", "skill", "agent", "how", "roster", "routes", "takeaways", "checklist", "flags", "status", "next", "steps", "commands"}  # these only tell something, so what they said can be had again
 
 
 def without_comments(cmd: str) -> str:

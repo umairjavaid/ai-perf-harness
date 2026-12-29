@@ -1282,6 +1282,16 @@ def cmd_brief(a, m: Mission):
     append_jsonl(m.root / "briefs.jsonl", {"agent": name, "at": now_iso()})
 
 
+def cmd_takeaways(a, m: Mission):
+    from aiperf import takeaways
+    if a.markdown:
+        print(takeaways.markdown())
+    elif a.json:
+        out([{**x, "level": takeaways.level(x)} for x in takeaways.load()], True)
+    else:
+        print("\n".join(f"{x['id']:>5}  {takeaways.level(x):8}  {x['title']} ({takeaways.by(x)})" for x in takeaways.load() if not a.chapter or x["id"].split(".")[0] == a.chapter.upper()))
+
+
 def cmd_routes(a, m: Mission):
     """Which problem leads to each agent and skill."""
     from aiperf import specialist
@@ -1451,11 +1461,15 @@ def cmd_checklist(a, m: Mission):
         out(res, True)
         return
     print(f"quick wins to check ({len(res['todo'])} open, {len(res['done'])} done, {len(res['not_applicable_here'])} not for this machine or task):")
-    for it in res["todo"]:
+    signs = {x["id"] for x in checklist.items() if x.get("sign")}
+    later = [it for it in res["todo"] if it["id"] in signs]
+    for it in res["todo"] if a.full else [it for it in res["todo"] if it["id"] not in signs]:
         tag = " [outside the book]" if it.get("outside_book") else f" [{it.get('book_ref')}]"
         print(f"- {it['id']} ({it['state']}): {it['title']}{tag}")
         if a.full:
             print(f"    check: {it['how_to_check']}\n    change_key: {it['change_key']}")
+    if later and not a.full:
+        print(f"and {len(later)} that only matter when a measurement points there (perfctl checklist --full)")
     if not res["todo"]:
         print("nothing open: go on to profiling-led iterations")
     else:
@@ -3842,6 +3856,8 @@ def main(argv=None):
     s = sub.add_parser("allow-live-load", help="human only: allow load on a system that serves live users, or say that it serves none")
     s.add_argument("--by", required=True); s.set_defaults(f=cmd_allow_live_load)
     s = sub.add_parser("decline", help="the user wants no record of this work: no reminders until /perf is called again"); s.set_defaults(f=cmd_decline)
+    s = sub.add_parser("takeaways", help="every key takeaway of the book and what brings it into a job")
+    s.add_argument("--markdown", action="store_true", help="the table of docs/KEY_TAKEAWAYS.md"); s.add_argument("--chapter", help="one chapter, or A for the appendix"); s.set_defaults(f=cmd_takeaways)
     s = sub.add_parser("routes", help="which problem leads to each agent and skill")
     s.add_argument("--markdown", action="store_true", help="the table of docs/ROUTES.md"); s.set_defaults(f=cmd_routes)
     s = sub.add_parser("brief", help="light mission: what the named specialist needs to answer; `next` writes the call out")
@@ -4101,7 +4117,7 @@ def main(argv=None):
     COMMAND = COMMAND or a.cmd  # the command that was typed, not the steps it runs
     tools.add_to_path()
     m = trace.where(Mission(Path(a.perf_dir) if a.perf_dir else None), bool(a.perf_dir))
-    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "goodput", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "skill", "agent", "how", "allow-live-load", "decline") and not m.exists():
+    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "goodput", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "takeaways", "skill", "agent", "how", "allow-live-load", "decline") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     try:
         if (m.root / integrity.INTENT).exists() and a.cmd != "verify":

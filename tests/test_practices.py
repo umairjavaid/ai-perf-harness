@@ -11,6 +11,7 @@ from aiperf import checklist, practices, settings, steps
 
 WHY = "The queue wait is the largest part, 300 of 400 ms, because requests wait for a free slot, so I raise the batch limit first. The tokenizer (40 ms) stays for later."
 SPLIT = "queue wait: 300 ms\ntokenizer: 40 ms\ndecode: 60 ms"
+SMI = "0, Test GPU, 00000000:01:00.0, 550.1, 24000, 100, 8.9, Enabled, Disabled, Disabled, 2500, 2500, 300, 300, 50, 4, 4, 16, 16, Disabled, Default"  # what `nvidia-smi --query-gpu` says about one GPU
 GPU_PROGRAM = "import time, torch\nx = torch.ones(9).cuda()\nt = time.perf_counter()\ny = x @ x\n{wait}print('step_ms:', 1000 * (time.perf_counter() - t))\n"
 
 
@@ -18,7 +19,7 @@ class PracticeBase(ProofBase):
     def with_gpu(self):
         tools = self.p.parent / "bin"
         tools.mkdir()
-        (tools / "nvidia-smi").write_text("#!/bin/sh\n")
+        (tools / "nvidia-smi").write_text(f"#!/bin/sh\ncase \"$*\" in *index,name*) echo '{SMI}';; *) exit 0;; esac\n")
         (tools / "nvidia-smi").chmod(0o755)
         self.env["PATH"] = f"{tools}:{self.env['PATH']}"
 
@@ -204,7 +205,7 @@ class SettingsTest(PracticeBase):
         self.begin()
         first = self.said(self.bash("python3 train.py", self.SPLIT))
         self.assertIn("the largest measured part is data_wait, 60 ms", first)
-        self.assertIn("worth a check for this part", first)
+        self.assertIn("worth a check for data_wait", first)
         ids = [x["id"] for x in self.shown()["shown"]]
         self.assertTrue(0 < len(ids) <= settings.MOST, ids)
         self.assertTrue(all(f"`{x}`" in first for x in ids))
@@ -241,7 +242,7 @@ class SettingsTest(PracticeBase):
         self.assertNotIn("worth a check", self.said(self.bash("python3 main.py", "load: 300 ms\nparse: 40 ms\nwrite: 60 ms")))
 
     def test_the_field_of_a_part(self):
-        for name, want in {"data_wait_ms": "data", "h2d_copy": "copy", "all_reduce": "network", "tokenizer": "cpu", "queue_wait": "serving", "forward": "compute", "load weights": "start", "grandchild": None}.items():
+        for name, want in {"data_wait_ms": "data", "h2d_copy": "copy", "all_reduce": "network", "tokenizer": "cpu", "queue_wait": "queue", "forward": "compute", "load weights": "start", "grandchild": None}.items():
             with self.subTest(name):
                 self.assertTrue(want in settings.field(name) if want else not settings.field(name), settings.field(name))
 
@@ -254,8 +255,9 @@ class SettingsTest(PracticeBase):
 
     def test_every_item_and_finding_has_known_fields(self):
         for x in checklist.items():
-            self.assertLessEqual(set(x.get("fits") or []), set(settings.FIELDS), x["id"])
-            for k in ("seen", "only"):
+            self.assertLessEqual(set(x.get("fits") or []), set(settings.FIELDS) | {"any"}, x["id"])
+            self.assertFalse("any" in (x.get("fits") or []) and not x.get("sign"), x["id"])
+            for k in ("seen", "only", "sign", "hint"):
                 re.compile(x.get(k) or "")
         for v in settings.FINDINGS.values():
             self.assertLessEqual(set(v.split()) - {"any"}, set(settings.FIELDS))
