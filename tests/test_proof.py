@@ -455,6 +455,48 @@ class ProfileTest(unittest.TestCase):
             self.assertEqual(proof.profiler_parts(text), [], text)
 
 
+class CountedTest(ProofBase):
+    """Four entries that the replay of the first real sessions still got wrong."""
+    WHY = "The receive call takes 98.5% of the time because each row waits for an answer, so it goes first."
+
+    def test_a_list_of_images_is_no_goal_and_a_size_gives_way_to_a_time(self):
+        self.perf("make the alpine job faster")
+        self.bash("docker images", "REPOSITORY TAG IMAGE ID CREATED SIZE\nalpine 3.19 1234 2 weeks ago 7.8MB\nalpine: 7.8 MB")
+        self.assertIsNone(self.m.raw()["slo"].get("outcome_metric"))
+        self.bash("./job --info", "alpine: 7.8 MB")
+        self.bash("./job", "seconds: 2.5")
+        self.assertEqual(self.m.raw()["slo"]["outcome_metric"], "seconds")
+
+    def test_the_frames_around_a_program_are_no_parts(self):
+        text = "Ir  file:function\n9,000 (100.0%)  ???:(below main) [/lib/ld.so]\n9,000 (100.0%)  ???:__libc_start_main@@GLIBC_2.34 [/lib/libc.so]\n8,990 (99.9%)  app.c:main [/app]\n8,900 (98.9%)  app.c:run_all [/app]\n6,000 (66.7%)  app.c:score [/app]\n2,000 (22.2%)  app.c:load [/app]\n"
+        self.assertEqual([p["name"] for p in proof.parts(text, {}, None)], ["score (app.c)", "load (app.c)"])
+        own = "Ir  file:function\n6,000 (66.7%)  app.c:main [/app]\n2,000 (22.2%)  app.c:load [/app]\n"
+        self.assertEqual(proof.parts(own, {}, None)[0]["name"], "main (app.c)")
+
+    def job(self, texts):
+        (self.p / "app.rs").write_text("v0")
+        self.perf("make app.rs faster")
+        self.bash("./app --bench", "run_seconds: 2.0")
+        for text, s in texts:
+            self.edit("app.rs", text, why=self.WHY)
+            self.edit("app.rs", text)
+            self.bash("./app --bench", f"run_seconds: {s}")
+        self.stop("done", again=True)
+        return {x["step"]: x for x in steps.evaluate(self.m)["steps"]}
+
+    def test_putting_an_earlier_version_back_takes_the_change_back(self):
+        got = self.job([("v1", 1.0), ("v2", 1.5), ("v1", 1.0)])
+        self.assertEqual(got["keep"]["state"], "done", got["keep"])
+        self.assertIn("undid change 2", got["keep"]["evidence"]["how"])
+
+    def test_a_change_that_did_not_help_and_stayed_is_still_named(self):
+        self.assertIn("change 2", self.job([("v1", 1.0), ("v2", 1.5)])["keep"]["reason"])
+
+    def test_a_share_that_only_claude_named_is_stated_and_not_done(self):
+        got = self.job([("v1", 1.0)])
+        self.assertEqual([(got[k]["state"], got[k]["by"]) for k in ("split", "ranking")], [("stated", "claude")] * 2)
+
+
 class ClosedTest(ProofBase):
     """What comes after the end of a job, and how a job ends."""
 

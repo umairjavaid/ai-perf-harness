@@ -143,8 +143,14 @@ def _note(ids: str, runtime: str, names: list[str]) -> None:
 
 def _running(ids: str) -> float:
     """GB that the job's running containers may take together."""
-    total = 0.0
-    for runtime, cid in started(str(Path(ids).parent)):
+    total, all_ = 0.0, started(str(Path(ids).parent))
+    if len(all_) > 1:  # one question for all, so that a start does not take longer after each earlier one; without an answer every container is asked about
+        for runtime in {r for r, _ in all_}:
+            now = _ask([runtime, "ps", "--no-trunc", "--format", "{{.ID}} {{.Names}}"])
+            if now is not None:
+                on = [w for line in now.splitlines() for w in line.replace(",", " ").split()]
+                all_ = [(r, c) for r, c in all_ if r != runtime or any(w == c or len(c) >= 12 and w.startswith(c) for w in on)]
+    for runtime, cid in all_:
         got = (_ask([runtime, "inspect", "--format", "{{.State.Running}} {{.HostConfig.Memory}}", cid]) or "").split()
         if len(got) == 2 and got[0] == "true" and got[1].isdigit():
             total += int(got[1]) / GIB

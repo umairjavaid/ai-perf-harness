@@ -378,8 +378,9 @@ def after(m: Mission, data: dict) -> str | None:
     result = not_ours(m, typed, data.get("tool_response"))
     told, change_ = nudge.said(result), changes_system(cmd)  # what a change says of itself is no quotation
     goal = str((nudge.watched(data.get("session_id")) or {}).get("goal") or (read_json(d / "begun.json") or {}).get("goal") or "")
-    alone = not change_ and all(ONLY_ASKS.search(p) or livecheck.only_reads(p) for p in nudge._pieces(cmd))  # a help text or a list alone holds no measurement
-    if alone and any(ONLY_ASKS.search(p) for p in nudge._pieces(cmd)):
+    asks = lambda p: ONLY_ASKS.search(p) or LISTS.match(p)  # noqa: E731
+    alone = not change_ and all(asks(p) or livecheck.only_reads(p) for p in nudge._pieces(cmd))  # a help text or a list alone holds no measurement
+    if alone and any(asks(p) for p in nudge._pieces(cmd)):
         result = {"stdout": "", "stderr": ""}
     elif not change_:
         result = {**result, **{k: fields.without_options(fields.unquoted(str(result[k]), goal)) for k in ("stdout", "stderr") if result.get(k)}} if isinstance(result, dict) else fields.without_options(fields.unquoted(str(result or ""), goal))
@@ -506,6 +507,10 @@ def _name_the_number(m: Mission, d: Path, session: str | None, row: dict) -> Non
     if row.get("pairs") and (replaced or not slo.get("outcome_metric")):  # a change that prints what it did to a number knows it better than a monitor's list
         row = dict(row, values={k: {"value": v["after"], "unit": v["unit"]} for k, v in row["pairs"].items()})
     bench = bool(nudge.BENCH.search(row["cmd"]))
+    speed = re.search(r"\b(?:fast\w*|slow\w*|speed\w*|quick\w*|latenc\w*|time|throughput)\b", doc.get("goal") or "", re.I)
+    if speed and slo.get("outcome_metric") and not slo.get("user_wrote") and fields.kind(slo["outcome_metric"], slo.get("unit")) not in ("time", "rate"):  # a count or a size stood in until a time was printed
+        real = _number(d, session, dict(row, values={k: v for k, v in (row.get("values") or {}).items() if fields.kind(k, v.get("unit")) in ("time", "rate")}))
+        replaced, row = replaced or bool(real), dict(row, values={real: row["values"][real]}) if real else row
     first = replaced or not slo.get("outcome_metric") or bench and not slo.get("from_a_benchmark") and not row["changes"] and not row["version"]  # what a benchmark prints goes before a monitor's number
     if first and (name := _number(d, session, row) or other or (next(iter(row["pairs"])) if len(row.get("pairs") or {}) == 1 and not replaced else None)):
         unit = row["values"][name].get("unit")
@@ -620,6 +625,8 @@ def without_perfctl(cmd: str) -> str:
 
 BARE_VERB = re.compile(r"[\s(]*(?:(?:python[\d.]*|bash|sh)\s+)?[^\s;|&]+\s+(?:apply|set|unset|scale|edit|assign|change|resize)(?:\s+\d?>&?\s?\S+)*[\s)]*$")  # nothing is named that it should change, so it prints how it is used
 ONLY_ASKS = re.compile(r"\s[\"']?(?:--?help|-h|-\?|help|--usage|--list(?:-\w+)*|--version)(?=[\s)\"'<>]|$)|\s(?:list|ls|show|describe|options)[\s)]*$|^[\s(]*(?:(?:python[\d.]*|bash|sh)\s+)?[^\s;|&]+\s+(?:vocab(?:ulary)?|words|actions|options|choices|menu|glossary|commands|names|knobs|catalog(?:ue)?)(?=[\s)]|$)", re.I)  # `tool apply --help` changes nothing, nor does `tool vocab apply`
+LISTS = re.compile(r"^[\s(]*(?:sudo\s+)?(?:(?:docker|podman|nerdctl)\s+(?:images?|ps|container\s+ls|system\s+df|version|info|inspect|volume|network|history)|pip3?\s+(?:list|show|freeze)|python[\d.]*\s+-m\s+pip\s+(?:list|show|freeze)|(?:conda|npm|yarn|cargo|brew)\s+(?:list|ls|tree)|dpkg|rpm|apt(?:-cache)?\s+(?:list|show|policy)|"
+                   r"kubectl\s+(?:get|describe)|git\s+(?:log|diff|status|show|branch|ls-files)|tree|stat|file|which|uname|lscpu|lsblk|df|du|wc|sha\w*sum|md5sum)(?=\s|$)", re.I)  # what there is: no measurement of a program
 NOTHING_DONE = re.compile(r"(?:[^\n]*\n){0,2}\s*usage:|\s*(?:usage|error|unknown (?:action|option|command)|invalid)\b", re.I)
 
 

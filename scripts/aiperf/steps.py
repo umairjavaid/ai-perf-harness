@@ -65,12 +65,29 @@ def candidates(d: Path, rows: list[dict]) -> list[dict]:
              "named_for_a_change": proof._named(p["name"], words), "printed_by": by[:3]} for p in got]
 
 
-def _still_there(verdicts: list[dict]) -> tuple[list, list, list]:
+SHARE = re.compile(r"\d(?:\.\d+)?\s?(?:%|percent\b)", re.I)
+
+
+def _back_to(d, v: dict) -> int | None:
+    """The earlier version with the same content of the changed files, when this change went back to one."""
+    if not v.get("to") or not v.get("from") or v["to"][0] <= v["from"][0]:
+        return None
+    ours = trace._ours(d)
+    of = lambda n: {f: x["sha"] for f, x in trace.version(d, n)["files"].items() if f in ours}  # noqa: E731
+    return next((n for n in range(v["from"][0] - 1, -1, -1) if of(n) == of(v["to"][0])), None)
+
+
+def _still_there(verdicts: list[dict], d=None) -> tuple[list, list, list]:
     """(changes that are not shown to help and still in place, numbers of those that the system took back itself, numbers of those that a later command undid)."""
     open_, itself, undone = [], [], []
     for v in sorted(verdicts, key=lambda x: x.get("iteration") or 0):
         did = str(v.get("change") or "")
-        if proof.UNDOES.search(did):
+        same = _back_to(d, v) if d is not None else None
+        if same is not None:
+            back = [x for x in open_ if (x.get("to") or [0])[0] > same]
+            undone += [str(x.get("iteration")) for x in back]
+            open_ = [x for x in open_ if x not in back]
+        elif proof.UNDOES.search(did):
             back = open_[:] if re.search(r"\b(?:all|reset)\b", did, re.I) else open_[-1:]
             undone += [str(x.get("iteration")) for x in back]
             open_ = [x for x in open_ if x not in back]
@@ -117,6 +134,9 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
     if len(got) > 1 or got and proof.CODE.search(got[0]["name"]):  # a profile may show one function alone
         put("split", "done", parts=[{"part": p["name"], "size": proof._size(p)} for p in got[:10]], printed_by=by[:4])
         put("ranking", "done", largest=got[0]["name"], candidates=candidates(d, rows)[:10])
+    elif todo and not _told(d, "split") and (said := next((x["text"] for x in todo if x["text"] and SHARE.search(x["text"])), None)):
+        put("split", "stated", "no command printed it. In the reason for a change: " + " ".join(said.split())[:400], by="claude")
+        put("ranking", "stated", "by the same words; code could not compare it with a measurement", by="claude")
     else:
         else_told("split", "AIPERF recognised no sizes of parts in what was printed before the first change")
         same = out["split"]["state"]
@@ -138,7 +158,7 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
             put("check", "not_measured" if open_ else "done", "; ".join(f"change {v.get('iteration')}: {v.get('reason')}" for v in open_)[:600] or None, verdicts=judged, varies=noise, results_the_same=same)
         else:
             put("check", "missing", "no change was compared yet")
-        bad, itself, undone = _still_there(verdicts)
+        bad, itself, undone = _still_there(verdicts, d)
         by_code = trace._program(d) and bool(verdicts) and not any(v.get("trace") for v in verdicts)
         if verdicts and (not bad or by_code):
             helped = [str(v.get("iteration")) for v in verdicts if v.get("verdict") == "accept"]

@@ -253,6 +253,9 @@ PPROF = re.compile(r"^\s*(\d[\d.]*)\s?([a-zA-Z\u00b5]*)\s+(\d[\d.]*)%\s+[\d.]+%\
 LINES = re.compile(r"^\s*(\d+)\s+\d+\s+[\d.]+\s+[\d.]+\s+(\d+(?:\.\d+)?)\s{2,}(\S.*?)\s*$")
 
 
+FRAME = re.compile(r"(?:\(below main\)|_?_?(?:libc_)?start(?:_main|_call_main|_thread)?\S*|_start|clone3?|main|<module>|run_forever|_run_once|run_until_complete|exec|runpy\S*|_run_code|_run_module_code)(?=\s|$|\()")  # around the program: no part of it
+
+
 def profiler_parts(text: str) -> list[dict]:
     """The rows of callgrind_annotate, gprof, pprof (Go and gperftools) and line_profiler. Their heads are known, so no name has to be judged."""
     kind, out, total, of, scale, where = None, [], None, None, 1.0, ""
@@ -292,6 +295,11 @@ def profiler_parts(text: str) -> list[dict]:
             seen.setdefault(p["name"][:100], dict(p, name=p["name"][:100]))
     if len({n.split(":")[0].rsplit(" of ", 1)[-1] for n in seen if n.startswith("line ")}) > 1:  # several functions, each with its own whole
         seen = {k: {x: y for x, y in v.items() if x != "share" or "s" not in v} for k, v in seen.items()}
+    if sum(p.get("share", 0) for p in seen.values()) > 110:  # each row holds what it calls: go down to the first frames that split the time
+        rows = sorted((p for p in seen.values() if not FRAME.match(p["name"])), key=lambda p: -p.get("share", 0))
+        while len(rows) > 2 and rows[0].get("share", 0) >= 95:
+            rows = rows[1:]
+        seen = {p["name"]: p for p in rows}
     return list(seen.values()) if len(seen) > 1 or seen and kind else []
 
 

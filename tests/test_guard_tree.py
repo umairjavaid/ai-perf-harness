@@ -168,6 +168,8 @@ a = sys.argv[1:]
 open({str(self.dir / 'calls')!r}, 'a').write(json.dumps(a) + '\\n')
 if 'config' in a:
     print(json.dumps({{'name': 'shop', 'services': {{'web': {{'image': 'x'}}, 'db': {{'image': 'y', 'mem_limit': '536870912'}}}}}}))
+elif a[:2] == ['ps', '--no-trunc']:
+    print(open({str(self.dir / 'on')!r}).read() if os.path.exists({str(self.dir / 'on')!r}) else '')
 elif 'inspect' in a:
     memory = {{'small': 536870912, 'huge': 99 * 1024 ** 3, 'cid-1': 1536 * 1024 ** 2}}.get(a[-1], 0)
     print(a[2].replace('{{{{.State.Running}}}}', 'true' if a[-1] == 'cid-1' else 'false').replace('{{{{.HostConfig.Memory}}}}', str(memory)))
@@ -183,6 +185,24 @@ if 'SLEEP' in a:
         stub.chmod(0o755)
         self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", DOCKER_HOST="unix:///real.sock")
         self.env.setdefault("XDG_RUNTIME_DIR", "/run/me")  # the real one, where there is one: the guard's own scope needs it
+
+    def starts(self, on):
+        """What six earlier containers of the job, of which `on` still run, cost a new start: (GB that they may take, containers asked about)."""
+        from unittest import mock
+        ids = self.dir / "job" / "ids"
+        ids.mkdir(parents=True, exist_ok=True)
+        for i in range(6):
+            (ids / f"aiperf-cid-{i}").write_text("cid-1" if i == 5 else f"cid-old-{i}")
+        (self.dir / "on").write_text(on)
+        (self.dir / "calls").write_text("")
+        with mock.patch.dict(os.environ, self.env):
+            took = containers._running(str(ids))
+        return took, sum("inspect" in json.loads(x) for x in (self.dir / "calls").read_text().splitlines())
+
+    def test_a_start_asks_only_about_containers_that_still_run(self):
+        self.assertEqual(self.starts(""), (0, 0))
+        self.assertEqual(self.starts("cid-1 brave_name\n"), (1.5, 1))
+        self.assertEqual(self.starts("0123 cid-1\n"), (1.5, 1))  # one that the job started by its name
 
     def run_job(self, cmd, timeout=20):
         b = dict(guard.budget(None, 2.0), memory_cap_gb=2.0)
