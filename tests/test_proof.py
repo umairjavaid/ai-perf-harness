@@ -1499,6 +1499,26 @@ class ReviewTest(ProofBase):
         self.assertIn("too long for the end of a turn", self.report())
         self.assertNotIn("wall_seconds", self.report().split("## Every change")[0])
 
+    def test_less_work_or_failed_answers_are_no_gain(self):
+        def out(n, extra=(), text=""):
+            return json.dumps({"p95_ms": n, **dict(extra)}) + text
+        for first, then, why in (({"requests": 1000}, {"requests": 10}, "requests went from 1000 to 10"), ({}, {"simulated": True}, "simulated"), ({}, "\nNon-2xx or 3xx responses: 9000", "Non-2xx or 3xx responses: 9000"),
+                                 ({}, "\nerror: connect ECONNREFUSED 127.0.0.1:8080", "ECONNREFUSED"), ({}, "\nRuntimeError: CUDA out of memory.", "out of memory")):
+            with self.subTest(why):
+                self.setUp()
+                got = self.job(self.P95, (self.B, out(400, first)), ("./ctl set pool 8", "ok"), (self.B, out(12, text=then) if isinstance(then, str) else out(12, then)))
+                self.assertEqual([x[0] for x in got], ["void"])
+                self.assertRegex(self.report(), "not the same work as at the start: .*" + re.escape(why))
+        for text in ("errors: 0\nerror: none", "retry policy: on error, back off", '{"error": null}', "error: 0.01"):
+            self.assertEqual(trace.trouble(text), {}, text)
+        self.setUp()  # a faster system serves more in the same time, and queries that are no longer needed are the gain itself
+        got = self.job(self.P95, (self.B, out(400, {"requests": 1000, "db_queries": 900})), ("./ctl set pool 8", "ok"), (self.B, out(180, {"requests": 2200, "db_queries": 10})))
+        self.assertEqual(got, [("accept", "p95_ms", 180)])
+
+    def test_another_command_that_contradicts_a_change(self):
+        got = self.job(self.P95, (self.B, self.p95(400)), ("./ctl set pool 8", "p95_ms 400 -> 150"), ("./ctl stats --json", self.p95(420)))
+        self.assertEqual([x[0] for x in got], ["void"])
+
     def test_a_timer_outside_the_project_comes_along(self):
         away = self.p.parent / "timers"
         away.mkdir()
