@@ -180,7 +180,7 @@ def edits(m: Mission) -> dict:
         return {}  # what is judged there is the system, not the files of this folder
     now = snapshot.scan(m, n, keep=False)
     diff = snapshot.changed(m, n, now)
-    skip = snapshot.strays(m, diff) | snapshot.still_others(m, n, now)
+    skip = snapshot.strays(m, diff) | snapshot.still_others(m, n, now) | (snapshot.by_build_tool(now) if m.raw().get("trace") else set())  # `finish` builds each version itself
     return {f: how for f, how in diff.items() if f not in skip}
 
 

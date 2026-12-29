@@ -14,8 +14,8 @@ from pathlib import Path
 from helpers import ROOT, Project, hook
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "hooks" / "claude-2.1.358"
-# Seen from the client in the recorded session (all hook events it sent), plus the edit tools of its tool list.
-CLIENT_EVENTS = {"PreToolUse", "PostToolUse", "SubagentStart", "SubagentStop", "Stop", "UserPromptSubmit", "SessionStart"}
+# Seen from the client in the recorded session (all hook events it sent), plus the edit tools of its tool list and PostToolUseFailure, read in that client's own hook list.
+CLIENT_EVENTS = {"PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "Stop", "UserPromptSubmit", "SessionStart"}
 CLIENT_TOOLS = {"Agent", "Task", "Bash", "Skill", "PowerShell", "Write", "Edit", "MultiEdit", "NotebookEdit"}  # Task: the Agent tool's older name
 GATES = {"pre_bash.py", "pre_edit.py", "pre_agent.py", "pre_other.py"}
 # Tool names as public MCP servers give them, and whether the gate for other writers must see them.

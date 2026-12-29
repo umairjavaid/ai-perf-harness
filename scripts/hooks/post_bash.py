@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PostToolUse(Bash|Skill): after /perf was called, write down each command that perfctl does not see, and say beside a command's result what the record still lacks. In every profile. Never refuses."""
+"""PostToolUse(Bash|Skill) and PostToolUseFailure(Bash): after /perf was called, write down each command that perfctl does not see, and say beside a command's result what the record still lacks. In every profile. Never refuses."""
 import contextlib
 import json
 
@@ -21,6 +21,9 @@ def main():
         return
     if not ti.get("command"):
         return
+    event = str(data.get("hook_event_name") or "PostToolUse")
+    if event == "PostToolUseFailure":  # it ended with an error or was stopped, but what it changed and printed before that is there
+        data["tool_response"] = {"stdout": str(data.get("error") or ""), "stderr": ""}
     m = mission_for(data)
     if data.get("agent_id"):  # what an agent runs belongs to the record; a reminder would reach only the agent
         if not (m.root / nudge.DECLINED).exists() and trace.on(m, data.get("session_id")):
@@ -39,12 +42,12 @@ def main():
             trace.trouble(m, "after `" + str(ti["command"])[:200] + "`", e)
             return
         if say:
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": say}}))
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": say}}))
         return
     nudge.note(m, data.get("session_id"), ti["command"], data.get("tool_response"))
     say = nudge.after(m, data.get("session_id"), ti["command"], data.get("tool_response"))
     if say:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": say}}))
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": say}}))
 
 
 if __name__ == "__main__":

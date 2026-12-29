@@ -731,6 +731,8 @@ def sure(m: Mission, d: Path) -> tuple[str, str, str]:
     if raw.get("mode") != "trace":  # perfctl ran the versions itself
         run = (raw.get("started_with") or {}).get("command")
         start = f"measured by perfctl with `{short(run, 300)}`" if run else "measured by perfctl, see the recipe in the record"
+        if doubt := read_json(d / "start-doubt.json"):
+            start += f". **Doubt**: {doubt}"
         one = next((v["outcome"]["before"] for v in found if v.get("outcome")), None)
         noise = f"{one['n']} runs of the original lay between {num(one['min'])} and {num(one['max'])}, the median was {num(one['median'])}" if one else "not known, no pair of versions was timed"
         checks = [g for v in found for g in v.get("guards") or []]

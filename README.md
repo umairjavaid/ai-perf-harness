@@ -172,7 +172,7 @@ There are two ways to work. Both use the same `perfctl`, hooks and record.
 | Scenario guides | 56, and a method for any other problem | `spec/scenarios.json` |
 | Quick-win checklist | 36 items | `spec/checklist.json` |
 | Slash commands | 11 | `commands/` |
-| Hooks | 11 scripts on 7 events | `hooks/hooks.json`, `scripts/hooks/` |
+| Hooks | 11 scripts on 8 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules | 8 files | `rules/aiperf/` |
 | Engine | `perfctl`, Python standard library only | `scripts/perfctl.py`, `scripts/aiperf/` |
 

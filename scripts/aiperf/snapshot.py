@@ -38,6 +38,13 @@ DATA = {".arrow", ".bin", ".csv", ".db", ".feather", ".gz", ".html", ".jpg", ".j
         ".pickle", ".pkl", ".png", ".prof", ".sqlite", ".svg", ".tsv", ".txt", ".zip"}
 SETTINGS = ("requirements*.txt", "constraints*.txt", "CMakeLists.txt", "package*.json", "tsconfig*.json")
 
+BUILD_FILES = ("CMakeLists.txt", "CMakeCache.txt", "*.cmake", "Makefile", "makefile", "GNUmakefile", "*.mk", "meson.build", "Cargo.toml", "build.rs", "setup.py")
+
+
+def needs_build(f: str) -> bool:
+    """Does a change of this file show only after the program is built again?"""
+    return Path(f).suffix in BUILT_FROM or any(Path(f).match(x) for x in BUILD_FILES)
+
 
 class Incomplete(Exception):
     pass
@@ -165,6 +172,16 @@ def _listing(root: Path, extra: list[str], more: dict | None = None) -> list[str
     for d in more.get("folders", []) if more else []:
         found |= _inside(root / d, root)
     return sorted(found | set(more["files"] if more else []))
+
+
+def by_build_tool(files) -> set[str]:
+    """Those of these files that CMake, Ninja or Cargo made in a folder of its own, or beside the sources. They come back with the next build. An extension module may be what runs, and CMake's cache holds the
+    options of the build (`-DCMAKE_BUILD_TYPE=Release`), so they are not among them."""
+    trees = {Path(f).parent for f in files if Path(f).name in ("CMakeCache.txt", "CACHEDIR.TAG", ".ninja_log")}
+    inside = {t for t in trees if (t / "CMakeLists.txt").as_posix() in files}  # built beside the sources
+    apart, own = trees - inside, ("cmake_install.cmake", "Makefile", "build.ninja", ".ninja_log")
+    return {f for f in files for p in (Path(f),) if p.name != "CMakeCache.txt" and apart & set(p.parents) and p.suffix not in (".so", ".pyd")
+            or p.parent in inside and p.name in own or any(t / "CMakeFiles" in p.parents for t in inside)} if trees else set()
 
 
 def scan(m: Mission, n: int, keep: bool = True, deadline_s: float | None = None, known: dict | None = None, objects: Path | None = None) -> dict:

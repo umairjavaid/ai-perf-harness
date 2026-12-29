@@ -3561,13 +3561,21 @@ def cmd_finish(a, m: Mission):
     if not cmd:
         sys.exit("perfctl: name the command to make faster with --run")
     _refuse_live(m, cmd, "--run")
-    compiled = sorted(f for f in trace.changed_here(d) if Path(f).suffix in snapshot.BUILT_FROM)
+    if a.run and (start := trace.start_with(d, a.run)):
+        sys.exit(f"perfctl: the original was measured with `{start}`, and `{a.run}` never ran on it. Compare with the command that printed the start, or a part of your change may stay out of the comparison: --run {shlex.quote(start)}. If yours is the right one, send the same line again")
+    if re.match(r"[A-Za-z_]\w*=\S*\s", cmd):
+        cmd = "env " + cmd
+    writes = {f for v in (read_json(d / "results.json") or {}).values() for f in v}
+    if a.output and a.output != outputs.PRINTED and Path(a.output).name not in cmd and not any(Path(f).name == Path(a.output).name for f in writes):
+        print(f"perfctl: no command here was seen writing {a.output}, so comparing it would prove nothing. What the command prints is compared instead", file=sys.stderr)
+        a.output = None
+    compiled = sorted(f for f in trace.changed_here(d) if snapshot.needs_build(f))
     where = trace.ran_in(m, d, cmd)
     build, at = (a.build, trace.ran_in(m, d, a.build)) if a.build and a.build != "none" else (trace.built_by(m, d) or (None, ".")) if compiled and not a.build else (None, ".")
     if build:
         a.build = build if at == "." and "&&" not in build else f"bash -c {shlex.quote(f'cd {shlex.quote(at)} && {build}')}"
     if compiled and not a.build:
-        sys.exit(f"perfctl: {compiled[0]} is compiled, so add --build \"<command that compiles it>\", or --build none if the measured command compiles it itself")
+        sys.exit(f"perfctl: {compiled[0]} takes effect only after a build, so add --build \"<command that compiles it>\", or --build none if the measured command compiles it itself")
     last, doc = trace.versions(d), read_json(d / "begun.json") or {}
     todo = trace.judged(d, trace.key(cmd))
     leave = trace.only_new(d, cmd)
@@ -3588,6 +3596,9 @@ def cmd_finish(a, m: Mission):
         if a.build and a.build != "none":
             _build(m, a.build, str(m.root / "recipes" / "main.json"))
         _step(m, "measure")
+        base = m.baseline() or {}
+        doubt = trace.off_start(d, cmd, base["median"]) if base.get("median") and not a.metric and (m.raw().get("slo") or {}).get("outcome_metric") == trace.WALL else None
+        write_json(d / "start-doubt.json", doubt)
         for n in todo:
             trace.put(m, d, n, leave)
             files = ", ".join(trace.changed_up_to(d, n))
@@ -3641,7 +3652,8 @@ def _finished(a, m: Mission, d: Path, last: int, todo: list, cmd: str) -> None:
     if flags.on("proof"):
         from aiperf import steps
         steps.write(m)
-    text = "\n".join([f"Result: {head}.", *L, *[f"{x}." for x in (met, where) if x], f"Report: {m.root / 'reports' / 'report.md'}"])
+    doubt = read_json(d / "start-doubt.json")
+    text = "\n".join([f"Result: {head}.", *([f"Doubt, tell the user: {doubt}."] if doubt else []), *L, *[f"{x}." for x in (met, where) if x], f"Report: {m.root / 'reports' / 'report.md'}"])
     if flags.on("checker") and not a.at_stop:
         text += "\n" + trace.check_call(m)
     out({"result": text} if a.json else text, a.json)

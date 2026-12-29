@@ -95,6 +95,7 @@ def hook_entries(runtime: Path, profile: str) -> dict:
         "PostToolUse": [{"matcher": "Write|Edit|MultiEdit", "hooks": [cmd("post_write.py")]},
                         {"matcher": "Bash|Skill", "hooks": [cmd("post_bash.py")]},
                         {"matcher": "Agent|Task", "hooks": [cmd("post_agent.py")]}],
+        "PostToolUseFailure": [{"matcher": "Bash", "hooks": [cmd("post_bash.py")]}],
         "SubagentStart": [{"hooks": [cmd("subagent.py")]}],
         "SubagentStop": [{"hooks": [cmd("subagent.py")]}],
         "UserPromptSubmit": [{"hooks": [cmd("prompt_submit.py")]}],

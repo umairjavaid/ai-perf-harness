@@ -9,6 +9,7 @@ What to measure, the cause and the fix are not decided here. Flags: `trace`, `tr
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -63,7 +64,10 @@ def on(m: Mission, session: str | None = None) -> bool:
 
 
 def _files(m: Mission, d: Path, known: dict | None = None) -> dict:
-    return snapshot.scan(m, 0, deadline_s=DEADLINE_S, known=known or {}, objects=d / "objects")
+    """The project's files without what a build tool made in its own folder: that comes back with the next build, and is no change of the program."""
+    got = snapshot.scan(m, 0, deadline_s=DEADLINE_S, known=known or {}, objects=d / "objects")
+    made = snapshot.by_build_tool(got)
+    return {f: row for f, row in got.items() if f not in made} if made else got
 
 
 def _number_in(words: str | None) -> float | None:
@@ -105,6 +109,25 @@ def look(m: Mission, d: Path) -> None:
 
 def changed_up_to(d: Path, n: int) -> list[str]:
     return sorted({f for k in range(1, n + 1) for f in version(d, k)["changed"]})[:12]
+
+
+def start_with(d: Path, run: str) -> str | None:
+    """The command that measured the original, when `finish` was given one that never ran on it. Said once: the same line again goes through."""
+    best, k = command(d)[0], key(run)
+    on = {r["key"] for r in rows(d) if not r["version"] and not r.get("change")}
+    if not best or best == k or k in on or best not in on or read_json(d / "other-run.json") == k:
+        return None
+    write_json(d / "other-run.json", k)
+    return best
+
+
+def off_start(d: Path, cmd: str, seconds: float) -> str | None:
+    """Doubt a start that is much better than what the same command took on the original: something of the original was not put back."""
+    took = [r["ms"] / 1000 for r in rows(d) if r["key"] == key(cmd) and not r["version"] and not r["changes"] and r.get("ms")]
+    if not took or min(took) < 2 * seconds or min(took) - seconds < 0.5:
+        return None
+    return (f"the original took {seconds:.3g} s in this comparison, but {min(took):.3g} s when Claude first ran it. So the gain since the first run may be larger than the one stated here: a part of the change may lie outside the project's files "
+            "(an installed package, a cache, a setting of the machine), where perfctl cannot put the original back")
 
 
 def only_new(d: Path, cmd: str) -> set[str]:
@@ -246,19 +269,32 @@ def _is_answer(f: str, goal: str) -> bool:
     return p.suffix.lower() in snapshot.DATA and not any(p.match(x) for x in snapshot.SETTINGS) and (p.name in goal or p.suffix.lower() in (".md", ".txt", ".log") or bool(re.search(r"(?:^|[_.-])(?:answers?|results?|reports?|notes?|summary|findings|outputs?|solution)(?:[_.-]|$)", p.name, re.I)))
 
 
-def _look(m: Mission, d: Path, during: str | None) -> dict:
-    """Has the program changed since the last look? What a command wrote (`during`) is its result, unless the command is one that writes that file; code always counts."""
+OUTPUT = re.compile(r"(?:^|[_.-])(?:answers?|results?|reports?|outputs?|out|logs?|bench\w*|metrics?|timings?|times?|stats?|state|cache|history|scores?|predictions?|profiles?|traces?|summary|dump|notes?|findings|readme)(?:[_.-]|$)", re.I)
+
+
+def _settings(f: str, original: dict) -> bool:
+    """Does this file set how the program is built or runs, although it ends like data (CMakeLists.txt, config.json)? One that was there from the start counts, unless its name says that a run writes it."""
+    p = Path(f)
+    return any(p.match(x) for x in snapshot.SETTINGS) or f in original and p.suffix.lower() in (".json", ".txt") and not OUTPUT.search(p.stem)
+
+
+def _look(m: Mission, d: Path, during: str | None, at: str | os.PathLike | None = None) -> dict:
+    """Has the program changed since the last look? What a command wrote (`during`, typed in the folder `at`) is its result, unless the command is one that writes that file; code and settings always count."""
     if (read_json(d / "begun.json") or {}).get("no_copy"):
         return {}
     old = read_json(d / "seen.json") or {}
-    new = _files(m, d, old)
+    new, original = _files(m, d, old), version(d, 0)["files"]
     found = _diff(old, new)
     if new != old:
         write_json(d / "seen.json", new)
+    first = [f for f, how in found.items() if how == "added" and Path(f).name == "CMakeCache.txt"]
+    if first:  # the program was set up for its first build: with these options the original runs
+        write_json(d / "v000.json", dict(version(d, 0), files={**original, **{f: new[f] for f in first}}))
+        found = {f: how for f, how in found.items() if f not in first}
     if during is not None and found:
         root = snapshot.project(m)
-        meant = {shellwrite.rel_to(p, root) for p in shellwrite.targets(during, root)}
-        data = [f for f in found if Path(f).suffix.lower() in snapshot.DATA and Path(f) not in meant]
+        meant = {shellwrite.rel_to(p, root) for p in shellwrite.targets(during, at or root)}
+        data = [f for f in found if Path(f).suffix.lower() in snapshot.DATA and Path(f) not in meant and not _settings(f, original)]
         write_json(d / "results.json", dict(read_json(d / "results.json") or {}, **{key(during): data}))
         found = {f: how for f, how in found.items() if f not in data}
     elif found:  # between two commands only an edit that a hook saw is Claude's; the rest is somebody else's work and stays as it is
@@ -267,8 +303,8 @@ def _look(m: Mission, d: Path, during: str | None) -> dict:
         if others:
             write_json(d / "others.json", sorted({*(read_json(d / "others.json") or []), *others}))
         found = {f: how for f, how in found.items() if f in mine}
-    known, asked = version(d, 0)["files"], (read_json(d / "begun.json") or {}).get("goal") or ""
-    found = {f: how for f, how in found.items() if f in known or not _is_answer(f, asked)}
+    asked = (read_json(d / "begun.json") or {}).get("goal") or ""
+    found = {f: how for f, how in found.items() if f in original or not _is_answer(f, asked)}
     if not found:
         return {}
     n = versions(d)
@@ -302,7 +338,8 @@ def before(m: Mission, data: dict) -> str | None:
     _look_or_say(m, d, None)
     if flags.on("proof") and not data.get("agent_id"):
         system = not outputs.only_says(cmd.split()) and changes_system(cmd)
-        files = [] if system else [p for p in shellwrite.targets(cmd, data.get("cwd") or ".") if _is_program(m, p)]
+        at = data.get("cwd") or "."
+        files = [] if system else [p for p in dict.fromkeys([*shellwrite.targets(cmd, at), *_patched(cmd, at), *_new_options(cmd, at)]) if _is_program(m, p)]
         why = proof.reason(d, data, _state(d), "system" if system else "file", cmd[:300] if system else ", ".join(p.name for p in files), _first_steps(m, d, data)) if system or files else None
         if why:
             return why
@@ -310,9 +347,41 @@ def before(m: Mission, data: dict) -> str | None:
     write_json(_running(d, data), {"id": data.get("tool_use_id"), "t": time.time(), "state": _state(d)})
 
 
+def _new_options(cmd: str, cwd: str) -> list[Path]:
+    """The cache of a build that `cmake -D...` in this line sets up anew."""
+    here, out = Path(cwd), []
+    for p in nudge._pieces(cmd) if "cmake" in cmd else ():
+        if go := re.match(r"\(?\s*(?:cd|pushd)\s+[\"']?([^\"'$`\s]+)", p):
+            here = here / os.path.expanduser(go.group(1))
+        elif re.match(r"cmake\s(?:.*\s)?-D", p):
+            to = re.search(r"\s-B\s*(\S+)", p)
+            out.append(Path(os.path.normpath(here / (to.group(1) if to else "."))) / "CMakeCache.txt")
+    return out
+
+
+def _patched(cmd: str, cwd: str) -> list[Path]:
+    """The files that `git apply x.diff` or `patch < x.diff` in this line would change, as the patch names them."""
+    if not re.search(r"\b(?:patch|git\s+(?:-C\s+\S+\s+)?apply)\b", cmd) or re.search(r"\s--(?:check|stat|numstat|summary|dry-run)\b", cmd):
+        return []
+    bare, bodies = shellwrite._split_heredocs(cmd)
+    here, texts = Path(cwd), [body for _, body in bodies]
+    if go := re.match(r"\s*cd\s+([^\s;&|]+)", bare):
+        here = here / os.path.expanduser(go.group(1).strip("'\""))
+    for t in re.findall(r"[^\s<>;&|\"']+\.(?:diff|patch)\b", bare):
+        with contextlib.suppress(OSError):
+            texts.append((here / t).read_text(errors="replace")[:1_000_000])
+    names = [n for x in texts for n in re.findall(r"^\+\+\+ ([^\t\n]+)", x, re.M)]
+    return [p for n in names for q in (n, n.partition("/")[2]) if q and (p := Path(os.path.normpath(here / q))).is_file()]
+
+
 def _is_program(m: Mission, p: Path) -> bool:
     """A file of the program that is there already: a new one is most often a benchmark or a note."""
-    return p.is_file() and p.suffix.lower() not in snapshot.DATA | {".md", ".txt", ".log"} and shellwrite.is_project_code(p, m)
+    if not p.is_file() or not shellwrite.is_project_code(p, m):
+        return False
+    if p.suffix.lower() not in snapshot.DATA | {".md", ".txt", ".log"}:
+        return True
+    d, rel = folder(m), shellwrite.rel_to(p, snapshot.project(m))
+    return bool(d and rel) and _settings(rel.as_posix(), version(d, 0)["files"])
 
 
 def before_edit(m: Mission, data: dict, p: Path) -> str | None:
@@ -344,10 +413,10 @@ def trouble(m: Mission, where: str, e: BaseException) -> None:
         pass
 
 
-def _look_or_say(m: Mission, d: Path, during: str | None) -> None:
+def _look_or_say(m: Mission, d: Path, during: str | None, at: str | None = None) -> None:
     """A look that fails, because a file vanished or the disk is slow, costs the version and not the command and its numbers."""
     try:
-        _look(m, d, during)
+        _look(m, d, during, at)
     except (snapshot.Incomplete, OSError, subprocess.SubprocessError) as e:
         trouble(m, "copying the program's files", e)
 
@@ -361,6 +430,45 @@ def key(cmd: str) -> str:
     """The same measurement typed with another reader, `time` or folder in front is one command."""
     cmd = re.sub(r"^\s*cd\s+[^;&|]+&&\s*", "", cmd)
     return " ".join(nudge._without_reader(cmd).split())
+
+
+SETS = re.compile(r"(?:source|\.|export)\s|(?:conda|mamba|micromamba)\s+activate\s")
+
+
+def _in_its_setting(cmd: str) -> str:
+    """`source venv/bin/activate && python3 bench.py` as one command that runs in the same setting: without it, another Python would be measured. "" when nothing is set or several commands ran."""
+    if "<<" in cmd or "$" in cmd or "`" in cmd:
+        return ""
+    pieces = nudge._pieces(re.sub(r"^\s*cd\s+[^;&|]+&&\s*", "", cmd))
+    sets = [p for p in pieces if SETS.match(p) or livecheck.ASSIGN.fullmatch(p.split()[0]) and len(p.split()) == 1]
+    runs = [nudge._without_reader(p) for p in pieces if p not in sets and not livecheck.only_reads(p) and not outputs.only_says(p.split())]
+    if not sets or len(set(runs)) != 1 or nudge._changes(runs[0]) or re.match(r"(?:cd|pushd)\s", runs[0]) or re.search(r"[|<>;&\n]", runs[0]):
+        return ""
+    return "bash -c " + shlex.quote(" && ".join([*sets, runs[0]]))
+
+
+PREPARES = re.compile(r"(?:cd|pushd|popd|set|unset|alias|mkdir|git|cmake|ctest|meson|(?:\S*/)?configure|autoreconf|(?:python[\d.]*\s+-m\s+)?pip3?|uv|npm|yarn|apt(?:-get)?|conda)(?=\s|$)")
+STDIN = re.compile(r"(?:\S*/)?(?:python[\d.]*|bash|sh|zsh)(?:\s+-)?\s*$")
+
+
+def _ran_after(cmd: str, changed: list, cwd: str, root: Path) -> tuple[str, bool] | None:
+    """(the last command of a line that ran after the line had changed these files, was it the only one that ran). None when the change came last, or when one command did both."""
+    pieces, edits, runs = nudge._pieces(shellwrite._split_heredocs(cmd)[0]), [], []
+    paths = [(root / f).resolve() for f in changed]
+    for i, p in enumerate(pieces):
+        to = [t.resolve() for t in shellwrite.targets(p, cwd)]
+        if STDIN.match(p) or re.match(r"(?:patch|git\s+apply)\b", p) or any(f.name == t.name or t in f.parents for f in paths for t in to):
+            edits.append(i)
+        elif COMPILES.match(p):
+            edits.append(i)  # what runs after it is what it built
+        elif not (PREPARES.match(p) or SETS.match(p) or livecheck.only_reads(p) or outputs.only_says(p.split())):
+            runs.append(i)
+    if not runs or edits and runs[-1] < edits[-1] or not edits and len(runs) < 2:  # a run and nothing else: it may have changed the files itself
+        return None
+    last = nudge._without_reader(pieces[runs[-1]])
+    sets = [p for p in pieces[:runs[-1]] if SETS.match(p)]
+    whole = "bash -c " + shlex.quote(" && ".join([*sets, last])) if sets and not re.search(r"[$`]", " ".join([*sets, last])) else last
+    return whole, len(runs) == 1 and not nudge.LOOP.search(cmd) and not any(COMPILES.match(p) for p in pieces)
 
 
 def after(m: Mission, data: dict) -> str | None:
@@ -384,8 +492,14 @@ def after(m: Mission, data: dict) -> str | None:
         result = {"stdout": "", "stderr": ""}
     elif not change_:
         result = {**result, **{k: fields.without_options(fields.unquoted(str(result[k]), goal)) for k in ("stdout", "stderr") if result.get(k)}} if isinstance(result, dict) else fields.without_options(fields.unquoted(str(result or ""), goal))
-    _look_or_say(m, d, cmd)
-    inner = nudge._the_one(cmd) or cmd
+    _look_or_say(m, d, cmd, data.get("cwd"))
+    inner, alone_ = nudge._the_one(cmd) or _in_its_setting(cmd) or cmd, True
+    if _still_original(d, versions(d)):
+        state = (0, state[1])
+    elif versions(d) > state[0] and (ran := _ran_after(cmd, list(version(d, versions(d))["changed"]), data.get("cwd") or ".", snapshot.project(m))):
+        (inner, alone_), state = ran, (versions(d), state[1])  # the line changed the program and then ran it: its numbers are those of the changed one
+    if inner == cmd and any(COMPILES.match(p) for p in nudge._pieces(cmd)) and (ran := _ran_after(cmd, [], data.get("cwd") or ".", snapshot.project(m))):
+        inner, alone_ = ran  # it built the program and ran it
     change = not outputs.only_says(cmd.split()) and changes_system(cmd)
     plain = nudge._measures(cmd, result)[0]
     found = {} if change else nudge._found(result, cmd)
@@ -393,11 +507,12 @@ def after(m: Mission, data: dict) -> str | None:
         change = False  # the system refused it, so nothing was changed
     own = fields.pairs(nudge.said(result)[:20000]) if change else {}  # some systems measure around a change themselves
     row = {"at": now_iso(), "cmd": likely(cmd)[:4000], "key": likely(key(plain or inner))[:4000], "version": state[0], "changes": state[1],
-           **({"ms": round((time.time() - began["t"]) * 1000)} if mine and not (data.get("tool_input") or {}).get("run_in_background") else {}),
+           **({"ms" if alone_ else "line_ms": round((time.time() - began["t"]) * 1000)} if mine and not (data.get("tool_input") or {}).get("run_in_background") else {}),
            **({"change": True} if change else {}), **({"values": dict(list(found.items())[:40])} if found else {}), **({"pairs": dict(list(own.items())[:20])} if own else {}), **({"undone": True} if change and UNDONE.search(nudge.said(result)) else {}), "said": _short(likely(told))}
     ran = _OUR_RUN.search(typed)
     if ran and ran.group(1) in ("profile", "where", "measure"):  # the profiler slows the program down, and `measure` runs it several times
         row.pop("ms", None)
+        row.pop("line_ms", None)
         if ran.group(1) == "measure" and found.get("median_wall_s"):
             row["ms"] = round(found["median_wall_s"]["value"] * 1000)
     sizes = proof.parts(nudge.said(result)[:200000], found, (m.raw().get("slo") or {}).get("outcome_metric")) if not change and flags.on("proof") and not outputs.only_says(cmd.split()) else []
@@ -656,10 +771,31 @@ COUNTS = re.compile(r"(?:^|_)(?:trials?|repeats?|runs|iterations?|iters?|warm_?u
                     r"\w*versions?(?:_\w+)?|requires\w*|\w*python|cmake|revision|release|port|pid|year|(?:\w+_)?(?:match(?:es|ed)?|identical|ok|valid|verified|correct|equal|same))$", re.I)  # settings of a benchmark, versions, and flags that say yes or no
 
 
+DEFINES = re.compile(r"^[ \t]*(?:async\s+)?(?:def|fn|pub\s+fn|func)\s+(?:\([^)]*\)\s*)?(\w+)|^[\w:<>*& ]{1,120}?[ *&](\w+) ?\([^;{}()]{0,400}\)\s{0,80}(?:const\s{0,9})?\{", re.M)
+
+
+def _a_function(d: Path, name: str, goal: str) -> bool:
+    """Is this printed name one of the original program's own functions, with its time beside it? Then it is the size of a part, unless the user named it."""
+    bare = re.sub(r"(?:[_.](?:ns|us|ms|s|sec|secs|seconds|time|pct))+$", "", name.split(".")[-1] if not re.search(r"\.(?:ns|us|ms|s|sec|seconds)$", name) else name).lower()
+    if len(bare) < 3 or bare in goal or set(fields.tokens(bare)) <= fields.ANY_NAME | fields.EMPTY or fields.kind(bare, None):
+        return False
+    have = read_json(d / "functions.json")
+    if have is None:
+        found: set = set()
+        for f, row in list(version(d, 0)["files"].items())[:2000]:
+            if Path(f).suffix in snapshot.BUILT_FROM | {".py"} and re.fullmatch(r"[0-9a-f]+", str((row or {}).get("sha"))):
+                with contextlib.suppress(OSError):
+                    found |= {(a or b).lower() for a, b in DEFINES.findall((d / "objects" / row["sha"]).read_text(errors="replace")[:300000])}
+        have = sorted(found)[:5000]
+        write_json(d / "functions.json", have)
+    return bare in have
+
+
 def _number(d: Path, session: str | None, row: dict) -> str | None:
     """The printed number that the user's words mean. None when that would be a guess."""
     seen = nudge.watched(session) or {}
-    got = {k: v for k, v in (row.get("values") or {}).items() if not COUNTS.search(k) or fields.kind(k, v.get("unit"))}
+    said = str(seen.get("goal") or (read_json(d / "begun.json") or {}).get("goal") or "").lower()
+    got = {k: v for k, v in (row.get("values") or {}).items() if (not COUNTS.search(k) or fields.kind(k, v.get("unit"))) and not _a_function(d, k, said)}
     name, others = nudge._metric(seen.get("goal") or (read_json(d / "begun.json") or {}).get("goal") or "", got, seen.get("wanted"))
     sure = name and (fields.kind(name, got[name].get("unit")) or nudge.BENCH.search(row.get("cmd") or ""))  # a list of what there is prints numbers too
     return name if sure and not others else None
@@ -729,7 +865,7 @@ def command(d: Path) -> tuple[str | None, list]:
     """(the command that measures the program, others that could): the one that ran on most versions, then most often. Never one whose words only the shell understands."""
     count: dict = {}
     for r in rows(d):
-        if r.get("change") or COMPILES.match(r["key"]) or re.search(r"[|<>;&$`\n]", r["key"]) or re.match(r"(?:git|pip3?|ls|find|sed|awk|python[\d.]*\s+-c|which|make)\b", r["key"]):
+        if r.get("change") or COMPILES.match(r["key"]) or re.search(r"[|<>$`\n]" if r["key"].startswith("bash -c ") else r"[|<>;&$`\n]", r["key"]) or re.match(r"(?:git|pip3?|ls|find|sed|awk|python[\d.]*\s+-c|which|make)\b", r["key"]):
             continue
         c = count.setdefault(r["key"], [set(), 0])
         c[0].add(r["version"])
@@ -744,6 +880,8 @@ ACTS = re.compile(r"deploy|migrat|publish|push|release|delete|remove|clean|insta
 def repeatable(d: Path, cmd: str) -> bool:
     """May code run this again without asking? Only when it runs a changed program itself, or when Claude ran it on several versions already; never when its words say that it acts on something."""
     toks = shlex.split(cmd)
+    if toks[:2] == ["bash", "-c"] and len(toks) == 3:
+        toks = shlex.split(nudge._pieces(toks[2])[-1])
     ours = {os.path.normpath(f) for f in changed_here(d)}
     named = any(os.path.normpath(t) in ours or re.fullmatch(r"[\w.]+", t) and t.replace(".", "/") + ".py" in ours for t in toks)
     return not ACTS.search(cmd) and (named and not re.match(r"(?:ba|z|da)?sh$", toks[0].rsplit("/", 1)[-1]) or len({r["version"] for r in rows(d) if r["key"] == cmd}) > 1)
@@ -758,13 +896,19 @@ def result_file(d: Path, cmd: str) -> str | None:
 MADE = {"", ".o", ".so", ".a", ".d", ".exe", ".class", ".pyd"}  # what a compiler writes: a version with nothing else is the original
 
 
+def _still_original(d: Path, n: int) -> bool:
+    """Has nothing but a compiler's output appeared up to version n? Then the original was built, and what runs is the original."""
+    first = version(d, 0)["files"]
+    return all(Path(f).suffix in MADE and f not in first for k in range(1, n + 1) for f in version(d, k)["changed"])
+
+
 def judged(d: Path, cmd: str | None) -> list[int]:
     """The versions that `finish` runs: those on which the command ran, a few of them, and the last one."""
     last, mine = versions(d), [r for r in rows(d) if r["key"] == cmd]
     if len({r["version"] for r in mine}) < 2:  # `finish` was given another wording of the command: what measured the program on each version counts
         other = command(d)[0]
         mine = [r for r in rows(d) if r["key"] == other] or mine
-    slow = max((r.get("ms") or 0 for r in mine), default=0) > LONG_RUN_MS
+    slow = max((r.get("ms") or r.get("line_ms") or 0 for r in mine), default=0) > LONG_RUN_MS
     ran = sorted({r["version"] for r in mine if 0 < r["version"] < last and any(Path(f).suffix not in MADE or f in version(d, 0)["files"] for f in changed_up_to(d, r["version"]))} | ({1} if last > 1 and version(d, 1).get("from") else set()))
     return ([] if slow else ran[-(MOST_JUDGED - 1):]) + [last]
 
@@ -1079,7 +1223,7 @@ def ran_in(m: Mission, d: Path, cmd: str) -> str:
     """The folder in the project where this command ran last; without one the current folder, if the command names a file there and none in the project's own."""
     for r in reversed(rows(d)):
         for p, at in reversed(_pieces_at(m, r)):
-            if r["key"] == key(cmd) and key(_stages(p)[0]).startswith(key(cmd)) or key(p) == key(cmd):
+            if r["key"] == key(cmd) and (cmd.startswith("bash -c ") or key(_stages(p)[0]).startswith(key(cmd))) or key(p) == key(cmd):
                 return at
     top_, here = snapshot.project(m).resolve(), Path.cwd().resolve()
     named = lambda f: any((f / t).is_file() for t in cmd.split() if not t.startswith("-"))  # noqa: E731
@@ -1216,8 +1360,8 @@ def _run_and_stop(argv: list, cwd: Path) -> subprocess.CompletedProcess:
 def _compare(m: Mission, d: Path, session: str | None, text: str) -> tuple[bool, str]:
     """(done, what it said): run the original and the changed versions in turn here and now, when the program is quick and one command measures it. Claude ran that command itself, so it is allowed."""
     cmd, _ = command(d)
-    mine = [r["ms"] for r in rows(d) if r["key"] == cmd and r.get("ms")]
-    compiled = any(Path(f).suffix in snapshot.BUILT_FROM for f in changed_here(d))
+    mine = [r.get("ms") or r["line_ms"] for r in rows(d) if r["key"] == cmd and (r.get("ms") or r.get("line_ms"))]
+    compiled = any(snapshot.needs_build(f) for f in changed_here(d))
     if not cmd or not mine or not repeatable(d, cmd) or compiled and not built_by(m, d) or heavycheck.classify(cmd):
         return False, ""
     if statistics.median(mine) / 1000 * (7 + 11 * len(judged(d, cmd))) > FAST_ENOUGH_S or liveload.refusal(m, (nudge.watched(session) or {}).get("live"), cmd) or not livecheck.decide(cmd, m)["allow"]:
@@ -1235,8 +1379,8 @@ def _ask_to_finish(d: Path, why: str) -> str:
     cmd = cmd if cmd and not ACTS.search(cmd) else None
     return (f"aiperf: the program was changed ({', '.join(list(changed_here(d))[:4])}) and the gain is not proven yet." + (f" perfctl tried to compare the versions by itself: {why[-700:]}." if why else "")
             + " One command runs the original and the changed versions in turn, compares their answers and writes the report: "
-            f"`python3 {nudge.PERFCTL} finish {shlex.quote('<what you changed and why it helps>')} --run {shlex.quote(cmd or '<the command to make faster>')} --output <its result file, or - for what it prints> --less none` "
-            "(a long timeout, 600000 ms; --build \"<command>\" if it is compiled). `--less none` says that no work was skipped, shortened, sampled or stored; if some was, tell the user. "
+            f"`python3 {nudge.PERFCTL} finish {shlex.quote('<what you changed and why it helps>')} --run {shlex.quote(cmd or '<the command to make faster>')} --output - --less none` "
+            "(a long timeout, 600000 ms; `--output -` compares what it prints; name a file there only if this command itself writes its answer to it; --build \"<command>\" if it is compiled). `--less none` says that no work was skipped, shortened, sampled or stored; if some was, tell the user. "
             "If the user has to answer something first, or wants no comparison, say so and stop again; this comes once.")
 
 

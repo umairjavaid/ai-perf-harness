@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 from test_trace import FAST, ROOT, SLOW, Base, p95
 
@@ -555,6 +556,129 @@ class ClosedTest(ProofBase):
         if says is None:
             says = subprocess.run(cmd, shell=True, capture_output=True, text=True, cwd=folder, env=self.env).stdout
         return self.hook("post_bash", tool_response={"stdout": says, "stderr": ""}, **call)
+
+    REASON = "The loop takes most of the time because it adds in Python, so it goes first."
+
+    def one_command(self, change, folder=".", measured=True):
+        """A whole job in which one Bash call changes the program and times it: the change, the start and the end must be right."""
+        w = self.p / folder
+        w.mkdir(exist_ok=True)
+        (w / "app.py").write_text(SLOW)
+        (w / "fast.txt").write_text(FAST)
+        (w / "p.diff").write_text("--- a/app.py\n+++ b/app.py\n@@ -1,%d +1,%d @@\n" % (len(SLOW.splitlines()), len(FAST.splitlines())) + "".join(f"-{x}\n" for x in SLOW.splitlines()) + "".join(f"+{x}\n" for x in FAST.splitlines()))
+        self.perf("make app.py faster")
+        if measured:
+            self.in_folder(w, "python3 app.py")
+        self.assertEqual(self.in_folder(w, change).returncode, 2, "no question before the change")
+        self.says({"type": "text", "text": self.REASON})
+        self.assertEqual(self.in_folder(w, change).returncode, 0)
+        d = trace.folder(self.m)
+        name = (Path(folder) / "app.py").as_posix()
+        self.assertEqual((list(trace.changed_here(d)), trace.versions(d)), ([name], 1))
+        self.assertEqual([(r["key"], r["version"]) for r in trace.rows(d)], [("python3 app.py", 0)] * measured + [("python3 app.py", 1)])
+        out = self.stop("done", again=True)
+        self.assertIn("times better, the same answer", out.stdout + out.stderr)
+        got = json.loads(sorted((self.p / ".perf").glob("mission.json"))[0].read_text())["final_check"]
+        self.assertGreater(got["times_better"], 1.6)
+
+    def test_a_change_and_its_measurement_in_one_command(self):
+        for name, change in {"heredoc": "cat > app.py <<'EOF'\n" + FAST + "\nEOF\npython3 app.py", "sed": "sed -i -e 1,3d -e 's/print(n)/print(sum(range(3000000)))/' app.py && python3 app.py",
+                             "python": "python3 - <<'EOF'\nopen('app.py', 'w').write(open('fast.txt').read())\nEOF\npython3 app.py", "git apply": "git apply p.diff && time python3 app.py"}.items():
+            for folder, measured in ((".", False), ("work", True)):
+                with self.subTest(name, folder=folder):
+                    self.setUp()
+                    if name == "git apply":
+                        subprocess.run(["git", "init", "-q", str(self.p / folder)], check=True)
+                    self.one_command(change, folder, measured)
+
+    def test_a_settings_file_changed_from_a_subfolder_is_a_change_and_no_result(self):
+        w = self.p / "work"
+        (w / "build").mkdir(parents=True)
+        (w / "CMakeLists.txt").write_text("set(FLAGS -O0)\n")
+        (w / "config.json").write_text('{"n": 3000000}')
+        (w / "result.json").write_text("{}")
+        (w / "app.py").write_text("import json\nn = 0\nfor i in range(json.load(open('config.json'))['n']):\n    n += 1\nprint('ok')\nopen('result.json', 'w').write(str(n))\n")
+        self.perf("make work/app.py faster")
+        self.in_folder(w, "python3 app.py")
+        both = """cat > config.json <<'EOF'\n{"n": 3000}\nEOF\ncd build && sed -i s/O0/O3/ ../CMakeLists.txt && cd .. && python3 app.py"""
+        self.assertEqual(self.in_folder(w, both).returncode, 2)
+        self.says({"type": "text", "text": self.REASON})
+        self.in_folder(w, both)
+        d = trace.folder(self.m)
+        self.assertEqual(sorted(trace.changed_here(d)), ["work/CMakeLists.txt", "work/config.json"])
+        self.assertEqual([r["version"] for r in trace.rows(d)], [0, 1])
+        r = self.perfctl("finish", "less work", "--run", "python3 app.py", "--output", "-", "--less", "none")
+        self.assertIn("--build", r.stderr)
+        r = self.perfctl("finish", "less work", "--run", "python3 app.py", "--output", "-", "--less", "none", "--build", "none")
+        self.assertIn("times better", r.stdout, r.stderr)
+
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("g++") and shutil.which("make"), "no CMake")
+    def test_a_build_with_cmake_is_no_change_and_its_flags_are_one(self):
+        rules = "cmake_minimum_required(VERSION 3.5)\nproject(a CXX)\nadd_compile_definitions(WAIT=%d)\nadd_executable(app app.cpp)\n"
+        run = "make 2>&1 | tail -1 && cd .. && time ./build/app"
+        for change in ("cat > CMakeLists.txt <<'EOF'\n" + rules % 1000 + "EOF\ncd build && " + run, "cd build && cmake -DCMAKE_CXX_FLAGS=-DQUICK .. > /dev/null && " + run):
+            with self.subTest(change[:20]):
+                self.setUp()
+                w = self.p / "work"
+                w.mkdir()
+                (w / "app.cpp").write_text("#include <cstdio>\n#include <unistd.h>\nint main() {\n#ifndef QUICK\n  usleep(WAIT);\n#endif\n  puts(\"done\");\n}\n")
+                (w / "CMakeLists.txt").write_text(rules % 200000)
+                self.perf("make work/build/app faster")
+                self.in_folder(w, "mkdir -p build && cd build && cmake .. > /dev/null && " + run)
+                self.assertEqual(self.in_folder(w, change).returncode, 2)
+                self.says({"type": "text", "text": self.REASON})
+                self.assertEqual(self.in_folder(w, change).returncode, 0)
+                d = trace.folder(self.m)
+                self.assertEqual([Path(f).name for f in trace.changed_here(d)], ["CMakeLists.txt" if "cat" in change else "CMakeCache.txt"])
+                self.assertEqual([(r["key"], r["version"]) for r in trace.rows(d)], [("./build/app", 0), ("./build/app", 1)])
+                r = self.perfctl("finish", "wait less", "--less", "none")
+                self.assertIn("faster, and the answer is the same", r.stdout, r.stderr)
+
+    def test_a_command_that_ends_with_an_error_is_on_record_with_its_change(self):
+        (self.p / "app.py").write_text(SLOW)
+        self.perf("make app.py faster")
+        self.bash("python3 app.py")
+        cmd = "python3 write.py; python3 app.py; false"
+        call = {"tool_name": "Bash", "tool_input": {"command": cmd}, "tool_use_id": "f1"}
+        self.hook("pre_bash", **call)
+        (self.p / "app.py").write_text(FAST)
+        self.hook("post_bash", hook_event_name="PostToolUseFailure", error="Exit code 1\n4499998500000", **call)
+        d = trace.folder(self.m)
+        self.assertEqual((list(trace.changed_here(d)), trace.rows(d)[-1]["version"]), (["app.py"], 1))
+
+    def test_finish_compares_with_the_command_that_measured_the_start(self):
+        (self.p / "app.py").write_text(SLOW)
+        (self.p / "env.sh").write_text("export FROM_SETTING=1\n")
+        self.perf("make app.py faster")
+        self.bash(". ./env.sh && python3 app.py")
+        self.edit("app.py", FAST, why=self.REASON)
+        self.edit("app.py", FAST)
+        self.bash(". ./env.sh && python3 app.py")
+        d = trace.folder(self.m)
+        run = trace.command(d)[0]
+        self.assertEqual(run, "bash -c '. ./env.sh && python3 app.py'")
+        r = self.perfctl("finish", "sum", "--run", "python3 -O app.py", "--less", "none")
+        self.assertIn("the original was measured with", r.stderr)
+        r = self.perfctl("finish", "sum", "--run", run, "--output", "result.json", "--less", "none")
+        self.assertIn("no command here was seen writing result.json", r.stderr)
+        self.assertIn("the same", r.stdout, r.stderr)
+
+    def test_a_start_much_better_than_the_first_run_is_doubted(self):
+        d = self.p / "t"
+        d.mkdir()
+        (d / "log.jsonl").write_text(json.dumps({"cmd": "./x", "key": "./x", "version": 0, "changes": 0, "ms": 6600}) + "\n")
+        self.assertIn("6.6 s when Claude first ran it", trace.off_start(d, "./x", 1.3))
+        self.assertIsNone(trace.off_start(d, "./x", 5.0))
+
+    def test_a_function_with_a_time_is_a_part_and_not_the_goal(self):
+        (self.p / "app.py").write_text("def score_all(x):\n    return x\n\n\ndef throughput(x):\n    return x\n")
+        self.perf("make app.py faster")
+        d = trace.folder(self.m)
+        self.bash("python3 mine.py", "score_all: 1.9 s")
+        self.assertNotEqual((self.m.raw().get("slo") or {}).get("outcome_metric"), "score_all")
+        self.assertTrue(trace._a_function(d, "score_all_s", "make it faster"))
+        self.assertFalse(trace._a_function(d, "score_all_s", "make score_all faster"))
+        self.assertFalse(trace._a_function(d, "throughput", "make it faster"))
 
     def test_a_whole_job_from_a_subfolder_with_an_empty_perf_folder_has_one_record(self):
         w = self.p / "work"
