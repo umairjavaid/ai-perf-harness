@@ -148,7 +148,7 @@ def late(d: Path, data: dict, state: tuple[int, int], what: str) -> None:
 # ---- sizes
 
 NO_PART = re.compile(r"(?:^|_)(?:ttft|tpot|itl|e2e|p\d\d\w*|max|min|std\w*|mdev|stdev|variance|largest|longest|smallest|worst|best|peak|any|time_to\w*|time_per\w*|warm_?up\w*|start_?up\w*|boot|cold_start|hits?|miss\w*|rate|ratio|util\w*|usage|used|accura\w*|"
-                     r"errors?|fail\w*|loss|efficien\w*|score|match|speed_?up|duration|elapsed|total|wall|took|real|uptime|trials?|interval|timeout|deadline|target|limit|gain\w*|vs|faster|slower|change[sd]?|confidence|free|available|progress|done|more|within|than|the|is|are|was|about|under|below|above|over|must|should|until|ready|(?:step|iteration|epoch|total|run)_time)(?:_|$)", re.I)  # no part of one whole
+                     r"errors?|fail\w*|loss|efficien\w*|score|match|speed_?up|duration|elapsed|total|wall|took|real|uptime|trials?|interval|timeout|deadline|target|limit|gain\w*|vs|faster|slower|change[sd]?|confidence|free|available|progress|done|more|within|than|the|is|are|was|about|under|below|above|over|must|should|until|ready|at_most|at_least|up_to|(?:step|iteration|epoch|total|run)_time)(?:_|$)", re.I)  # no part of one whole
 MEMORY = re.compile(r"(?:^|_)(?:mem|memory|ram|vram|rss|disk|swap|cache|cpu|gpu|sm)$", re.I)  # a share of these is mostly how full or busy they are
 A_WHOLE = {"step", "iteration", "iter", "epoch", "request", "batch", "job", "query", "call", "user", "sy", "sys", "id", "wa", "st", "ni", "hi", "si", "us"}  # alone: the whole itself, or a column of top and vmstat
 CODE = re.compile(r"\.so\b|::|\.py\b|\w\(|\[[.k]\]")  # names of functions, which any word may be part of
@@ -442,7 +442,7 @@ def without_the_whole(m: Mission, d: Path, rows: list[dict]) -> list[dict]:
     for r in rows:
         if r.get("parts"):
             left = [p for p in r["parts"] if words(p["name"]) not in whole]
-            if len(left) == 1 and len(left) == len(r["parts"]) and left[0]["name"] in (r.get("values") or {}):
+            if len(left) == 1 and len(left) == len(r["parts"]) and left[0]["name"] in (r.get("values") or {}) and "gpu_working_share_pct" not in (r.get("values") or {}):  # one kernel of a GPU profile is a part of the GPU's time
                 left = []
             r = dict({k: v for k, v in r.items() if k != "parts"}, **({"parts": left} if left else {}))
         out.append(r)
@@ -662,6 +662,9 @@ def _layers(d: Path, rows: list[dict]) -> str:
     for name, words in LAYERS.items():
         test = re.compile(rf"(?<![a-z])(?:{words})(?![a-z])", re.I)
         seen[name] = "measured" if test.search(text.replace("-", "_")) else "named" if test.search(whys) else None
+    from . import practices
+    if not practices.accelerated(d):  # no GPU in this job: its layers are not missing
+        seen = {k: v for k, v in seen.items() if v or not k.startswith("GPU")}
     says = lambda how: ", ".join(k for k, v in seen.items() if v == how) or "none"  # noqa: E731
     return f"numbers or commands about: {says('measured')}. Only named in a reason: {says('named')}. **Nothing recognised about**: {says(None)}. Found by words, so take it as a hint"
 

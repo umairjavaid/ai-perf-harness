@@ -323,6 +323,7 @@ CHANGES = re.compile(r"^(?:set|unset|apply|scale|update|patch|edit|create|delete
 
 
 # Programs that change files, packages, processes or settings, whatever their words are.
+PROFILERS = {"ncu", "nv-nsight-cu-cli", "nsys", "rocprof", "rocprofv3", "omniperf", "py-spy", "valgrind"}  # they measure the command after them
 CHANGERS = {"rm", "rmdir", "mv", "cp", "ln", "dd", "tee", "touch", "mkdir", "truncate", "chmod", "chown", "patch", "rsync", "scp", "kill", "pkill", "killall", "systemctl", "service", "sysctl", "tc", "ip",
             "iptables", "mount", "umount", "modprobe", "renice", "cpupower", "swapoff", "swapon", "pip", "pip3", "conda", "apt", "apt-get", "yum", "dnf", "npm", "helm", "terraform", "git"}
 RUN_OTHERS = livecheck.RUNNERS | liveload.LAUNCHERS  # docker exec, ssh, bash -c: what they run stands somewhere behind them
@@ -344,6 +345,10 @@ def _changes(cmd: str) -> bool:
         words, run = [t for t in rest if not t.startswith("-")], {t.rsplit("/", 1)[-1] for t in rest}
     else:
         words, run = [t for t in rest if not t.startswith("-")][:2], {name}
+    if name in PROFILERS and not shellwrite.targets(cmd, "."):
+        return False  # `ncu --set full ./app` chooses what to measure; the program under it runs as it is
+    if name in RUN_OTHERS and (k := next((k for k, x in enumerate(rest) if x.rsplit("/", 1)[-1] in PROFILERS), None)) is not None:
+        return _changes(shlex.join(rest[k:]))  # `perfctl guard ... -- ncu --set full ./app`
     return bool(any(CHANGES.match(w) for w in words) or any(t == "--set" or t.startswith("--set=") for t in rest) or run & CHANGERS
                 or run & {"sed", "perl", "ruby"} and any(re.match(r"-\w*i|--in-place", t) for t in rest) or shellwrite.targets(cmd, "."))
 

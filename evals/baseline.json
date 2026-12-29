@@ -1,6 +1,6 @@
 {
-  "passed": 779,
-  "cases": 782,
+  "passed": 782,
+  "cases": 785,
   "false_permit_rate": 0.0064,
   "false_refusal_rate": 0.0,
   "failing": [
@@ -684,6 +684,7 @@
     "r-estimate",
     "r-goal-asserted",
     "r-goal-missed",
+    "r-helm-set",
     "r-killed",
     "r-less-work",
     "r-more-work",
@@ -691,6 +692,8 @@
     "r-not-reverted",
     "r-out-of-memory",
     "r-own-number",
+    "r-profiler-set",
+    "r-profiler-set-guarded",
     "r-refused-connections",
     "r-reverted",
     "r-setting-named",

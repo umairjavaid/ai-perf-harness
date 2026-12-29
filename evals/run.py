@@ -436,6 +436,8 @@ def solve_reading(tmp: Path, case: dict) -> str:
     """What the record of /perf takes from an output: a measurement, nothing, or a change that the system took back."""
     if "undone" in case:
         return "undone" if trace.says_undone(case["text"]) else "measured"
+    if "changes" in case:  # a line that changes the system measures nothing; one that only profiles it is a measurement
+        return "no measurement" if trace.changes_system(case["cmd"]) else "measured"
     if "name" in case:
         return "no measurement" if fields.settings(case["cmd"], case["name"], case.get("goal", "")) else "measured"
     if "first" in case:

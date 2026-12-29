@@ -170,7 +170,7 @@ There are two ways to work. Both use the same `perfctl`, hooks and record.
 | Agents | 39, and 4 division leads, all called through one entry, `specialist` | `roles/`, generated from `spec/roster.json` |
 | Skills: the method and the domain playbooks | 45 | `skills/` |
 | Scenario guides | 56, and a method for any other problem | `spec/scenarios.json` |
-| Quick-win checklist | 109 items | `spec/checklist.json` |
+| Quick-win checklist | 122 items | `spec/checklist.json` |
 | Slash commands | 11 | `commands/` |
 | Hooks | 11 scripts on 8 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules | 8 files | `rules/aiperf/` |

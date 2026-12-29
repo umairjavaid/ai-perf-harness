@@ -2037,7 +2037,7 @@ def stop(m: Mission, session: str | None, text: str, again: bool, transcript: st
         if names and _once(d, "steps"):
             whole = os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk")  # a program that called Claude Code gets only the last message
             ask = ("aiperf: the record of this job still lacks steps that only you can tell. Write one line for each, true and specific to this job, also when it does not apply or could not be measured, with the reason: "
-                   + steps.request(names) + ". ")
+                   + steps.request(names, not practices.accelerated(d)) + ". ")
             lines_only = ask + ("Write your whole answer to the user again with these lines at its end." if whole else "The user has your answer already: reply with these lines only.")
             ask += "Put these lines at the end."
             if _program(d):

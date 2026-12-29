@@ -132,7 +132,7 @@ def candidates(text: str, beside: str = "", most: int = 3, ai: bool = True, seve
     """The cards to choose from when none is sure: the nearest ones to the part's name, then to the goal. Only those that can be about the job (`fits`)."""
     by = {s["id"]: s for s in load()["scenarios"]}
     ok = lambda rows: [r["id"] for r in rows if fits(by[r["id"]], ai, several, serves) and (serves or by[r["id"]]["id"] not in SERVICE)]  # noqa: E731
-    part, goal = ok(_scores(text, beside, failures=False)), ok(_scores(beside, failures=False))
+    part, goal = ok(_scores(text, beside, failures=False)), ok(_scores(beside))  # a part of the time is no failure, but the user's words may name one
     near = part[:1] + goal[:1] + part[1:2] + goal[1:]  # the best for the part and the best for the goal, then the rest
     return [by[k] for k in dict.fromkeys(near)][:most]
 

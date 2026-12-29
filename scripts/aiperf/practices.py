@@ -63,6 +63,15 @@ def _gpu(d: Path, cmds: list[str]) -> bool:
     return gpu_here() or not trace._program(d) and bool(GPU.search(" ".join([_goal(d), *cmds])))
 
 
+def accelerated(d: Path) -> bool:
+    """Does this job concern a GPU or an AI library: by the goal, the commands, the project's code, or a profile of the GPU on record. An ordinary program is told nothing about GPUs (D-042)."""
+    rows = trace.rows(d)
+    if any(k.startswith("gpu_") and k.endswith("_share_pct") for r in rows for k in r.get("values") or {}) or (d / "gpu-profile.json").exists():
+        return True
+    code = "\n".join(_code(d, trace.versions(d)).values()) if (d / "v000.json").exists() else ""
+    return bool(settings.AI.search(" ".join([_goal(d), *(r["cmd"] for r in rows), code])))
+
+
 def _goal(d: Path) -> str:
     return str((read_json(d / "begun.json") or {}).get("goal") or "")
 
@@ -243,7 +252,7 @@ def evaluate(m: Mission, d: Path, rows: list[dict], told) -> list[dict]:
     if blind:
         put("timing", "missing", f"{', '.join(blind[:4])} reads the clock around GPU work, and AIPERF found no line in it that waits for the GPU")
     elif clocks:
-        put("timing", "done", how=f"{', '.join(list(clocks)[:4])} has lines that wait for the GPU. Found by words: whether they stand in the right place is not known")
+        put("timing", "done", how=f"{', '.join(list(clocks)[:4])} has lines that wait for the GPU. Found by words: whether they stand in the right place, and whether the first runs are left out as warm-up, is not known")
     else:
         put("timing", "not_applicable", "the time is that of the whole command" if metric == trace.WALL else "AIPERF found no program here that times GPU work itself")
 
@@ -327,5 +336,7 @@ def table(doc: dict) -> list[str]:
             loose = (ev.get("figures") or {}).get("not_measured")
             shown = ". ".join(str(v) for v in (x.get("reason"), ev.get("how") or "; ".join(ev.get("measured") or [])) if v)
             L.append(f"| {by[x['practice']]['title']} | {'**missing**' if x['state'] == 'missing' else x['state'].replace('_', ' ')} | {proof._cell(shown, 400)}" + (f" **Not backed by a measurement: {', '.join(loose[:6])}**" if loose else "") + f" | {by[x['practice']]['chapters']} |")
-    rest = [by[x["practice"]]["title"].lower() for x in got if x["state"] == "not_applicable" and x["by"] != "claude"]
+    gpu = lambda name: re.search(r"\bgpus?\b|\bkernel\b", by[name]["title"], re.I)  # noqa: E731
+    plain = doc.get("plain")  # an ordinary program: the practices about GPUs are not even named
+    rest = [by[x["practice"]]["title"].lower() for x in got if x["state"] == "not_applicable" and x["by"] != "claude" and not (plain and gpu(x["practice"]))]
     return L + ["", f"Does not apply here: {'; '.join(rest)}." if rest else "", ""]

@@ -13,7 +13,7 @@ As a plugin, the commands carry its name: `/aiperf:perf`, `/aiperf:perf-status` 
 | Slash commands | 11 commands | `commands/` |
 | Hooks | 11 hook scripts on 8 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules | 8 rule files; only `always.md` is loaded in every session, the team routes read the others | `rules/aiperf/` |
-| Quick-win checklist | 109 items | `spec/checklist.json` |
+| Quick-win checklist | 122 items | `spec/checklist.json` |
 | Scenario cards | 56 scenarios and a general method | `spec/scenarios.json` |
 | State engine | `perfctl` | `scripts/perfctl.py`, `scripts/aiperf/` |
 | Hand-off and recipe schemas | 8 | `schemas/` |

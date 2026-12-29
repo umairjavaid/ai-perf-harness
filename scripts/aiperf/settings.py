@@ -45,6 +45,7 @@ SIGNS = {  # messages of the tools that point to one field, when the name of the
     "compile": r"\bRecompiling function\b|\bGraph break\b|recompile_limit",
     "network": r"\bNCCL (?:WARN|INFO) .*(?:NET/Socket|timeout|Timeout)|\bProcessGroupGloo\b",
 }
+STRAGGLER = re.compile(r"\bstraggl\w*|\bslow(?:est)? (?:rank|gpu|node|worker)s?\b|\b(?:one|a single|a) (?:rank|worker)\b[^.\n]{0,30}\bslow\w*|\b(?:rank|gpu|node) \d+ (?:is|was) (?:slow\w*|behind)", re.I)
 ENGINES = ("vllm", "sglang", "tensorrt-llm", "triton inference", "llama.cpp", "ollama", "torchserve")
 INSTEAD = {"numa-pinning": "MULTI_NUMA", "gpu-persistence": "GPU_PERSISTENCE_OFF", "thp-setting": "THP_ALWAYS"}  # items that the reading of the machine answers: shown by the finding, or not at all
 HOST = {"CPU_GOVERNOR", "THP_ALWAYS", "GPU_PERSISTENCE_OFF", "POWER_SAVER"}
@@ -155,8 +156,10 @@ def show(m: Mission, d: Path, row: dict, part: str | None, text: str = "") -> st
         write_json(d / SHOWN, {"at": now_iso(), "off": "no GPU and no AI library is named", "shown": [], "already": []})
         return None
     fits = of_gpu[1] if of_gpu else field(part) if part else set()
-    if not fits and part and (sign := next((k for k, find in SIGNS.items() if re.search(find, said, re.I)), None)):
-        fits = {sign}  # a name that says nothing about its field, beside a message that does
+    if part and not doc and STRAGGLER.search(said):
+        fits = fits | {"wait"}  # one rank, GPU or node behind the others: the waiting of the rest is the field too
+    if not fits and (sign := next((k for k, find in SIGNS.items() if re.search(find, said if part and not doc else text[:20000], re.I)), None)):
+        fits = {sign}  # a name that says nothing about its field, beside a message that does; later only what this command printed
     if doc and not fits:  # a tool's own numbers, not a part of the time
         part = None
     if KERNEL.search(code) and fits & {"compute"}:
