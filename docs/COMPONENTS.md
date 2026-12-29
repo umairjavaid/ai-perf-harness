@@ -74,7 +74,7 @@ On a job that names a GPU or an AI library, `scripts/aiperf/settings.py` reads t
 
 ## What comes from the book, and when
 
-Once a command printed the sizes of parts, code names one or two guides, each with its specialist: the nearest to the largest part and the nearest to the user's words. Only guides that can be about the job come up: none about GPUs for a program that names no GPU or AI library, none about several GPUs for one, none about requests for a program that serves none (D-042). After two changes in a row without a gain it writes out the call of one specialist. Each comes once in a job. The names of parts are weak evidence, so Claude decides whether a guide fits. The report says which guides and specialists were shown and which were used.
+Once a command printed the sizes of parts, code names one or two guides, each with its specialist: the nearest to the largest part and the nearest to the user's words. Only guides that can be about the job come up: none about GPUs for a program that names no GPU or AI library, none about several GPUs for one, none about requests for a program that serves none (D-042). On a system reached through commands its program is not here, so only what the words say excludes a guide. After two changes in a row without a gain it writes out the call of one specialist. Each comes once in a job. The names of parts are weak evidence, so Claude decides whether a guide fits. The report says which guides and specialists were shown and which were used.
 
 ## Where a job is asked
 

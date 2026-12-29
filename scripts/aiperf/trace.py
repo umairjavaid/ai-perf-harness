@@ -835,9 +835,12 @@ def _kind_of_job(m: Mission, d: Path) -> tuple[bool, bool, bool]:
     """(does the job name a GPU or an AI library, does it run on several GPUs or machines, does it answer requests), by the same words that decide which settings and practices apply (D-041, D-042)."""
     from . import practices, settings
     goal, cmds = (read_json(d / "begun.json") or {}).get("goal") or "", " ".join(r["cmd"] for r in rows(d))
-    code = settings._source(d) if not nudge._no_program(m) else ""
+    system = nudge._no_program(m)  # its program is not here, so what the words do not say excludes nothing
+    code = settings._source(d) if not system else ""
     about = f"{goal} {cmds}"
-    return bool(settings.AI.search(f"{about} {code}")), bool(practices.MANY.search(about)), bool(practices.SERVES.search(about) or practices.LOAD.search(cmds))
+    one = re.search(r"\b(?:one|a single|single|1)\s?(?:x\s?)?(?:[\w-]+ )?gpu\b", about, re.I)
+    return (bool(settings.AI.search(f"{about} {code}")) or system, bool(practices.MANY.search(about)) or system and not one,
+            bool(practices.SERVES.search(about) or practices.LOAD.search(cmds)) or system)
 
 
 def _from_the_book(m: Mission, d: Path, row: dict, stuck: bool) -> str | None:

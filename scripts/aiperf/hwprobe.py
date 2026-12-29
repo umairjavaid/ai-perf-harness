@@ -536,7 +536,7 @@ def findings(inv):
     fast = [n for n in (inv.get("network") or {}).get("nics", []) if not n.get("virtual") and (n.get("speed_mbps") or 0) >= 25000 and n.get("mtu") and n["mtu"] < 4000]
     if fast:
         add("MTU_SMALL", "info", f"Fast network card {fast[0]['name']} ({fast[0]['speed_mbps'] // 1000} Gb/s) uses MTU {fast[0]['mtu']}: for traffic between nodes jumbo frames are common (a change of the network, needs the user's yes; book ch. 3).")
-    if mem.get("swap_total_gb", 0) and mem.get("swap_total_gb", 0) - mem.get("swap_free_gb", 0) > 1:
+    if mem.get("swap_total_gb") and mem.get("swap_free_gb") is not None and mem["swap_total_gb"] - mem["swap_free_gb"] > 1:
         add("SWAP_IN_USE", "warn", f"{round(mem['swap_total_gb'] - mem['swap_free_gb'], 1)} GB of swap is in use: pages of a job may come from disk (book ch. 3).")
     for fs in inv.get("storage", {}).get("filesystems", []):
         if fs["free_gb"] < 20:

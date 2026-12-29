@@ -261,12 +261,12 @@ def lacking(m: Mission, names: tuple, session: str | None = None) -> list[str]:
     return [x["step"] for x in evaluate(m, session)["steps"] if x["step"] in names and x["state"] == "missing"]
 
 
-PLAIN = {"goodput": "the useful share of the time and what the rest waits for (from a profile or from timers around the phases)"}
+ASK_PLAIN = {"goodput": "the useful share of the time and what the rest waits for (from a profile or from timers around the phases)"}
 
 
 def request(names: list[str], plain: bool = False) -> str:
     """The question for what is missing. `plain`: an ordinary program, which is asked nothing about GPUs."""
-    return "; ".join(f"`{k}:` {(PLAIN.get(k) if plain else None) or ASK.get(k) or practices.ASK[k]}" for k in names)
+    return "; ".join(f"`{k}:` {(ASK_PLAIN.get(k) if plain else None) or ASK.get(k) or practices.ASK[k]}" for k in names)
 
 
 def following(m: Mission) -> dict:
