@@ -2049,6 +2049,8 @@ def _in_record(argv: list, m: Mission) -> None:
         cmd = shlex.split(best) if best else []
     if not cmd:
         sys.exit(f"perfctl {name}: give the command: perfctl {name} -- <command>")
+    if name == "profile" and opt.get("device") == "gpu":
+        return _profile_the_gpu(m, cmd, opt)
     run = inrecord.profiled(cmd) if name in ("profile", "where") else cmd
     if run is None:
         sys.exit(f"perfctl {name}: this times the functions of a Python program. For another one use its own profiler, `perf record` and `perf report`, or timers around its phases that print `<part>: <seconds> s`; "
@@ -2089,6 +2091,40 @@ def _in_record(argv: list, m: Mission) -> None:
             print("Own time of each function (tottime) in the main process; the profiler slows small functions down. Other processes and threads are not in it.")
     except guard.GuardRefused as e:
         sys.exit(f"perfctl {name}: refused: {e}")
+
+
+def _profile_the_gpu(m: Mission, cmd: list, opt: dict) -> None:
+    """A short sample of a GPU program under the guard: how long the GPU works, copies and waits, and its largest kernels. A try that fails is on record too, so the work can go on."""
+    import subprocess
+    from aiperf import gpuprofile, platforms, steps
+    if preflight.needs_inventory(m):
+        write_json(preflight.inventory_path(m), hwprobe.probe())
+    inv, d = read_json(preflight.inventory_path(m)) or {}, trace.folder(m)
+    memory = float(opt.get("memory-gb") or max(round((inv.get("memory") or {}).get("available_gb", 2) * 0.5, 1), 0.5))
+    with contextlib.suppress(Exception):
+        opt.setdefault("vram-gb", str(round(0.95 * platforms.for_inventory(inv).guard_limits(inv, 0)["vram_cap_gb"], 2)))
+    limits = {"memory_gb": memory, "cpus": None, **({"vram_gb": float(opt["vram-gb"])} if opt.get("vram-gb") else {})}
+
+    def run(argv: list, seconds: float) -> tuple:
+        pf = preflight.check(m, {"device": "gpu", "limits": limits, "ports": [], "command": argv})
+        if not pf["ok"]:
+            raise guard.GuardRefused("; ".join(pf["failures"]))
+        g = guard.run(argv, pf["budget"], env=jobenv.build(None, _budget_env(pf)), timeout=float(opt.get("timeout") or 150 + 2 * seconds))
+        killed = g["guard"]["killed"]
+        return (f"stopped by the guard: {killed}" if killed else g["returncode"]), (g["stdout"] or "")[-3000:] + "\n" + (g["stderr"] or "")[-3000:]
+    doc, why = None, ""
+    try:
+        doc, why = gpuprofile.take(cmd, m.root / "profiles" / "gpu", run)
+    except (guard.GuardRefused, OSError, subprocess.SubprocessError) as e:
+        why = str(e)
+    why = redact.clean(why)
+    gpuprofile.note(d, doc, why)
+    if doc is None:
+        steps.tell(d, "goodput", f"not measured: no profile of the GPU could be taken: {why[:400]}", "not_measured", "command")
+        sys.exit(f"perfctl profile: no profile of the GPU could be taken: {why}. That is on record, and the first change is free now. If the reason is easy to repair, repair it and run this again; otherwise time the parts of the program")
+    from aiperf import goodput
+    print(goodput.text(doc))
+    print(f"A sample of at most {doc['sampled_s']} s by {doc['from']}, kept in {doc['file']}. Profilers slow a program down, so take no total from it. One kernel that is large and not understood: Nsight Compute on that kernel only.")
 
 
 def cmd_mechanism(a, m):

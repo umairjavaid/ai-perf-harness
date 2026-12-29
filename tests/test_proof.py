@@ -5,13 +5,14 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from test_trace import FAST, ROOT, SLOW, Base, p95
 
-from aiperf import fields, figures, nudge, outputs, proof, steps, trace
+from aiperf import fields, figures, goodput, nudge, outputs, proof, steps, trace
 from aiperf.state import read_json
 
 PROFILE = """         1200 function calls in 3.200 seconds
@@ -1257,6 +1258,134 @@ class TroubleTest(ProofBase):
         self.assertIn("Not written down whole", self.report())
 
 
+class GpuProfileTest(ProofBase):
+    """A program that uses the GPU gets one real profile before its first change; nothing else is held up by it."""
+    TRAIN = "import model\nmodel.run()\n"
+    MODEL = "import time\nDEVICE = 'cuda'\n\n\ndef run():\n    time.sleep(0.05)\n    print('step_ms: 50')\n"
+    WHY = "The batch loading goes first because the GPU waits for it most of the time."
+
+    def setUp(self):
+        super().setUp()
+        self.bin = self.p.parent / "bin"
+        self.bin.mkdir()
+        (self.bin / "nvidia-smi").write_text(f"#!{sys.executable}\nimport sys\nV = {{'index': 0, 'name': 'A GPU', 'memory.total': 8000, 'memory.used': 100, 'memory.free': 7900, 'temperature.gpu': 40, 'display_active': 'Disabled'}}\n"
+                                             "q = next((a.split('=')[1] for a in sys.argv if a.startswith('--query-gpu=')), None)\nprint(', '.join(str(V.get(k, 'N/A')) for k in q.split(',')) if q else '')\n")
+        (self.bin / "nvidia-smi").chmod(0o755)
+        self.env = dict(self.env, PATH=f"{self.bin}:{self.env.get('PATH') or os.environ['PATH']}", AIPERF_TOOLS_DIR=str(self.p.parent / "none"))
+        (self.p / "train.py").write_text(self.TRAIN)
+        (self.p / "model.py").write_text(self.MODEL)
+
+    def tool(self, name, text):
+        (self.bin / name).write_text(f"#!/bin/bash\n{text}\n")
+        (self.bin / name).chmod(0o755)
+
+    def nsys(self, sql):
+        """A stand-in: `profile` runs the program and writes a report, `export` writes the tables."""
+        (self.bin / "tables.sql").write_text(sql)
+        self.tool("nsys", 'if [ "$1" = profile ]; then\n  while [ "$1" != -o ]; do shift; done\n  echo rep > "$2.nsys-rep"; shift 2; "$@"; exit 143\nfi\n'
+                          f"python3 -c \"import sqlite3,sys; d=sqlite3.connect(sys.argv[1]); d.executescript(open('{self.bin}/tables.sql').read()); d.commit()\" \"$5\"")
+
+    KERNELS = ("create table StringIds(id, value); insert into StringIds values (1, 'conv2d'), (2, 'cudaMemcpy'); create table CUPTI_ACTIVITY_KIND_KERNEL(deviceId, start, end, shortName);"
+               "insert into CUPTI_ACTIVITY_KIND_KERNEL values (0, 700000000, 1000000000, 1); create table CUPTI_ACTIVITY_KIND_RUNTIME(nameId, start, end); insert into CUPTI_ACTIVITY_KIND_RUNTIME values (2, 0, 600000000);")
+
+    def test_the_first_change_waits_for_a_profile_that_one_command_takes(self):
+        self.nsys(self.KERNELS)
+        self.perf("make train.py faster")
+        self.bash("python3 train.py")
+        r = self.edit("model.py", self.MODEL.replace("0.05", "0.01"), why=self.WHY)
+        self.assertEqual(r.returncode, 2)
+        go = re.search(r"`(python3 \S+ profile --device gpu -- python3 train.py)`", r.stderr)
+        self.assertTrue(go, r.stderr)
+        self.assertNotIn("0.01", (self.p / "model.py").read_text())
+        out = self.bash(go.group(1))
+        got = subprocess.run(["bash", "-c", go.group(1)], cwd=self.p, env=self.env, capture_output=True, text=True)
+        self.assertIn("gpu_working_share_pct=30.0", got.stdout, got.stderr)
+        self.assertIn("conv2d: 0.3 s", got.stdout)
+        self.assertIn("by Nsight Systems", got.stdout)
+        r = self.edit("model.py", self.MODEL.replace("0.05", "0.01"))
+        self.assertNotIn("uses the GPU, and no profile", r.stderr)
+
+    def test_a_try_that_fails_lets_the_change_through_and_stands_in_the_record(self):
+        self.perf("make train.py faster")
+        self.bash("python3 train.py")
+        self.assertIn("uses the GPU", self.edit("model.py", self.MODEL + "\n", why=self.WHY).stderr)
+        r = subprocess.run([sys.executable, f"{ROOT}/scripts/perfctl.py", "profile", "--device", "gpu", "--", "python3", "train.py"], cwd=self.p, env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("no profile of the GPU could be taken: the PyTorch profiler wrote no trace", r.stderr)
+        self.assertNotIn("uses the GPU, and no profile", self.edit("model.py", self.MODEL + "\n").stderr)
+        step = next(x for x in steps.evaluate(self.m)["steps"] if x["step"] == "goodput")
+        self.assertEqual(step["state"], "not_measured")
+        self.assertIn("PyTorch profiler", step["reason"])
+
+    def test_the_pytorch_profiler_takes_the_sample_without_nsight_systems(self):
+        (self.p / "torch").mkdir()  # a stand-in: it writes one kernel when it is told to end
+        (self.p / "torch/__init__.py").write_text("from . import cuda\n")
+        (self.p / "torch/cuda.py").write_text("on = [False]\nis_available = lambda: True\nis_initialized = lambda: on[0]\nsynchronize = lambda: None\n")
+        (self.p / "torch/profiler.py").write_text("import json, time\n\n\nclass ProfilerActivity:\n    CPU, CUDA = 0, 1\n\n\nclass profile:\n    def __init__(self, activities):\n        pass\n\n    def __enter__(self):\n        self.t = time.time()\n\n"
+                                                  "    def __exit__(self, *a):\n        self.t = time.time() - self.t\n\n    def export_chrome_trace(self, out):\n        us = self.t * 1e6\n"
+                                                  "        json.dump({'traceEvents': [{'ph': 'X', 'cat': 'cpu_op', 'name': 'load', 'ts': 0, 'dur': us}, {'ph': 'X', 'cat': 'kernel', 'name': 'relu', 'ts': 0, 'dur': us / 4, 'args': {'device': 0}}]}, open(out, 'w'))\n")
+        (self.p / "train.py").write_text("import sys, time, torch\nif __name__ == '__main__':\n    torch.cuda.on[0] = True\n    for _ in range(int(sys.argv[1])):\n        time.sleep(0.05)\n")
+        env = dict(self.env, PYTHONPATH=str(self.p))
+        for steps_, most in (("10", "20"), ("400", "1")):  # one that ends by itself, and one that is stopped
+            out, t = self.p / "t.json", time.time()
+            r = subprocess.run([sys.executable, f"{ROOT}/scripts/aiperf/torchtrace.py", str(out), most, "train.py", steps_], cwd=self.p, env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertLess(time.time() - t, 10)
+            self.assertEqual(goodput.read(out)["gpu_working_share_pct"], 25.0)
+            out.unlink()
+        self.perf("make train.py faster")
+        self.bash("python3 train.py 10", "done")
+        self.env["PYTHONPATH"] = str(self.p)
+        r = subprocess.run([sys.executable, f"{ROOT}/scripts/perfctl.py", "profile", "--device", "gpu", "--", "python3", "train.py", "10"], cwd=self.p, env=self.env, capture_output=True, text=True)
+        self.assertIn("by PyTorch profiler", r.stdout, r.stderr)
+        self.bash("python3 perfctl.py profile --device gpu -- python3 train.py 10", r.stdout)
+        now = {x["step"]: x for x in steps.evaluate(self.m)["steps"]}
+        self.assertEqual((now["goodput"]["state"], now["split"]["state"]), ("done", "done"), now["split"])
+
+    def test_a_missing_right_is_quoted_and_not_tried_again(self):
+        from aiperf import gpuprofile
+        ran = []
+
+        def run(argv, seconds):
+            ran.append(argv[:2])
+            (self.p / "x.nsys-rep").write_text("rep")
+            (self.p / "x.sqlite").write_bytes(b"{}")
+            return 0, "Processing events...\nCUPTI_ERROR_INSUFFICIENT_PRIVILEGES: ask your administrator\n"
+        self.nsys("")
+        with mock.patch.dict(os.environ, {"PATH": self.env["PATH"]}):
+            doc, why = gpuprofile.take(["./a.out"], self.p / "x", run)
+        self.assertIsNone(doc)
+        self.assertIn("CUPTI_ERROR_INSUFFICIENT_PRIVILEGES: ask your administrator", why)
+        self.assertEqual(len(ran), 2)  # one sample and one export
+
+    def test_it_is_asked_three_times_at_most(self):
+        self.perf("make train.py faster")
+        self.bash("python3 train.py")
+        said = ["uses the GPU, and no profile" in self.edit("model.py", self.MODEL + "\n", why=self.WHY).stderr for _ in range(5)]
+        self.assertEqual(said, [True, True, True, False, False])
+
+    def test_other_work_is_not_held_up(self):
+        (self.p / "plain.py").write_text(SLOW)
+        self.perf("make plain.py faster")
+        self.bash("python3 plain.py")
+        self.assertNotIn("uses the GPU", self.edit("plain.py", FAST, why=self.WHY).stderr)  # a CPU program on a machine with a GPU
+        self.setUp()
+        (self.bin / "nvidia-smi").unlink()
+        self.perf("make train.py faster")
+        self.bash("python3 train.py")
+        self.assertNotIn("uses the GPU", self.edit("model.py", self.MODEL + "\n", why=self.WHY).stderr)  # no GPU here
+        self.setUp()
+        self.perf("p95 latency must be under 200 ms")
+        self.bash("./ctl bench --device cuda --json", p95(400))
+        self.assertNotIn("uses the GPU", self.bash("./ctl set pool 8", "ok", why=self.WHY).stderr)  # a system reached through commands
+        self.setUp()
+        (self.p / "prof.py").write_text("import torch.profiler\nimport model\n")
+        self.perf("make train.py faster")
+        self.bash("python3 train.py")
+        self.bash("python3 prof.py", "conv2d 30 ms")
+        self.assertNotIn("uses the GPU", self.edit("model.py", self.MODEL + "\n", why=self.WHY).stderr)  # Claude took one itself
+
+
 class GoodputTest(ProofBase):
     def trace_file(self, name, busy):
         x = lambda cat, n, a, b, **k: {"ph": "X", "cat": cat, "name": n, "ts": a, "dur": b - a, "args": k}  # noqa: E731
@@ -1386,6 +1515,8 @@ class ReviewTest(ProofBase):
         self.assertIn("not seen with this unit: 150 GB (`bench`)", figures.note(got)[0])
         self.assertEqual(figures.check(d, "in all 9.7 GB")["not_measured"], ["9.7 GB"])
         figures.printed(d, "step breakdown over 50 steps (ms):\nrank  fwd+bwd  data_wait  total  (world size 1)\nr0    2688.4   4546.9     7591.1", "prof")
+        figures.printed(d, "#       size    count   type   time(us)  algbw(GB/s)  busbw(GB/s)\n  1048576  524288   bf16     812.0       90.10       181.05", "nccl")
+        self.assertEqual(figures.check(d, "181 GB/s in 812 us")["printed"], {"181 GB/s": "nccl", "812 us": "nccl"})
         self.assertEqual(figures.check(d, "7,591 ms and about 4.5 s")["printed"], {"7,591 ms": "prof", "about 4.5 s": "prof"})
         figures.printed(d, "step   mean (ms)\nforward   4546.9\nttft_seconds p50=0.05 p99=0.116\ntpot_seconds p99=0.0094\nqueue 0.6 ms\nread 364.02 GB/s", "more")
         self.assertEqual(figures.check(d, "about 4.5 s, 116 ms, 9.4 ms, about 0.6 ms, 364 GB/s, micro-batch 2 x 8 devices at 100% MFU").get("not_measured"), None)
@@ -1510,7 +1641,7 @@ class ReviewTest(ProofBase):
                 self.assertEqual([x[0] for x in got], ["void"])
                 self.assertRegex(self.report(), "not the same work as at the start: .*" + re.escape(why))
         for text in ("errors: 0\nerror: none", "retry policy: on error, back off", '{"error": null}', "error: 0.01"):
-            self.assertEqual(trace.trouble(text), {}, text)
+            self.assertEqual(trace.signs_of_failure(text), {}, text)
         self.setUp()  # a faster system serves more in the same time, and queries that are no longer needed are the gain itself
         got = self.job(self.P95, (self.B, out(400, {"requests": 1000, "db_queries": 900})), ("./ctl set pool 8", "ok"), (self.B, out(180, {"requests": 2200, "db_queries": 10})))
         self.assertEqual(got, [("accept", "p95_ms", 180)])
@@ -1518,6 +1649,18 @@ class ReviewTest(ProofBase):
     def test_another_command_that_contradicts_a_change(self):
         got = self.job(self.P95, (self.B, self.p95(400)), ("./ctl set pool 8", "p95_ms 400 -> 150"), ("./ctl stats --json", self.p95(420)))
         self.assertEqual([x[0] for x in got], ["void"])
+
+    def test_a_row_of_a_profile_that_covers_little_is_not_the_largest_part(self):
+        table = ("   1200 function calls in 0.812 seconds\n\n   ncalls  tottime  percall  cumtime  percall filename:lineno(function)\n     4000    0.019    0.000    0.019    0.000 {method 'lower' of 'str' objects}\n"
+                 "        1    0.012    0.012    0.800    0.800 app.py:3(run)\n")
+        self.perf("p95 latency must be under 200 ms")
+        self.bash("python3 -m cProfile -s tottime app.py | head -20", table)
+        self.assertEqual(proof._sized(trace.rows(trace.folder(self.m)), 9, 0), ([], []))
+        self.bash("python3 phases.py", "read: 0.10 s\nsort: 0.18 s\nwrite: 0.11 s")
+        self.bash("python3 -m cProfile -s tottime app.py | head -20", table)
+        self.assertEqual(proof._sized(trace.rows(trace.folder(self.m)), 9, 0)[0][0]["name"], "sort")
+        self.bash("python3 -m cProfile -s tottime other.py | head -20", table.replace("0.019    0.000    0.019", "0.619    0.000    0.619"))
+        self.assertIn("lower", proof._sized(trace.rows(trace.folder(self.m)), 9, 0)[0][0]["name"])
 
     def test_a_timer_outside_the_project_comes_along(self):
         away = self.p.parent / "timers"

@@ -361,7 +361,8 @@ def before(m: Mission, data: dict) -> str | None:
         system = not outputs.only_says(cmd.split()) and changes_system(cmd)
         at = data.get("cwd") or "."
         files = [] if system else [p for p in dict.fromkeys([*shellwrite.targets(cmd, at), *_patched(cmd, at), *_new_options(cmd, at)]) if _is_program(m, p)]
-        why = proof.reason(d, data, _state(d), "system" if system else "file", cmd[:300] if system else ", ".join(p.name for p in files), _first_steps(m, d, data)) if system or files else None
+        why = _gpu_first(m, d, data) if files and not system else None
+        why = why or proof.reason(d, data, _state(d), "system" if system else "file", cmd[:300] if system else ", ".join(p.name for p in files), _first_steps(m, d, data)) if system or files else None
         if why:
             return why
     note_mine(m, shellwrite.targets(cmd, data.get("cwd") or "."))  # one that runs in the background writes later
@@ -414,7 +415,20 @@ def before_edit(m: Mission, data: dict, p: Path) -> str | None:
     d = folder(m)
     if d is None or not flags.on("proof") or data.get("agent_id") or not _is_program(m, p):
         return None
-    return proof.reason(d, data, _state(d), "file", p.name, _first_steps(m, d, data))
+    return _gpu_first(m, d, data) or proof.reason(d, data, _state(d), "file", p.name, _first_steps(m, d, data))
+
+
+def _gpu_first(m: Mission, d: Path, data: dict) -> str | None:
+    """A program that uses the GPU gets one real profile before its first change."""
+    from . import gpuprofile
+    if _state(d) != (0, 0) or (nudge.watched(data.get("session_id")) or {}).get("live"):
+        return None
+    try:
+        cmd = command(d)[0]
+        return gpuprofile.before_the_first_change(snapshot.project(m), d, rows(d), cmd, ran_in(m, d, cmd) if cmd else ".", nudge.PERFCTL)
+    except (OSError, ValueError, KeyError) as e:  # it must not disturb the work
+        trouble(m, "asking for a profile of the GPU", e)
+        return None
 
 
 def _first_steps(m: Mission, d: Path, data: dict):
@@ -563,7 +577,7 @@ REFUSED = re.compile(r"\bECONN(?:REFUSED|RESET|ABORTED)\b|\bconnection (?:refuse
 NOT_REAL = re.compile(r"[\"']?\b(?:simulated|simulation|dry[_ -]?run|estimated|mocked)[\"']?\s*[:=]\s*(?:true|yes)\b", re.I)
 
 
-def trouble(text: str) -> dict:
+def signs_of_failure(text: str) -> dict:
     """{kind: the words} where a run that ended well says that something in it failed, or that nothing real ran."""
     errors = [x.group().strip() for x in AN_ERROR.finditer(text) if not x.group().lstrip().startswith("Traceback") and re.search(r":\s*[A-Za-z]", x.group()) and not MISSED.search(x.group()) and not re.search(r":\s*(?:none|no|null|false)\b", x.group(), re.I)]
     failed = [x.group().strip() for x in REFUSED.finditer(text)] + errors
@@ -742,7 +756,7 @@ def after(m: Mission, data: dict) -> str | None:
         row.pop("line_ms", None)
         if ran.group(1) == "measure" and found.get("median_wall_s"):
             row["ms"] = round(found["median_wall_s"]["value"] * 1000)
-    if not change and found and (bad := trouble(nudge.said(result)[:200000])):
+    if not change and found and (bad := signs_of_failure(nudge.said(result)[:200000])):
         row["trouble"] = {k: likely(v) for k, v in bad.items()}
     if broke:  # its time says nothing about the program
         row["broke"] = True
@@ -1283,7 +1297,8 @@ def disagrees(m: Mission, d: Path, times: float | None, cmd: str | None) -> str 
     if x <= 0 or y <= 0:
         return None
     own = y / x if rate else x / y
-    if max(own, times) <= 4 / 3 * min(own, times):
+    kind_, size = fields._size(max(x, y), what, ((a.get("values") or {}).get(what) or {}).get("unit"))
+    if max(own, times) <= (2 if kind_ == "time" and size < 0.5 else 4 / 3) * min(own, times):  # single runs of a fraction of a second vary more
         return None
     return f"Claude's own runs of `{proof.short(a['key'], 160)}` went from {x:.4g} to {y:.4g} ({what}), {own:.3g} times, and the comparison in turn found {times:.3g} times. They differ by more than a third" + (": the program varies or its own runs had other conditions. The comparison in turn is the better evidence, and the size of the gain is less sure" if min(own, times) > 1.05 else ", so do not take either as proven")
 
@@ -1879,6 +1894,9 @@ def uneven(m: Mission) -> str | None:
     """One kept version, timed in turn twice: when the two gains are far apart, the machine was too uneven for the size."""
     led, times = [r for r in m.ledger() if r["verdict"] == "accept"], (m.raw().get("final_check") or {}).get("times_better")
     if len(led) != 1 or not times or not led[0].get("after") or not led[0].get("before"):
+        return None
+    of, moved = fields._size(abs(led[0]["after"] - ((m.raw().get("final_check") or {}).get("best") or led[0]["after"])), (m.raw().get("slo") or {}).get("outcome_metric") or "", (m.raw().get("slo") or {}).get("unit"))
+    if of == "time" and moved < 0.01:  # a few milliseconds are the start of a process, whatever the ratio
         return None
     one_ = max(led[0]["before"], led[0]["after"]) / min(led[0]["before"], led[0]["after"])
     return f"the comparison of this version found {one_:.3g} times, and the last run in turn {times:.3g} times. The program's times are uneven here, so the size of the gain is not sure" if max(one_, times) > 1.5 * min(one_, times) else None

@@ -7,6 +7,7 @@ from __future__ import annotations
 import bisect
 import gzip
 import json
+import re
 import sqlite3
 from pathlib import Path
 
@@ -49,11 +50,11 @@ def inside(a: float, b: float, places: list, starts: list) -> list:
     return out
 
 
-def pytorch(path: Path) -> tuple[dict, dict, list]:
-    """({gpu: kernel spans}, {gpu: copy spans}, [(name, start, end)] of the host), in microseconds."""
+def pytorch(path: Path) -> tuple[dict, dict, list, dict]:
+    """({gpu: kernel spans}, {gpu: copy spans}, [(name, start, end)] of the host, {kernel: its time}), in microseconds."""
     with (gzip.open if path.suffix == ".gz" else open)(path, "rt", encoding="utf-8", errors="replace") as f:
         doc = json.load(f)
-    kernels, copies, host = {}, {}, []
+    kernels, copies, host, by_name = {}, {}, [], {}
     for e in (doc.get("traceEvents") if isinstance(doc, dict) else doc) or []:
         if not isinstance(e, dict) or e.get("ph") != "X" or not isinstance(e.get("dur"), (int, float)):
             continue
@@ -61,18 +62,22 @@ def pytorch(path: Path) -> tuple[dict, dict, list]:
         b = a + e["dur"]
         if cat in KERNELS or cat in COPIES:
             (kernels if cat in KERNELS else copies).setdefault((e.get("args") or {}).get("device", e.get("pid")), []).append([a, b])
+            if cat in KERNELS:
+                by_name[str(e.get("name"))] = by_name.get(str(e.get("name")), 0) + e["dur"]
         elif cat in HOST:
             host.append((str(e.get("name")), a, b))
-    return kernels, copies, host
+    return kernels, copies, host, by_name
 
 
-def nsight(path: Path) -> tuple[dict, dict, list]:
+def nsight(path: Path) -> tuple[dict, dict, list, dict]:
     """The same from an Nsight Systems export, in nanoseconds."""
     db = sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True)
     try:
         have = {r[0] for r in db.execute("select name from sqlite_master where type in ('table', 'view')")}
         text = dict(db.execute("select id, value from StringIds")) if "StringIds" in have else {}
-        kernels, copies, host = {}, {}, []
+        kernels, copies, host, by_name = {}, {}, [], {}
+        if "CUPTI_ACTIVITY_KIND_KERNEL" in have and "shortName" in {r[1] for r in db.execute("pragma table_info(CUPTI_ACTIVITY_KIND_KERNEL)")}:
+            by_name = {str(text.get(k, k)): t for k, t in db.execute("select shortName, sum(end - start) from CUPTI_ACTIVITY_KIND_KERNEL group by shortName")}
         for table, into in (("CUPTI_ACTIVITY_KIND_KERNEL", kernels), ("CUPTI_ACTIVITY_KIND_MEMCPY", copies), ("CUPTI_ACTIVITY_KIND_MEMSET", copies)):
             for gpu, a, b in db.execute(f"select deviceId, start, end from {table}") if table in have else ():
                 into.setdefault(gpu, []).append([a, b])
@@ -81,7 +86,7 @@ def nsight(path: Path) -> tuple[dict, dict, list]:
         if "NVTX_EVENTS" in have:
             ids = "textId" in {r[1] for r in db.execute("pragma table_info(NVTX_EVENTS)")}
             host += [(str(t or text.get(k) or "range"), a, b) for t, k, a, b in db.execute(f"select text, {'textId' if ids else 'null'}, start, end from NVTX_EVENTS where end is not null")]
-        return kernels, copies, host
+        return kernels, copies, host, by_name
     finally:
         db.close()
 
@@ -97,7 +102,7 @@ def read(path: Path) -> dict:
     with open(path, "rb") as f:
         lite = f.read(15) == b"SQLite format 3"
     try:
-        kernels, copies, host = (nsight if lite else pytorch)(path)
+        kernels, copies, host, by_name = (nsight if lite else pytorch)(path)
     except (ValueError, KeyError, TypeError, AttributeError, OSError, EOFError, sqlite3.Error) as e:
         raise ValueError(f"{path.name} is neither a PyTorch trace nor an Nsight Systems export in sqlite form ({str(e)[:120]})") from None
     if not kernels:
@@ -120,10 +125,14 @@ def read(path: Path) -> dict:
     while_ = sorted(((n, 100 * length(union(v)) / whole) for n, v in by.items() if v), key=lambda x: -x[1])[:8]
     return {"gpu_working_share_pct": mean(work), "gpu_copy_share_pct": mean(copy), "gpu_idle_share_pct": round(max(100 - mean(work) - mean(copy), 0), 2), "seconds": round(whole / (1e9 if lite else 1e6), 6), "gpus": len(work),
             **({"least_working_gpu_pct": round(min(work), 2)} if len(work) > 1 else {}), "host_while_the_gpu_waits": [{"name": n, "share_pct": round(s, 2)} for n, s in while_ if s >= 0.5],
+            "kernels": [{"name": n[:100], "seconds": float(f"{t / (1e9 if lite else 1e6):.4g}")} for n, t in sorted(by_name.items(), key=lambda x: -x[1])[:8]],
             "from": "Nsight Systems" if lite else "PyTorch profiler", "note": NOTE}
 
 
 def text(doc: dict) -> str:
     L = [f"gpu_working_share_pct={doc['gpu_working_share_pct']}", f"gpu_copy_share_pct={doc['gpu_copy_share_pct']}", f"gpu_idle_share_pct={doc['gpu_idle_share_pct']}"]
     L.append(f"Of the {doc['seconds']:.3g} s from the first to the last event in the trace, {doc['gpus']} GPU(s), read from the {doc['from']}. On the host while the GPU waits (names overlap):" if doc["host_while_the_gpu_waits"] else f"Of the {doc['seconds']:.3g} s from the first to the last event in the trace. The file names nothing on the host for the time in which the GPU waits.")
-    return "\n".join([*L, *[f"  {x['share_pct']}% {x['name']}" for x in doc["host_while_the_gpu_waits"]], doc["note"] + "."])
+    L += [f"  {x['share_pct']}% {x['name']}" for x in doc["host_while_the_gpu_waits"]]
+    if doc.get("kernels"):
+        L += ["Largest kernels, time on the GPU:", *[f"{re.sub(r'[^A-Za-z0-9_]+', '_', x['name']).strip('_')}: {x['seconds']:.4g} s" for x in doc["kernels"]]]
+    return "\n".join([*L, doc["note"] + "."])

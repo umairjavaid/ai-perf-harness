@@ -372,12 +372,15 @@ def parts(text: str, values: dict, metric: str | None) -> list[dict]:
     out = {p["name"]: {k: v for k, v in p.items() if k != "name"} for p in table_parts(text)}
     tabled = [set(fields.tokens(re.sub(r"\W+", "_", k))) for k in out]
     again_ = lambda k: any(set(fields.tokens(re.sub(r"\W+", "_", k))) <= x for x in tabled)  # noqa: E731  the same row, read a second time
+    whole_table = 0.0
     for line in text.splitlines():
+        if m := re.search(r"function calls.* in ([\d.]+) (?:CPU )?seconds", line):
+            whole_table = float(m.group(1))
         if m := CPROFILE.match(line):
             where = re.match(r"(.*?)([^/\\]+):(\d+)\((.+)\)$", m.group(2))
             name = f"{where.group(4)} ({where.group(2)}:{where.group(3)})" if where else m.group(2).strip("{}")
             if float(m.group(1)) > 0:
-                out.setdefault(name[:100], {"s": float(m.group(1))})
+                out.setdefault(name[:100], {"s": float(m.group(1)), **({"share": 100 * float(m.group(1)) / whole_table} if float(m.group(1)) <= whole_table else {}), "profiled": True})
         elif (m := PERCENT_FIRST.match(line)) or (n := PERCENT_LAST.match(line)):
             name, share = (m.group(2), m.group(1)) if m else (n.group(1), n.group(2))
             if 0 < float(share) <= 100 and (CODE.search(line) or _is_part(name, True)) and not again_(name):
@@ -436,7 +439,7 @@ def without_the_whole(m: Mission, d: Path, rows: list[dict]) -> list[dict]:
 def _whole(rows: list[dict], upto: int) -> float | None:
     """The time that the parts are parts of, in seconds: the user's number as it was printed last, or else the total of a table with a share for each part."""
     got = [r["whole"] for r in rows[:upto] if r.get("whole")]
-    of = [100 * p["s"] / p["share"] for r in rows[:upto] for p in r.get("parts") or [] if p.get("s") and p.get("share", 0) >= 1]
+    of = [100 * p["s"] / p["share"] for r in rows[:upto] for p in r.get("parts") or [] if p.get("s") and p.get("share", 0) >= 1 and not p.get("profiled")]  # under a profiler a run takes longer
     return got[-1] if got else statistics.median(of) if of else None
 
 
@@ -444,7 +447,7 @@ def _sized(rows: list[dict], upto: int, since: int) -> tuple[list[dict], list[st
     """The parts as they were last measured between two rows, in order, and the commands that printed them."""
     seen: dict = {}
     for r in rows[since:upto]:
-        if r.get("parts"):
+        if r.get("parts") and not _too_little(r["parts"], _whole(rows, upto)):
             seen[r["key"]] = r
     got = order(once([p for r in seen.values() for p in r["parts"]]), _whole(rows, upto))
     return ([], []) if _too_little(got, _whole(rows, upto)) else (got, [r["key"] for r in seen.values()])
@@ -453,7 +456,7 @@ def _sized(rows: list[dict], upto: int, since: int) -> tuple[list[dict], list[st
 def _too_little(got: list[dict], whole: float | None) -> bool:
     """Do these rows cover only a small share of the whole? Then the large part is somewhere else, and the first of them is not the largest."""
     shares = [p["share"] if "share" in p else 100 * p["s"] / whole if whole and p.get("s") is not None else None for p in got]
-    return bool(got) and None not in shares and max(shares) < 15 and sum(shares) < 40
+    return bool(got) and None not in shares and max(shares) < 30 and sum(shares) < 50
 
 
 SHARE = re.compile(r"(\d+(?:\.\d+)?)\s?(?:%|percent\b)", re.I)

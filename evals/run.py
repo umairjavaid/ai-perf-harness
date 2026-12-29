@@ -441,7 +441,7 @@ def solve_reading(tmp: Path, case: dict) -> str:
     if "first" in case:
         d = Path(tempfile.mkdtemp(dir=tmp))
         rows = [{"cmd": "./bench", "key": "./bench", "version": 0, "changes": i, "values": {k: {"value": v, "unit": None} for k, v in case[x].items()}} for i, x in enumerate(("first", "then"))]
-        rows[1]["trouble"] = trace.trouble(case.get("text") or "")
+        rows[1]["trouble"] = trace.signs_of_failure(case.get("text") or "")
         (d / "log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
         return "no measurement" if trace.not_the_same(d, "p95_ms") else "measured"
     if case.get("pairs"):
