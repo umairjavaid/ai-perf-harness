@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import fields, flags, light, livecheck, liveload, outputs
+from . import fields, flags, light, livecheck, liveload, outputs, shellwrite
 from .redact import likely
 from .state import Mission, append_jsonl, keep_out_of_git, now_iso, read_json, read_jsonl, write_json
 
@@ -48,6 +48,7 @@ _GAP = r"(?:(?!\b(?:is|are|was|were|now|today|currently)\b)(?:\bp\d\d\b|[^\d.,;\
 _NUMBER = r"(?<![A-Za-z\d])\d[\d.,]*(?![\d>]|\s?-?(?:x\b|GPUs?\b|TPUs?\b|CPUs?\b|cores?\b|nodes?\b|hosts?\b|racks?\b))\s?[\w%/]{0,12}"
 TARGET = re.compile(rf"(?:\b(?:under|below|within|at (?:most|least)|(?:less|more|better) than|faster than(?=\s\d[\d.,]*\s?[a-z%])|no more than|above|over|down to|up to)\b|[<>]=?){_GAP}{_NUMBER}"
                     rf"|\b(?:target\w*|reach\w*)\b(?:\bp\d\d\b|[^\d.;\n]){{0,40}}{_NUMBER}"
+                    rf"|\bfrom\s[^.;\n]{{0,20}}?\d[^;\n]{{0,16}}?\s(?:down\s|up\s)?to\s+{_NUMBER}"
                     # "3x faster" is a factor. "8x H200" is hardware, and "3x slower" says how it is now.
                     r"|(?:\b(?:at least|up to|by)\s+)?\b\d+(?:\.\d+)?\s?(?:x|times)(?=\s*(?:[.,;!?)]|$)|\s+(?:as|the|more|less|fewer|faster|quicker|higher|lower|better|cheaper|smaller|shorter|speed-?ups?|improvements?|gains?|throughput)\b)[^.;\n]{0,20}", re.I)
 
@@ -55,12 +56,21 @@ TARGET = re.compile(rf"(?:\b(?:under|below|within|at (?:most|least)|(?:less|more
 WANTS = re.compile(r"\b(?:needs?|want\w*|must|should|target\w*|goal|make|get|bring|reach\w*|aim|cut|reduce|lower|improve|speed)\b", re.I)
 
 
+WENT = re.compile(r"\b(?:went|gone|rose|risen|grew|grown|increased|dropped|fell|fallen|jumped|climbed|degraded|regressed|changed|moved|slowed)\b", re.I)  # "it went from 300 to 900 ms" is what happened
+
+
 def wanted(prompt: str) -> str | None:
     """The user's own words around a number that may be the target, such as "under 200 ms"."""
     all_ = list(TARGET.finditer(prompt))
-    asks = [t for t in all_ if WANTS.search(prompt[max(prompt.rfind(c, 0, t.start()) for c in ".;!?\n") + 1:t.end()])]
-    found = next(iter(asks or all_), None)  # "2.3x faster than one GPU" may only say how it is now
-    return " ".join(found.group().split()).rstrip(".,") if found else None
+    before = lambda t: prompt[max(prompt.rfind(c, 0, t.start()) for c in ".;!?\n") + 1:t.end()]  # noqa: E731
+    went = lambda t: t.group().lower().startswith("from")  # noqa: E731
+    all_ = [t for t in all_ if not went(t) or WANTS.search(before(t)) and not WENT.search(before(t))]
+    found = next(iter([t for t in all_ if WANTS.search(before(t))] or all_), None)  # "2.3x faster than one GPU" may only say how it is now
+    if not found:
+        return None
+    words = re.sub(r"^from\b.*\b(?=to\s)", "", found.group(), flags=re.I | re.S) if went(found) else found.group()
+    than_now = re.match(r"\s*(?:less|fewer|more|lower|higher|faster|slower|better|cheaper|smaller|shorter|reduction|improvement)\b", prompt[found.end():], re.I) if re.search(r"%|percent", words) else None
+    return " ".join((words + (than_now.group() if than_now else "")).split()).rstrip(".,")
 
 
 def watch(session: str | None, prompt: str = "") -> None:
@@ -296,19 +306,45 @@ def guide_before(m: Mission) -> str | None:
 CHANGES = re.compile(r"^(?:set|unset|apply|scale|update|patch|edit|create|delete|remove|add|enable|disable|restart|start|stop|deploy|rollout|rollback|tune|configure|change|move|resize|undo|reset|revert|assign|pin|cordon|drain)(?:$|[-_])", re.I)
 
 
-def _only_tells_or_changes(cmd: str) -> bool:
-    """Help, a version or printed text measures nothing, and a command that sets something is no measurement to repeat."""
+# Programs that change files, packages, processes or settings, whatever their words are.
+CHANGERS = {"rm", "rmdir", "mv", "cp", "ln", "dd", "tee", "touch", "mkdir", "truncate", "chmod", "chown", "patch", "rsync", "scp", "kill", "pkill", "killall", "systemctl", "service", "sysctl", "tc", "ip",
+            "iptables", "mount", "umount", "modprobe", "renice", "cpupower", "swapoff", "swapon", "pip", "pip3", "conda", "apt", "apt-get", "yum", "dnf", "npm", "helm", "terraform", "git"}
+RUN_OTHERS = livecheck.RUNNERS | liveload.LAUNCHERS  # docker exec, ssh, bash -c: what they run stands somewhere behind them
+
+
+def _changes(cmd: str) -> bool:
+    """Does this one command change something? Seen through `timeout 10`, `env`, `docker exec` and `ssh`; behind the last two every word counts, because
+    only the program itself knows where its options end. Wrong in that direction only leaves the record closed."""
     try:
         toks = shlex.split(cmd)
     except ValueError:
         return True
     i = livecheck.program(toks)
     if i is None:
+        return False
+    name, rest = toks[i].rsplit("/", 1)[-1], toks[i + 1:]
+    if name in RUN_OTHERS:
+        rest = [w for t in rest for w in re.split(r"[\s;&|()]+", t) if w]
+        words, run = [t for t in rest if not t.startswith("-")], {t.rsplit("/", 1)[-1] for t in rest}
+    else:
+        words, run = [t for t in rest if not t.startswith("-")][:2], {name}
+    return bool(any(CHANGES.match(w) for w in words) or any(t == "--set" or t.startswith("--set=") for t in rest) or run & CHANGERS
+                or run & {"sed", "perl", "ruby"} and any(re.match(r"-\w*i|--in-place", t) for t in rest) or shellwrite.targets(cmd, "."))
+
+
+def _only_tells_or_changes(cmd: str) -> bool:
+    """Help, a version or printed text measures nothing, and a command that changes something is no measurement to repeat."""
+    try:
+        toks = shlex.split(cmd)
+    except ValueError:
+        return True
+    i = livecheck.program(toks)
+    if i is None or _changes(cmd):
         return True
     name, rest = toks[i].rsplit("/", 1)[-1], toks[i + 1:]
     words = [t for t in rest if not t.startswith("-")][:2]
     return bool({"--help", "--version", "--usage"} & set(rest) or rest == ["-h"] or len(rest) == 2 and rest[1] == "-h" or "help" in words[:1]
-                or re.match(r"(python|pypy|node|perl|ruby)[\d.]*$", name) and {"-c", "-e"} & set(rest) or any(CHANGES.match(w) for w in words) or "--set" in rest)
+                or re.match(r"(python|pypy|node|perl|ruby)[\d.]*$", name) and {"-c", "-e"} & set(rest))
 
 
 READER = re.compile(r"(?:\s+2>&1|\s+2>\s*/dev/null)?(?:\s*\|&?\s*(?:head|tail|cat|tee\s+[\w./-]+|e?grep\s+(?:'[^']*'|\"[^\"]*\"|[\w.|-]+))(?:\s+-[\w]+|\s+\d+)*)?\s*$")
@@ -316,7 +352,8 @@ LOOP = re.compile(r"(?:^|[;&\n])\s*(?:for|while|until)\s")
 
 
 def _without_reader(cmd: str) -> str:
-    """`./x bench 2>&1 | tail -20` measures with `./x bench`; the rest only says how much of it to show."""
+    """`time ./x bench 2>&1 | tail -20` measures with `./x bench`; the rest only says how much of it to show."""
+    cmd = re.sub(r"^\s*time\s+(?:-p\s+)?(?=[^\s-])", "", cmd)
     for _ in range(3):
         cmd = READER.sub("", cmd, count=1)
     return cmd
@@ -345,17 +382,22 @@ BENCH = re.compile(r"\b(?:bench\w*|measure\w*|perf|load[-_]?test|time|timing|lat
 def _the_one(cmd: str) -> str:
     """Of several commands in one line, the one that measures: the only one that could, or the only one that names a benchmark. "" when that would be a guess, or when the
     line changes something first or goes to another folder: then the command alone would not measure the same."""
-    pieces = [_without_reader(p) for p in _pieces(cmd)]
+    typed = _pieces(cmd)
+    pieces = [_without_reader(p) for p in typed]
+    if len(pieces) > 1 and ("<<" in cmd or any(p.startswith(("(", "{")) for p in pieces)):
+        return ""
     if len(pieces) < 2:
         return _without_reader(cmd) if not pieces or not LOOP.search(cmd) else pieces[0]
     can = []
-    for p in dict.fromkeys(pieces):
+    for p, whole in dict(zip(pieces, typed)).items():
         if re.match(r"(?:cd|pushd|export|source|\.|set|unset|alias)\s", p) or livecheck.ASSIGN.match(p):
             return ""
         toks = p.split()
         if outputs.only_says(toks) or livecheck.only_reads(p):
+            if shellwrite.targets(whole, "."):  # `echo 8 > /proc/...`, `echo 8 | tee ...`
+                return ""
             continue
-        if any(CHANGES.match(t) for t in toks[1:3]) or "--set" in toks:
+        if _changes(p):
             return ""
         can.append(p)
     named = [p for p in can if BENCH.search(p)]
@@ -364,7 +406,7 @@ def _the_one(cmd: str) -> str:
 
 def _measures(cmd: str, result) -> tuple[str, list]:
     """The command that just ran and the numbers it printed, when it is one plain command: then it may be the one to measure with."""
-    names = list(_found(result, cmd))
+    names = [k for k in _found(result, cmd) if k not in ("real", "user", "sys")]  # what `time` adds
     whole, cmd = cmd, _the_one(cmd)
     if len(cmd) > 500 or livecheck.classify(whole)["hits"] or _only_tells_or_changes(cmd) or not cmd.strip() or livecheck.classify(cmd)["hits"]:
         return "", []  # what perfctl would refuse to run

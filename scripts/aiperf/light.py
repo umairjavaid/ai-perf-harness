@@ -159,6 +159,8 @@ def confirmed(m: Mission) -> str:
     who = m.switches().get("slo_confirmed") or {}
     if not who and m.mission().get("provisional"):
         return PROVISIONAL.format(what="changes that a command can undo, and note that command" if in_system(m) else "the files here, which perfctl can put back")
+    if not m.mission().get("confirmed_by_user"):
+        return f"changed after {who['by']} confirmed it, so it needs a new yes" if who.get("by") else "never confirmed by the user"
     return f"confirmed by {who.get('by')} on {str(who.get('at'))[:16].replace('T', ' ')} UTC; nothing is left to confirm"
 
 
@@ -1313,9 +1315,9 @@ def note_guide(m: Mission, key: str, shown: bool = False) -> None:
 
 
 def guided(m: Mission, ever: bool = False, shown: bool = True) -> list[str]:
-    """The guides read since the best version is in place, or in the whole mission; without `shown` only those Claude asked for."""
+    """The guides read since the best version is in place, or in the whole mission; without `shown` only those Claude asked for. One chosen before the first measurement is about the original."""
     now = (m.baseline() or {}).get("iteration")
-    return [r["guide"] for r in read_jsonl(m.root / "timings.jsonl") if r.get("guide") and (shown or not r.get("shown")) and (ever or r["version"] == now)]
+    return [r["guide"] for r in read_jsonl(m.root / "timings.jsonl") if r.get("guide") and (shown or not r.get("shown")) and (ever or r["version"] == now or now == 0 and r["version"] is None)]
 
 
 def unguarded(m: Mission) -> str | None:

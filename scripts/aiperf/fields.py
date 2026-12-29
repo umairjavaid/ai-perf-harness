@@ -29,6 +29,11 @@ WORD = {"tokens": "tok", "token": "tok", "toks": "tok", "requests": "req", "requ
 ANY_NAME = {"benchmark", "bench", "result", "value", "total", "elapsed", "wall", "run", "time", "latency", "throughput", "mean", "p50", "best", "score", "real", "overall", "end"}  # names that say nothing about what was measured
 PAST = re.compile(r"(?:^|_)(?:earlier|previous|before|yesterday|after|history|historical|baseline|target|goal|limit|budget|slo|expected)(?:_|$)", re.I)
 STAT = re.compile(r"p\d\d(?:\d|_\d)?|mean|avg|average|median|max|min|std")
+TOP = re.compile(rf"^\s*(\d\d(?:\.\d+)?)\s?%(?:\s+in)?\s*[:=]?\s+({_NUM})\s?({_UNIT})?\s*$")  # `99%    45.67ms`, as wrk and hey print a percentile
+_STATS = r"(?:min|avg|mean|average|max|mdev|std|stdev|stddev|median|med|p\d\d)"
+TOGETHER = re.compile(rf"([A-Za-z][\w %-]*?)?\s*\(?({_STATS}(?:\s?/\s?{_STATS})+)\)?\s*[:=]?\s*({_NUM}(?:\s?/\s?{_NUM})+)\s*({_UNIT})?", re.I)  # `rtt min/avg/max = 1.2/3.4/5.6 ms`
+COLUMNS = re.compile(rf"^\s*[A-Za-z][\w./%-]*(?: [A-Za-z][\w./%-]*){{0,2}}\s+{_NUM}\s?(?:{_UNIT})?(?:\s+{_NUM}\s?(?:{_UNIT})?){{2,}}\s*$")  # a row of a table: which column is which stands elsewhere
+THOUSANDS = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)([kKMG])(?![\w/%])")
 EMPTY = {"s", "ms", "us", "ns", "per", "the", "a", "an", "to", "of", "in", "and", "our", "my", "is", "it", "we", "no", "on", "for", "rate", "pct", "gb", "mb", "at", "with", "more", "than"}
 
 
@@ -72,6 +77,19 @@ def in_words(text: str) -> dict:
         if line.lstrip().startswith("#"):  # a comment, as in what a metrics endpoint prints
             continue
         line = ASIDE.sub("", line)
+        big = not re.search(r"mem|rss|disk|size|cache|buffer|heap", line, re.I)  # `512M` of memory stays as printed
+        line = THOUSANDS.sub(lambda x: f"{float(x.group(1)) * {'k': 1e3, 'M': 1e6, 'G': 1e9}[x.group(2).replace('K', 'k')]:.12g}" if big or x.group(2) in "kK" else x.group(), line)
+        top = TOP.match(line)
+        if top:
+            out.setdefault("p" + top.group(1).replace(".", "_"), []).append((float(top.group(2).replace(",", "")), top.group(3) or None, 1))
+            continue
+        for first, names, values, unit in TOGETHER.findall(line):
+            names, values = re.split(r"\s?/\s?", names.lower()), [float(x.replace(",", "")) for x in re.split(r"\s?/\s?", values)]
+            for name, v in zip(names, values) if len(names) == len(values) else ():
+                out.setdefault(_name(f"{first} {name}"), []).append((v, unit or None, 1))
+        line = TOGETHER.sub(" ", line)
+        if COLUMNS.match(line):
+            continue
         for name, many, unit in LIST.findall(line):
             values = [float(x.replace(",", "")) for x in re.findall(_NUM, many)]
             out.setdefault(_name(name), []).append((statistics.median(values), unit or None, len(values)))
@@ -125,12 +143,12 @@ LONG = {"min": 60.0, "s": 1.0, "ms": 1e-3, "us": 1e-6, "µs": 1e-6, "ns": 1e-9}
 
 
 def _size(number: float, name: str, unit: str | None) -> tuple[str | None, float]:
-    """(kind, value) with times in seconds, so that 12 minutes and 720 s are the same."""
+    """(kind, value) with times in seconds, so that 12 minutes and 720 s are the same. No kind for a time that does not say its unit: `p95_latency` may be in ms."""
     of = kind(name, unit)
     if of != "time":
         return of, number
-    word = next((w for w in tokens(unit or name.replace(".", "_")) if w in LONG or w.startswith("min")), "s")
-    return of, number * LONG["min" if word.startswith("min") else word]
+    word = next((w for w in tokens(unit or name.replace(".", "_")) if w in LONG and (unit or w != "min") or w.startswith("minute")), None)  # `min_latency` is the smallest one
+    return (of, number * LONG["min" if word.startswith("min") else word]) if word else (None, number)
 
 
 def _stated(goal: str, wanted: str | None) -> list:
@@ -150,7 +168,9 @@ def pick(goal: str, wanted: str | None, found: dict, leave: list) -> tuple[str |
     asked = percentile(words)
     can = [k for k in found if k not in leave and not PAST.search(k) and (not aim or kind(k, found[k]["unit"]) in (aim, None))]
     if any(percentile(tokens(k)) & asked for k in can):  # the 99th percentile is wanted and printed: no other one is meant
-        can = [k for k in can if not percentile(tokens(k)) - asked]
+        can = [k for k in can if percentile(tokens(k)) & asked]
+    elif asked:
+        can = [k for k in can if not {"mean", "max", "min", "std"} & set(tokens(k))]
     now = _stated(goal, wanted)
     apart = lambda k: min((max(s[1] / v, v / s[1]) for s in now if s[0] == of), default=None) if (of := _size(0, k, found[k]["unit"])[0]) and (v := _size(found[k]["value"], k, found[k]["unit"])[1]) > 0 else None  # noqa: E731
     for k in can:
@@ -184,8 +204,10 @@ def target(wanted: str | None, name: str, unit: str | None, higher: bool) -> lis
     if not got:
         return []
     if kind(unit=got.group(2)) == kind(name, unit) == "time":  # the field may be in seconds where the user says milliseconds
-        value = _size(float(got.group(1).replace(",", "")), "", got.group(2))[1] / _size(1.0, name, unit)[1]
-        return ["--target", f"{value:.10g}"]
+        (of, value), (known, one) = _size(float(got.group(1).replace(",", "")), "", got.group(2)), _size(1.0, name, unit)
+        return ["--target", f"{value / one:.10g}"] if of and known else []
+    if kind(unit=got.group(2)) == "share":  # "at least 20% less" is about the number of now, not a share
+        return ["--target", got.group(1).replace(",", "")] if kind(name, unit) == "share" and not re.search(r"(?:%|percent)\s*[a-z]|\bby\b", wanted, re.I) else []
     says, have = set(tokens(got.group(2))) - {"per"}, set(tokens(unit or "")) | set(tokens(name))
     same = says and says <= have and (kind(unit=got.group(2)) == kind(name, unit))
     return ["--target", got.group(1).replace(",", "")] if same else []

@@ -1426,7 +1426,7 @@ def _guide(m: Mission, key: str) -> str:
     """The card, or the list when the id is unknown. An open light mission notes which one was read."""
     from aiperf import scenarios
     key = key.strip().lower()
-    if scenarios.exists(key) and m.exists() and light.on(m) and m.baseline() and m.mission().get("status") == "active":
+    if scenarios.exists(key) and m.exists() and light.on(m) and m.mission().get("status") in ("active", "draft"):
         light.note_guide(m, key)
     before = nudge.before_the_guide(m) if scenarios.exists(key) else ""
     if before:
@@ -2774,6 +2774,9 @@ def _check(a, m: Mission):
         known = ", ".join(p["name"] for p in doc["parts"]) if doc else ""
         sys.exit(f"perfctl: add {light.PART}: the part of the best version that this change speeds up. The record needs it: what was slow, "
                  f"what you changed and why it should help. {f'Its parts: {known}' if known else light.TIME}")
+    if a.outside and not light.in_system(m) and m.mission().get("provisional"):
+        sys.exit("perfctl: not timed. The goal is provisional, and perfctl cannot take back a change outside this folder, so this one needs the user's yes first: show them the goal and the change, and ask "
+                 "them to run `perfctl confirm-slo --by <name>` (you cannot run it). Changes to the files here go on without it")
     a.outside = a.outside or light.in_system(m)
     if light.unguarded(m):
         sys.exit(f"perfctl: not timed yet. {light.unguarded(m)}. If the system was changed already, take the change back first")

@@ -58,10 +58,12 @@ def words_count(m: Mission) -> bool:
 
 
 def calls(m: Mission) -> list[dict]:
-    """[{agent, at}] of the specialists asked in this mission: from the hook, or from the briefs when no hook runs."""
+    """[{agent, at}] of the specialists asked in this mission: from the hook, or from the briefs when no hook runs. Another agent, such as the report writer, is no specialist call."""
+    advise = {*NEXT, "profiling-triage", *scenarios.specialists()}
     known = roster.agent_ids()
     rows = [{"agent": delegation.role_of(r.get("subagent_type") or "", known), "at": str(r.get("at") or "")} for r in m.delegations() if r.get("phase", "requested") == "requested"]
-    return [r for r in rows if r["agent"]] or [{"agent": r["agent"], "at": r["at"]} for r in read_jsonl(m.root / "briefs.jsonl")]
+    rows = [r for r in rows if r["agent"]] or [{"agent": r["agent"], "at": r["at"]} for r in read_jsonl(m.root / "briefs.jsonl")]
+    return [r for r in rows if r["agent"] in advise]
 
 
 def card(m: Mission, part: str) -> str | None:
