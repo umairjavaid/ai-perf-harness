@@ -831,6 +831,15 @@ def _read_a_profile(m: Mission, d: Path, data: dict, cmd: str) -> None:
     return None
 
 
+def _kind_of_job(m: Mission, d: Path) -> tuple[bool, bool, bool]:
+    """(does the job name a GPU or an AI library, does it run on several GPUs or machines, does it answer requests), by the same words that decide which settings and practices apply (D-041, D-042)."""
+    from . import practices, settings
+    goal, cmds = (read_json(d / "begun.json") or {}).get("goal") or "", " ".join(r["cmd"] for r in rows(d))
+    code = settings._source(d) if not nudge._no_program(m) else ""
+    about = f"{goal} {cmds}"
+    return bool(settings.AI.search(f"{about} {code}")), bool(practices.MANY.search(about)), bool(practices.SERVES.search(about) or practices.LOAD.search(cmds))
+
+
 def _from_the_book(m: Mission, d: Path, row: dict, stuck: bool) -> str | None:
     """Bring up what the book knows at the moment it can be used: guides near the largest measured part once the time is split, and the specialist after two changes without a gain. Once each, and on record."""
     shown = read_json(d / "shown.json") or []
@@ -848,7 +857,7 @@ def _from_the_book(m: Mission, d: Path, row: dict, stuck: bool) -> str | None:
         name = parts[0]["name"]
     else:
         name = parts[0]["name"]
-        near = scenarios.candidates(re.sub(r"_(?:ns|us|ms|s|pct)$", "", name).replace("_", " "), (read_json(d / "begun.json") or {}).get("goal") or "", 2)
+        near = scenarios.candidates(re.sub(r"_(?:ns|us|ms|s|pct)$", "", name).replace("_", " "), (read_json(d / "begun.json") or {}).get("goal") or "", 2, *_kind_of_job(m, d))
     if not near:
         return None
     write_json(d / "shown.json", [*shown, {"why": "split", "part": name, "guides": [s["id"] for s in near], "agent": near[0]["stuck"], "at": now_iso()}])

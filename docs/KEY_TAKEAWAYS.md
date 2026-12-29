@@ -9,7 +9,7 @@ Written from spec/takeaways.json with `python3 scripts/perfctl.py takeaways --ma
 | known | Only in a guide or a role. Claude has to open it |
 | left out | Nothing to do in one job; the reason stands beside it |
 
-Of the 162 takeaways of the 20 chapters, 40 are ensured, 117 shown, 0 only known and 5 left out. Before D-041 it was 21 ensured, none shown, 136 only known and 5 nowhere. Of the 180 tips of the appendix, 22 are ensured, 138 shown, 15 only known and 5 left out.
+Of the 162 takeaways of the 20 chapters, 40 are ensured, 117 shown, 0 only known and 5 left out. Before D-041 it was 21 ensured, none shown, 136 only known and 5 nowhere. Of the 180 tips of the appendix, 22 are ensured, 152 shown, 1 only known and 5 left out.
 
 **What was tested.** That the right lines come up and wrong ones stay away: by script, with made-up output, at least one case for each chapter (tests/test_takeaways.py). The steps were also in sessions with Claude, on CPU programs and simulated systems. That Claude makes good use of what is shown was not tested yet, and nothing here ran on a GPU. The last column says which hardware a real test needs; the project has single GPUs only.
 
@@ -301,11 +301,11 @@ The appendix repeats much of the chapters, so only what brings each tip up is li
 | A.14 | Reproducible | Performance tests in CI | shown | check `keep-the-gain` |
 | A.15 | Reproducible | The whole chain, not one part | ensured | step `layers` |
 | A.16 | Reproducible | Automatic monitoring | shown | check `watch-in-service` |
-| A.17 | Reproducible | Recovery after failures | known | guide `lost-training-time`, `serving-failures` |
-| A.18 | Reproducible | Compiler flags and profile-guided builds | known | guide `ordinary-program` |
-| A.19 | Reproducible | Security together with speed | known | guide `serving-failures` |
+| A.17 | Reproducible | Recovery after failures | shown | check `resume-after-failure`; guide `lost-training-time`, `serving-failures` |
+| A.18 | Reproducible | Compiler flags and profile-guided builds | shown | check `build-flags`; guide `ordinary-program` |
+| A.19 | Reproducible | Security together with speed | shown | check `protections-kept`; guide `serving-failures` |
 | A.20 | Reproducible | Knowledge shared in the team | ensured | step `record` |
-| A.21 | Reproducible | Designs that can grow | known | guide `size-or-buy` |
+| A.21 | Reproducible | Designs that can grow | known | guide `size-or-buy`. Stays there: a design question about the system as a whole: no measurement of one job points to it, so it stays in the guide |
 | A.22 | Hardware planning | Useful work per price and watt | ensured | step `goodput`; check `cost-per-work` |
 | A.23 | Hardware planning | The right accelerator | shown | check `cost-per-work`; guide `size-or-buy` |
 | A.24 | Hardware planning | Fast links between GPUs | shown | check `topology-placement`, `nccl-path` |
@@ -338,7 +338,7 @@ The appendix repeats much of the chapters, so only what brings each tip up is li
 | A.51 | Host | Locked memory | shown | finding of the machine `MEMLOCK_LOW` |
 | A.52 | Host | Recent driver and CUDA everywhere | shown | check `current-stack`, `container-gpu-stack` |
 | A.53 | Host | Persistence, also with MIG | shown | check `gpu-persistence`; finding of the machine `GPU_PERSISTENCE_OFF` |
-| A.54 | Host | Cores set aside for the system | known | guide `host-interference` |
+| A.54 | Host | Cores set aside for the system | shown | check `cores-for-the-system`; guide `host-interference` |
 | A.55 | Host | Disk scheduler, read-ahead, noatime | shown | check `file-system-settings` |
 | A.56 | Host | Firmware kept current | shown | check `current-stack` |
 | A.57 | Host | Container limits and shared memory | shown | check `container-overhead`; finding of the machine `MEMLOCK_LOW` |
@@ -347,10 +347,10 @@ The appendix repeats much of the chapters, so only what brings each tip up is li
 | A.60 | Sharing GPUs | MIG | shown | check `gpu-sharing`; finding of the machine `MIG_ENABLED` |
 | A.61 | Sharing GPUs | Persistence keeps MIG | shown | check `gpu-persistence`; finding of the machine `GPU_PERSISTENCE_OFF` |
 | A.62 | Sharing GPUs | Fixed clocks for steady numbers | shown | check `clocks-and-heat` |
-| A.63 | Sharing GPUs | Error correction stays on | known | guide `slow-or-sick-gpu` |
+| A.63 | Sharing GPUs | Error correction stays on | shown | finding of the machine `ECC_OFF`; guide `slow-or-sick-gpu` |
 | A.64 | Sharing GPUs | A scheduler that knows GPUs | shown | check `topology-placement` |
 | A.65 | Sharing GPUs | No more jobs than the CPU can feed | shown | check `threads-fixed`, `dataloader-workers` |
-| A.66 | Sharing GPUs | Fabric manager runs | known | guide `weak-multi-gpu-scaling` |
+| A.66 | Sharing GPUs | Fabric manager runs | shown | check `fabric-manager`; guide `weak-multi-gpu-scaling` |
 | A.67 | Sharing GPUs | Jobs packed well | shown | check `cost-per-work`; guide `shared-gpu` |
 | A.68 | Input | Load in parallel | shown | check `dataloader-workers` |
 | A.69 | Input | Pinned buffers | shown | check `pin-memory` |
@@ -359,14 +359,14 @@ The appendix repeats much of the chapters, so only what brings each tip up is li
 | A.72 | Input | Several readers and stripes | shown | check `packed-shards` |
 | A.73 | Input | Small files packed | shown | check `packed-shards` |
 | A.74 | Input | Cache on the client | shown | check `local-data` |
-| A.75 | Input | Light compression | known | guide `slow-storage` |
+| A.75 | Input | Light compression | shown | check `light-compression`; guide `slow-storage` |
 | A.76 | Input | Measure what the input delivers | ensured | step `split`; check `workers-grow-with-gpus` |
 | A.77 | Input | Storage that grows with the nodes | shown | check `workers-grow-with-gpus` |
 | A.78 | Input | Checkpoints and logs aside | shown | check `checkpoint-aside` |
 | A.79 | Data | Binary formats | shown | check `packed-shards` |
 | A.80 | Data | File system settings | shown | check `file-system-settings` |
-| A.81 | Data | Hyperthreading off for CPU-bound input | known | guide `host-interference` |
-| A.82 | Data | Priority for loader threads | known | guide `host-interference` |
+| A.81 | Data | Hyperthreading off for CPU-bound input | shown | check `smt-for-input`; guide `host-interference` |
+| A.82 | Data | Priority for loader threads | shown | check `loader-priority`; guide `host-interference` |
 | A.83 | Data | Often used data in RAM | shown | check `local-data` |
 | A.84 | Data | Load ahead | shown | check `prefetch` |
 | A.85 | Data | Parallel transforms | shown | check `prepare-ahead`, `dataloader-workers` |
@@ -378,7 +378,7 @@ The appendix repeats much of the chapters, so only what brings each tip up is li
 | A.91 | Profiling | Bottleneck and root cause | ensured | step `split`; practice `limit` |
 | A.92 | Profiling | Less Python in the loop | shown | check `fuse-small-operations`, `no-sync-in-loop` |
 | A.93 | Profiling | Gaps in the GPU's work | ensured | step `goodput` |
-| A.94 | Profiling | Named ranges in the timeline | known | guide `gpu-waits-for-data` |
+| A.94 | Profiling | Named ranges in the timeline | shown | check `named-ranges`; guide `gpu-waits-for-data` |
 | A.95 | Profiling | Kernel tools beyond the framework's | shown | check `kernel-regime` |
 | A.96 | Profiling | Divergence | shown | check `kernel-divergence` |
 | A.97 | Profiling | Even load over ranks | ensured | practice `scaling`; check `slowest-rank` |
@@ -398,12 +398,12 @@ The appendix repeats much of the chapters, so only what brings each tip up is li
 | A.111 | CUDA | Fetch in bulk | shown | check `kernel-async-load` |
 | A.112 | CUDA | Small groups synchronize | shown | check `kernel-barriers` |
 | A.113 | CUDA | Uniform warps | shown | check `kernel-divergence` |
-| A.114 | CUDA | Exchange inside a warp | known | guide `uneven-work-inside-gpu` |
+| A.114 | CUDA | Exchange inside a warp | shown | check `warp-exchange`; guide `uneven-work-inside-gpu` |
 | A.115 | CUDA | Streams side by side | shown | check `own-streams` |
 | A.116 | CUDA | Library functions | ensured | practice `kernel`; check `library-kernel` |
 | A.117 | CUDA | CUDA Graphs | shown | check `replay-the-graph` |
 | A.118 | CUDA | How a kernel grows with its input | shown | check `kernel-regime` |
-| A.119 | CUDA | The generated code | known | guide `slow-kernel` |
+| A.119 | CUDA | The generated code | shown | check `generated-code`; guide `slow-kernel` |
 | A.120 | CUDA | The PyTorch compiler | shown | check `torch-compile` |
 | A.121 | CUDA | Changing shapes | shown | check `no-recompiles` |
 | A.122 | CUDA | Triton inside compiled models | shown | check `triton-settings` |
@@ -430,7 +430,7 @@ The appendix repeats much of the chapters, so only what brings each tip up is li
 | A.143 | Algorithms | Exchange while computing | shown | check `overlap-communication` |
 | A.144 | Algorithms | Pipeline stages | shown | check `model-over-gpus` |
 | A.145 | Algorithms | Optimizer states over GPUs | shown | check `model-over-gpus` |
-| A.146 | Algorithms | Asynchronous training | known | guide `straggler` |
+| A.146 | Algorithms | Asynchronous training | shown | check `async-training`; guide `straggler` |
 | A.147 | Algorithms | Pruning | shown | check `structured-sparsity`; guide `quality-floor-shrink` |
 | A.148 | Network | RDMA | shown | check `network-settings`, `nccl-path` |
 | A.149 | Network | TCP buffers and MTU | shown | check `network-settings` |
@@ -451,7 +451,7 @@ The appendix repeats much of the chapters, so only what brings each tip up is li
 | A.164 | Serving | Warm-up | shown | check `warm-before-traffic` |
 | A.165 | Serving | A guaranteed share for the service | shown | check `gpu-sharing` |
 | A.166 | Serving | Preprocessing on a superchip's CPU | shown | check `superchip-memory` |
-| A.167 | Serving | Edge devices | known | guide `edge-device` |
+| A.167 | Serving | Edge devices | shown | check `edge-budget`; guide `edge-device` |
 | A.168 | Serving on many nodes | Prefill and decode apart | shown | check `split-prefill-decode` |
 | A.169 | Serving on many nodes | Continuous batching | shown | check `continuous-batching` |
 | A.170 | Serving on many nodes | Models over GPUs | shown | check `model-over-gpus` |

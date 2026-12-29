@@ -23,7 +23,7 @@ FIELDS = {  # of the largest part, by the words of its name
     "kernel": r"kernels?|stencil|\w*_kernel|\w*_cu",
     "launch": r"launch\w*|dispatch\w*|enqueue|overhead|python|framework|small_ops|eager",
     "compile": r"(?:re)?compil\w*|jit|xla_compile|warm_?up|dynamo|inductor",
-    "memory": r"vram|kv_cache|cache_full|oom|offload\w*|evict\w*|preempt\w*|alloc\w*|malloc|free",
+    "memory": r"vram|kv_cache|cache_full|oom|offload\w*|evict\w*|preempt\w*|alloc\w*|malloc|free|activations?|optimi[sz]er_states?|peak_mem\w*|(?:gpu_)?memory",
     "prefill": r"prefill|ttft|prompt\w*|first_token",
     "decode": r"decode|decoding|tpot|itl|generat\w*|per_token|inter_token|sampling",
     "queue": r"queue\w*|schedul\w*|batching|admission|backlog|waiting_requests",
@@ -38,6 +38,12 @@ AI = re.compile(r"\b(?:torch|jax|tensorflow|cupy|vllm|sglang|triton|cuda|gpus?|n
 FINDINGS = {  # those of hwprobe that belong to a field; the ones for "any" make every measurement doubtful
     "ON_BATTERY": "any", "POWER_SAVER": "any", "MEMORY_PRESSURE": "any", "GPU_PRESENT_UNUSABLE": "any", "PCIE_LINK_DEGRADED": "copy data", "MEMLOCK_LOW": "copy network", "MULTI_NUMA": "cpu copy data",
     "CPU_GOVERNOR": "cpu data start", "THP_ALWAYS": "cpu", "GPU_PERSISTENCE_OFF": "start", "MIG_ENABLED": "compute memory", "GPU_MEMORY_IN_USE": "memory compute", "CGROUP_LIMITS": "cpu data",
+    "GPU_HOT": "any", "ECC_OFF": "compute memory", "NVLINK_INACTIVE": "network copy", "MTU_SMALL": "network", "SWAP_IN_USE": "cpu memory data",
+}
+SIGNS = {  # messages of the tools that point to one field, when the name of the largest part points to none
+    "memory": r"\bCUDA out of memory\b|\bOutOfMemoryError\b|\bout of memory\b|\bOOM\b|\bRESOURCE_EXHAUSTED\b",
+    "compile": r"\bRecompiling function\b|\bGraph break\b|recompile_limit",
+    "network": r"\bNCCL (?:WARN|INFO) .*(?:NET/Socket|timeout|Timeout)|\bProcessGroupGloo\b",
 }
 ENGINES = ("vllm", "sglang", "tensorrt-llm", "triton inference", "llama.cpp", "ollama", "torchserve")
 INSTEAD = {"numa-pinning": "MULTI_NUMA", "gpu-persistence": "GPU_PERSISTENCE_OFF", "thp-setting": "THP_ALWAYS"}  # items that the reading of the machine answers: shown by the finding, or not at all
@@ -149,6 +155,8 @@ def show(m: Mission, d: Path, row: dict, part: str | None, text: str = "") -> st
         write_json(d / SHOWN, {"at": now_iso(), "off": "no GPU and no AI library is named", "shown": [], "already": []})
         return None
     fits = of_gpu[1] if of_gpu else field(part) if part else set()
+    if not fits and part and (sign := next((k for k, find in SIGNS.items() if re.search(find, said, re.I)), None)):
+        fits = {sign}  # a name that says nothing about its field, beside a message that does
     if doc and not fits:  # a tool's own numbers, not a part of the time
         part = None
     if KERNEL.search(code) and fits & {"compute"}:
@@ -213,4 +221,6 @@ def section(d: Path) -> list[str]:
               *[f"- {proof._cell(x['message'], 300)}" for x in found[:12]], ""]
     if doc.get("already"):
         L += [f"Settings for {proof._cell(doc['part'], 80)} that the code or a command already names: {', '.join(doc['already'])}.", ""]
+    if barred := read_json(d / "counters-refused.json"):
+        L += ["## The GPU's counters", "", f"Not read: the profiler said \"{proof._cell(barred['line'], 200)}\". Only an administrator can allow it (`NVreg_RestrictProfilingToAdminUsers=0`), so what needs them is not measured.", ""]
     return L

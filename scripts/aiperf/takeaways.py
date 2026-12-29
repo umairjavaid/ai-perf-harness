@@ -24,7 +24,8 @@ def level(x: dict) -> str:
 def by(x: dict) -> str:
     """What brings it up, by the names that the record uses."""
     names = {"step": "step", "practice": "practice", "item": "check", "finding": "finding of the machine", "guide": "guide"}
-    return "; ".join(f"{n} {', '.join(f'`{v}`' for v in x[k])}" for k, n in names.items() if x.get(k)) or x.get("left_out", "")
+    got = "; ".join(f"{n} {', '.join(f'`{v}`' for v in x[k])}" for k, n in names.items() if x.get(k)) or x.get("left_out", "")
+    return f"{got}. Stays there: {x['stays']}" if level(x) == "known" and x.get("stays") else got
 
 
 def needs(x: dict) -> str:

@@ -230,6 +230,7 @@ class SettingsTest(PracticeBase):
         self.assertEqual({x["id"]: x["state"] for x in got["evidence"]["settings"]}["dataloader-workers"], "tried")
         r = self.stop("Faster." + LAST)
         self.assertIn("checks", r.stdout + r.stderr)
+        ids = [x["id"] for x in self.shown()["shown"]]  # the forward pass became the largest part after the change, so its own checks came too
         self.stop("Faster." + LAST + "\nchecks: " + "; ".join(f"{x}: left, because no measurement points to it" for x in ids if x != "dataloader-workers"), again=True)
         got = self.now()["checks"]
         self.assertEqual(got["state"], "stated", got)

@@ -42,7 +42,7 @@ LIMITS = {
 LOWER = re.compile(r"(?<![a-z\d])(?:fp?16|bf16|bfloat16|float16|fp8|fp4|f8|int8|int4|nf4|awq|gptq|quanti[sz]\w*|autocast|(?:cuda|torch) amp|(?:allow )?tf32|load in [48]bit|(?:set )?float32 matmul precision)(?![a-z\d])", re.I)
 HALF = re.compile(r"\.half\(\)")
 QUALITY = re.compile(r"(?:^|_)(?:loss|acc|accuracy|perplexity|ppl|bleu|rouge\w*|f1|exact_match|wer|psnr|ssim|fid|auc|mse|mae|kl\w*|top1\w*|score)(?:_|$)", re.I)
-SERVES = re.compile(r"\b(?:serv(?:es?|ing)|ttft|tpot|time to (?:the )?first token|requests?(?: per |/)s\w*|req/s|qps|rps|p9\d)\b", re.I)
+SERVES = re.compile(r"\b(?:serv(?:es?|ing|ices?|ers?)|endpoints?|vllm|sglang|tgi|text-generation-inference|triton inference|ttft|tpot|(?:time to )?(?:the )?first token|requests?(?: per |/)s\w*|req/s|qps|rps|p9\d)\b", re.I)
 LOAD = re.compile(r"(?:^|[\s/])(?:wrk2?|hey|ab|oha|k6|locust|genai-perf|vllm\s+(?:serve|bench)|sglang\S*|guidellm)(?=\s|$)")
 TAIL = re.compile(r"p9\d|p_?9\d|percentile")
 FIRST_TOKEN, LATER_TOKENS = re.compile(r"ttft|first_token"), re.compile(r"tpot|itl|inter_token|per_(?:output_)?token|time_between")
@@ -70,7 +70,13 @@ def _goal(d: Path) -> str:
 # ---- slow paths, while the job runs
 
 def notice(d: Path, row: dict, text: str) -> str | None:
-    """Look for messages about a slower path in what a command printed. Notes them in the row, and returns the remark for those that are new."""
+    """Look for messages about a slower path in what a command printed, and for a profiler that may not read the counters. Notes them in the row, and returns the remark for those that are new."""
+    barred = refused(d, text)
+    slow = _slow(d, row, text)
+    return "\n".join(x for x in (barred, slow) if x) or None
+
+
+def _slow(d: Path, row: dict, text: str) -> str | None:
     hits, gpu, text = [], None, text[:MOST_TEXT]
     for x in spec()["slow_paths"]:
         lines = [text[text.rfind("\n", 0, k.start()) + 1:].split("\n", 1)[0] for k in re.finditer(x["find"], text, re.I)]
@@ -90,6 +96,24 @@ def notice(d: Path, row: dict, text: str) -> str | None:
         return None
     write_json(d / FOUND, {**old, **{x["id"]: {"line": line, "means": x["means"], "at": row["at"]} for x, line in new}})
     return "\n".join(f"aiperf: this output says \"{line}\". That can mean that {x['means']}. Check it before you tune anything else: a number that was measured on a slow path says little about the right one." for x, line in new)
+
+
+# ---- a profiler that may not read the GPU's counters
+
+COUNTERS = "counters-refused.json"
+BARRED = re.compile(r"ERR_NVGPUCTRPERM|does not have permission to access NVIDIA GPU Performance Counters|RmProfilingAdminOnly", re.I)
+
+
+def refused(d: Path, text: str) -> str | None:
+    """Nsight Compute started but may not read the counters. Quote it once, name the setting that only an administrator changes, and let the work go on at once without them."""
+    hit = BARRED.search(text[:MOST_TEXT])
+    if not hit or (d / COUNTERS).exists():
+        return None
+    line = likely(" ".join(text[text.rfind("\n", 0, hit.start()) + 1:].split("\n", 1)[0].split()))[:200]
+    write_json(d / COUNTERS, {"line": line})
+    return (f"aiperf: the profiler says \"{line}\": it may not read the GPU's counters as this user. Only an administrator can allow it, by loading the driver with "
+            "`NVreg_RestrictProfilingToAdminUsers=0` (a line `options nvidia NVreg_RestrictProfilingToAdminUsers=0` in /etc/modprobe.d, then a reload of the driver), which changes the machine and needs the user's yes. "
+            "Go on now without the counters: the timeline (`perfctl profile --device gpu -- <command>`) and the times of the kernels need no such right. The record says that the counters were not read.")
 
 
 # ---- what the program's own files say
