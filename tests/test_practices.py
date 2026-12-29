@@ -228,6 +228,7 @@ class SettingsTest(PracticeBase):
         got = self.now()["checks"]
         self.assertEqual(got["state"], "missing")
         self.assertEqual({x["id"]: x["state"] for x in got["evidence"]["settings"]}["dataloader-workers"], "tried")
+        ids = [x["id"] for x in self.shown()["shown"]]  # the next largest part brought up its own
         r = self.stop("Faster." + LAST)
         self.assertIn("checks", r.stdout + r.stderr)
         self.stop("Faster." + LAST + "\nchecks: " + "; ".join(f"{x}: left, because no measurement points to it" for x in ids if x != "dataloader-workers"), again=True)
