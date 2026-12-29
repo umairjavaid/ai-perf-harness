@@ -334,7 +334,8 @@ def _name_the_number(m: Mission, d: Path, session: str | None, row: dict) -> Non
         unit = row["values"][name].get("unit")
         lower = _lower(name, unit, doc.get("goal") or "")
         flag = fields.target(doc.get("wanted"), name, unit, not lower)
-        slo = dict(slo, outcome_metric=name, unit=unit, from_a_benchmark=bench, direction="lower" if lower else "higher",
+        was = {"also": slo["outcome_metric"]} if replaced and _meets(d, slo.get("outcome_metric"), row, name) else {}  # goes on after changes that print nothing, never as the start
+        slo = dict(slo, **was, outcome_metric=name, unit=unit, from_a_benchmark=bench, direction="lower" if lower else "higher",
                    **({"target": float(flag[1])} if flag[:1] == ["--target"] else {"target_ratio_to_baseline": float(flag[1]), "target": None} if flag else {}))
         if not flag and doc.get("wanted") and slo.get("target") is not None and re.search(r"\d\s?[A-Za-z%\u00b5]", doc["wanted"]):  # "200 ms" beside a field that does not say its unit
             slo = dict(slo, target=None, target_not_compared=f"{name} does not say its unit")
@@ -347,13 +348,21 @@ def _far(a: float, b: float) -> bool:
     return max(abs(a), abs(b)) > 1.5 * min(abs(a), abs(b)) or a * b < 0
 
 
+def _meets(d: Path, metric: str | None, row: dict, name: str) -> bool:
+    """Is the last reading of this number about as large as what the change says of its own number before it? Then they are two names of one."""
+    seen, p = [r["values"][metric]["value"] for r in rows(d) if not r.get("change") and metric in (r.get("values") or {})], (row.get("pairs") or {}).get(name)
+    return bool(seen and p) and not _far(seen[-1], p["before"])
+
+
 def _is_another(d: Path, metric: str | None, unit: str | None, row: dict) -> str | None:
-    """The name of the number that a change prints for itself, when it is not the one that was taken for the user's: their values do not meet. The first number that changes printed stays the one."""
+    """The name of the number that a change prints for itself, when it is not the one that was taken for the user's: its name leaves out a word of that one, or their values do not meet.
+    The first number that changes printed stays the one."""
     p, past = _pair(row, metric, unit), rows(d)
     if not p or p[2] == metric or any(metric in (r.get("pairs") or {}) for r in past):
         return None
     seen = [r["values"][metric]["value"] for r in past if not r.get("change") and metric in (r.get("values") or {})]
-    return p[2] if seen and _far(seen[-1], p[0]) else None
+    alike = set(fields.tokens(metric.replace(".", "_"))) - fields.EMPTY <= set(fields.tokens(p[2]))
+    return p[2] if not alike or seen and _far(seen[-1], p[0]) else None
 
 
 BARE_START = re.compile(r"\s*(?:(?:python[\d.]*|bash|sh)\s+)?[^\s;|&]+\s+start\s*$")  # `./tool start`: it sets the work up and names nothing that it alters
@@ -608,28 +617,33 @@ def _taken_back(r: dict, p: tuple, lower: bool) -> bool:
     return bool(r.get("undone")) and bool(p[0]) and (p[0] - p[1] if lower else p[1] - p[0]) / abs(p[0]) < GAINED
 
 
-def _course(d: Path, metric: str | None, unit: str | None, lower: bool) -> list[float]:
-    """The metric over time, from measuring commands and from what changes said themselves; one value for each state."""
-    out: list = []
+def _course(d: Path, metric: str | None, unit: str | None, lower: bool, also: str | None = None) -> list[float]:
+    """The metric over time, one value for each state: what a change said of itself, as its verdict has it, and where no change said anything what a measuring command printed."""
+    out: dict = {}
+    said: set = set()
     one, own, i = _same_command(d, metric), _own(d, metric, unit), -1
     for r in rows(d):
         i += bool(r.get("change"))
         if r.get("change") and (p := own.get(i)):
-            out += [] if out else [((r["version"], r["changes"]), [p[0]])]
-            out.append(((r["version"], r["changes"] + 1), [p[0] if _taken_back(r, p, lower) else p[1]]))
+            here, then = (r["version"], r["changes"]), (r["version"], r["changes"] + 1)
+            if here not in said:
+                out[here] = [p[0]]
+            out[then] = [p[0] if _taken_back(r, p, lower) else p[1]]
+            said |= {here, then}
         elif not r.get("change") and r["key"] == one and metric in (r.get("values") or {}):
-            at, v = (r["version"], r["changes"]), r["values"][metric]["value"]
-            if out and out[-1][0] == at:
-                out[-1][1].append(v)
-            else:
-                out.append((at, [v]))
-    return [statistics.median(v) for _, v in out]
+            at = (r["version"], r["changes"])
+            if at not in said:
+                out.setdefault(at, []).append(r["values"][metric]["value"])
+    for at, v, _ in _readings(d, also) if out and also and not one else []:
+        if at not in said and at > min(out):
+            out[at] = v
+    return [statistics.median(out[k]) for k in sorted(out)]
 
 
 def course(m: Mission, session: str | None = None) -> list[float]:
     raw = m.raw()
     d, slo = top(m) / str(raw.get("trace") or "none"), raw.get("slo") or {}
-    return _course(d, _metric_of(m, d, session), slo.get("unit"), slo.get("direction") != "higher") if d.is_dir() else []
+    return _course(d, _metric_of(m, d, session), slo.get("unit"), slo.get("direction") != "higher", slo.get("also")) if d.is_dir() else []
 
 
 def gain(m: Mission) -> float | None:
@@ -664,6 +678,8 @@ def enter(m: Mission, session: str | None) -> list[dict]:
     got = [] if _program(d) else _readings(d, metric)
     lower, changes = slo.get("direction") != "higher", [r for r in rows(d) if r.get("change")]
     own = {} if _program(d) else _own(d, metric, slo.get("unit"))
+    if own and not got and slo.get("also"):
+        got = [g for g in _readings(d, slo["also"]) if g[0][1] > min(own)]
     new = []
     if (got or own) and (not m.baseline() or m.baseline().get("metric") != metric):  # a later change may show that another number is the user's
         first = got[0][1] if got and (not own or got[0][0][1] <= min(own)) else [own[min(own)][0]]
@@ -757,7 +773,7 @@ def report(m: Mission) -> str:
     unit = unit or (u.group(1) if (u := re.search(r"_(ns|us|ms|s)$", slo.get("outcome_metric") or "")) else "")
     name = slo.get("outcome_metric") or ""
     by = _same_command(d, name) if name.replace(".", "_") in fields.ANY_NAME and d.is_dir() else None  # `benchmark: 298 ms`: the word says nothing about what was measured
-    name += f" (as `{_cell(by, 80)}` printed it)" if by else ""
+    name += f" (as `{_cell(re.sub(r'[$][{]?[A-Za-z_0-9]+[}]?', '...', by), 80)}` printed it)" if by else ""
     if len(now) > 1:
         L.append(f"- **{name}**: {_num(now[0], unit)} at the start, {_num(now[-1], unit)} at the end.")
     elif hist:
@@ -850,10 +866,34 @@ def _ask_to_finish(d: Path, why: str) -> str:
             "If the user has to answer something first, or wants no comparison, say so and stop again; this comes once.")
 
 
+def _claims_more(m: Mission, text: str, real: float | None) -> float | None:
+    """The gain in Claude's message that is above the recorded one, about the same number. What it says about another number that was printed here is no claim about this one."""
+    if not real or not ending.too_high(m, text, real):
+        return None
+    metric, d = (m.raw().get("slo") or {}).get("outcome_metric") or "", top(m) / str(m.raw().get("trace") or "none")
+    words = lambda k: set(fields.tokens(k.replace(".", "_"))) - fields.EMPTY - fields.ANY_NAME  # noqa: E731
+    mine, others, values = words(metric), set(), {}
+    for r in rows(d) if d.is_dir() else []:
+        for k, v in [*(r.get("values") or {}).items(), *(r.get("pairs") or {}).items()]:
+            if k != metric and words(k) - mine:
+                others.add(frozenset(words(k) - mine))
+                values.setdefault(k, set()).update(x for x in (v.get("value"), v.get("before"), v.get("after")) if x is not None)
+
+    def another(part: str) -> bool:
+        has = set(fields.tokens(part))
+        if mine and mine <= has:
+            return False
+        ends = [(float(a.replace(",", ".")), float(b.replace(",", "."))) for a, _, b, _ in ending.FROM_TO.findall(part)]
+        printed = lambda x, of: any(abs(x - y) <= 0.02 * abs(y) for y in of)  # noqa: E731
+        return any(o <= has for o in others) or bool(ends) and all(any(printed(a, v) and printed(b, v) for v in values.values()) for a, b in ends)
+    rest = "\n".join(p for p in re.split(r"\n|;|(?<=[.!?])\s+|,\s+", text) if not another(p))
+    return ending.too_high(m, rest, real)
+
+
 def _pass_on(m: Mission, text: str, why: str, missed: bool) -> tuple[str | None, str | None]:
     """After a comparison, with the flag `quiet`: a version that holds is told to the user in one line. Claude is sent back only when it has to know something that it could not see."""
     led, real = m.ledger(), ending.recorded(m)
-    kept, high = bool(led) and led[-1]["verdict"] == "accept", ending.too_high(m, text, real) if real else None
+    kept, high = bool(led) and led[-1]["verdict"] == "accept", _claims_more(m, text, real)
     if kept and not high and not missed and "Doubt" not in why:
         return None, f"AIPERF record: the original and the changed version ran in turn, {real:.3g} times better, the same answer. Report: {m.root / 'reports' / 'report.md'}"
     return ("aiperf ran the original and your versions in turn:\n" + why[:2500] + ("" if kept else "\nThe last version is out of the files again. A result file may still be the one that it wrote: run the program once more if the user needs it.") + ("\nThe user's target is not met." if missed else "")
@@ -881,7 +921,7 @@ def stop(m: Mission, session: str | None, text: str, again: bool) -> tuple[str |
         if not again and _once(d, f"finish {versions(d)}"):
             return _ask_to_finish(d, why), None
     real = gain(m)
-    high = ending.too_high(m, text, real) if real else None
+    high = _claims_more(m, text, real)
     if high and not again and _once(d, "claim"):
         return (f"aiperf: your message says {high:.3g} times better, and the numbers that the system printed say {real:.3g} times. Write your whole answer to the user again, with what you did and found, and with the recorded number, or name what the higher one is about."), None
     path = settle(m, session, text)

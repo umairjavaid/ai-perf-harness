@@ -112,9 +112,28 @@ def busy_network(text: str) -> str | None:
     return None
 
 
+def _filled_in(segs: list[dict]) -> list[dict]:
+    """The commands of a line, and once more for each network test that the line names elsewhere, where a loop, a list or xargs puts the name in: `for p in a b nccl_test; do ./tool probe $p; done`."""
+    names = list(dict.fromkeys(w.strip("\"'") for s in segs for t in s["tokens"] for w in re.split(r"(?:[\s,()=]|\\n)+", t) if _tests_a_network(w.strip("\"'"))))[:20]
+    out = list(segs)
+    for s in segs if names else []:
+        t = [x for x in s["tokens"] if x not in ("do", "then", "else")]
+        by = next((k for k, x in enumerate(t) if x.rsplit("/", 1)[-1] in ("xargs", "parallel")), None)
+        if by is not None:
+            t = t[by + 1:]
+            while t and (t[0].startswith("-") or t[0].isdigit() or t[0] == "{}"):
+                t = t[1:]
+            t = t if any("{}" in x for x in t) else [*t, "{}"]
+        for n in names:
+            new = [re.sub(r"\$\{\w+[^}]*\}|\$\w+|\{\}", lambda _: n, x) for x in t]
+            if new != t:
+                out.append(dict(s, tokens=new, text=" ".join(new)))
+    return out
+
+
 def _network_load(cmd: str) -> str | None:
     """The part of the line that sends test traffic between machines, also inside `ssh host '...'`."""
-    for s in livecheck.judged(cmd):
+    for s in _filled_in(livecheck.judged(cmd)):
         toks, i = s["tokens"], livecheck.program(s["tokens"])
         if i is None or toks[i].rsplit("/", 1)[-1] in livecheck.READERS or "--help" in toks or livecheck.DRY_RUN.search(s["text"]):
             continue
@@ -142,11 +161,12 @@ def _between_machines(toks: list[str], i: int, text: str) -> bool:
         return not re.search(r"_perf$", name) or name.endswith("_mpi")
     if name in MANY or re.match(r"python[\d.]*$", name):
         return "-c" not in rest[:1] and not {"build", "pull", "push", "clone", "install"} & set(words[:2]) and any(map(_tests_a_network, words))
-    if name in livecheck.RUNNERS or name in {"git", "pip", "pip3", "cd", "mkdir", "cp", "mv", "rm", "tar", "wget", "cmake", "ninja", "gcc", "g++", "mpicc", "nvcc", "pytest", "vim", "nano", "sed", "awk", "touch", "chmod", "apt", "apt-get", "stat", "file", "source"}:
+    if name in livecheck.RUNNERS or name in {"for", "select", "case", "read", "export", "declare", "local", "test", "[", "[[", "git", "pip", "pip3", "cd", "mkdir", "cp", "mv", "rm", "tar", "wget", "cmake", "ninja", "gcc", "g++", "mpicc", "nvcc", "pytest", "vim", "nano", "sed", "awk", "touch", "chmod", "apt", "apt-get", "stat", "file", "source"}:
         return False
     if words and words[0].lower() in SETS_UP | READING:
         return False
-    return any(map(_tests_a_network, words[:3])) or any(TRANSFER.match(a) and TRIAL.match(b) or TRIAL.match(a) and TRANSFER.match(b) for a, b in zip(words[:3], words[1:3]))
+    named = [t for k, t in enumerate(rest) if not t.startswith("-") and not (k and re.match(r"--?(?:o|out(?:put)?|log(?:-?file)?|name|dir|tag)$", rest[k - 1]))]
+    return any(map(_tests_a_network, named)) or any(TRANSFER.match(a) and TRIAL.match(b) or TRIAL.match(a) and TRANSFER.match(b) for a, b in zip(words[:3], words[1:3]))
 
 
 def puts_load(cmd: str, network: bool = False) -> str | None:

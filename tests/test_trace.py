@@ -387,8 +387,37 @@ class ComparisonFaultsTest(Base):
         self.bash("./ctl bench", "benchmark: 298 ms")
         self.bash("./ctl apply a", "applied. step time 300 ms -> 200 ms")
         self.stop("done")
-        self.assertIn("298 ms at the start, 200 ms at the end", self.first_line())
-        self.assertIn("ctl bench", self.first_line())  # "benchmark" alone says nothing
+        self.assertIn("**step_time**: 300 ms at the start, 200 ms at the end", self.first_line())  # as the verdict has it
+        self.assertEqual(read_json(self.m.root / "verdicts/001.json")["outcome"]["before"]["median"], 300)
+
+    def test_a_later_change_that_prints_nothing_is_still_measured(self):
+        self.perf("make the training step time lower")
+        self.bash("./ctl bench", "benchmark: 298 ms")
+        self.bash("./ctl apply a", "applied. step time 300 ms -> 200 ms")
+        self.bash("./ctl bench", "benchmark: 201 ms")
+        self.bash("./ctl set b 1", "ok")
+        self.bash("./ctl bench", "benchmark: 100 ms")
+        self.stop("done")
+        self.assertIn("300 ms at the start, 100 ms at the end", self.first_line())
+        self.assertEqual([v[0] for v in self.verdicts()], ["accept", "accept"])
+
+    def test_a_field_that_says_nothing_names_its_command(self):
+        self.perf("make the step faster")
+        for v, change in ((300, "./ctl set a 1"), (100, None)):
+            self.bash("for p in bench; do ./ctl $p; done", f"benchmark: {v} ms")
+            if change:
+                self.bash(change, "ok")
+        self.stop("done")
+        self.assertNotIn("$p", self.first_line())
+
+    def test_a_claim_about_another_number_is_left_alone(self):
+        for text, back in (("p95 went from 400 ms to 200 ms. The queue wait went from 90 ms to 10 ms.", False), ("Queue wait is 9x lower, p95 half.", False), ("p95 is 9x faster now.", True), ("It is 9 times faster now.", True)):
+            self.setUp()
+            self.perf("p95 must be under 100 ms")
+            self.bash("./ctl bench", p95(400, queue_wait_ms=90))
+            self.bash("./ctl set a 1", "ok")
+            self.bash("./ctl bench", p95(200, queue_wait_ms=10))
+            self.assertEqual(self.stop(text).returncode == 2, back, text)
 
 
 if __name__ == "__main__":

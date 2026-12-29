@@ -337,6 +337,8 @@ def _tells(s: dict, others: list[dict], expands: bool) -> set:
         return set()
     if re.match(r"python[\d.]*$", t[i].rsplit("/", 1)[-1]) and t[i + 1:i + 2] and t[i + 1].endswith(".py"):
         i += 1
+    plain = [x["tokens"][1:] if x["tokens"][0] in ("do", "then", "else") else x["tokens"] for x in others]
+    others = [dict(x, tokens=p) for x, p in zip(others, plain) if p and (p[0] not in ("for", "done", "fi") or any(">" in w for w in p))]
     name = t[i].rsplit("/", 1)[-1]
     if name in RUNNERS | READERS or UNKNOWN.search(t[i]) or re.match(r"(?:python|pypy)[\d.]*$", name) or not _only_read([x for x in others if x["tokens"][:i + 1] != t[:i + 1]]):
         return set()
