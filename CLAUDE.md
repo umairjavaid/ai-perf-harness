@@ -28,7 +28,7 @@ This repository is **aiperf**, a Claude Code plugin and agent harness for AI sys
 
 ```bash
 python3 scripts/build_agents.py --check
-python3 -m unittest discover -s tests -v
+python3 tests/run_parallel.py
 python3 evals/run.py
 python3 examples/demo_mission.py
 ```
