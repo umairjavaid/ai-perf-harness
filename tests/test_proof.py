@@ -897,7 +897,7 @@ class ClosedTest(ProofBase):
 
     def test_a_comparison_against_claudes_own_numbers_leaves_its_version_in_place(self):
         (self.p / "app.py").write_text(SLOW)
-        (self.p / "other.py").write_text("print('ok')")
+        (self.p / "other.py").write_text("import time\ntime.sleep(0.3)\nprint('ok')\n")  # long enough that a busy machine shows no gain by chance
         self.perf("make app.py faster")
         self.bash("python3 app.py", "took_s: 9.0")
         self.edit("app.py", FAST, why=self.REASON)
