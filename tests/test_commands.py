@@ -15,7 +15,7 @@ LIVE6 = [{"index": 0, "total_mib": 6144.0, "used_mib": 820.0}]
 LAPTOP = {"accelerator": {"status": "usable", "kind": "nvidia", "count": 1, "summary": "RTX 3050 6GB"},
           "nvidia": {"usable": True, "gpus": [{"index": "0", "name": "RTX 3050", "driver_version": "560.35", "memory.total": "6144",
                                                "memory.used": "820", "display_active": "Enabled"}]},
-          "display": {"graphical_session": True}, "findings": [],
+          "display": {"graphical_session": True}, "power": {"on_battery": False}, "findings": [],
           "tools": {"nsys": False, "ncu": False, "perf": True, "py-spy": False, "docker": False, "kubectl": False}}
 FLAT = [100, 101, 99, 100, 100.5]
 

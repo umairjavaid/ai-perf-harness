@@ -15,7 +15,7 @@ os.environ.setdefault("AIPERF_LOCK_DIR", _LOCKS.name)
 
 
 def perfctl(perf_dir, *args, check=True):
-    r = subprocess.run([sys.executable, str(PERFCTL), "--perf-dir", str(perf_dir), *args], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, str(PERFCTL), "--perf-dir", str(perf_dir), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True)
     if check and r.returncode != 0:
         raise AssertionError(f"perfctl {args} failed ({r.returncode}): {r.stdout}\n{r.stderr}")
     return r

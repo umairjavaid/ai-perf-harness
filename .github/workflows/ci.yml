@@ -1,7 +1,11 @@
 name: ci
 on:
   push:
+    branches: [main]
   pull_request:
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   test:
     runs-on: ubuntu-24.04  # newer images have no Python 3.9
@@ -19,7 +23,7 @@ jobs:
       - name: Generated agents in sync with spec/roster.json
         run: python3 scripts/build_agents.py --check
       - name: Unit tests (perfctl, hooks, repo structure)
-        run: python3 -m unittest discover -s tests -v
+        run: python3 tests/run_parallel.py --workers 4
       - name: Guard escapes in a systemd scope and with a real Docker daemon
         run: |
           sudo loginctl enable-linger "$USER"
