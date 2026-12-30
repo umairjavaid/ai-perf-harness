@@ -80,11 +80,13 @@ def problems(root: Path, c: dict, bd: dict, parked: list[str] | None = None) -> 
     ranked = [r for r in stoprules.rank(bd, parked) if not r["parked"] and r["name"] != target["name"]
               and stoprules.profiler_of(next(i for i in bd["items"] if i.get("name") == r["name"]))]
     mine = next(r for r in stoprules.rank(bd, parked) if r["name"] == target["name"])
-    ahead = [r for r in ranked if r["ceiling_gain_pct"] > mine["ceiling_gain_pct"] * GAIN_MARGIN and r["share"] - float(measured or 0) >= CLEARLY_LARGER]
+    metric = lambda r: r["ceiling_gain_pct"] if r["ceiling_gain_pct"] is not None else r["share"] * 100.0  # noqa: E731
+    ahead = [r for r in ranked if metric(r) > metric(mine) * GAIN_MARGIN and r["share"] - float(measured or 0) >= CLEARLY_LARGER]
     reason = str(b.get("why_not_top") or "").strip()
     if ahead and len(reason) < MIN_REASON:
         top = ahead[0]
-        out.append(f"'{top['name']}' ({top['share']:.0%}, at most {top['ceiling_x']}x) ranks ahead of '{target['name']}' "
+        ceiling = f", at most {top['ceiling_x']}x" if top["ceiling_x"] is not None else ", ceiling unconfirmed"
+        out.append(f"'{top['name']}' ({top['share']:.0%}{ceiling}) ranks ahead of '{target['name']}' "
                    f"({float(measured or 0):.0%}). Work on the largest share first, or say in bottleneck.why_not_top why this one goes first "
                    "(it blocks the larger one, its evidence is cheaper, the larger one is riskier, ...)")
     return out

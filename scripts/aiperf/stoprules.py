@@ -51,11 +51,13 @@ def evaluate(m: Mission) -> dict:
     if bd and bd.get("items"):
         parked = parked_bottlenecks(tried, ctx, th)
         live = [i for i in bd["items"] if i.get("name") not in parked]
-        if live:
+        if live and all(i.get("share_basis") == "elapsed_exposed" for i in live):
             best = max((stats.amdahl_ceiling(i.get("share", 0)) - 1) * 100 for i in live)
             if best < th["diminishing_pct"]:
                 fired.append({"rule": "diminishing_returns", "outcome": "done",
                               "detail": f"largest remaining Amdahl ceiling is {best:.1f}% (< {th['diminishing_pct']}%)"})
+        elif live:
+            notes.append("Amdahl stopping needs elapsed_exposed shares for every remaining item. Device activity sums and unknown shares cannot establish a ceiling.")
     accepted = [r for r in ledger if r.get("verdict") == "accept"]
     largest = largest_open(m)
     if largest:  # small gains on small parts say nothing about a large one
@@ -171,7 +173,7 @@ def largest_open(m: Mission) -> dict | None:
     """The largest part of the latest breakdown that is not parked and still worth an attempt."""
     th = m.mission()["thresholds"]
     ranked = rank(m.latest_breakdown() or {}, parked_bottlenecks(m.tried(), m.context_hash(), th))
-    return next((r for r in ranked if not r["parked"] and r["ceiling_gain_pct"] >= th["diminishing_pct"]), None)
+    return next((r for r in ranked if not r["parked"] and (r["ceiling_gain_pct"] if r["ceiling_gain_pct"] is not None else r["share"] * 100) >= th["diminishing_pct"]), None)
 
 
 def rank(breakdown: dict, parked: list[str] | None = None) -> list[dict]:
@@ -180,10 +182,12 @@ def rank(breakdown: dict, parked: list[str] | None = None) -> list[dict]:
     out = []
     for i in breakdown.get("items", []):
         share = float(i.get("share", 0))
-        ceil = stats.amdahl_ceiling(share)
+        basis = i.get("share_basis", "unknown")
+        ceil = stats.amdahl_ceiling(share) if basis == "elapsed_exposed" else None
         effort = float(i.get("effort", 1) or 1)
         out.append({"name": i.get("name"), "regime": i.get("regime"), "share": share,
-                    "ceiling_x": round(ceil, 3), "ceiling_gain_pct": round((ceil - 1) * 100, 2),
+                    "share_basis": basis, "ceiling_x": round(ceil, 3) if ceil is not None else None,
+                    "ceiling_gain_pct": round((ceil - 1) * 100, 2) if ceil is not None else None,
                     "effort": effort,
                     "ceiling_fraction": i.get("ceiling_fraction"), "parked": i.get("name") in parked})
     return sorted(out, key=lambda r: (r["parked"], -r["share"], r["effort"]))

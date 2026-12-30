@@ -24,7 +24,7 @@ class TestNext(unittest.TestCase):
         ev.parent.mkdir(parents=True, exist_ok=True)
         ev.write_text("profile\n")
         write(self.p.perf / f"breakdowns/{n:03d}.json", {"attributed_share": 0.95, "items": [
-            {"name": name, "regime": "communication_bound", "share": share, "source_tool": "nsys",
+            {"name": name, "regime": "communication_bound", "share": share, "share_basis": "elapsed_exposed", "source_tool": "nsys",
              "evidence_file": f"profiles/{n:03d}.txt"}]})
 
     def judge(self, n, key, values, bw):

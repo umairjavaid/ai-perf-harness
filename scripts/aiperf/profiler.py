@@ -153,8 +153,15 @@ def torch_trace_kernels(path: Path, top: int = 400) -> dict:
         if cat in tables and e.get("ph") == "X":
             name = e.get("name", "?")
             tables[cat][name] = tables[cat].get(name, 0) + float(e.get("dur", 0)) * 1000.0
-    copies = {**tables["gpu_memcpy"], **tables["gpu_memset"]}
-    return _table(tables["kernel"], copies, {**tables["cuda_runtime"], **tables["cuda_driver"]}, top)
+    def combine(*groups):
+        result = {}
+        for group in groups:
+            for name, value in group.items():
+                result[name] = result.get(name, 0) + value
+        return result
+
+    return _table(tables["kernel"], combine(tables["gpu_memcpy"], tables["gpu_memset"]),
+                  combine(tables["cuda_runtime"], tables["cuda_driver"]), top)
 
 
 # Device op names that move data rather than compute, on TPU (XLA) traces.
