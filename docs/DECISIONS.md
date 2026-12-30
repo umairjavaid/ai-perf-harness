@@ -2,6 +2,25 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-043 Codex and Cursor run the light route behind the same gates (in a draft, waiting for the owner, 2026-12-30)
+
+**Class.** Shared interface / integration: another client for the same open engine.
+
+**Problem.** PR 66 brought an installer for Codex and Cursor, written against the code of 2026-12-29. On main it installed one specialist that could not load a role, because the roles had moved. It registered no hooks, so an agent could confirm the goal in the user's name. It promised the light route and sent the agent to the full-team loop. An install that was cut short could be neither repeated nor removed.
+
+**Decision.**
+- **One set of rules.** `scripts/clients/pre_client.py` turns an event of either client into Claude Code's and runs `pre_bash.py`, `pre_edit.py` or `pre_other.py` on it. No rule is written twice, and the plugin's hooks stay as they are.
+- **Every failure refuses.** Codex lets a call through when a hook ends with anything but 2 or takes too long, so the command line and the script turn both into 2.
+- **A pass says nothing.** The check never answers "allow", because Cursor's documentation does not say whether that skips the question to the user.
+- **One specialist, not 43 files**, as in Claude Code: it asks perfctl for its role.
+- **The skills of the team route are not offered.** They stay in the runtime, where `perfctl skill` prints them.
+- **perfctl works without `~/.aiperf`.** Codex lets a command write in the project and `/tmp` only, and `start` and `close` crashed on the shared folder, `close` before its report. Now the mission ends whole, and a note says that other missions will not know of it.
+- **The state file is written first**, with what the install is about to write, and each file whole or not at all.
+
+**Trade-offs.** Both clients read a project's hooks only after the user allows them, and the installer cannot see whether that happened. The record that code keeps after `/perf` is not there. Cursor's events are taken from its documentation.
+
+**Status.** Implemented. Codex 0.180.0 tried with a stand-in model that sent a fixed list of commands, also a whole light mission. No session with a real model in either client, and none in Cursor.
+
 ## D-042 Every practice of the book comes up when and where a job needs it, and only then (in a draft on top of D-041, 2026-12-30)
 
 **Class.** Open source core: it is how one job is done and explained.

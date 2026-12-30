@@ -8,6 +8,8 @@ State described: `main` at PR 31, 2026-12-25, checked by reading the code and ru
 2. **perfctl (deterministic engine).** `scripts/perfctl.py` plus `scripts/aiperf/*.py`, standard library Python 3.9+, about 11,400 lines with the hooks and platform adapters. It never picks a fix. It keeps mission state, checks contracts, judges runs, ratchets the baseline, applies stop rules and names the next step. `perfctl scenario` (`spec/scenarios.json`) says what to measure first for a symptom; it holds candidates, not decisions.
 3. **Hooks (enforcement).** `hooks/hooks.json` registers 11 hook scripts on 8 events (`PreToolUse` Bash, Write/Edit, Agent, and `pre_other.py` for PowerShell and for tools of MCP servers whose name says that they write or run something; `PostToolUse` Write/Edit, Bash and Agent; `PostToolUseFailure` Bash; `SubagentStart`; `SubagentStop`; `UserPromptSubmit`; `SessionStart`; `Stop`). They refuse what the rules forbid, and log each refusal to `.perf/audit.jsonl`. The Stop hook (no turn ends while a contract waits for its verdict) is on in the default `standard` profile. After `/perf` it also gives the user one line from the record itself (`aiperf/ending.py`), in every profile.
 
+Codex and Cursor get the light route and the refusals of these hooks through `scripts/install_client.py` and `scripts/clients/pre_client.py` (D-043, [CLIENTS.md](CLIENTS.md)). **Partial**: no team routes, no automatic record, not tested in Cursor.
+
 The orchestrator is the engineer's own Claude Code session playing the Chief Performance Engineer through `/perf` or `/perf-mission`. There is no running service.
 
 ## Agent roster
