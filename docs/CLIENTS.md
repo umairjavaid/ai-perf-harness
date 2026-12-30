@@ -48,7 +48,7 @@ Not supported: the team routes (`/perf-mission`, `/perf-team`), and the record t
 
 As in Claude Code this stops accidents and is **not a security boundary** ([EARLY_ACCESS.md](EARLY_ACCESS.md)). These gaps are wider here:
 
-- **Codex on a machine with a GPU:** its sandbox can hide the GPU, and `nvidia-smi` then fails only there. A CPU job runs all the same with `--device cpu`. For a GPU job, allow the perfctl command outside the sandbox.
+- **Codex on a machine with a GPU:** its sandbox can hide the GPU, and `nvidia-smi` then fails only there. A CPU job runs all the same. For a GPU job, allow the perfctl command outside the sandbox.
 - **Codex:** text typed into a program that already runs (an open shell) reaches no hook. Codex runs commands inside its sandbox without asking, and `codex exec` does not say that nobody is there. AIPERF refuses to run a mission only when approvals are off (`never`, `--yolo`).
 - **Cursor:** it does not say whether it asks you before it runs a command. Use a run mode that asks.
 - `AIPERF_HOOKS=off` in the environment that starts the client switches the check off, as in Claude Code.

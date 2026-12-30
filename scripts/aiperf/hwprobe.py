@@ -447,7 +447,7 @@ def approve_command(root=None) -> str:
 
 def _unusable(kind, devs, summary, repair):
     return {"status": "present_unusable", "kind": kind, "count": len(devs), "drivers": sorted({d.get("driver") or "none" for d in devs}), "summary": summary,
-            "repair": repair, "fix": f"{repair}. A job that does not use it can run now: start it with `--device cpu`. To run a program that does use it on the CPU, "
+            "repair": repair, "fix": f"{repair}. A job that does not use it can run now: `perfctl start` finds out by itself. To run a program that does use it on the CPU, "
                                      f"a person decides that, in the project's folder: `{approve_command()}`"}
 
 

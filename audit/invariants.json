@@ -81,11 +81,13 @@
       ]
     },
     "DEVICE": {
-      "what": "beside a GPU that cannot be used, a program that may need it never runs on the CPU without a person's yes, which holds for one mission; a CPU job is not held up",
+      "what": "beside a GPU that cannot be used, a program that may need it never runs on the CPU without a person's yes, which holds for one mission, and a run that reaches for the GPU does not count; a CPU job is not held up",
       "tests": [
         "test_unreadable_gpu.StartTest",
         "test_unreadable_gpu.ApprovalTest",
         "test_unreadable_gpu.RecordTest",
+        "test_unreadable_gpu.WhileItRunsTest",
+        "test_unreadable_gpu.WatchTest",
         "test_unreadable_gpu.SignTest",
         "test_safety.PreflightTest.test_gpu_present_unusable_blocks_until_human_fallback"
       ]

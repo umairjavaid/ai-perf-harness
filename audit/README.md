@@ -25,7 +25,7 @@ The full test suite (`.github/workflows/ci.yml`) still runs on every change too;
 | ROLLBACK | a reject puts the files back; a damaged copy is refused; an interrupted verdict is finished or undone and never counted twice |
 | ROUTE | the light route stays light for simple work; the record, not machine size alone, calls for a specialist or the team |
 | LOOP | a rejected idea is not retried in the same context; oscillation and void loops stop; identical repeat delegations are refused |
-| DEVICE | beside a GPU that cannot be used, a program that may need it never runs on the CPU without a person's yes, which holds for one mission; a CPU job is not held up |
+| DEVICE | beside a GPU that cannot be used, a program that may need it never runs on the CPU without a person's yes, which holds for one mission, and a run that reaches for the GPU does not count; a CPU job is not held up |
 | AUDIT | the audit cannot give a false green: its runner and its workflow file are tested, and each has a mutant |
 
 ## When it fails

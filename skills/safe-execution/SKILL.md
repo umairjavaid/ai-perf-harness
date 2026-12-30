@@ -23,7 +23,7 @@ blocking finding. Read `accelerator.status`:
 | status | meaning | what to do |
 |---|---|---|
 | `usable` | CUDA/ROCm works | plan for the GPU; a CPU-only recipe draws a warning |
-| `present_unusable` | a GPU is in the PCI tree but no working driver (e.g. bound to `nouveau`) | a job that may use it: **stop**. Tell the human the fix (`sudo ubuntu-drivers install`, reboot; or a sandbox hides the GPU) or ask them to run `! perfctl approve-fallback --to cpu --by <name> --reason ...`. A job that uses no GPU: go on with `--device cpu` |
+| `present_unusable` | a GPU is in the PCI tree but no working driver (e.g. bound to `nouveau`) | a job that may use it: **stop**. Tell the human the fix (`sudo ubuntu-drivers install`, reboot; or a sandbox hides the GPU) or ask them to run `! perfctl approve-fallback --to cpu --by <name> --reason ...`. A job that uses no GPU goes on: perfctl decides that from its code and watches it while it runs |
 | `none` | no discrete accelerator | CPU plan |
 
 Never decide GPU vs CPU from a guess or from whether `nvidia-smi` exists. The inventory is per boot:

@@ -35,14 +35,25 @@
    ]
   },
   {
-   "id": "device-inventory-states",
+   "id": "device-watch-ignored",
    "invariant": "DEVICE",
-   "what": "a CPU that only the inventory chose counts as a statement that the job is a CPU job",
-   "file": "scripts/aiperf/preflight.py",
-   "find": "    if device != \"cpu\" or recipe.get(\"device_from\") == \"inventory\":",
-   "replace": "    if device != \"cpu\":",
+   "what": "a run that loaded a GPU library while the GPU cannot be used counts",
+   "file": "scripts/aiperf/guard.py",
+   "find": "    if gpu and gpu[\"found\"] and not proc.returncode and not report[\"killed\"]:",
+   "replace": "    if False:",
    "tests": [
-    "test_unreadable_gpu.StartTest"
+    "test_unreadable_gpu.WhileItRunsTest"
+   ]
+  },
+  {
+   "id": "device-decided-unwatched",
+   "invariant": "DEVICE",
+   "what": "perfctl decides for the CPU also where it cannot watch the job",
+   "file": "scripts/aiperf/preflight.py",
+   "find": "    if not stated and (device not in (None, \"cpu\") or not here):",
+   "replace": "    if not stated and device not in (None, \"cpu\"):",
+   "tests": [
+    "test_unreadable_gpu.WatchTest"
    ]
   },
   {

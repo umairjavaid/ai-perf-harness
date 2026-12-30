@@ -1700,8 +1700,21 @@ def _short_error(why: str) -> str:
     return text if len(text) <= 300 else text[:300].rsplit(" ", 1)[0] + " ..."
 
 
+def note_the_gpu(d: Path, refusal: str) -> None:
+    """The comparison was refused because this may be a GPU program without its GPU (D-044): then the numbers of Claude's own runs are in doubt too."""
+    if got := re.search(r"(?:this run does not count: |the FAIL lines and their fixes\. )(.*?)\. So this may be a GPU program", refusal, re.S):
+        write_json(d / "no-gpu.json", got.group(1))
+
+
+def perhaps_a_gpu_program(d: Path) -> str | None:
+    found = read_json(d / "no-gpu.json")
+    return f"this may be a GPU program that ran on the CPU ({found}), so the times here may say nothing about its speed on the GPU, and perfctl did not compare the versions" if found else None
+
+
 def as_printed(m: Mission, d: Path, session: str | None, why: str) -> bool:
     """Close with what Claude's own runs printed, when one command gave the same number for the original and for the last version. The report says that nobody repeated them."""
+    if perhaps_a_gpu_program(d):
+        return False
     slo, by, last = m.raw().get("slo") or {}, {}, versions(d)
     while last > 1 and only_built(d, last):  # what a compiler wrote is no version of its own
         last -= 1
@@ -1829,6 +1842,8 @@ def report(m: Mission) -> str:
         L.append(f"- **Target**: {slo['target']:g} {unit}".rstrip() + (f" (the user wrote \"{slo['user_wrote']}\")." if slo.get("user_wrote") else "."))
     elif slo.get("target_not_compared"):
         L.append(f"- **Target**: the user wrote \"{slo.get('user_wrote')}\". It was not compared, because {slo['target_not_compared']}.")
+    if doubt := perhaps_a_gpu_program(d):
+        L.append(f"- **Not measured on a GPU**: {doubt}.")
     other = read_json(d / "others.json") or []
     if other:
         L.append(f"- **Changed by somebody else meanwhile**, and left as it is: {', '.join(other[:8])}.")
@@ -1971,12 +1986,18 @@ def _why_asked(d: Path) -> str:
     return read_json(d / "why-finish.json") or ""
 
 
+def _reason(why: str) -> str:
+    """The end of what the comparison said, or all of a refusal for a GPU that cannot be used: it begins with what was found and ends with the way out (D-044)."""
+    at = max(why.rfind("this run does not count"), why.rfind("this machine failed the check"))
+    return why[at:][:2500] if at >= 0 else why[-700:]
+
+
 def _ask_to_finish(d: Path, why: str) -> str:
     cmd, _ = command(d)
     write_json(d / "why-finish.json", why)
     slow = bool(re.search(r"too long", why))
     cmd = cmd if cmd and not ACTS.search(cmd) else None
-    return (f"aiperf: the program was changed ({', '.join(list(changed_here(d))[:4])}) and the gain is not proven yet." + (f" perfctl did not compare the versions by itself: {why[-700:]}." if slow else f" perfctl tried to compare the versions by itself: {why[-700:]}." if why else "")
+    return (f"aiperf: the program was changed ({', '.join(list(changed_here(d))[:4])}) and the gain is not proven yet." + (f" perfctl did not compare the versions by itself: {_reason(why)}." if slow else f" perfctl tried to compare the versions by itself: {_reason(why)}." if why else "")
             + " One command runs the original and the changed versions in turn, compares their answers and writes the report: "
             f"`python3 {nudge.PERFCTL} finish {shlex.quote('<what you changed and why it helps>')} --run {shlex.quote(cmd or '<the command to make faster>')} --output - --less none` "
             f"({'started in the background, and wait for its end before you answer' if slow else 'a long timeout, 600000 ms'}; `--output -` compares what it prints; name a file there only if this command itself writes its answer to it; --build \"<command>\" if it is compiled). `--less none` says that no work was skipped, shortened, sampled or stored; if some was, tell the user. "
@@ -2136,6 +2157,7 @@ def stop(m: Mission, session: str | None, text: str, again: bool, transcript: st
     line += (f"; {slo.get('outcome_metric')} is {real:.3g} times better than at the start, as {'its own runs' if (d / 'as-printed.json').exists() else 'the system'} printed it" if abs(real - 1) >= 0.02 else f"; {slo.get('outcome_metric')} is about as it was at the start") if real else ""
     line += f". Claude's message says {high:.3g} times; the recorded number counts" if high else ""
     line += f". Claude's message gives {loose} for it, which no command printed" if loose else ""
+    line += f". Attention: {doubt}" if (doubt := perhaps_a_gpu_program(d)) else ""
     return None, line + f". Report: {path}"
 
 

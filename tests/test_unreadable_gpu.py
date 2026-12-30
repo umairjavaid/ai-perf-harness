@@ -1,4 +1,5 @@
-"""A GPU is in the machine and cannot be used (D-044): CPU jobs run, GPU jobs stop, and the way out that perfctl prints works when it is printed.
+"""A GPU is in the machine and cannot be used (D-044): perfctl decides by itself that a CPU job runs, a GPU job stops, one that reaches for a GPU while it runs does not count, and the way out
+that perfctl prints works when it is printed.
 
 No GPU is needed: every process that these tests start is told what the machine holds, through a sitecustomize module that replaces two probes."""
 import contextlib
@@ -10,12 +11,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import PERFCTL, ROOT
 from test_trace import FAST, SLOW, Base
 
 sys.path.insert(0, str(ROOT / "scripts"))
-from aiperf import gpuprofile, hwprobe, preflight  # noqa: E402
+from aiperf import gpuprofile, gpuwatch, guard, preflight  # noqa: E402
 from aiperf.state import Mission, read_json  # noqa: E402
 
 CARD = {"pci": "0000:01:00.0", "vendor": "NVIDIA", "class": "0x0300", "driver": "nvidia", "numa_node": 0, "boot_vga": False, "link_width": 8, "link_width_max": 8, "device_id": "2820"}
@@ -24,6 +26,10 @@ BLIND = {"usable": False, "gpus": []}
 MACHINES = {"broken": ([CARD], BLIND), "nouveau": ([dict(CARD, driver="nouveau")], BLIND), "amd": ([dict(CARD, vendor="AMD", driver="amdgpu")], BLIND),
             "usable": ([CARD], {"usable": True, "gpus": [SEEN]}), "none": ([], BLIND)}
 GPU_PROGRAM = "try:\n    import cupy as np\nexcept ImportError:\n    np = None  # goes on, on the CPU\n" + SLOW
+
+
+# Its code names no GPU, but it maps a library for one: the name stands in a data file, as when a package chooses it.
+SLY = "import mmap\nf = open(open('names.txt').read().strip(), 'rb')\nkeep = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)\n" + SLOW
 
 
 class OnAMachine(Base):
@@ -41,6 +47,11 @@ class OnAMachine(Base):
         (d / "sitecustomize.py").write_text(f"import sys\nsys.path.insert(0, {str(ROOT / 'scripts')!r})\nfrom aiperf import hwprobe\nhwprobe.pci_accelerators = lambda: {pci!r}\n"
                                             f"hwprobe.nvidia_info = lambda run=None: {nvidia!r}\nsys.path.pop(0)\n")
         self.env.update(PYTHONPATH=str(d), AIPERF_LOCK_DIR=str(self.p.parent))
+
+    def sly(self, library="libcudart.so.12"):
+        (self.p.parent / library).write_bytes(b"x" * 100)
+        (self.p / "names.txt").write_text(str(self.p.parent / library))
+        return SLY
 
     def perfctl(self, *args, ok=None):
         r = subprocess.run([sys.executable, str(PERFCTL), *args], capture_output=True, text=True, env=self.env, cwd=self.p)
@@ -60,16 +71,16 @@ class OnAMachine(Base):
 
 
 class StartTest(OnAMachine):
-    def test_a_job_that_does_not_say_stops_and_names_both_ways_out(self):
+    def test_a_gpu_program_stops_and_the_message_names_the_ways_out(self):
+        (self.p / "app.py").write_text(GPU_PROGRAM)
         r = self.start(ok=False)
-        self.assertIn("Nobody said whether this program uses the GPU", r.stdout)
-        self.assertIn("say so with `--device cpu`", r.stdout)
+        self.assertIn("app.py names `cupy`", r.stdout)
         self.assertIn("sandbox", r.stdout)
         self.assertFalse(self.m.exists())  # nothing was opened
 
     def test_a_cpu_job_runs_from_start_to_close(self):
-        said = json.loads(self.start("--device", "cpu", ok=True).stdout)
-        self.assertIn("nothing in its code names a GPU", said["without_the_gpu"])
+        said = json.loads(self.start(ok=True).stdout)  # nobody has to say that it is one
+        self.assertIn("AIPERF decided that by itself, and nothing in its code names one", said["without_the_gpu"])
         self.assertEqual(self.perfctl("doctor").returncode, 0)
         self.assertEqual(self.perfctl("inventory").returncode, 0)
         self.perfctl("measure", ok=True)
@@ -78,7 +89,9 @@ class StartTest(OnAMachine):
                      "--untimed", "one loop is the whole program", ok=True)
         self.assertEqual([r["verdict"] for r in self.m.ledger()], ["accept"])
         self.perfctl("close", "--stopped", "what is left is the start of Python", ok=True)
-        self.assertIn("**Not measured on a GPU**: NVIDIA driver is bound but nvidia-smi fails", (self.m.root / "reports/report.md").read_text())
+        report = (self.m.root / "reports/report.md").read_text()
+        self.assertIn("**Not measured on a GPU**: NVIDIA driver is bound but nvidia-smi fails", report)
+        self.assertRegex(report, r"AIPERF looked \d+ times and saw no GPU library or device in use")
         self.perfctl("verify", ok=True)
 
     def test_a_gpu_program_called_a_cpu_job_stops_until_a_person_decides(self):
@@ -94,6 +107,8 @@ class StartTest(OnAMachine):
         self.perfctl("verify", ok=True)
 
     def test_the_printed_way_out_works_before_a_mission_exists(self):
+        (self.p / "app.py").write_text(GPU_PROGRAM)
+        self.assertEqual(self.perfctl("doctor").returncode, 4)
         self.assertEqual(self.printed_way_out(self.start(ok=False)).returncode, 0)
         self.assertEqual(self.perfctl("doctor").returncode, 0)
         self.start(ok=True)
@@ -112,14 +127,18 @@ class StartTest(OnAMachine):
         self.assertIn("fit.py names `cupy`", self.perfctl("guard", "--memory-gb", "0.5", "--device", "cpu", "--", "python3", "fit.py", ok=False).stderr)
         self.perfctl("init", "--title", "t", "--mode", "quick", ok=True)
         self.assertEqual(self.perfctl("inventory").returncode, 4)
-        out = json.loads(self.perfctl("recipe", "init", "--kind", "train", ok=True).stdout)
-        self.assertEqual((out["device"], out["preflight_ok"]), ("cpu", False))  # the inventory chose the CPU, and nobody else did
-        self.assertTrue(any("Nobody said" in f for f in out["preflight_failures"]))
+        self.assertEqual(json.loads(self.perfctl("recipe", "init", "--kind", "script", ok=True).stdout)["device"], "cpu")
+        path = self.m.root / "recipes/main.json"
+        for change, code in (({"command": ["python3", "app.py"]}, 0), ({"command": ["python3", "fit.py"]}, 4), ({"command": ["python3", "app.py"], "device": "any"}, 4)):
+            path.write_text(json.dumps(dict(read_json(path), cwd="../..", hash_files=[], **change)))
+            self.assertEqual(self.perfctl("preflight", "--recipe", str(path)).returncode, code, change)
 
     def test_other_accelerators_and_drivers(self):
         for kind, says in (("nouveau", "bound to driver nouveau"), ("amd", "AMD accelerator found")):
             self.on(kind)
+            (self.p / "app.py").write_text(GPU_PROGRAM)
             self.assertIn(says, self.start(ok=False).stdout)
+            (self.p / "app.py").write_text(SLOW)
             self.perfctl("guard", "--memory-gb", "0.5", "--device", "cpu", "--", "python3", "app.py", ok=True)
 
     def test_nothing_changes_where_the_gpu_works_or_there_is_none(self):
@@ -129,11 +148,57 @@ class StartTest(OnAMachine):
             recipe = read_json(self.m.root / "recipes/main.json")
             self.assertEqual((recipe["device"], recipe.get("device_from")), (device, "inventory" if device == "gpu" else None))
             self.assertNotIn("without_the_gpu", said)
+            self.assertNotIn("gpu_watch", self.perfctl("guard", "--memory-gb", "0.5", "--device", "cpu", "--", "python3", "app.py", ok=True).stderr)
             self.assertEqual(self.perfctl("doctor").returncode, 0)
+
+
+class WhileItRunsTest(OnAMachine):
+    """What the code did not show: a library for a GPU that the program, or a process that it starts, loads while it runs."""
+
+    def test_such_a_timing_does_not_count_until_a_person_says_so(self):
+        (self.p / "app.py").write_text(self.sly())
+        self.start(ok=True)
+        r = self.perfctl("measure", ok=False)
+        self.assertIn("this run does not count: its process `python3` loaded `libcudart.so.12`", r.stderr.replace(Path(sys.executable).resolve().name, "python3"))
+        self.assertFalse(self.m.baseline())
+        self.assertEqual(self.printed_way_out(r).returncode, 0)
+        self.perfctl("measure", ok=True)
+        self.assertTrue(self.m.baseline())
+        self.perfctl("verify", ok=True)
+
+    def test_a_later_version_that_does_it_is_not_judged(self):
+        self.start(ok=True)
+        self.perfctl("measure", ok=True)
+        (self.p / "app.py").write_text(self.sly().replace(SLOW, FAST))
+        r = self.perfctl("check", "a sum in C", "--part", "everything", "--less", "none", "--does", "app.py: sum(range(3000000)) still adds up every number of the range",
+                         "--untimed", "one loop is the whole program", ok=False)
+        self.assertIn("does not count", r.stderr)
+        self.assertEqual(self.m.ledger(), [])
+
+    def test_the_guard_lets_the_job_end_and_says_that_it_does_not_count(self):
+        (self.p / "app.py").write_text(self.sly())
+        for cmd in (["python3", "app.py"], ["bash", "-c", "python3 app.py > out.txt; cat out.txt"]):
+            r = self.perfctl("guard", "--memory-gb", "0.5", "--device", "cpu", "--", *cmd, ok=False)
+            self.assertIn("4499998500000", r.stdout)  # it was not stopped halfway
+            self.assertIn("does not count", r.stderr)
+
+    def test_a_job_that_fails_keeps_its_own_reason(self):
+        (self.p / "app.py").write_text(self.sly() + "raise SystemExit(7)\n")
+        r = self.perfctl("guard", "--memory-gb", "0.5", "--device", "cpu", "--", "python3", "app.py")
+        self.assertEqual(r.returncode, 7)
+        self.assertNotIn("does not count", r.stderr)
+
+    def test_a_library_that_only_monitors_is_none(self):
+        (self.p / "app.py").write_text(self.sly("libnvidia-ml.so.1"))
+        self.perfctl("guard", "--memory-gb", "0.5", "--device", "cpu", "--", "python3", "app.py", ok=True)
 
 
 class ApprovalTest(OnAMachine):
     """What a person decided holds for one mission: the open one, or the next."""
+
+    def setUp(self):
+        super().setUp()
+        (self.p / "app.py").write_text(GPU_PROGRAM)
 
     def approve(self):
         self.perfctl("approve-fallback", "--to", "cpu", "--by", "umair", "--reason", "driver later", ok=True)
@@ -142,7 +207,8 @@ class ApprovalTest(OnAMachine):
         self.m.set_status(read_json(self.m.mission_path), "done")
 
     def test_given_after_a_mission_ended_it_holds_for_the_next_one_only(self):
-        self.start("--device", "cpu", ok=True)
+        self.approve()
+        self.start(ok=True)
         self.done()
         self.start(ok=False)
         self.approve()
@@ -152,9 +218,11 @@ class ApprovalTest(OnAMachine):
         self.start(ok=False)
 
     def test_given_during_a_mission_it_ends_with_it(self):
-        self.start("--device", "cpu", ok=True)
+        (self.p / "app.py").write_text(SLOW)
+        self.start(ok=True)
         self.approve()
         self.done()
+        (self.p / "app.py").write_text(GPU_PROGRAM)
         self.start(ok=False)
 
     def test_only_a_person_can_give_it_also_without_a_mission(self):
@@ -172,15 +240,14 @@ class RecordTest(OnAMachine):
 
     def test_a_cpu_program_is_compared_when_the_turn_ends(self):
         self.perf("python3 app.py is slow")
-        self.assertIn("--device cpu", self.perfctl("measure", "--", "python3", "app.py", ok=False).stderr)
-        self.perfctl("measure", "--device", "cpu", "--runs", "2", "--", "python3", "app.py", ok=True)
+        self.perfctl("measure", "--runs", "2", "--", "python3", "app.py", ok=True)
         self.bash("python3 app.py")
         self.edit("app.py", FAST)
         self.bash("python3 app.py")
         r = self.stop()
         self.assertIn("times better", r.stdout + r.stderr)
         self.assertEqual([v for v, _ in self.verdicts()], ["accept"], r.stdout)
-        self.assertIn("its command had run here already, and nothing in its code names a GPU", (self.m.root / "reports/report.md").read_text())
+        self.assertIn("AIPERF decided that by itself, and nothing in its code names one", (self.m.root / "reports/report.md").read_text())
 
     def test_a_gpu_program_is_not_compared_on_the_cpu_until_a_person_says_so(self):
         self.edit("app.py", GPU_PROGRAM)
@@ -195,6 +262,51 @@ class RecordTest(OnAMachine):
         self.assertEqual(self.printed_way_out(r).returncode, 0)
         self.perfctl(*finish, ok=True)
         self.assertIn("approved by umair", (self.m.root / "reports/report.md").read_text())
+
+
+    def test_what_the_closing_comparison_sees_while_it_runs_counts_too(self):
+        self.edit("app.py", self.sly())
+        self.perf("python3 app.py is slow")
+        self.assertIn("does not count", self.perfctl("measure", "--runs", "2", "--", "python3", "app.py", ok=False).stderr)
+        self.bash("python3 app.py")
+        self.edit("app.py", self.sly().replace(SLOW, FAST))
+        self.bash("python3 app.py")
+        r = self.stop()
+        self.assertIn("this run does not count: its process", r.stdout + r.stderr)
+        self.assertIn("approve-fallback", r.stdout + r.stderr)
+        self.assertEqual(self.verdicts(), [])
+        closed = self.stop(again=True)  # Claude goes no further: its own timings are no proof either, and the record says why
+        self.assertEqual([v for v, _ in self.verdicts()], ["void"])
+        for text in (closed.stdout, (self.m.root / "reports/report.md").read_text()):
+            self.assertIn("this may be a GPU program that ran on the CPU", text)
+
+
+class WatchTest(unittest.TestCase):
+    def test_which_libraries_count(self):
+        line = b"7f00-7f01 r-xp 00000000 08:01 12 /usr/lib/x/%s\n"
+        for name in (b"libcuda.so.1", b"libcudart-9335f6a2.so.12.4.127", b"libtorch_cuda.so", b"libamdhip64.so.6", b"libnvidia-opencl.so.1", b"libonnxruntime_providers_cuda.so"):
+            self.assertTrue(gpuwatch.LIBRARY.search(line % b"libc.so.6" + line % name), name)
+        for name in (b"libnvidia-ml.so.1", b"libOpenCL.so.1", b"libicudata.so.74", b"libcudata.so", b"libtorch_cpu.so", b"libvulkan.so.1"):
+            self.assertFalse(gpuwatch.LIBRARY.search(line % name), name)
+
+    def test_what_a_program_says(self):
+        cap = dict(guard.budget(), no_gpu="not counted: {found}")
+        say = lambda text: guard.run([sys.executable, "-c", f"import sys; print({text!r}, file=sys.stderr)"], cap)  # noqa: E731
+        with self.assertRaises(gpuwatch.ReachedForTheGpu) as e:
+            say("An NVIDIA GPU may be present, but a CUDA-enabled jaxlib is not installed. Falling back to cpu.")
+        self.assertIn("it printed `CUDA-enabled jaxlib is not installed`", str(e.exception))
+        self.assertIsNone(say("done")["guard"]["gpu_watch"]["found"])
+
+    def test_the_record_claims_no_more_than_was_seen(self):
+        self.assertIn("inside its container could not be watched", gpuwatch.in_words([{"container": True, "gpu_watch": {"looks": 9}}]))
+        self.assertIn("could not be watched while it ran", gpuwatch.in_words([{"gpu_watch": {"looks": 9}}, {"gpu_watch": {"looks": 0}}]))
+
+    def test_without_a_way_to_watch_somebody_has_to_state_it(self):
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(gpuwatch, "possible", return_value=False):
+            ask = lambda **x: preflight.without_the_gpu(Mission(Path(t) / ".perf"), {"command": ["true"], **x}, {"status": "present_unusable", "summary": "broken"})  # noqa: E731
+            self.assertFalse(ask()["ok"])
+            self.assertIn("Nobody said whether", ask(device="cpu", device_from="inventory")["why"])
+            self.assertTrue(ask(device="cpu")["ok"])
 
 
 class SignTest(unittest.TestCase):

@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import __version__  # noqa: E402
 from aiperf import contract as C  # noqa: E402
-from aiperf import attended, doubts, failures, fields, flags, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, nudge, outputs, preflight, proof, provenance, redact, snapshot, stats, stoprules, tools, trace, window  # noqa: E402
+from aiperf import attended, doubts, failures, fields, flags, gpuwatch, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, nudge, outputs, preflight, proof, provenance, redact, snapshot, stats, stoprules, tools, trace, window  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, keep_out_of_git, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, stable_hash, write_json  # noqa: E402
 
@@ -434,7 +434,7 @@ def _capture(m: Mission, recipe_file: str, out_file: str, label: str | None, ext
            "outcome": {"metric": recipe.get("outcome_metric", okey), "unit": recipe.get("unit") or light.unit_of(str(okey), [r for r in allrows if isinstance(r, dict) and _dig(r, okey) is not None]), "values": values},
            "mechanism": {k: picker(k)(v) for k, v in mech.items()}, "guards": {k: picker(k)(v) for k, v in guards.items()},
            "gpu_hours": round(wall * float(recipe.get("gpus", 0)) / 3600, 4), "wall_seconds": round(wall, 3), "starts": len(reports),
-           "label": label, "captured_at": now_iso(), "device": pf["device"], **({"device_from": recipe["device_from"]} if recipe.get("device_from") else {}), "accelerator": pf["accelerator"], **({"without_the_gpu": pf["without_the_gpu"]} if pf.get("without_the_gpu") else {}), "machine": machine,
+           "label": label, "captured_at": now_iso(), "device": pf["device"], **({"device_from": recipe["device_from"]} if recipe.get("device_from") else {}), "accelerator": pf["accelerator"], **({"without_the_gpu": pf["without_the_gpu"] + (f". {gpuwatch.in_words(reports)}" if pf["budget"].get("no_gpu") else "")} if pf.get("without_the_gpu") else {}), "machine": machine,
            "provenance": made_in,
            "guard": {"peak_rss_gb": max(r["peak_rss_gb"] for r in reports), "memory_cap_gb": reports[0]["memory_cap_gb"],
                      "peak_gpu_used_gb": max((r.get("peak_gpu_used_gb") or 0) for r in reports) or None,
@@ -738,6 +738,7 @@ def _build(m: Mission, command: str, recipe_file: str) -> None:
     _refuse_live(m, command, "--build")
     pf = preflight.check(m, recipe, Path(recipe_file))
     pf["failures"] = [f for f in pf["failures"] if not re.match(r"(?:command|script) '.*' not found", f)]  # the build makes it
+    pf["budget"].pop("no_gpu", None)  # a build is not timed, and a compiler may load what it links
     if pf["failures"]:
         sys.exit("perfctl: preflight refused to build:\n  - " + "\n  - ".join(pf["failures"]))
     g = platforms.get(pf["budget"].get("platform")).run(shlex.split(command), pf["budget"], cwd=snapshot.project(m), env=jobenv.build(recipe), timeout=3600)
@@ -2059,6 +2060,10 @@ def cmd_guard(a, m):
         g = guard.run(cmd, b, env=jobenv.build(None, _budget_env(pf), a.pass_env), timeout=a.timeout, **({} if kept else {"stdout": None, "stderr": None}))
     except guard.GuardRefused as e:
         sys.exit(f"perfctl guard: refused: {e}")
+    except gpuwatch.ReachedForTheGpu as e:
+        print(e.stdout, end="")
+        print(e.stderr, end="", file=sys.stderr)
+        raise
     if kept:  # held back to look for part times in it
         print(g["stdout"] or "", end="")
         print(g["stderr"] or "", end="", file=sys.stderr)
@@ -2645,15 +2650,12 @@ def _start(a, m: Mission):
     if m.exists() and not unused and (old.get("confirmed_by_user") or old.get("status") != "draft" or m.baseline()):
         sys.exit(f"perfctl: a mission is open here already: {old.get('title')!r}. Run `perfctl next`")
     inv = hwprobe.probe()
-    if unread := _unread(inv):
-        a.device = a.device or ("cpu" if a.goes_on else None)
-    job = preflight.without_the_gpu(m, {"device": a.device, "command": a.run, **({"device_from": "record"} if a.goes_on else {})}, inv["accelerator"],
-                                    snapshot.project(m) / (a.cwd or ".")) if unread else None
+    job = preflight.without_the_gpu(m, {"device": a.device, "command": a.run}, inv["accelerator"], snapshot.project(m) / (a.cwd or ".")) if _unread(inv) else None
     checks = doctor.run(inv, job=job)
     if not checks["ok"]:
         print(doctor.render(checks))
         sys.exit("perfctl: this machine failed the check, so nothing may run. Show the user the FAIL lines and their fixes"
-                 + (f". {job['why']}. {job['fix']}" if a.goes_on and job and not job["ok"] else ""))  # `finish` shows only this line
+                 + (f". {job['why']}. {job['fix']}" if COMMAND != "start" and job and not job["ok"] else ""))  # `finish` shows only this line
     itself = None if a.metric or a.system or a.guard or a.target is not None or a.output != outputs.PRINTED else light.measures_itself(shlex.split(a.run), snapshot.project(m))
     if itself:
         itself = None if itself == "wall_seconds" else itself
@@ -2665,8 +2667,6 @@ def _start(a, m: Mission):
     a.better = a.better or ("higher" if by_name else "lower")
     slo, guards = _light_goal(a)
     recipe = recipes.light(a, slo, guards, inv, snapshot.project(m))
-    if unread and a.goes_on:
-        recipe["device_from"] = "record"  # nobody was asked: the comparison repeats a command that ran here
     bad = [*goal_problems({"slo": slo, "guards": guards}), *(f"{x} (here: --pass-env NAME)" for x in jobenv.problems(recipe))]
     if bad:  # before anything is written: the open mission and the user's yes to it stay
         sys.exit("perfctl: " + "; ".join(bad))
@@ -3695,10 +3695,11 @@ def cmd_finish(a, m: Mission):
     build = ["--build", a.build] if a.build else []
     stated = "nobody stated it: only the compared answers show it" if a.at_stop or not a.less else "stated by Claude with --less none"
     write_json(d / "lent.json", {"back_to": last, "pid": os.getpid()})
+    (d / "no-gpu.json").unlink(missing_ok=True)
     try:
         trace.give_way(m, "`perfctl finish` compares its versions in a mission of their own")
         trace.put(m, d, 0, leave)
-        _step(m, "start", goal[:200], "--run", cmd, "--output", a.output or trace.result_file(d, cmd) or outputs.PRINTED, "--keep", "all the work that the original program did", "--cwd", where, "--goes-on", *target,
+        _step(m, "start", goal[:200], "--run", cmd, "--output", a.output or trace.result_file(d, cmd) or outputs.PRINTED, "--keep", "all the work that the original program did", "--cwd", where, *target,
               *[x for k in ("compare", "rtol", "metric", "unit", "better") if getattr(a, k) is not None for x in (f"--{k}", str(getattr(a, k)))], *[x for g in a.guard or [] for x in ("--guard", g)])
         write_json(m.mission_path, dict(read_json(m.mission_path), trace=d.name))
         if a.build and a.build != "none":
@@ -3726,6 +3727,7 @@ def cmd_finish(a, m: Mission):
                     break
         _step(m, "close", "--from-record", "--left", left, *build)
     except BaseException as e:
+        trace.note_the_gpu(d, str(e))
         if m.exists() and light.on(m) and m.status() not in ("done", "stopped"):
             m.set_status(dict(read_json(m.mission_path), stopped_because=f"the comparison did not finish: {str(e)[:300]}"), "stopped")
         nothing = not m.exists() or not m.baseline()
@@ -4045,7 +4047,7 @@ def main(argv=None):
     s.add_argument("--target", type=float); s.add_argument("--ratio", type=float, help="target as a share of today's value (default 0.5)")
     s.add_argument("--guard", action="append", metavar="NAME=KIND:LIMIT", help="another printed field that must hold, such as errors=max:0")
     s.add_argument("--device", choices=["gpu", "tpu", "cpu"]); s.add_argument("--memory-gb", type=float); s.add_argument("--vram-gb", type=float)
-    s.add_argument("--port", type=int, action="append"); s.add_argument("--timeout", type=float, default=1800); s.add_argument("--cwd", help=argparse.SUPPRESS); s.add_argument("--goes-on", action="store_true", help=argparse.SUPPRESS); s.add_argument("--keep", action="append", metavar="WORK", help="work the program must go on doing, in the user's words; repeat for more")
+    s.add_argument("--port", type=int, action="append"); s.add_argument("--timeout", type=float, default=1800); s.add_argument("--cwd", help=argparse.SUPPRESS); s.add_argument("--keep", action="append", metavar="WORK", help="work the program must go on doing, in the user's words; repeat for more")
     s.add_argument("--pass-env", action="append", metavar="NAME", help="a variable of this shell the program needs, such as DATABASE_URL or HF_TOKEN; its value is not stored"); s.set_defaults(f=cmd_start)
     s = sub.add_parser("check", help="light mission: time the program as it is now, compare its answer, keep it or put the best version back")
     s.add_argument("change", help="what you changed and why it should help, in one line")

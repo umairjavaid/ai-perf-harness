@@ -15,7 +15,7 @@ import socket
 import time
 from pathlib import Path
 
-from . import gpuprofile, guard, hwprobe, jobenv, livecheck, platforms
+from . import gpuprofile, gpuwatch, guard, hwprobe, jobenv, livecheck, platforms
 from .state import Mission, read_json
 
 INVENTORY_MAX_AGE_S = 24 * 3600
@@ -45,10 +45,10 @@ def fallback_approval(m: Mission) -> dict | None:
 
 
 def without_the_gpu(m: Mission, recipe: dict, acc: dict, base: Path | None = None) -> dict:
-    """May this job run while the machine has a GPU (or another accelerator) that cannot be used? {ok, why, fix}.
+    """May this job run while the machine has a GPU (or another accelerator) that cannot be used? {ok, why, fix, no_gpu} (D-044).
 
-    Yes when a person approved the CPU, or when the job is stated to be a CPU job (`--device cpu`, or "device": "cpu" in a recipe) and nothing in its code names a GPU. A device that
-    perfctl only read from the inventory states nothing: this is where a GPU program would quietly run on the CPU (D-044)."""
+    perfctl decides it: a job whose code names no GPU runs on the CPU and is watched while it runs (`no_gpu`: what to say when it reaches for a GPU after all, gpuwatch.py). A job that
+    may need the GPU stops until a person approves the CPU, so that no GPU program quietly runs there. Without a way to watch, somebody has to state that it is a CPU job."""
     top, device, what = m.root.resolve().parent, recipe.get("device"), acc.get("summary") or "a GPU is present but cannot be used"
     repair = acc.get("repair") or acc.get("fix") or "Repair its driver"
     decide = f"a person decides that: `{hwprobe.approve_command(m.root)}`"
@@ -59,16 +59,18 @@ def without_the_gpu(m: Mission, recipe: dict, acc: dict, base: Path | None = Non
         return {"ok": True, "why": f"{what}. The job runs on the edge device, not here"}
     if device in ("gpu", "tpu"):
         return {"ok": False, "why": what, "fix": f"{repair}. To run it on the CPU instead, {decide}. Then start it again with `--device cpu`"}
-    if device != "cpu" or recipe.get("device_from") == "inventory":
-        return {"ok": False, "why": f"{what}. Nobody said whether this program uses the GPU",
+    stated = device == "cpu" and recipe.get("device_from") != "inventory"
+    here = gpuwatch.possible() and platforms.detect({"accelerator": acc}, (m.inventory() if m.exists() else {}).get("platform")) != "cluster"
+    if not stated and (device not in (None, "cpu") or not here):
+        return {"ok": False, "why": f"{what}. Nobody said whether this program uses the GPU, and perfctl cannot " + ("decide that for a recipe that allows both" if here else "watch it while it runs"),
                 "fix": "If it does not, say so with `--device cpu`, before `--` where the command has one (in a recipe: \"device\": \"cpu\", without \"device_from\"). "
                        f"If it does: {repair[0].lower()}{repair[1:]}. To run it on the CPU all the same, {decide}"}
     sign = gpuprofile.sign_of_a_gpu(top, base or Path.cwd(), recipe.get("command") or "")
     if sign:
-        return {"ok": False, "why": f"{what}. The job is stated to need only the CPU, but {sign}, so it may be a GPU program that would quietly run on the CPU",
-                "fix": f"{repair}. To run it on the CPU all the same, {decide}"}
-    how = "its command had run here already" if recipe.get("device_from") == "record" else "it is stated to need only the CPU"
-    return {"ok": True, "why": f"{what}. This job runs without it: {how}, and nothing in its code names a GPU"}
+        return {"ok": False, "why": f"{what}, and {sign}. So this may be a GPU program, and it would quietly run on the CPU", "fix": f"{repair}. To run it on the CPU all the same, {decide}"}
+    return {"ok": True, "why": f"{what}. This job runs on the CPU: {'it is stated to need no GPU' if stated else 'AIPERF decided that by itself'}, and nothing in its code names one",
+            **({"no_gpu": f"this run does not count: {{found}}, while {what}. So this may be a GPU program that went on on the CPU; its code alone did not show it. Files that it wrote are still there. "
+                          f"{repair}. If it is a CPU program all the same, {decide}. Then run the same command again"} if here else {})}
 
 
 def _port_free(port: int) -> bool:
@@ -252,6 +254,8 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
                     kill_used_gb=round(min(vram["kill_used_gb"], vram["used_gb"] + float(vneed) * 1.25), 2))
     if vram:
         b["vram"] = vram
+    if gpu and gpu.get("no_gpu"):
+        b["no_gpu"] = gpu["no_gpu"]
     declared = (m.inventory() if m.exists() else {}).get("platform")
     b["platform"] = platforms.detect(inv, declared)
     if b["platform"] == "cluster":
