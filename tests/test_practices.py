@@ -228,7 +228,6 @@ class SettingsTest(PracticeBase):
         got = self.now()["checks"]
         self.assertEqual(got["state"], "missing")
         self.assertEqual({x["id"]: x["state"] for x in got["evidence"]["settings"]}["dataloader-workers"], "tried")
-        ids = [x["id"] for x in self.shown()["shown"]]  # the next largest part brought up its own
         r = self.stop("Faster." + LAST)
         self.assertIn("checks", r.stdout + r.stderr)
         ids = [x["id"] for x in self.shown()["shown"]]  # the forward pass became the largest part after the change, so its own checks came too

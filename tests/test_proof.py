@@ -846,7 +846,7 @@ class ClosedTest(ProofBase):
         self.edit("work/app/prog.py", FAST)
         self.in_folder(w, "python3 ../timer.py")
         r = self.stop("done", again=True)
-        self.assertIn("ran in turn", r.stdout, r.stderr)
+        self.assertIn("ran in turn", r.stdout + r.stderr)  # with a doubt about the size on a busy machine it comes as a question
         text = (self.p / ".perf/reports/report.md").read_text()
         self.assertIn("apart from the times it prints", text)
         self.assertIn("- **seconds**: ", text)  # the time of one run, and not of the whole command
