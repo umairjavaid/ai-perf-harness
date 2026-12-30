@@ -132,6 +132,8 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
         got = _told(d, name)
         put(name, **got) if got else put(name, "missing", why)
 
+    if not metric and trace._program(d) and (own_ := trace.per_run(m, d, trace.command(d)[0])):  # `finish` was asked for and has not run: the benchmark's own time is the number, not the time of the whole call
+        metric = own_[0]
     name_known = metric and (trace.course(m, session) or m.baseline())
     put("goal", "done", metric=metric, direction=slo.get("direction"), target=None if slo.get("nobody_named_a_number") else slo.get("target"), user_wrote=slo.get("user_wrote")) if name_known else else_told("goal", "AIPERF recognised no printed number that the goal names")
     good = proof._goodput(rows)
@@ -143,6 +145,7 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
     start = proof._start(d, metric)
     if any(metric in (r.get("values") or {}) for r in before) or own or timed or start and start[2] == "user":
         history = read_jsonl(m.baselines_history_path) if m.baselines_history_path.is_file() else []
+        history = [h for h in history if h.get("metric") in (None, metric)] or history
         if not history and not base:  # nothing was compared yet: what was printed or timed first
             first_ = next((r["values"][metric]["value"] for r in before if metric in (r.get("values") or {})), None)
             took = trace._program(d) and next((r["ms"] / 1000 for r in before if "ms" in r and r["key"] == trace.command(d)[0]), None)

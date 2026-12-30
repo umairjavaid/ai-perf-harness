@@ -1667,6 +1667,60 @@ class ReviewTest(ProofBase):
         self.bash("python3 -m cProfile -s tottime other.py | head -20", table.replace("0.019    0.000    0.019", "0.619    0.000    0.619"))
         self.assertIn("lower", proof._sized(trace.rows(trace.folder(self.m)), 9, 0)[0][0]["name"])
 
+    TRIALS = staticmethod(lambda s: "".join(json.dumps({"trial": i, "seconds": s + i / 1e6, "answer": "42"}) + "\n" for i in range(5)))
+
+    def program(self, *steps, after_first=None):
+        """A program whose benchmark cannot run again at the end, so only Claude's own runs count. A step is a number (the program is edited to it) or (command, output)."""
+        for f in ("bench.py", "other.py"):
+            (self.p / f).write_text("import sys\nsys.exit('refused')\n")
+        (self.p / "app.py").write_text("print(0)\n")
+        self.perf("make app.py faster")
+        for x in steps:
+            if isinstance(x, int):
+                self.edit("app.py", f"print({x})\n", why=self.WHY)
+                self.edit("app.py", f"print({x})\n")
+            else:
+                self.bash(*x)
+        self.stop("done" + LAST, again=True)
+        self.stop("done" + LAST, again=True)
+        return (self.m.root / "reports" / "report.md").read_text()
+
+    def test_a_total_starts_at_the_original(self):
+        a, b = "python3 bench.py", "python3 other.py"
+        text = self.program((a, self.TRIALS(0.009)), 1, (b, self.TRIALS(0.004)), 2, (b, self.TRIALS(0.003)))
+        self.assertNotIn("at the start,", text)
+        self.assertIsNone(trace.gain(self.m))
+        self.setUp()  # the command of the original ran on the last version too: that one counts, though the other ran more often
+        text = self.program((a, self.TRIALS(0.009)), 1, (b, self.TRIALS(0.004)), (b, self.TRIALS(0.004)), 2, (b, self.TRIALS(0.003)), 3, (b, self.TRIALS(0.002)), (a, self.TRIALS(0.001)))
+        self.assertIn("0.009002 s at the start, 0.001002 s at the end", text)
+
+    def test_a_record_that_goes_on_after_a_comparison_names_no_new_total(self):
+        self.perf("make app.py faster")
+        d = trace.folder(self.m)
+        (d / "begun.json").write_text(json.dumps(dict(json.loads((d / "begun.json").read_text()), proven={"metric": "seconds", "unit": "s", "original": 2.25, "best": 0.45, "times_better": 5.0})))
+        for s, n in ((0.4543, 1), (0.3242, 2)):  # the original ran in the record before this one
+            with open(d / "log.jsonl", "a") as f:
+                f.write(json.dumps({"cmd": "python3 bench.py", "key": "python3 bench.py", "version": n, "changes": 0, "values": {"seconds": {"value": s, "unit": "s"}}}) + "\n")
+        self.assertIsNone(trace.gain(self.m))
+        text = trace.report(self.m)
+        self.assertNotIn("at the start,", text)
+        self.assertIn("seconds 2.25 s before, 0.45 s after, 5 times better", text)
+
+    def test_what_perfctl_says_of_the_disk_is_no_measurement(self):
+        warning = "perfctl: preflight warning: /home/me/work has 16.4 GB free: model downloads and caches may fill it.\n"
+        text = self.program(("python3 bench.py", warning + self.TRIALS(0.009)), 1, ("python3 bench.py", warning), ("python3 bench.py", warning + self.TRIALS(0.008)))
+        d = self.m.root / "trace" / "001"
+        self.assertEqual({k for r in trace.rows(d) for k in r.get("values") or {}}, {"trial", "seconds"})
+        self.assertNotIn("16.4", (d / "figures.json").read_text() if (d / "figures.json").exists() else "")
+        self.assertIn("**seconds**: 0.009002 s at the start, 0.008002 s at the end", text)
+
+    def test_a_failed_run_is_not_a_fast_one(self):
+        self.program(("python3 bench.py", "42\n"), 1)
+        d = self.m.root / "trace" / "001"
+        rows = [{"cmd": "x", "key": "x", "version": n, "changes": 0, "ms": ms, **({"failed": True} if n else {})} for n, ms in ((0, 5000), (1, 150))]
+        (d / "log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        self.assertEqual([r["version"] for r in trace._counting(d, trace.WALL)], [0])
+
     def test_a_timer_outside_the_project_comes_along(self):
         away = self.p.parent / "timers"
         away.mkdir()

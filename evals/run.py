@@ -434,6 +434,12 @@ def solve_ask(tmp: Path, case: dict) -> str:
 
 def solve_reading(tmp: Path, case: dict) -> str:
     """What the record of /perf takes from an output: a measurement, nothing, or a change that the system took back."""
+    if "own_lines" in case:
+        return "measured" if trace.without_own_lines(case["text"]).strip() else "no measurement"
+    if "states" in case:  # [[command, version, seconds]]: does the record name a command that measured the original?
+        d = Path(tempfile.mkdtemp(dir=tmp))
+        (d / "log.jsonl").write_text("".join(json.dumps({"cmd": c, "key": c, "version": n, "changes": 0, "values": {"seconds": {"value": v, "unit": "s"}}}) + "\n" for c, n, v in case["states"]))
+        return "measured" if (0, 0) in trace._course(d, "seconds", "s", True) else "no measurement"
     if "undone" in case:
         return "undone" if trace.says_undone(case["text"]) else "measured"
     if "changes" in case:  # a line that changes the system measures nothing; one that only profiles it is a measurement
