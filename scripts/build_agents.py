@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render agents/*.md and rules/aiperf/agents.md from spec/roster.json.
+"""Render roles/*.md, agents/specialist.md and rules/aiperf/agents.md from spec/roster.json.
 
 spec/roster.json is the single source of truth for the agents and the division leads.
 Run after editing the roster:  python3 scripts/build_agents.py
@@ -14,7 +14,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = ROOT / "spec"
-AGENTS = ROOT / "agents"
+AGENTS = ROOT / "roles"          # one file per agent, read by `perfctl agent <name>` when it is called
+LISTED = ROOT / "agents" / "specialist.md"  # the only one that Claude Code lists in every request (D-039)
 RULE = ROOT / "rules" / "aiperf" / "agents.md"
 
 CLASS_NAME = {"O": "observe", "S": "sandbox", "L": "live"}
@@ -46,9 +47,9 @@ PERMISSION_TEXT = {
 }
 
 
-def skills_frontmatter(names: list) -> list:
-    """`skills:` makes Claude Code put the full text of each skill in the subagent's context when it starts."""
-    return ["skills:", *[f"  - {s}" for s in names]]
+def read_first(names: list) -> str:
+    """The skills are left out of every session's context (`disable-model-invocation`), which also keeps Claude Code from loading them with an agent. One command reads them."""
+    return f"Read them first, in one call: `python3 \"{HARNESS}/scripts/perfctl.py\" skill {' '.join(names)}`. `perfctl skill` alone lists the others."
 
 
 def paths_note() -> list:
@@ -68,6 +69,7 @@ def harness_section(agent: dict) -> str:
         "- Never run sudo, driver installs, kernel modules, package managers or reboots. Write the exact command and the reason in your hand-off for the human.",
         "- The prompts speak of GPUs; on a CPU-only workload apply the same method to CPU compute, memory bandwidth and host time.",
         "- Never edit `.perf/baseline.json`, `ledger.jsonl`, `tried.jsonl`, `verdicts/`, `approvals/` or `inventory/`. `perfctl` owns them, and hooks block direct edits.",
+        "- Asked with `perfctl brief`: you are an adviser on the light route. The brief's rules go before every other rule here: change nothing, write no hand-off file, answer in the brief's form.",
         "- End your reply with the path of the hand-off file you wrote and a three-line summary: finding, evidence, next step.",
     ]
     for o in agent.get("outputs", []):
@@ -96,6 +98,10 @@ def applies_text(a: dict) -> str:
         bits.append(f"at least {w['min_nodes']} nodes")
     if w.get("needs"):
         bits.append("needs " + ", ".join(w["needs"]))
+    if w.get("needs_any"):
+        bits.append("needs one of " + ", ".join(w["needs_any"]))
+    if w.get("model_types"):
+        bits.append("models of the kind " + " or ".join(w["model_types"]))
     if w.get("task"):
         bits.append(" or ".join(w["task"]) + " tasks")
     return "; ".join(bits)
@@ -110,14 +116,13 @@ def applies_section(a: dict) -> list:
 
 
 def short(text: str) -> str:
-    """The description Claude Code repeats in every request: what the agent does and when to use it, without the detail after a colon."""
-    head, _, use = text.partition(" Use ")
-    first = re.split(r": |(?<=\w)\. ", head, maxsplit=1)[0].rstrip(".")
-    return f"{first}." + (f" Use {use}" if use else "")
+    """The description Claude Code repeats in every request: what the agent does, and nothing more. When to call it stands in the guides, the commands and rules/aiperf/agents.md."""
+    first = re.split(r": |(?<=\w)\. ", text, maxsplit=1)[0].rstrip(".")
+    return re.sub(r"\s*\([^)]*\)", "", first) + "."
 
 
 def render_agent(a: dict, base: str, divisions: dict) -> str:
-    tools = TOOLS[a["permission"]] + ", Skill"
+    tools = TOOLS[a["permission"]]
     if a["id"] in WEB:
         tools += ", WebSearch, WebFetch"
     where = LEVEL_NAME[a["level"]]
@@ -129,7 +134,6 @@ def render_agent(a: dict, base: str, divisions: dict) -> str:
         f"description: {short(a['description'])}",
         f"tools: {tools}",
         f"model: {a['model']}",
-        *skills_frontmatter(a["harness_skills"]),
         "---",
         "",
         f"# {a['name']}",
@@ -163,9 +167,7 @@ def render_agent(a: dict, base: str, divisions: dict) -> str:
         "",
         "## Harness skills",
         "",
-        f"Their full text is loaded with you. If one is missing, read it at `{HARNESS}/skills/<name>/SKILL.md`; the other skills of the harness are there too.",
-        "",
-        *[f"- `{s}`" for s in a["harness_skills"]],
+        read_first(a["harness_skills"]),
         "",
         "## Hand-off output",
         "",
@@ -187,10 +189,9 @@ def render_lead(div_key: str, d: dict, base: str, lead_prompt: str, agents: dict
     return "\n".join([
         "---",
         f"name: {d['id']}",
-        f"description: Division lead for {div_key} {d['name']} (book ch. {d['chapters']}). Use with a Diagnosis work order to pick which specialists to wake, then again to merge their proposals into at most three ranked fixes.",
-        "tools: Read, Grep, Glob, Write, Skill",
+        f"description: Division lead for {div_key} {d['name']}.",
+        "tools: Read, Grep, Glob, Bash, Write",
         "model: opus",
-        *skills_frontmatter(LEAD_SKILLS),
         "---",
         "",
         f"# Lead, {div_key} {d['name']}",
@@ -204,6 +205,8 @@ def render_lead(div_key: str, d: dict, base: str, lead_prompt: str, agents: dict
         "## Your role",
         "",
         lead_prompt.strip().format(division=d["name"]),
+        "",
+        read_first(LEAD_SKILLS),
         "",
         "## Your division",
         "",
@@ -225,12 +228,34 @@ def render_lead(div_key: str, d: dict, base: str, lead_prompt: str, agents: dict
     ])
 
 
+def render_listed() -> str:
+    return "\n".join([
+        "---",
+        "name: specialist",
+        "description: Any AIPERF agent. Start the prompt with its name; a guide names it, `perfctl agent` lists them.",
+        "tools: Read, Grep, Glob, Bash, Edit, Write, WebSearch, WebFetch",
+        "model: inherit",
+        "---",
+        "",
+        "# Specialist",
+        "",
+        "Your prompt starts with the name of one agent of the AIPERF team, such as `diagnosis` or `collectives-network`. Before anything else run",
+        "",
+        f"`python3 \"{HARNESS}/scripts/perfctl.py\" agent <that name>`",
+        "",
+        "What it prints is your role: its rules, tools, limits and form of answer hold for you as if they stood here. An agent of the class \"observe\" changes nothing in the project. If the prompt names no agent, run the command without a name, "
+        "take the one that fits the question and say which one you took.",
+        "",
+    ])
+
+
 def render_rule(roster: dict) -> str:
     agents = roster["agents"]
     rows = ["# AI-perf agent roster", "",
             "Generated from `spec/roster.json` by `scripts/build_agents.py`. Do not edit by hand.", "",
-            "Agents are invoked with the Agent tool. With the plugin installed, use the plugin-scoped name, for example",
-            "`Agent(subagent_type: \"aiperf:diagnosis\", prompt: \"...\")`. A manual install uses the bare name.", ""]
+            "All are called through one entry of the Agent tool, so that their list costs nothing while nobody needs it. The prompt starts with the agent's name:",
+            "`Agent(subagent_type: \"aiperf:specialist\", prompt: \"diagnosis: ...\")`. A manual install uses the bare name `specialist`.",
+            "`perfctl agent <name>` prints an agent's instructions.", ""]
     order = ["L0", "L1", "L2", "L3", "L4", "L5"]
     for lv in order:
         group = [a for a in agents if a["level"] == lv]
@@ -261,6 +286,7 @@ def build() -> dict[Path, str]:
         if d.get("lead"):
             files[AGENTS / f"{d['id']}.md"] = render_lead(k, d, base, lead, by_id)
     files[RULE] = render_rule(roster)
+    files[LISTED] = render_listed()
     return files
 
 
@@ -283,13 +309,13 @@ def main() -> int:
     files = build()
     if "--check" in sys.argv:
         stale = [str(p.relative_to(ROOT)) for p, txt in files.items() if not p.exists() or p.read_text() != txt]
-        extra = [str(p.relative_to(ROOT)) for p in AGENTS.glob("*.md") if p not in files]
+        extra = [str(p.relative_to(ROOT)) for p in [*AGENTS.glob("*.md"), *LISTED.parent.glob("*.md")] if p not in files]
         if stale or extra:
             print("out of sync with spec/roster.json:", *stale, *(f"{e} (not in roster)" for e in extra), sep="\n  ")
             return 1
         print(f"ok: {len(files)} files in sync")
         return 0
-    for p in AGENTS.glob("*.md"):
+    for p in [*AGENTS.glob("*.md"), *LISTED.parent.glob("*.md")]:
         if p not in files:
             p.unlink()  # an agent removed from the roster
     for p, txt in files.items():

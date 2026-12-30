@@ -8,12 +8,12 @@ As a plugin, the commands carry its name: `/aiperf:perf`, `/aiperf:perf-status` 
 
 | Part | Count | Where |
 | --- | --- | --- |
-| Agents (6 levels, 7 stack divisions) | 39 agents + 4 division leads | `agents/`, generated from `spec/roster.json` |
+| Agents (6 levels, 7 stack divisions) | 39 agents + 4 division leads | `roles/`, generated from `spec/roster.json` |
 | Skills (method loop + domain playbooks) | 45 skills | `skills/` |
 | Slash commands | 11 commands | `commands/` |
-| Hooks | 9 hook scripts on 7 events | `hooks/hooks.json`, `scripts/hooks/` |
+| Hooks | 11 hook scripts on 8 events | `hooks/hooks.json`, `scripts/hooks/` |
 | Rules | 8 rule files; only `always.md` is loaded in every session, the team routes read the others | `rules/aiperf/` |
-| Quick-win checklist | 36 items | `spec/checklist.json` |
+| Quick-win checklist | 122 items | `spec/checklist.json` |
 | Scenario cards | 56 scenarios and a general method | `spec/scenarios.json` |
 | State engine | `perfctl` | `scripts/perfctl.py`, `scripts/aiperf/` |
 | Hand-off and recipe schemas | 8 | `schemas/` |
@@ -21,21 +21,58 @@ As a plugin, the commands carry its name: `/aiperf:perf`, `/aiperf:perf-status` 
 
 ## How a mission runs
 
-On one machine, `/perf` takes the **light route**. Claude works alone and freely; perfctl measures, compares and keeps the best version:
+### `/perf`: Claude works, code keeps the record
+
+`/perf` opens the record before the first command (D-038, flag `trace`, on; `aiperf/trace.py`). Claude measures, finds the cause and changes things as it sees fit. The hooks write down:
+
+| When | What code does |
+| --- | --- |
+| `/perf` is typed | opens a mission in mode `trace` with your words as the goal and your number as the target, and copies the program's files |
+| before a command | notes the time, and stores a new version when files changed |
+| after a command | notes how long it took and the numbers it printed; when the same command ran before the last change, one line with both numbers |
+| the turn ends, a program changed | `perfctl finish`: the original and the changed versions in turn, answers compared, best version kept, report. For a quick program the hook runs it (flag `trace_loop`, at most three times for one request), also when it has to be compiled first. Otherwise the numbers that one command printed on the original and on the last version close the record, and the report says that they were not run in turn. Only without such numbers is Claude asked once |
+| the turn ends, a system changed | a verdict for each change from what the system printed before and after it. perfctl repeats nothing there, and a change without numbers is "not judged" |
+| the turn ends, nothing changed | closes the record with Claude's last words as the reason |
+
+The list lies in `.perf/trace/NNN/`, the verdicts, ledger and report where the other modes keep them. Write that you want no record, and none is kept; Claude cannot decide that. AIPERF says nothing about how to work (flag `quiet`, on; D-039); with `quiet` off it prints principles, names near guides and remarks on numbers. A small change of rounding needs your yes before it is tried, or with the flag `try_inexact` before it stays. With the flag `checker` (off), an agent that did not do the work reads the finished record (`perfctl review`), and its answer goes into the report. Set flags in `config/flags.json` or with `AIPERF_FLAG_<NAME>`.
+
+**The steps and the proof** (D-040, flag `proof`, on). Every job has the same 16 steps, and `perfctl steps` shows the state of each: done, stated, not applicable, not measured, or missing. [COMPONENTS.md](COMPONENTS.md) lists what goes into each and what comes out. Before the first change Claude is sent back once when the useful share of the time, the start, a split into parts or the reason is missing, and at the end once for what is still missing: a change that did not help and was not taken back, the source of a statement about a version, what is left. What AIPERF could not find in the output is called "not recognised", because the output may hold it in a form that it does not read. The report quotes the reasons as they were written before each change, beside the sizes that were measured, and shows a missing one as missing.
+
+**The book's working practices** (D-041, flag `practices`, on). Beside the steps the record shows nine practices from the book's key takeaways, where they apply: what limits the largest part, whether that part was measured again after the change, no quiet fallback to a slow path, accuracy after lower precision, a clock that waits for the GPU, slow requests and not only the average, the built-in version before an own GPU kernel, communication and the slowest GPU, and what became of the checks that AIPERF showed for the largest part. Which of the 162 key takeaways comes into a job, and by what, is in [KEY_TAKEAWAYS.md](KEY_TAKEAWAYS.md) (`perfctl takeaways`). A known message about a slower path is told to Claude once, when it is printed. What is missing is asked for with the question at the end. [COMPONENTS.md](COMPONENTS.md) says when each applies and what code cannot see.
+
+| Command | What it does |
+| --- | --- |
+| `perfctl steps`, `perfctl --json steps` | the state of each step, with what shows it |
+| `perfctl step NAME --not-measured "why"` | says why a step was left out; also `--not-applicable`, `--says` |
+| `perfctl goodput FILE` | the share in which the GPU works, copies and waits, from a PyTorch trace or an Nsight Systems sqlite export |
+| `perfctl next` | the next step, or `stop` with a code |
+| `perfctl limit --minutes N --changes N --gpu-hours N` | limits that `next` answers to; they stop no command that is running |
+| `perfctl reproduce [--to FOLDER]` | the steps that do the work again, with the versions of the files and a script |
+| `perfctl profile -- CMD`, `where -- CMD` | the time of each function of a Python program, with nothing to set up; `profile --device gpu -- CMD`: a short sample of a GPU program with Nsight Systems or the PyTorch profiler, and what `goodput` says of it |
+| `perfctl measure -- CMD`, `time -- CMD` | runs the command several times (`--runs N` before `--`) and prints the readings and the median; runs it once. All four run under the guard with half of the free memory as limit (`--memory-gb N` changes it); a machine with a GPU needs `--device gpu` or `cpu` |
+| `perfctl init`, `start` with `--replace-record` | ends this record and opens a mission with its own gates. Without the flag they are refused while the record is open; `/perf-mission` and `/perf-team` end it by themselves. Other commands of those missions (`check`, `use`, `contract`, `capture` and so on) say what to do in this record instead |
+| `/perf continue` | goes on with the open record in another session |
+
+### The light route, step by step
+
+`perfctl start` opens a mission that judges each change while the work goes on (`perfctl how` prints the steps), and with `AIPERF_FLAG_TRACE=off` `/perf` reminds Claude of it. One agent, one change at a time, from the largest part to the smallest. perfctl measures, compares and keeps the best version:
 
 ```
 /perf "this report takes a minute, make it faster"
 
-perfctl start (machine check, goal, recipe) -> you confirm the goal once -> perfctl measure (the original)
-   +--> perfctl time records the parts; change the largest -> perfctl check: timed again, answer compared with the original's
-   |    faster and the same: kept. Otherwise the best version is put back
-   +---- until Claude sees nothing more to fix
-perfctl left: every part of the best version with its time, adding up to the total
-   +--> try each part of a tenth or more, with the scenario card that fits -> perfctl check -> list again
+perfctl start (machine check, goal, recipe) -> you confirm the goal, now or later -> perfctl measure (the original)
+perfctl time: the time of every part, and the guide that fits
+   +--> one change to the largest part still open -> perfctl check: timed again, answer compared with the original's
+   |    faster and the same: kept. Otherwise the best version is put back. It asks for new part times
+   +---- until every part of a tenth or more was tried or has a measured reason to stay
 perfctl close: the original and the best version once more in turn, then the report
 ```
 
-A profiler (`perfctl where`) runs only when timings do not show where the time goes. No agent is called unless Claude is stuck in a specialist's field (`perfctl stuck`).
+A profiler (`perfctl where`) runs only when timings do not show where the time goes. When the parts are timed, `next` names the one specialist that fits the largest part, at most three times a mission. It gets its brief from `perfctl brief`, reads in its own context and only advises ([which problem leads to which agent](ROUTES.md)). An ordinary program needs none until two tries at a part gained nothing. `AIPERF_FLAG_SPECIALISTS=off` turns this off.
+
+For a system reached only through commands, a hook opens the record from the first command that measures it, when the user's words name the number; `perfctl decline` ends it. It reads JSON and plain sentences, takes the measuring command out of a line of several, and leaves the record closed when the number would be a guess (`aiperf/fields.py`). With the first measurement `profiling-triage` is named, unless Claude chose a guide: then that guide's agent. Load on a system that serves live users, and test traffic between machines on a network that others' live traffic crosses, is refused until the user runs `perfctl allow-live-load` (`aiperf/liveload.py`).
+
+**The goal may be provisional** (D-037, flag `provisional_goal`, on). On `/perf`, `perfctl measure` goes on when you have not confirmed the goal yet. The record marks the goal as provisional, and the last line of the turn and the report say that nobody confirmed it. `confirm-slo` confirms it at any time and `confirm-slo --revoke` stops the work. A change outside the project (`check --outside`) waits for your yes, because perfctl cannot take it back. A goal that changes after the measurement needs your yes. Changes to a live system, lower accuracy and doing less work always do. The team routes wait for your yes.
 
 Several GPUs or nodes (`/perf-mission`), or a hard problem on one machine (`/perf-team`), get the team of agents:
 
@@ -72,7 +109,7 @@ The rules about contracts, separate agents, profiles behind each share, retries 
 
 | Rule from the design | Enforced by |
 | --- | --- |
-| No change without a confirmed SLO and an open contract | `pre_edit` blocks edits and `pre_bash` blocks shell writes (`sed -i`, redirects, `patch`, inline Python and similar) in an active mission. Only the user confirms (`perfctl confirm-slo`), and editing the SLO, guards, budget, thresholds or mode afterwards withdraws it. One gap: with a relative goal ("twice as fast"), a change of only the target in seconds worked out from it is not noticed |
+| No change without a confirmed SLO and an open contract | `pre_edit` blocks edits and `pre_bash` blocks shell writes (`sed -i`, redirects, `patch`, inline Python and similar) in an active mission. Only the user confirms (`perfctl confirm-slo`), and editing the SLO, guards, budget, thresholds or mode afterwards withdraws it. A light mission may work with a provisional goal once the original is measured (D-037). With a relative goal ("twice as fast") that includes the target worked out from it |
 | The agent cannot switch its own gates off | the SLO confirmation, sandbox marks and pause live in `.perf/approvals/`, written only by human-only commands the hook refuses from Claude |
 | Contract has every field: regime, one change, outcome + mechanism prediction, guards, recipe, rollback | `post_write` hook runs `perfctl contract check` on every contract write |
 | Before and after use the identical recipe | `perfctl verdict` voids runs whose recipe hash differs |
@@ -98,7 +135,7 @@ The rules about contracts, separate agents, profiles behind each share, retries 
 | Study the hardware before anything runs; GPU vs CPU decided from it | `perfctl inventory` (CPU/ISA, NUMA, memory/swap/THP, PCI accelerators with bound driver and PCIe link, NVIDIA state, desktop session, storage, network, cgroups); `baseline set` and `preflight` refuse without a fresh one |
 | A GPU that is present but unusable (e.g. on `nouveau`) stops the mission | `preflight` refuses until the driver works or a human runs `perfctl approve-fallback` |
 | Every failure point checked before a run | `perfctl preflight`: declared device, peak memory vs safe budget, disk, ports, command |
-| Heavy jobs cannot crash or freeze the machine | `perfctl capture` / `perfctl guard`: memory cap, RAM and cores reserved for the OS and desktop, a GPU memory budget that leaves the display its share, watchdog on memory, swap, pressure, GPU memory and GPU temperature, container limits for `docker run`, OOM priority on the job; `pre_bash` blocks unguarded model servers, training, profilers that launch the workload, and recipe scripts run directly |
+| Heavy jobs cannot crash or freeze the machine | `perfctl capture` / `perfctl guard`: memory cap, RAM and cores reserved for the OS and desktop, a GPU memory budget that leaves the display its share, watchdog on memory, swap, pressure, GPU memory and GPU temperature, container limits for `docker run` (a container whose own `--cpus` is within the budget sees every core and gets a low CPU weight), OOM priority on the job; `pre_bash` blocks unguarded model servers, training, profilers that launch the workload, and recipe scripts run directly |
 | GPU recipes do not run on battery | `preflight` refuses; `perfctl doctor` reports battery and power-saver mode |
 | sudo, drivers, kernel modules, packages, reboots stay with the human | `pre_bash` blocks them in every mode, mission or not |
 
@@ -107,7 +144,7 @@ The rules about contracts, separate agents, profiles behind each share, retries 
 Set `AIPERF_HOOK_PROFILE`:
 
 - `minimal`: live-change gate and state-file guard only.
-- `standard` (default): plus a note that points Claude to `/perf` when you ask for speed in plain words and no mission is open, the contract gate (no project change while a mission is open and its goal is unconfirmed, or without an open contract), hand-off validation, session status, and a Stop hook that will not end a turn while a contract waits for its verdict, and asks once to check `perfctl next` when Claude stops after you confirmed the goal and before any change was judged.
+- `standard` (default): plus a note that points Claude to `/perf` when you ask for speed in plain words and no mission is open, the contract gate (no project change while a mission is open and its goal is unconfirmed, or without an open contract), hand-off validation, session status, and a Stop hook that will not end a turn while a contract waits for its verdict, and asks once to check `perfctl next` when Claude stops after you confirmed the goal and before any change was judged. After `/perf`, in every profile, it also asks once to measure when the record is open and nothing was measured.
 - `strict`: the same as `standard` today (the Stop hook used to be strict-only).
 
 Every refusal is logged to `.perf/audit.jsonl`, without what looks like a password or key. A gate that crashes or cannot read a mission file refuses the call and says how to repair the file. Ledgers, verdicts, the baseline, approvals and the inventory are tamper-evident: `perfctl verify` compares them with what perfctl last wrote, and verdicts are refused after an outside change until a human runs `perfctl verify --accept --by NAME --reason "..."`. This is evidence, not a lock: run untrusted agents as another user or in a container for a hard boundary.
@@ -145,6 +182,10 @@ Single stages (inventory, baseline, profile, diagnose, plan, verify, one kernel)
 | `perfctl measure` | the baseline if there is none, the before profile and its breakdown, in one command |
 | `perfctl try [--judge]` | before and after runs in turn, the after profile, the mechanism metric and the verdict, in one command |
 | `perfctl close` | end a finished mission: status, memory and report |
+| `perfctl finish [WHAT] [--run C] [--output F] [--less none\|"what"]` | after `/perf`: compare the original and the changed versions in turn, check the answer, write the report. Without `--less none` the result asks whether work was dropped |
+| `perfctl review` | the finished record, for an agent or person who did not do the work |
+| `perfctl agent [name]` | print an agent's instructions, or the list; agents are called through the one entry `specialist` |
+| `perfctl skill [name ...]`, `perfctl how` | print skills, or their list; print the light route step by step |
 | `perfctl scenario [id]` | what to measure first for a symptom, how the result separates the causes, and the method for a problem that is not listed ([docs/SCENARIOS.md](SCENARIOS.md)) |
 | `perfctl checklist [--set id=met\|unmet\|na]` | quick wins for this machine and task |
 | `perfctl roster --applicable` | the agents that fit this machine and task |

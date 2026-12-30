@@ -1,6 +1,7 @@
 ---
 name: experiment-contract
 description: How to write and check the experiment contract that fixes hypothesis, one change, outcome and mechanism predictions, guards, recipe and rollback before anything runs. Use when planning a fix or judging one.
+disable-model-invocation: true
 ---
 
 # The experiment contract

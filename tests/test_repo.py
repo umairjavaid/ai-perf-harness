@@ -108,11 +108,12 @@ class TestRepo(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout)
 
     def test_agent_frontmatter(self):
-        for p in (ROOT / "agents").glob("*.md"):
+        self.assertEqual([p.name for p in (ROOT / "agents").glob("*.md")], ["specialist.md"])  # the only one that every session pays for
+        for p in [*(ROOT / "roles").glob("*.md"), ROOT / "agents/specialist.md"]:
             fm = frontmatter(p)
             self.assertEqual(fm.get("name"), p.stem)
             self.assertTrue(fm.get("description"))
-            self.assertIn(fm.get("model"), {"opus", "sonnet", "haiku"})
+            self.assertIn(fm.get("model"), {"opus", "sonnet", "haiku", "inherit"})
             self.assertNotIn("[", fm.get("tools", "["))
 
     def test_skills_exist_and_have_frontmatter(self):

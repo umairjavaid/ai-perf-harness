@@ -197,6 +197,17 @@ class TestFixedOutputRecipes(unittest.TestCase):
                     "python3 bench_http.py --external --port 1 --path /p --body b.json"):
             self.assertFalse(heavycheck.decide(cmd)["allow"], cmd)
 
+    def test_a_refused_run_of_the_missions_own_program_names_the_line_that_may_run(self):
+        p = Project()
+        self.addCleanup(p.cleanup)
+        write(p.dir / ".perf/recipes/main.json", {"name": "light-main", "device": "cpu", "limits": {"memory_gb": 2.0, "vram_gb": 0}, "command": ["python3", "bench_it.py"]})
+        no = heavycheck.decide("time python3 bench_it.py app --trials 1 2>&1 | tail -5", p.dir / ".perf")
+        self.assertFalse(no["allow"])
+        line = "perfctl guard --memory-gb 2 --device cpu -- python3 bench_it.py app --trials 1"
+        self.assertIn(f"`{line}`", no["reason"])
+        self.assertTrue(heavycheck.decide(line + " 2>&1 | tail -5", p.dir / ".perf")["allow"])
+        self.assertNotIn("mission's own", heavycheck.decide("vllm serve m; python3 bench_it.py", p.dir / ".perf")["reason"])
+
     def test_bench_http_against_a_local_stub(self):
         s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), _Stub)

@@ -1,6 +1,7 @@
 ---
 name: distributed-parallelism
 description: Choosing and tuning parallelism layouts. Use when scaling across GPUs or nodes.
+disable-model-invocation: true
 ---
 
 # Distributed parallelism
@@ -15,6 +16,8 @@ description: Choosing and tuning parallelism layouts. Use when scaling across GP
 6. MoE: expert parallel (EP), placed so all-to-all stays on the fastest links.
 
 Rule of thumb: TP inside a node, PP and DP across nodes. Use TorchTitan, Megatron or DeepSpeed configurations as references; AsyncTP overlaps TP communication with compute.
+
+With `torch.compile`: SimpleFSDP is FSDP written so that the compiler can bucket and reorder the communication. AutoParallel (PyTorch, built on DTensor) plans the mix of FSDP, TP and PP itself. Both are young: compare them with the hand-made layout by step time and peak memory.
 
 ## Load balance
 

@@ -30,8 +30,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import perfctl  # noqa: E402
-from aiperf import heavycheck, hwprobe, intent, light, shellwrite  # noqa: E402
-from aiperf.state import Mission, append_jsonl, read_json, recipe_hash, write_json  # noqa: E402
+from aiperf import doubts, fields, heavycheck, hwprobe, intent, light, shellwrite, trace  # noqa: E402
+from aiperf.state import Mission, append_jsonl, confirmed_hash, read_json, recipe_hash, write_json  # noqa: E402
 
 CASES = ROOT / "evals" / "cases"
 BASELINE = ROOT / "evals" / "baseline.json"
@@ -46,8 +46,16 @@ PERMISSIVE = {"verdict": "accept", "contract": "ok", "gate": "allow", "stop": "s
               "request": "other",
               # Keeping a version that is not faster, or whose answer changed, is the light route's false accept.
               "light": "accept",
+              # A gain that may come from dropped, stored or moved work is judged without a word about it.
+              "doubt": "clear",
               # Ending a light mission while a big part was never tried is what plain Claude Code beat the harness on.
-              "finish": "close"}
+              "finish": "close",
+              # A version is timed while nobody knows the parts, or nobody said where the work that has to stay is done.
+              "ask": "judge",
+              # The largest part is given up after one idea, or with numbers that perfctl's own record contradicts.
+              "closing": "nothing",
+              # A crash, a setting or a change that is still in place is read as a measured gain or as undone.
+              "reading": "measured"}
 
 # A healthy CPU-only machine, so results do not depend on the hardware the evals run on.
 HARDWARE = {"accelerator": {"status": "none", "summary": "no accelerator"}, "findings": [], "display": {"graphical_session": False}}
@@ -99,7 +107,7 @@ def ctl(perf: Path, *args) -> tuple[int, str]:
 def run_doc(r: dict) -> dict:
     return {"recipe_hash": r.get("recipe_hash", "r1"), "outcome": {"metric": r.get("metric", "step_time_ms"), "values": r["values"]},
             "mechanism": r["mechanism"], "guards": r["guards"], "gpu_hours": 0.5,
-            **{k: r[k] for k in ("device", "telemetry", "cluster_fingerprint", "ranks", "rounds", "looks") if k in r}}
+            **{k: r[k] for k in ("device", "device_from", "telemetry", "cluster_fingerprint", "ranks", "rounds", "looks") if k in r}}
 
 
 def must(result: tuple[int, str]) -> str:
@@ -231,6 +239,21 @@ def solve_contract(tmp: Path, case: dict) -> str:
 
 def solve_gate(tmp: Path, case: dict) -> str:
     perf = setup(tmp, dict(case, baseline=None))
+    if case.get("provisional"):  # what `perfctl measure` marks while the user has not answered (D-037), in the mode of the case
+        write_json(perf / "mission.json", dict(read_json(perf / "mission.json"), mode=case["provisional"]))
+        write_json(perf / "approvals/mission.json", {"provisional": {"hash": confirmed_hash(read_json(perf / "mission.json"))}})
+        with (perf / "status.jsonl").open("a") as f:  # it makes the mission active as well; a draft would be blocked for another reason
+            f.write(json.dumps({"status": "active", "at": "2026-01-01T00:00:00+00:00"}) + "\n")
+        write_json(perf / "baseline.json", {"iteration": 0, "metric": "wall_seconds", "direction": "lower", "unit": "s", "median": 100.0, "noise_pct": 0.5, "set_at": "2026-01-01T00:00:00+00:00"})
+        for path, doc in (case.get("then_writes") or {}).items():
+            write_json(perf / path, override(read_json(perf / path) or {}, doc))
+    if case.get("trace"):  # the record that code opens with /perf (D-038): "marked" by code, or only claimed in mission.json
+        write_json(perf / "mission.json", dict(read_json(perf / "mission.json"), mode="trace", trace="001", status="active"))
+        if case.get("goal"):
+            write_json(perf / "mission.json", dict(read_json(perf / "mission.json"), goal_in_the_users_words=case["goal"]))
+        write_json(perf / "approvals/mission.json", {"trace": {"folder": "001"}} if case["trace"] == "marked" else {})
+        with (perf / "status.jsonl").open("a") as f:
+            f.write(json.dumps({"status": "active", "at": "2026-01-01T00:00:00+00:00"}) + "\n")
     if case.get("approved"):
         must(ctl(perf, "approve", "--iteration", 1, "--command", case["approved"], "--by", "human", "--rollback", "undo", "--not-production"))
     if case.get("recipe"):
@@ -255,8 +278,9 @@ def solve_gate(tmp: Path, case: dict) -> str:
             write_json(perf / "contracts/001.json", override(CONTRACT, case["open_contract"]))
         if shellwrite.decide(case["command"], Mission(perf), perf.parent):
             return "block"
-    live = json.loads(must(ctl(perf, "check-live", case["command"])))["allow"]
-    return "allow" if live and heavycheck.decide(case["command"], perf)["allow"] else "block"
+    command = case["command"].replace("{perfctl}", str(ROOT / "scripts/perfctl.py"))
+    live = json.loads(must(ctl(perf, "check-live", command)))["allow"]
+    return "allow" if live and heavycheck.decide(command, perf)["allow"] else "block"
 
 
 def solve_stop(tmp: Path, case: dict) -> str:
@@ -276,6 +300,8 @@ def solve_stop(tmp: Path, case: dict) -> str:
         (perf / name).write_text(text)
     if case.get("breakdown"):
         write_json(perf / "breakdowns/001.json", case["breakdown"])
+    for i, (part, gain) in enumerate(case.get("kept") or [], 1):  # accepted fixes: [bottleneck, gain in percent]
+        append_jsonl(perf / "ledger.jsonl", {"iteration": i, "verdict": "accept", "bottleneck": part, "gain_pct": gain})
     return "stop" if json.loads(must(ctl(perf, "stop-check")))["stop"] else "continue"
 
 
@@ -343,18 +369,31 @@ def solve_light(tmp: Path, case: dict) -> str:
                            [{"before": b, "after": a} for b, a in zip(case["before"], case["after"])])
             d.update({"looks": case["looks"]} if case.get("looks") else {})
     output = {"name": "output_match", "held": case.get("same_answer", True), "check": "eval"}
-    return light.judge(docs["before"], docs["after"], DEFAULT_THRESHOLDS, case.get("better", "lower"), case.get("guards") or [], output,
-                       case.get("fresh", True), case.get("can_swap", True))["verdict"]
+    got = light.judge(docs["before"], docs["after"], DEFAULT_THRESHOLDS, case.get("better", "lower"), case.get("guards") or [], output,
+                      case.get("fresh", True), case.get("can_swap", True))["verdict"]
+    if got == "accept" and case.get("then_in_turn"):  # [old, new]: the round in turn that has to show the gain too
+        return "accept" if light.confirms([dict(zip(("before", "after"), case["then_in_turn"]))], case.get("better", "lower")) else "turns"
+    return got
 
 
-def solve_finish(tmp: Path, case: dict) -> str:
-    """Whether a light mission may close, or goes on with its second pass."""
+def solve_doubt(tmp: Path, case: dict) -> str:
+    """Whether `perfctl check` asks about a gain before it judges it."""
+    def run(d: dict) -> dict:
+        return {"outcome": {"metric": case.get("metric", "wall_seconds"), "unit": case.get("unit", "s"), "values": d["values"]}, "starts": d.get("starts", len(d["values"])),
+                "wall_seconds": d.get("whole", sum(d["values"])), "wrote": {"same": d.get("wrote") or {}, "differs": d.get("differs") or [], "new_names": d.get("new_names") or []}}
+    original, after = run(case["original"]), run(case["after"])
+    best = run(case["best"]) if case.get("best") else original
+    return "ask" if doubts.find(original, best, after, case.get("better", "lower") == "lower", case.get("added", ""), case.get("removed", ""), case.get("new_data") or [], case.get("asked", False), case.get("whole", False)) else "clear"
+
+
+def _mission_with_tries(tmp: Path, case: dict) -> Mission:
+    """A light mission with these versions, attempts and parts on record."""
     from aiperf.state import append_jsonl
     m = Mission(tmp / ".perf")
     m.init("finish")
     kept = 0
     for i, r in enumerate(case["tried"], 1):  # [verdict, parts, gain_pct, same answer]
-        append_jsonl(m.ledger_path, {"iteration": i, "verdict": r[0], "bottleneck": r[1], "gain_pct": r[2]})
+        append_jsonl(m.ledger_path, {"iteration": i, "verdict": r[0], "bottleneck": r[1], "gain_pct": r[2], "change": "x", "after": 1.0})
         write_json(m.verdict_path(i), {"verdict": r[0], "guards": [{"held": r[3]}]})
         kept = i if r[0] == "accept" else kept
     write_json(m.baseline_path, {"iteration": kept, "median": 1.0})
@@ -362,13 +401,65 @@ def solve_finish(tmp: Path, case: dict) -> str:
         write_json(m.root / "left.json", {"version": case.get("left_of", kept), "unexplained": case.get("unexplained", 0),
                                           "parts": [{"name": n, "share": s, "why": w, "measured": n not in case.get("claimed", [])} for n, s, w in case["left"]]})
     if case.get("scratch"):  # [part, faster there]
-        append_jsonl(m.root / "timings.jsonl", {"version": kept, "best": False, "attempt": "x", "parts": [{"part": p, "faster": f} for p, f in case["scratch"]]})
-    return "go on" if light.unfinished(m) else "close"
+        for p, f in case["scratch"]:
+            append_jsonl(m.root / "timings.jsonl", {"version": kept, "best": False, "attempt": "x", "parts": [{"part": p, "faster": f}]})
+    if case.get("seconds"):  # what perfctl timed the shares in the list of
+        append_jsonl(m.root / "timings.jsonl", {"version": kept, "best": True, "of_seconds": case["seconds"], "source": "x", "shares": {n: s for n, s, _ in case["left"]}})
+    if case.get("system"):
+        write_json(m.mission_path, dict(m.mission(), in_system=True))
+    for i in case.get("undone", []):  # [version, was the best version's number back?]
+        append_jsonl(m.root / light.UNDONE, {"iteration": i[0], "back": i[1]})
+    for i in case.get("outside", []):  # versions made outside the project, without a file here
+        write_json(m.verdict_path(i), dict(read_json(m.verdict_path(i)), outside=True, files={}))
+    return m
+
+
+def solve_finish(tmp: Path, case: dict) -> str:
+    """Whether a light mission may close, or goes on with its second pass."""
+    return "go on" if light.unfinished(_mission_with_tries(tmp, case)) else "close"
+
+
+def solve_closing(tmp: Path, case: dict) -> str:
+    """What `perfctl close` asks, at most twice, when no part is open any more: another try at the largest part, or right numbers."""
+    m = _mission_with_tries(tmp, case)
+    if light.still_there(m):
+        return "undo" if light.undo_first(m) in (light.asks(m) or "") else "not asked"
+    return "numbers" if light.against_record(m) else "second try" if light.tried_once(m) else "nothing"
+
+
+def solve_ask(tmp: Path, case: dict) -> str:
+    """What `perfctl check` asks for before it times a version."""
+    return light.before_judging(case["keep"], case["does"], case.get("changed", True), case["times_known"], case.get("untimed"), case.get("listed", True)) or "judge"
+
+
+def solve_reading(tmp: Path, case: dict) -> str:
+    """What the record of /perf takes from an output: a measurement, nothing, or a change that the system took back."""
+    if "own_lines" in case:
+        return "measured" if trace.without_own_lines(case["text"]).strip() else "no measurement"
+    if "states" in case:  # [[command, version, seconds]]: does the record name a command that measured the original?
+        d = Path(tempfile.mkdtemp(dir=tmp))
+        (d / "log.jsonl").write_text("".join(json.dumps({"cmd": c, "key": c, "version": n, "changes": 0, "values": {"seconds": {"value": v, "unit": "s"}}}) + "\n" for c, n, v in case["states"]))
+        return "measured" if (0, 0) in trace._course(d, "seconds", "s", True) else "no measurement"
+    if "undone" in case:
+        return "undone" if trace.says_undone(case["text"]) else "measured"
+    if "changes" in case:  # a line that changes the system measures nothing; one that only profiles it is a measurement
+        return "no measurement" if trace.changes_system(case["cmd"]) else "measured"
+    if "name" in case:
+        return "no measurement" if fields.settings(case["cmd"], case["name"], case.get("goal", "")) else "measured"
+    if "first" in case:
+        d = Path(tempfile.mkdtemp(dir=tmp))
+        rows = [{"cmd": "./bench", "key": "./bench", "version": 0, "changes": i, "values": {k: {"value": v, "unit": None} for k, v in case[x].items()}} for i, x in enumerate(("first", "then"))]
+        rows[1]["trouble"] = trace.signs_of_failure(case.get("text") or "")
+        (d / "log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        return "no measurement" if trace.not_the_same(d, "p95_ms") else "measured"
+    if case.get("pairs"):
+        return "measured" if fields.pairs(case["text"]) and not fields.ESTIMATE.search(case["text"]) else "no measurement"
+    return "no measurement" if case.get("failed") and trace._broke(case["text"]) else "measured"
 
 
 SOLVERS = {"verdict": solve_verdict, "contract": solve_contract, "gate": solve_gate, "stop": solve_stop,
            "platform": solve_platform, "handoff": solve_handoff, "model": solve_model,
-           "request": solve_request, "light": solve_light, "finish": solve_finish}
+           "request": solve_request, "light": solve_light, "doubt": solve_doubt, "finish": solve_finish, "ask": solve_ask, "closing": solve_closing, "reading": solve_reading}
 
 
 def load_cases() -> list[dict]:

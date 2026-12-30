@@ -1,6 +1,7 @@
 ---
 name: gpu-runtime-config
 description: GPU driver, runtime and platform configuration. Use for platform-level stalls, jitter, sharing plans and power efficiency.
+disable-model-invocation: true
 ---
 
 # GPU runtime and platform configuration

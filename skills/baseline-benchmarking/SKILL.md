@@ -1,6 +1,7 @@
 ---
 name: baseline-benchmarking
 description: Designing benchmarks that produce trustworthy numbers. Use before any change and for every before/after run.
+disable-model-invocation: true
 ---
 
 # Baseline and benchmarking
@@ -59,7 +60,7 @@ Speed says nothing about correctness. When the program writes a result (predicti
 "outputs": {"file": "out/preds.jsonl", "compare": "json", "rtol": 0.001, "min_match": 1.0}
 ```
 
-`compare` is `exact` (same bytes), `text` (`min_match` is the share of equal lines) or `json` (numbers within `rtol`/`atol`, everything else equal). perfctl keeps each run's file, refuses one left over from an earlier run, and adds an `output_match` guard to the verdict: a faster program with another answer is rejected. The rule is part of the recipe hash, so it cannot be relaxed after the change. Fix the seed and the inputs, and use a tolerance that two unchanged runs meet. Without `outputs` nothing is accepted, unless a mission guard that measures the answer (accuracy, loss, errors in the replies) carries `"checks_answer": true` in `.perf/mission.json`, or the user decided to go without and gave a reason (`confirm-slo --no-answer-check`). Set this up before the baseline: adding `outputs` later changes the recipe hash.
+`compare` is `exact` (same bytes), `text` (`min_match` is the share of equal lines) or `json` (numbers within `rtol`/`atol`, everything else equal). For what the command prints (`file` "-"), `leave_out` names JSON fields that are not compared, such as the measured time. perfctl keeps each run's file, refuses one left over from an earlier run, and adds an `output_match` guard to the verdict: a faster program with another answer is rejected. The rule is part of the recipe hash, so it cannot be relaxed after the change. Fix the seed and the inputs, and use a tolerance that two unchanged runs meet. Without `outputs` nothing is accepted, unless a mission guard that measures the answer (accuracy, loss, errors in the replies) carries `"checks_answer": true` in `.perf/mission.json`, or the user decided to go without and gave a reason (`confirm-slo --no-answer-check`). Set this up before the baseline: adding `outputs` later changes the recipe hash.
 
 ### Small gains: alternate the runs
 
@@ -91,6 +92,10 @@ perfctl stats 101.2 100.8 100.9 101.5 100.7      # median and robust noise
 perfctl baseline set --run .perf/runs/base.json  # refuses noisy or duplicate baselines
 perfctl measure                                  # one machine: capture, baseline set, profile and breakdown in one command
 ```
+
+## Tracking over time
+
+Run the same recipe on every change or every night (`perfctl regress`, exit code 3 when slower beyond noise) and plot the history, as the PyTorch HUD does. A slow drift shows there and not in one comparison.
 
 ## When noise is too high
 

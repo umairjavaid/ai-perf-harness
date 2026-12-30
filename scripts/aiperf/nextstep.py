@@ -100,10 +100,19 @@ def decide(m: Mission) -> dict:
             res.update(_flag_hints(m))
         return res
 
-    if not mission.get("confirmed_by_user"):
+    if mission.get("tracing") and mission.get("status") == "active":
+        return step("trace", "work as you see fit: code writes down each command, its numbers and every version of the program. Time the parts first and take the largest; `perfctl scenario` lists the guides. "
+                             "A changed program is compared with the original when you end your turn, or now with `perfctl finish`")
+    if not mission.get("may_work"):
         if mission.get("confirmation_stale"):
             return step("intake", "the SLO, guards, budget or thresholds changed after the user confirmed them: "
                                   "show the change and ask the user to run `perfctl confirm-slo` again" + LOOK_AGAIN)
+        from . import flags
+        if mission.get("provisional_over") and m.baseline() and not (m.switches().get("provisional") or {}).get("refused") and flags.on("provisional_goal"):
+            return step("intake", "the goal, guards, budget or thresholds changed after the original was measured, so the goal is not provisional any more: put them back as they were, or show the user "
+                                  "the change and ask them to run `perfctl confirm-slo --by <name>`" + LOOK_AGAIN)
+        if mode == "light" and flags.on("provisional_goal") and not mission.get("provisional_over") and not m.baseline():
+            return step("intake", "the user has not confirmed the goal: show it with their line, `perfctl confirm-slo --by <name>`, and do not wait: run `perfctl measure` now. Until they confirm it is provisional, and the report says so")
         return step("intake", "the user has not confirmed the SLO: show it and ask them to run `perfctl confirm-slo --by <name>`" + LOOK_AGAIN)
     from . import snapshot
     lost = snapshot.lost_text(m) if mission.get("status") != "paused" else None

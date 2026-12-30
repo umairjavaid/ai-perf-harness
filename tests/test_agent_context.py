@@ -3,6 +3,8 @@
 The static checks run everywhere. The live check starts Claude Code with the plugin against a local stand-in for the model
 API and reads the request the subagent makes; it needs the `claude` program and is skipped without it. No model is called.
 """
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -25,20 +27,20 @@ def head(path):
 
 
 class TestAgentFiles(unittest.TestCase):
-    def test_every_agent_preloads_its_skills_and_may_load_more(self):
+    def test_every_agent_reads_its_skills_with_one_command_and_no_session_pays_for_the_list(self):
         roster = json.loads((ROOT / "spec/roster.json").read_text())
         want = {a["id"]: a["harness_skills"] for a in roster["agents"]}
-        for p in (ROOT / "agents").glob("*.md"):
-            fm = head(p)
-            listed = re.findall(r"^  - (\S+)$", fm.split("\nskills:\n", 1)[1], re.M)
+        for p in (ROOT / "roles").glob("*.md"):
+            listed = re.search(r'scripts/perfctl\.py" skill ([\w -]+)`', p.read_text()).group(1).split()
             self.assertEqual(listed, want.get(p.stem, listed), p.stem)
-            self.assertTrue(listed, p.stem)
             self.assertTrue(all((ROOT / "skills" / s / "SKILL.md").exists() for s in listed), p.stem)
-            self.assertIn("Skill", re.search(r"^tools: (.*)$", fm, re.M).group(1).split(", "), p.stem)
+            self.assertIn("Bash", re.search(r"^tools: (.*)$", head(p), re.M).group(1).split(", "), p.stem)
+        for p in [*(ROOT / "skills").glob("*/SKILL.md"), *(ROOT / "commands").glob("*.md")]:
+            self.assertEqual("disable-model-invocation: true" in head(p), p.name != "perf.md", p)
 
     def test_harness_files_are_named_by_a_path_that_exists_for_the_user(self):
         """`rules/x` or `schemas/x` alone points into the user's project."""
-        files = [p for d in ("agents", "commands", "rules", "skills") for p in (ROOT / d).rglob("*.md")]
+        files = [p for d in ("agents", "roles", "commands", "rules", "skills") for p in (ROOT / d).rglob("*.md")]
         for p in files:
             text = p.read_text()
             self.assertNotIn("<harness>", text, p)
@@ -73,7 +75,8 @@ class TestAgentFiles(unittest.TestCase):
 class Api(BaseHTTPRequestHandler):
     """Answers the main session with one Agent call and everything else with a word."""
     seen: list = []
-    agent = "aiperf:diagnosis"
+    agent = "aiperf:specialist"
+    call: tuple | None = None  # another tool to call once instead, and its input
 
     def log_message(self, *a):
         pass
@@ -95,6 +98,8 @@ class Api(BaseHTTPRequestHandler):
         text = json.dumps(body.get("system")) + json.dumps(body.get("messages"))
         tools = [t.get("name") for t in body.get("tools") or []]
         agent = next((t for t in ("Agent", "Task") if t in tools), None)
+        if self.call:
+            agent = self.call[0] if self.call[0] in tools else None
         call = agent and "Level 2, method engine" not in text and '"tool_result"' not in text
 
         def event(kind, **d):
@@ -104,7 +109,7 @@ class Api(BaseHTTPRequestHandler):
         if call:
             event("content_block_start", index=0, content_block={"type": "tool_use", "id": "toolu_1", "name": agent, "input": {}})
             event("content_block_delta", index=0, delta={"type": "input_json_delta", "partial_json": json.dumps(
-                {"subagent_type": self.agent, "description": "d", "prompt": "diagnose", "run_in_background": False})})
+                self.call[1] if self.call else {"subagent_type": self.agent, "description": "d", "prompt": "diagnosis: why is it slow?", "run_in_background": False})})
         else:
             event("content_block_start", index=0, content_block={"type": "text", "text": ""})
             event("content_block_delta", index=0, delta={"type": "text_delta", "text": "ok"})
@@ -130,26 +135,30 @@ class TestLiveContext(unittest.TestCase):
                 proj = Path(t) / "proj"
                 proj.mkdir()
                 subprocess.run([sys.executable, str(ROOT / "scripts/install.py"), "--project-dir", str(proj)], env=env, check=True, capture_output=True)
-                Api.agent = "diagnosis"
+                Api.agent = "specialist"
                 go(proj)
                 manual, Api.seen = Api.seen, plugin
         finally:
-            Api.agent = "aiperf:diagnosis"
+            Api.agent = "aiperf:specialist"
             srv.shutdown()
             srv.server_close()
         added = next(json.dumps(b["messages"]) for b in manual if "This reads as a performance request" in json.dumps(b.get("messages")))
         self.assertNotIn("one change per contract", added.lower())  # the team's procedure is not in a session that does not use it
         self.assertNotIn("Regime table", added)
-        self.assertTrue(any("## Regime table" in json.dumps(b) for b in manual))  # listed by name only, and still preloaded by its agent
+        self.assertNotIn("amdahl-prioritization: ", added)  # no session pays for the list of skills
         main = next(b for b in Api.seen if "This reads as a performance request" in json.dumps(b.get("messages")))
         self.assertIn("aiperf:perf: ", json.dumps(main["messages"]))  # the skill the note names is one Claude can call
-        sub = [b for b in Api.seen if "Level 2, method engine" in json.dumps(b.get("system"))]
-        self.assertTrue(sub, "the diagnosis agent was never started")
+        sub = [b for b in Api.seen if "of the AIPERF team" in json.dumps(b.get("system"))]
+        self.assertTrue(sub, "the agent was never started")
         text = json.dumps(sub[0]["system"]) + json.dumps(sub[0]["messages"])
-        self.assertIn("## Regime table", text)  # from the regime-diagnosis skill
+        self.assertRegex(text, r"perfctl\.py\\+\" agent <that name>")
+        self.assertIn("diagnosis: why is it slow?", text)
+        role = subprocess.run([sys.executable, str(ROOT / "scripts/perfctl.py"), "agent", "diagnosis"], capture_output=True, text=True).stdout
+        self.assertRegex(role, r"perfctl\.py\" skill [\w -]*regime-diagnosis")
+        self.assertNotIn(VAR, role)
         self.assertIn(str(ROOT / "scripts/perfctl.py"), text)
         self.assertNotIn(VAR, text)
-        self.assertIn("Skill", [t["name"] for t in sub[0]["tools"]])
+        self.assertIn("Bash", [t["name"] for t in sub[0]["tools"]])
 
 
 if __name__ == "__main__":

@@ -76,17 +76,26 @@ def copy_tree(src: Path, dst: Path, force: bool, report: list, runtime: Path | N
             written[str(out.relative_to(dst.parent))] = digest(new)
 
 
+# Tools of MCP servers whose name says that they write or run something. The same text as in hooks/hooks.json (a test compares them).
+OTHER_WRITERS = ("^mcp__.*([Ww]rite|[Ee]dit|[Cc]reat|[Mm]ov|[Rr]enam|[Dd]elet|[Rr]emov|[Rr]eplac|[Ii]nsert|[Pp]atch|[Aa]ppend|[Cc]opy|[Ss]"
+                 "ave|[Pp]ut|[Ee]xec|[Rr]un|[Ss]hell|[Cc]ommand|[Tt]erminal|[Bb]ash|[Uu]pdat|[Mm]odif)")
+
+
 def hook_entries(runtime: Path, profile: str) -> dict:
     env = f"AIPERF_HOOK_PROFILE={profile} " if profile != "standard" else ""
     def cmd(script):
-        return {"type": "command", "command": f"{env}python3 \"{runtime / 'scripts' / 'hooks' / script}\" # {MARK}", "timeout": 15,
+        return {"type": "command", "command": f"{env}python3 \"{runtime / 'scripts' / 'hooks' / script}\" # {MARK}", "timeout": 600 if script == "stop_gate.py" else 15,  # the end of a turn compares the versions
                 **({"onFailure": "block"} if script.startswith("pre_") else {})}  # a gate that crashes or hangs refuses (Claude Code 2.1.295 or later)
     return {
         "PreToolUse": [{"matcher": "Bash", "hooks": [cmd("pre_bash.py")]},
                        {"matcher": "Write|Edit|MultiEdit|NotebookEdit", "hooks": [cmd("pre_edit.py")]},
-                       {"matcher": "Agent|Task", "hooks": [cmd("pre_agent.py")]}],
+                       {"matcher": "Agent|Task", "hooks": [cmd("pre_agent.py")]},
+                       {"matcher": "PowerShell", "hooks": [cmd("pre_other.py")]},
+                       {"matcher": OTHER_WRITERS, "hooks": [cmd("pre_other.py")]}],
         "PostToolUse": [{"matcher": "Write|Edit|MultiEdit", "hooks": [cmd("post_write.py")]},
+                        {"matcher": "Bash|Skill", "hooks": [cmd("post_bash.py")]},
                         {"matcher": "Agent|Task", "hooks": [cmd("post_agent.py")]}],
+        "PostToolUseFailure": [{"matcher": "Bash", "hooks": [cmd("post_bash.py")]}],
         "SubagentStart": [{"hooks": [cmd("subagent.py")]}],
         "SubagentStop": [{"hooks": [cmd("subagent.py")]}],
         "UserPromptSubmit": [{"hooks": [cmd("prompt_submit.py")]}],
@@ -124,7 +133,7 @@ def remove_retired(cdir: Path, report: list) -> None:
     Only files this harness wrote are touched: an agent file must carry the generated base-prompt heading,
     and a command must be one of the retired aiperf command names.
     """
-    current = {p.name for p in (ROOT / "agents").glob("*.md")}
+    current = {p.name for p in (ROOT / "agents").glob("*.md")}  # the others are read from roles/ in the runtime
     gone = []
     for p in (cdir / "agents").glob("*.md"):
         if p.name not in current:
@@ -252,7 +261,7 @@ def main():
     copy_tree(ROOT / "scripts", runtime / "scripts", True, report)
     copy_tree(ROOT / "schemas", runtime / "schemas", True, report)
     copy_tree(ROOT / "spec", runtime / "spec", True, report)  # the roster and the checklist that perfctl reads
-    for d in ("rules", "skills", "examples", "config", "commands"):  # what agents and perfctl read by path
+    for d in ("rules", "skills", "examples", "config", "commands", "contexts", "roles"):  # what agents and perfctl read by path
         copy_tree(ROOT / d, runtime / d, True, report, runtime)
     remove_retired(cdir, report)
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 
 from .livecheck import segments
@@ -45,7 +46,7 @@ RUNNERS = re.compile(r"^(python[\d.]*|bash|sh|zsh|uv|env|nohup|setsid|time|nice|
 # The example workloads are heavy wherever they run, recipe or not. Running one is heavy; reading or editing it is not.
 WORKLOADS = {"serve_bench.py", "train_bench.py", "bench_http.py", "bench_ort.py"}
 CHECK_ONLY_MODULES = {"py_compile", "compileall", "pyflakes", "flake8", "pylint", "mypy", "black", "ruff", "pycodestyle", "tabnanny"}
-GUARDED = re.compile(r"\bperfctl(\.py)?\b\s+(--perf-dir\s+\S+\s+)?(capture|guard|profile|start|measure|check|where|time|close)\b")
+GUARDED = re.compile(r"\bperfctl(\.py)?\b\s+(--perf-dir\s+\S+\s+)?(capture|guard|profile|start|measure|check|where|time|close|finish)\b")
 
 
 def classify(cmd: str) -> list[str]:
@@ -115,15 +116,48 @@ INSPECTORS = {"pgrep", "pkill", "ps", "grep", "egrep", "fgrep", "rg", "ls", "whi
 PIPE_TO_SHELL = re.compile(r"\|\s*(bash|sh|zsh|python[\d.]*|xargs|source|\.)\b")
 
 
+def _json(token: str) -> bool:
+    if token[:1] not in "{[":
+        return False
+    try:
+        return isinstance(json.loads(token), (dict, list))
+    except ValueError:
+        return False
+
+
 def _strip_file_heredocs(cmd: str) -> str:
     def keep_head(mm):
         return mm.group(0).split("\n", 1)[0].split("<<", 1)[0]
     return HEREDOC_TO_FILE.sub(keep_head, cmd)
 
 
+def _guarded_line(heavy: list, perf_dir) -> str:
+    """The refused command as it may run, when it is the mission's own and stands alone: Claude wanted to see what it prints."""
+    if len(heavy) != 1 or heavy[0][1] != ["recipe workload"] or heavy[0][0].get("nested"):
+        return ""
+    try:
+        r = json.loads((Path(perf_dir) / "recipes" / "main.json").read_text())
+        limits, device = r["limits"], r["device"]
+        gb = float(limits["memory_gb"])
+        vram = f" --vram-gb {float(limits['vram_gb']):g}" if limits.get("vram_gb") else ""
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    tokens = heavy[0][0]["tokens"]
+    tokens = tokens[1:] if tokens[0] == "time" else tokens
+    tokens = tokens[:next((i for i, t in enumerate(tokens) if re.match(r"\d*[<>]", t)), len(tokens))]
+    return f"This is the mission's own program. To see what it prints, run: `perfctl guard --memory-gb {gb:g} --device {device}{vram} -- {shlex.join(tokens)}`. "
+
+
 def decide(cmd: str, perf_dir=None) -> dict:
     if os.environ.get("AIPERF_HEAVY_GATE", "on").strip().lower() in ("off", "0", "false", "no"):
         return {"allow": True, "what": None, "reason": "heavy gate disabled"}
+    def said(s: dict) -> str:
+        """The command without its JSON arguments, which are data that a program is given (a report, a request), and without where its output goes."""
+        toks = s["tokens"]
+        if s.get("nested"):
+            return s["text"] if not any(map(_json, toks)) else " ".join(t for t in toks if not _json(t))
+        return " ".join(t for i, t in enumerate(toks) if not _json(t) and not re.match(r"\d*(?:>>?|<)", t) and not (i and re.fullmatch(r"\d*(?:>>?|<)", toks[i - 1])))
+
     # Judge each command in the line: a guard on one does not cover its neighbour.
     names = recipe_scripts(perf_dir)
 
@@ -143,7 +177,7 @@ def decide(cmd: str, perf_dir=None) -> dict:
             return True  # short flags only at the end: `grep -h` means something else
         return not to_shell and bool(s["tokens"]) and Path(s["tokens"][0]).name in INSPECTORS
 
-    heavy = [(s, [] if harmless(s) else classify(s["text"]) or workload(s["tokens"])) for s in segments(_strip_file_heredocs(cmd))]
+    heavy = [(s, [] if harmless(s) else classify(said(s)) or workload(s["tokens"])) for s in segments(_strip_file_heredocs(cmd))]
     heavy = [(s, h) for s, h in heavy if h]
     hits = [what for _, h in heavy for what in h]
     if not hits:
@@ -151,7 +185,7 @@ def decide(cmd: str, perf_dir=None) -> dict:
     if all(_guarded(s["tokens"]) for s, _ in heavy) and not re.search(r"&\s*$|\bnohup\b|\bsetsid\b|\bdisown\b", cmd):
         return {"allow": True, "what": ", ".join(hits), "reason": "runs under the resource guard"}
     return {"allow": False, "what": ", ".join(hits),
-            "reason": "Heavy jobs run only under the resource guard so they cannot exhaust RAM or starve the desktop: "
+            "reason": _guarded_line(heavy, perf_dir) + "Heavy jobs run only under the resource guard so they cannot exhaust RAM or starve the desktop: "
                       "`perfctl inventory` first, then `perfctl capture --recipe ...` (preflight + guard) or "
                       "`perfctl guard --memory-gb <peak RAM GB> --device gpu|cpu [--vram-gb <peak GPU GB>] -- <command>`. "
                       "Do not background it (&, nohup)."}

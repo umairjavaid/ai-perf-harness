@@ -57,9 +57,13 @@ def evaluate(m: Mission) -> dict:
                 fired.append({"rule": "diminishing_returns", "outcome": "done",
                               "detail": f"largest remaining Amdahl ceiling is {best:.1f}% (< {th['diminishing_pct']}%)"})
     accepted = [r for r in ledger if r.get("verdict") == "accept"]
+    largest = largest_open(m)
+    if largest:  # small gains on small parts say nothing about a large one
+        accepted = [r for r in accepted if r.get("bottleneck") == largest["name"]]
     if len(accepted) >= 3 and all(r.get("gain_pct", 0) < th["diminishing_pct"] for r in accepted[-3:]):
         fired.append({"rule": "diminishing_returns", "outcome": "done",
-                      "detail": f"last three accepted fixes each gained less than {th['diminishing_pct']}%"})
+                      "detail": f"last three accepted fixes" + (f" on the largest open part, '{largest['name']}'," if largest else "")
+                                + f" each gained less than {th['diminishing_pct']}%"})
 
     # 4. Budget spent
     iters = len({r.get("iteration") for r in ledger})
@@ -163,8 +167,15 @@ def parked_bottlenecks(tried: list[dict], ctx: str, th: dict) -> list[str]:
     return [b for b, c in counts.items() if b and c >= int(th["attempt_limit"])]
 
 
+def largest_open(m: Mission) -> dict | None:
+    """The largest part of the latest breakdown that is not parked and still worth an attempt."""
+    th = m.mission()["thresholds"]
+    ranked = rank(m.latest_breakdown() or {}, parked_bottlenecks(m.tried(), m.context_hash(), th))
+    return next((r for r in ranked if not r["parked"] and r["ceiling_gain_pct"] >= th["diminishing_pct"]), None)
+
+
 def rank(breakdown: dict, parked: list[str] | None = None) -> list[dict]:
-    """Amdahl ranking of a time breakdown. Effort (1 low .. 5 high) divides the ceiling when present."""
+    """Amdahl ranking of a time breakdown, the largest share first. Effort (1 low .. 5 high) is a guess, so it only decides between equal shares."""
     parked = set(parked or [])
     out = []
     for i in breakdown.get("items", []):
@@ -173,6 +184,6 @@ def rank(breakdown: dict, parked: list[str] | None = None) -> list[dict]:
         effort = float(i.get("effort", 1) or 1)
         out.append({"name": i.get("name"), "regime": i.get("regime"), "share": share,
                     "ceiling_x": round(ceil, 3), "ceiling_gain_pct": round((ceil - 1) * 100, 2),
-                    "effort": effort, "score": round((ceil - 1) * 100 / effort, 2),
+                    "effort": effort,
                     "ceiling_fraction": i.get("ceiling_fraction"), "parked": i.get("name") in parked})
-    return sorted(out, key=lambda r: (not r["parked"], r["score"]), reverse=True)
+    return sorted(out, key=lambda r: (r["parked"], -r["share"], r["effort"]))

@@ -1,13 +1,28 @@
 import json
 import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from helpers import Project, perfctl, write
+from helpers import ROOT, Project, perfctl, write
+
+sys.path.insert(0, str(ROOT / "scripts"))
 
 GOOD = [80, 81, 79.5, 80.2, 80.1]
 FLAT = [100, 101, 99, 100, 100.5]
+
+
+class SameProgramTest(unittest.TestCase):
+    def test_a_program_is_known_by_its_command_and_its_files(self):
+        from aiperf import memory
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+            for d in (a, b):
+                Path(d, "app.py").write_text("x = 1\n")
+            self.assertEqual(memory.print_of("python3 app.py", Path(a)), memory.print_of("python3 app.py", Path(b)))
+            Path(b, "app.py").write_text("x = 2\n")  # the same words, another program
+            self.assertNotEqual(memory.print_of("python3 app.py", Path(a)), memory.print_of("python3 app.py", Path(b)))
 
 
 class TestMemory(unittest.TestCase):

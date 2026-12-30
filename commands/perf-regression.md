@@ -1,6 +1,7 @@
 ---
 description: Check for a performance regression against last-known-good and bisect it across code, driver and library changes.
 argument-hint: "[benchmark or suspected change]"
+disable-model-invocation: true
 ---
 
 `perfctl` below means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`.

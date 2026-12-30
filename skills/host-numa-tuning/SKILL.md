@@ -1,6 +1,7 @@
 ---
 name: host-numa-tuning
 description: Making the host invisible to the GPU. Use when timelines show host-side stalls or jitter.
+disable-model-invocation: true
 ---
 
 # Host and NUMA tuning

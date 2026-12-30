@@ -85,22 +85,25 @@ class RollbackCoverTest(unittest.TestCase):
 
     def test_an_ignored_code_file_that_a_script_changes_goes_back(self):
         s = self.s
-        (s.dir / "local_cfg.py").write_text("N = 1\n")  # no hook saw this
+        s.script(lambda: (s.dir / "local_cfg.py").write_text("N = 1\n"))
         self.assertIn("local_cfg.py changed", s.run("next")["why"])
         s.run("use original")
         self.looks(200)
 
     def test_a_script_that_changes_a_submodule_or_a_link(self):
         s = self.s
-        (s.dir / "lib/fast.py").write_text("N = 1\n")
-        (s.dir / "linked.py").unlink()
-        (s.dir / "linked.py").write_text("N = 1\n")
+
+        def change():
+            (s.dir / "lib/fast.py").write_text("N = 1\n")
+            (s.dir / "linked.py").unlink()
+            (s.dir / "linked.py").write_text("N = 1\n")
+        s.script(change)
         self.assertIn("linked.py", s.run("use original", ok=False))  # not put back, and said so
         self.assertEqual((s.dir / "lib/fast.py").read_text(), "N = 200\n")
         (s.dir / "linked.py").unlink()
         self.assertEqual(s.run("use original")["in_place"], "original")
         self.looks(200)
-        (self.top / "outside.py").write_text("N = 1\n")
+        s.script(lambda: (self.top / "outside.py").write_text("N = 1\n"))
         s.write("app.py", app(0.6, 0.1))
         self.assertIn("away.py", s.run('check "slower" --part load=0.2 --less none', ok=False))
         self.assertIn("away.py", s.run("use original", ok=False))
@@ -214,7 +217,7 @@ class RollbackCoverTest(unittest.TestCase):
             f.truncate(11 * 2**20)
         s.write("settings/run.json", "N = 1\n")
         s.write("app.py", app(0.6, 0.1))
-        r = perfctl(s.dir / ".perf", "check", "slower", "--part", "load=0.2", "--less", "none", check=False)
+        r = perfctl(s.dir / ".perf", "check", "slower", "--part", "load=0.2", "--less", "none", "--does", "app.py: the same loop loads them", "--untimed", "a test", check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn('"not_in_place": "best"', r.stdout)
         self.assertIn("settings/run.json", r.stderr)
@@ -224,7 +227,7 @@ class RollbackCoverTest(unittest.TestCase):
         s = self.s
         first, second = app(0.25, 0.1), app(0.0, 0.1)
         s.write("app.py", first)
-        p = subprocess.Popen([sys.executable, str(PERFCTL), "check", "first idea", "--part", "load=0.2", "--less", "none"], cwd=s.dir,
+        p = subprocess.Popen([sys.executable, str(PERFCTL), "check", "first idea", "--part", "load=0.2", "--less", "none", "--does", "app.py: the same loop loads them", "--untimed", "a test"], cwd=s.dir,
                              env=dict(os.environ, **s.env), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         marker, end = s.dir / ".perf/snapshots/swapped.json", time.time() + 60
         while time.time() < end and not (marker.exists() and (s.dir / "app.py").read_text() != first):

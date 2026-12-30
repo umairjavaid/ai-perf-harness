@@ -3,6 +3,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 from helpers import ROOT, Project
 from test_light import app
@@ -11,6 +12,27 @@ from test_walkthrough import Session
 sys.path.insert(0, str(ROOT / "scripts"))
 from aiperf import livecheck, pywrites, shellwrite  # noqa: E402
 from aiperf.state import Mission  # noqa: E402
+
+
+
+class FolderTest(unittest.TestCase):
+    """A here-document is read in the folder that the `cd` in front of it names."""
+
+    def test_a_cd_before_a_here_document_counts(self):
+        with tempfile.TemporaryDirectory() as t:
+            w = Path(t).resolve()
+            (w / "app").mkdir()
+            (w / "app/job.py").write_text("n = 1\n")
+            (w / "top.py").write_text("n = 1\n")
+            body = "from pathlib import Path\np = Path('job.py')\np.write_text(p.read_text().replace('n = 1', 'n = 2'))\nEOF"
+            find = lambda cmd: [str(p.relative_to(w)) for p in shellwrite.targets(cmd, w) if w in p.parents]  # noqa: E731
+            for cmd in (f"cd app && python3 - <<'EOF'\n{body}", f"cd app\ncp job.py /tmp/x.py\npython3 <<'EOF'\n{body}\npython3 job.py",
+                        f"cat <<'A' > /tmp/n\ncd nowhere\nA\ncd app && python3 - <<'EOF'\n{body}", "cd app && bash <<'EOF'\nsed -i s/1/2/ job.py\nEOF",
+                        "python3 - app/job.py <<'EOF'\nimport sys\ns = open(sys.argv[1]).read()\nopen(sys.argv[1], 'w').write(s)\nEOF"):
+                self.assertIn("app/job.py", find(cmd), cmd)
+                self.assertNotIn("job.py", find(cmd), cmd)
+            self.assertEqual(find("(cd app && ls); python3 - <<'EOF'\nopen('top.py', 'w').write('')\nEOF"), ["top.py"])
+
 
 RECIPE = """import json
 p = ".perf/recipes/main.json"

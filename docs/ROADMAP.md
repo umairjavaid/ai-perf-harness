@@ -54,16 +54,16 @@ Design, runner and results live in `umairjavaid/aiperf-bench`.
 - **Open:** a data pipeline app without a GPU is being built; training and inference need a GPU.
 
 ### VAL-3 Which agents and skills earn their place
-- **Priority:** P1. **Status:** Not started. **Depends on:** VAL-1, COR-3.
+- **Priority:** P1. **Status:** In progress. **Depends on:** VAL-1, COR-3.
 - **Accept:** each group in the audit's agent table is compared with and without, under a rule fixed beforehand. Agents without a measured benefit become skills, are merged or are removed, after the owner's yes.
 - **Tests:** `tests/test_repo.py` (counts, callers).
-- **Open:** no specialist was ever started in a kept session, so its test needs workloads that call for one.
+- **Open:** no specialist was ever started in a kept session. Since D-032 `/perf` calls one for the largest part; the comparison with the flag `specialists` on and off is the first test.
 
 ### VAL-4 The light route reaches plain Claude Code
 - **Priority:** P0. **Status:** Tested. **Depends on:** COR-0, VAL-1.
 - **Accept:** at least the same speed as plain on the known apps, at most twice its time and tokens, correct answers, and a stored reason for every kept or dropped version. Then the unseen apps.
 - **Tests:** `tests/test_light.py`, `evals/cases/light.json`.
-- **Open:** earlier versions trailed plain. Part times are now marked as measured by perfctl or claimed by Claude; whether sessions use `perfctl time` is not known yet.
+- **Open:** earlier versions trailed plain. Part times are now marked as measured by perfctl or claimed by Claude. The owner's purpose since 2026-12-26 is systematic improvement, not beating plain (D-029): one change per check, largest part first. In five known apps (2026-12-28, one Haiku session each) 10 of 12 versions were one change to the largest part, at 4.3 times plain's tokens; the target is 90% at no more than twice.
 
 ## Phase 3: safety and correctness
 
@@ -286,7 +286,11 @@ Each mission publishes its whole ledger, rejected changes and an honest stop inc
 | P0-6a Alternating runs | Tested | COR-0, COR-4 |
 | P0-6b Agents receive their skills; shell writes follow the edit rules | Tested | |
 | P0-11 MIT license (D-011) | Implemented | |
-| P0-11c Light route (D-013, D-014) | Tested | VAL-4 |
+| P0-11c Light route (D-013, D-014, D-029) | Tested | VAL-4 |
+| P0-11e Every `/perf` job goes through 16 steps with a state each, and the record is the proof (D-040) | Tested | by script only; new sessions on real programs decide |
+| P0-11g Every key takeaway of the book is brought up when and where it is needed (D-041) | Tested | by script only; sessions with Claude, then a GPU, decide whether it is used well. Several GPUs or machines cannot be tested on what the project has |
+| P0-11f The working practices of the book's key takeaways are checked in every `/perf` job (D-041) | Tested | by script only; a round with and without the flag `practices` decides whether it helps |
+| P0-11d Code keeps the record after `/perf`, guides on demand, independent checker behind a flag (D-038), quiet during the work (D-039) | Tested | by script only; stays or goes after a comparison with plain Claude Code |
 | P1-8 Adapters for TPU, cluster, edge and AMD, checked hand-offs | Tested | merged; REAL-6 |
 | P1-9, P1-10 Flags: do-not-try list, counter labels, shape coverage, candidate search, distribution check | Tested | off by default until a comparison and a real GPU check pass |
 | P1-11 Model types beyond LLMs | Tested | off by default for detected types |

@@ -1,6 +1,7 @@
 ---
 name: cuda-graphs-and-launch
 description: Removing launch and host overhead. Use when timelines show many tiny kernels or a saturated CPU launch thread.
+disable-model-invocation: true
 ---
 
 # CUDA Graphs and launch overhead

@@ -168,6 +168,8 @@ a = sys.argv[1:]
 open({str(self.dir / 'calls')!r}, 'a').write(json.dumps(a) + '\\n')
 if 'config' in a:
     print(json.dumps({{'name': 'shop', 'services': {{'web': {{'image': 'x'}}, 'db': {{'image': 'y', 'mem_limit': '536870912'}}}}}}))
+elif a[:2] == ['ps', '--no-trunc']:
+    print(open({str(self.dir / 'on')!r}).read() if os.path.exists({str(self.dir / 'on')!r}) else '')
 elif 'inspect' in a:
     memory = {{'small': 536870912, 'huge': 99 * 1024 ** 3, 'cid-1': 1536 * 1024 ** 2}}.get(a[-1], 0)
     print(a[2].replace('{{{{.State.Running}}}}', 'true' if a[-1] == 'cid-1' else 'false').replace('{{{{.HostConfig.Memory}}}}', str(memory)))
@@ -183,6 +185,24 @@ if 'SLEEP' in a:
         stub.chmod(0o755)
         self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", DOCKER_HOST="unix:///real.sock")
         self.env.setdefault("XDG_RUNTIME_DIR", "/run/me")  # the real one, where there is one: the guard's own scope needs it
+
+    def starts(self, on):
+        """What six earlier containers of the job, of which `on` still run, cost a new start: (GB that they may take, containers asked about)."""
+        from unittest import mock
+        ids = self.dir / "job" / "ids"
+        ids.mkdir(parents=True, exist_ok=True)
+        for i in range(6):
+            (ids / f"aiperf-cid-{i}").write_text("cid-1" if i == 5 else f"cid-old-{i}")
+        (self.dir / "on").write_text(on)
+        (self.dir / "calls").write_text("")
+        with mock.patch.dict(os.environ, self.env):
+            took = containers._running(str(ids))
+        return took, sum("inspect" in json.loads(x) for x in (self.dir / "calls").read_text().splitlines())
+
+    def test_a_start_asks_only_about_containers_that_still_run(self):
+        self.assertEqual(self.starts(""), (0, 0))
+        self.assertEqual(self.starts("cid-1 brave_name\n"), (1.5, 1))
+        self.assertEqual(self.starts("0123 cid-1\n"), (1.5, 1))  # one that the job started by its name
 
     def run_job(self, cmd, timeout=20):
         b = dict(guard.budget(None, 2.0), memory_cap_gb=2.0)
@@ -221,6 +241,19 @@ if 'SLEEP' in a:
         r, calls = self.run_job(["bash", "-c", f"docker run --cap-add SYS_PTRACE -v {self.dir}:/w -v data:/d --privileged=false img"])
         self.assertEqual(r["returncode"], 0, r["stderr"])
         self.assertIn(f"--pids-limit={containers.MOST_PROCESSES}", calls[-1])
+
+    def test_a_container_with_its_own_cpu_limit_sees_every_core(self):
+        """A program that starts one thread per core it sees must run as it does by hand. The container's own limit keeps the desktop free."""
+        b = {"memory_cap_gb": 2.0, "cpus": [0, 1, 2]}
+        for opts, pinned in (("--cpus 1", False), ("--cpus=3", False), ("--cpus 4", True), ("--cpus 0", True), ("", True), ("--cpus x", True)):
+            cmd, _ = containers.contain(["docker", "run", *opts.split(), "img"], b)
+            self.assertEqual("--cpuset-cpus=0,1,2" in cmd, pinned, opts)
+            self.assertEqual("--cpu-shares=128" in cmd, not pinned, opts)
+            self.assertTrue(any(x.startswith("--memory=") for x in cmd))
+        r, _ = self.run_job(["bash", "-c", "docker run --cpus 1 img"])
+        self.assertEqual(r["guard"]["cores"][0], r["guard"]["cores"][1])
+        r, _ = self.run_job(["bash", "-c", "docker run img"])
+        self.assertEqual(r["guard"]["cores"][0], r["guard"]["cpus"])
 
     def test_a_start_hidden_in_a_shell_gets_the_cap(self):
         for line in ("docker run --rm img", "docker run -dit img app", "docker container run --rm img", "docker --context x run img", "docker create img",

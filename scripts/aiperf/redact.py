@@ -19,7 +19,11 @@ KEY_BLOCK = r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KE
 URL_LOGIN = r"(?<=://)([^/\s:@\"']*):([^@/\s\"']+)(?=@)"
 CERTAIN = re.compile(rf"({SHAPED})|(?P<wordy>{WORDY})|({KEY_BLOCK})|(?<=\bBearer )(?=\S*\d)[A-Za-z0-9._~+/-]{{16,}}=*", re.S)
 LIKELY = re.compile(
-    r"((?:[A-Za-z0-9_-]*(?:token|secret|passw(?:or)?d|passwd|api[_-]?key|access[_-]?key|private[_-]?key|credential)[A-Za-z0-9_-]*)[\"']?\s*[=: ]\s*)"
+    r"((?:[A-Za-z0-9_-]{0,64}(?:token(?!i[sz])|secret|passw(?:or)?d|passwd|api[_-]?key|access[_-]?key|private[_-]?key|credential)[A-Za-z0-9_-]{0,64})[\"']?\s*[=: ]\s*)"
+    # "first token must be under 200 ms" is a goal, not a login
+    r"(?!(?:must|should|needs?|is|are|was|has|comes?|takes?|arrives?|under|below|within|latency|rate|time|count|and|or|per|in|to|at|of|for|from|on|the|an?)(?:[\s.,;:!?)]|$))"
+    # "time per output token 12.9 ms" is a measurement
+    r"(?!\(?\d{1,6}(?:[.,]\d+)?\s?(?:[mun\u00b5]?s|seconds?|minutes?|%|\S{1,8}/s)(?![\w]))"
     r"(\"[^\"]*\"|'[^']*'|[^\s\"';&|]+)"
     r"|(\b(?:Bearer|Basic)\s+)([^\s\"']+)"
     r"|(://[^/\s:@]+:)([^@\s]+)(?=@)"

@@ -64,7 +64,10 @@ def disabled() -> bool:
 
 def read_input() -> dict:
     try:
-        return json.load(sys.stdin)
+        doc = json.load(sys.stdin)
+        if isinstance(doc, dict):
+            return doc
+        raise ValueError("a hook event is an object")
     except Exception:
         if GATE:
             raise
@@ -74,9 +77,16 @@ def read_input() -> dict:
 _SEEN: dict = {}  # the hook input and mission of this run, so block() can log what it refused
 
 
-def mission_for(data: dict) -> Mission:
+def mission_for(data: dict, here: bool = False) -> Mission:
+    """The mission above the current folder, or the open record of this session when Claude works in another folder. `here`: only the first."""
     cwd = data.get("cwd") or os.getcwd()
     m = Mission(perf_dir(cwd))
+    if not here:
+        try:
+            from aiperf import trace
+            m = trace.where(m, session=data.get("session_id") or "none")
+        except Exception:  # noqa: BLE001  a damaged record is said elsewhere
+            pass
     _SEEN.update(data=data, mission=m)
     return m
 

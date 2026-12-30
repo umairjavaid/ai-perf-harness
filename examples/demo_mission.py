@@ -36,9 +36,12 @@ def put(path, obj):
     path.write_text(json.dumps(obj, indent=2))
 
 
-def contract(n, key, summary, bottleneck, regime, share, mech, pred_after, low, high, owner):
+LOADER_FIRST = "attention is larger (27%), but it needs a rewrite of the model; the loader is a setting"
+
+
+def contract(n, key, summary, bottleneck, regime, share, mech, pred_after, low, high, owner, why_first=None):
     return {"iteration": n, "owner_agent": owner,
-            "bottleneck": {"name": bottleneck, "regime": regime, "share": share},
+            "bottleneck": dict({"name": bottleneck, "regime": regime, "share": share}, **({"why_not_top": why_first} if why_first else {})),
             "hypothesis": summary, "change": {"key": key, "summary": summary},
             "outcome_metric": {"name": "step_time_ms", "direction": "lower", "unit": "ms"},
             "mechanism_metric": {"name": mech, "direction": "increase" if "bw" in mech or "util" in mech else "decrease", "predicted_after": pred_after},
@@ -102,7 +105,7 @@ def main():
         {"name": "dataloader wait", "regime": "io_bound", "share": 0.15, "effort": 1},
         {"name": "attention", "regime": "memory_bound", "share": 0.27, "effort": 4, "ceiling_fraction": 0.62}])
     put(perf / "contracts/002.json", contract(2, "dataloader.num_workers=12", "loader starved; raise workers 4 -> 12",
-                                             "dataloader wait", "io_bound", 0.15, "gpu_idle_ms", 3, 8, 14, "data-pipeline"))
+                                             "dataloader wait", "io_bound", 0.15, "gpu_idle_ms", 3, 8, 14, "data-pipeline", LOADER_FIRST))
     put(perf / "runs/002-before.json", run([79.5, 79.8, 79.2, 79.6, 79.4], {"gpu_idle_ms": 11.9}))
     put(perf / "runs/002-after.json", run([79.3, 79.9, 79.4, 79.5, 79.7], {"gpu_idle_ms": 11.6}))
     v = json.loads(sh(perf, "verdict", "--contract", str(perf / "contracts/002.json"), "--before", str(perf / "runs/002-before.json"), "--after", str(perf / "runs/002-after.json")))
@@ -116,7 +119,7 @@ def main():
         {"name": "dataloader wait", "regime": "io_bound", "share": 0.15, "effort": 2},
         {"name": "attention", "regime": "memory_bound", "share": 0.27, "effort": 4, "ceiling_fraction": 0.62}])
     put(perf / "contracts/003.json", contract(3, "dataloader.decode=dali-gpu", "JPEG decode on CPU is the stall; move decode to GPU with DALI",
-                                             "dataloader wait", "io_bound", 0.15, "gpu_idle_ms", 2, 8, 14, "data-pipeline"))
+                                             "dataloader wait", "io_bound", 0.15, "gpu_idle_ms", 2, 8, 14, "data-pipeline", LOADER_FIRST))
     put(perf / "runs/003-before.json", run([79.4, 79.7, 79.3, 79.6, 79.5], {"gpu_idle_ms": 11.8}))
     put(perf / "runs/003-after.json", run([70.9, 71.3, 70.8, 71.1, 71.0], {"gpu_idle_ms": 1.9}, mem=71.0))
     v = json.loads(sh(perf, "verdict", "--contract", str(perf / "contracts/003.json"), "--before", str(perf / "runs/003-before.json"), "--after", str(perf / "runs/003-after.json")))

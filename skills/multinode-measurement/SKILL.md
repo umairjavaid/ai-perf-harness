@@ -1,6 +1,7 @@
 ---
 name: multinode-measurement
 description: Measuring one distributed job fairly across nodes. Use when the workload runs on more than one node.
+disable-model-invocation: true
 ---
 
 # Multi-node measurement

@@ -1,6 +1,7 @@
 ---
 name: workload-memory-estimation
 description: Back-of-envelope memory and compute estimates for training and serving. Use for sizing hardware, capacity plans, deployment memory fit and SLO defaults.
+disable-model-invocation: true
 ---
 
 # Workload memory and compute estimation

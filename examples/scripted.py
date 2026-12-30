@@ -44,8 +44,11 @@ def mission(here, a, program, files, prepare, goal, output, keep, memory_gb, cha
             return {}
 
     def parts(title):
-        out = perfctl(title, "time", "--", python, here / "parts.py")
-        print("   " + ", ".join(f"{part} {seconds:.2f} s" for part, seconds in out["recorded"].items()))
+        for _ in range(3):  # on a busy machine the parts can add up to more than the measured run, and perfctl then does not record them
+            out = perfctl(title, "time", "--", python, here / "parts.py")
+            if "recorded" in out:
+                break
+        print("   " + (", ".join(f"{part} {seconds:.2f} s" for part, seconds in out["recorded"].items()) if "recorded" in out else "not recorded, the machine is too busy"))
 
     print(f"project folder: {project}")
     print(run(f"prepare: {prepare}", python, prepare), end="")
@@ -57,7 +60,7 @@ def mission(here, a, program, files, prepare, goal, output, keep, memory_gb, cha
     parts("where the time goes")
     for name, why, part in changes:
         shutil.copy(here / "versions" / name, project / program)
-        res = perfctl(why, "check", why, "--part", part, "--less", "none")
+        res = perfctl(why, "check", why, "--part", part, "--less", "none", "--does", f"{program} still {keep}")
         print(f"   {res['verdict']}: {res['reason']}")
         if res["verdict"] == "kept":
             parts("where the time goes now")
@@ -69,9 +72,13 @@ def mission(here, a, program, files, prepare, goal, output, keep, memory_gb, cha
     # After a kept change perfctl wants another attempt at that part, or a reason. Claude would go on; this script has no more ideas.
     perfctl("list what is left", "left", *left)
     end = perfctl("time the original and the best version once more in turn", "close", may_fail=True)
-    if not end:  # on a busy machine the parts may not add up to the whole run: time them again, once
+    for _ in range(2):  # on a busy machine the parts may not add up to the whole run, and `close` asks for more ideas twice, then it names what is open
+        if end:
+            break
         parts("where the time goes, again")
         perfctl("list what is left", "left", *left)
-        end = perfctl("time the original and the best version once more in turn", "close")
+        end = perfctl("time the original and the best version once more in turn", "close", may_fail=True)
+    if not end:
+        sys.exit(f"the mission could not be closed. Project folder: {project}")
     print(f"   {end['original_and_best_in_turn']}")
     print(f"\nreport: {project / '.perf/reports/report.md'}")

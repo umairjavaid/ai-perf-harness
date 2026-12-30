@@ -1,6 +1,7 @@
 ---
 description: Explain the mission's results at the right level (plain, engineer or manager) from the ledger and verdicts.
 argument-hint: "[plain|engineer|manager]"
+disable-model-invocation: true
 ---
 
 `perfctl` below means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`.

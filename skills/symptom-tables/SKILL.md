@@ -1,6 +1,7 @@
 ---
 name: symptom-tables
 description: What to measure first for a symptom, and what the result means. Use when something is slow, costly or failing and the cause is not known.
+disable-model-invocation: true
 ---
 
 # From symptom to first measurement
@@ -12,6 +13,15 @@ description: What to measure first for a symptom, and what the result means. Use
 3. Nothing fits, or two entries fit equally: `perfctl scenario general`. It is the method for any problem.
 
 When the measurement contradicts the card, follow the measurement. After every accepted change the largest part is a different one, so choose again.
+
+## Everything idle, yet slow: which wait is it
+
+Stack samples name the line that waits. For system calls, `strace -f -r -T -p <pid>` shows how long each one took, and `strace -f -c -w -e trace=futex -p <pid>` adds up waiting (without `-w` it counts CPU time). strace slows the program, so do not time with it.
+
+- **The same round length each time** (100 ms, 1 s): a timer, poll interval, batch delay or timeout. Search the code and the settings for that number and change its owner. A longer timeout in the caller only hides it.
+- **Many attempts for one request, or gaps that do not grow**: retries. Retry in one layer only, since layers multiply, with a cap and growing, randomised pauses, and only requests that are safe to repeat.
+- **Waits in connect or a TLS handshake**: `curl -s -o /dev/null -w '%{num_connects} %{time_connect} %{time_total}\n' URL` shows what a new connection costs. Keep one pooled client instead of one connection per request.
+- **Many threads in the same lock acquire**: one holder blocks the rest. Take I/O and logging out of the locked part, or split the lock. Idle threads that wait for work also sit in futex, so the stack decides, not the futex time.
 
 ## Signs in production telemetry (what `/perf-regression` and `/perf-incident` look for)
 

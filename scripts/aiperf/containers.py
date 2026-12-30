@@ -143,8 +143,14 @@ def _note(ids: str, runtime: str, names: list[str]) -> None:
 
 def _running(ids: str) -> float:
     """GB that the job's running containers may take together."""
-    total = 0.0
-    for runtime, cid in started(str(Path(ids).parent)):
+    total, all_ = 0.0, started(str(Path(ids).parent))
+    if len(all_) > 1:  # one question for all, so that a start does not take longer after each earlier one; without an answer every container is asked about
+        for runtime in {r for r, _ in all_}:
+            now = _ask([runtime, "ps", "--no-trunc", "--format", "{{.ID}} {{.Names}}"])
+            if now is not None:
+                on = [w for line in now.splitlines() for w in line.replace(",", " ").split()]
+                all_ = [(r, c) for r, c in all_ if r != runtime or any(w == c or len(c) >= 12 and w.startswith(c) for w in on)]
+    for runtime, cid in all_:
         got = (_ask([runtime, "inspect", "--format", "{{.State.Running}} {{.HostConfig.Memory}}", cid]) or "").split()
         if len(got) == 2 and got[0] == "true" and got[1].isdigit():
             total += int(got[1]) / GIB
@@ -170,6 +176,19 @@ def _ask(argv: list[str], timeout: int = 60, cwd: str | None = None) -> str | No
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout if r.returncode == 0 else None
+
+
+def _within(cpus, b: dict) -> bool:
+    """Does the container's own CPU limit (`--cpus 1`) keep it at or below the cores that the guard allows?"""
+    try:
+        return 0 < float(cpus) <= len(b["cpus"])
+    except (TypeError, ValueError):
+        return False
+
+
+def _sees_all(b: dict) -> None:
+    if b.get("ids"):
+        Path(b["ids"], "all-cores").touch()
 
 
 def _run(head: list[str], what: str, words: list[str], b: dict, detached_ok: bool) -> tuple[list, str]:
@@ -209,7 +228,11 @@ def _run(head: list[str], what: str, words: list[str], b: dict, detached_ok: boo
     if b.get("cpus"):
         if mine is not None and not _cpus(mine) <= set(b["cpus"]):
             raise GuardRefused(f"--cpuset-cpus {mine} takes cores kept for the system; the job may use {','.join(map(str, b['cpus']))}")
-        ours += [f"--cpuset-cpus={','.join(map(str, b['cpus']))}"] if mine is None else []
+        if mine is None and _within(value("--cpus"), b):  # its own limit holds it below ours, and a program that counts the cores would run with other threads than by hand
+            ours += [] if value("--cpu-shares", "-c") else ["--cpu-shares=128"]
+            _sees_all(b)
+        elif mine is None:
+            ours += [f"--cpuset-cpus={','.join(map(str, b['cpus']))}"]
     cid = value("--cidfile")
     if cid is None:
         fd, cid = tempfile.mkstemp(prefix="aiperf-cid-", dir=b.get("ids"))
@@ -267,7 +290,10 @@ def _compose(head: list[str], rest: list[str], b: dict, detached_ok: bool) -> li
         else:
             s["mem_limit"] = limit
         s.setdefault("memswap_limit", limit)  # equal to memory: no swap
-        if b.get("cpus") and not s.get("cpuset"):
+        if b.get("cpus") and not s.get("cpuset") and _within(s.get("cpus") or own.get("cpus"), b):
+            s.setdefault("cpu_shares", 128)
+            _sees_all(b)
+        elif b.get("cpus") and not s.get("cpuset"):
             s["cpuset"] = ",".join(map(str, b["cpus"]))
     fd, path = tempfile.mkstemp(prefix="aiperf-compose-", suffix=".json", dir=b.get("ids"))  # mode 0600: it holds the services' environment
     with os.fdopen(fd, "w") as f:

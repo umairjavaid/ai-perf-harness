@@ -76,7 +76,8 @@
         "test_perfctl.TestLoop.test_rejected_change_not_retried_until_context_changes",
         "test_perfctl.TestLoop.test_oscillation_block",
         "test_perfctl.TestLoop.test_void_loop_stops_the_mission",
-        "test_audit_delegation.DelegationEvidenceTest.test_an_identical_request_that_already_answered_is_refused"
+        "test_audit_delegation.DelegationEvidenceTest.test_an_identical_request_that_already_answered_is_refused",
+        "test_audit_delegation.DelegationEvidenceTest.test_an_answer_to_another_question_is_not_the_answer"
       ]
     },
     "AUDIT": {
@@ -84,6 +85,15 @@
       "tests": [
         "test_audit_runner.RunnerTest",
         "test_audit_ci.WorkflowTest"
+      ]
+    },
+    "LIGHT": {
+      "what": "the light route keeps a version only when it is faster in turn with the same answer, asks about dropped, stored or moved work, puts files back without touching the user's, and names the largest open part",
+      "tests": [
+        "test_false_gains.FalseGainsTest",
+        "test_ownership.OwnershipTest",
+        "test_light.LightMissionTest.test_from_the_goal_to_the_report",
+        "test_light.LightMissionTest.test_one_change_at_a_time_from_the_largest_part_down"
       ]
     }
   }

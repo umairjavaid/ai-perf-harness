@@ -53,6 +53,12 @@ class TestCards(unittest.TestCase):
             if t["level"] == "session":  # a claim needs a date
                 self.assertRegex(t["note"], r"20\d\d", s["id"])
 
+    def test_perf_names_the_command_that_lists_every_guide(self):
+        """The list itself costs tokens in every step, so it is printed on demand; the step-by-step text and `perfctl scenario` hold it."""
+        self.assertIn("scenario` lists guides to causes and fixes", (ROOT / "commands/perf.md").read_text())
+        out = subprocess.run([sys.executable, str(ROOT / "scripts/perfctl.py"), "scenario"], capture_output=True, text=True).stdout
+        self.assertEqual([s["id"] for s in CARDS if s["id"] not in out], [])
+
     def test_every_book_chapter_has_a_scenario(self):
         seen = set()
         for s in CARDS:

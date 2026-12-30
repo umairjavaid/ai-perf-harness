@@ -1,6 +1,7 @@
 ---
 name: rl-post-training
 description: Speeding up reinforcement-learning post-training (GRPO, PPO and similar). Use when a training job generates its own samples with an inference engine.
+disable-model-invocation: true
 ---
 
 # RL post-training

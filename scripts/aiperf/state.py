@@ -45,15 +45,32 @@ def now_iso() -> str:
     return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat()
 
 
+MISSION_NOTE = ".aiperf-mission"
+
+
+RECORD = ("mission.json", "status.jsonl", "trace", "history", "approvals", "declined")  # what makes a .perf folder more than a place for files
+
+
 def perf_dir(start: str | os.PathLike | None = None) -> Path:
     env = os.environ.get("PERF_DIR")
     if env:
         return Path(env)
     base = Path(start or os.getcwd()).resolve()
+    empty = None
     for p in [base, *base.parents]:
         if (p / ".perf").is_dir():
-            return p / ".perf"
-    return base / ".perf"
+            if any((p / ".perf" / x).exists() for x in RECORD):
+                return p / ".perf"
+            empty = empty or p / ".perf"  # a folder that a command made for its profiles hides no record above it
+        if p.name.startswith("aiperf-best-"):  # the best version's copy, made by snapshot.best_copy: its mission is the project's
+            try:
+                note = p / MISSION_NOTE
+                home = Path(note.read_text().strip())
+                if note.stat().st_uid == os.getuid() and home.name == ".perf" and home.is_dir():
+                    return home
+            except (OSError, AttributeError):
+                pass
+    return empty or base / ".perf"
 
 
 def read_json(path: Path, default: Any = None) -> Any:
@@ -147,7 +164,7 @@ def run_digest(run: dict) -> str:
     """Digest of the measured timings. Mechanism and guard values may be added later by other agents."""
     d = {"recipe_hash": run.get("recipe_hash"), "values": (run.get("outcome") or {}).get("values")}
     if run.get("telemetry"):  # what the guard saw the GPU do is part of the measurement, not something to edit later
-        d.update(telemetry=run["telemetry"], device=run.get("device"))
+        d.update(telemetry=run["telemetry"], device=run.get("device"), **({"device_from": run["device_from"]} if run.get("device_from") else {}))
     if run.get("outputs"):
         d["outputs"] = run["outputs"]
     if run.get("rounds"):
@@ -297,6 +314,21 @@ class Mission:
         """What a human decided for this mission. Lives under approvals/, which agents cannot write."""
         return read_json(self.switches_path, {}) or {}
 
+    def _derived_target_holds(self, mission: dict, conf: dict) -> bool:
+        """With a target relative to the first measurement, is the number beside it the one that the user saw or, when they saw none, the one that perfctl worked out? The hash leaves
+        it out. Without a number the goal is the ratio, as the user confirmed it."""
+        slo = mission.get("slo") or {}
+        ratio, target = slo.get("target_ratio_to_baseline"), slo.get("target")
+        if ratio is None or target is None or target == (conf.get("slo") or {}).get("target"):
+            return True
+        first = [r["median"] for r in read_jsonl(self.baselines_history_path) if r.get("iteration") == 0]  # the last one: the original may be measured again
+        return (conf.get("slo") or {}).get("target") is None and bool(first) and target == round(first[-1] * ratio, 6)
+
+    def tracing(self) -> bool:
+        """Is the open mission the record that code keeps after /perf (D-038)? The mark lies in approvals/, so an edit of mission.json cannot turn another mission into one."""
+        raw = read_json(self.mission_path) or {}
+        return raw.get("mode") == "trace" and bool(self.switches().get("trace")) and not self.switches().get("paused") and self.status() == "active"
+
     def mission(self) -> dict:
         """mission.json with the human-only switches laid over it.
 
@@ -313,14 +345,21 @@ class Mission:
         sw = self.switches()
         conf = sw.get("slo_confirmed") or {}
         # A goal confirmed for a light mission also holds for the stricter modes it may be handed to, never the other way round.
-        m["confirmed_by_user"] = bool(conf) and conf.get("hash") in (confirmed_hash(m), confirmed_hash(dict(m, mode="light")))
+        m["confirmed_by_user"] = bool(conf) and conf.get("hash") in (confirmed_hash(m), confirmed_hash(dict(m, mode="light"))) and self._derived_target_holds(m, conf)
         m["confirmation_stale"] = bool(conf) and not m["confirmed_by_user"]
+        # Set by `perfctl measure` in the light mode while the user has not answered (D-037). It holds for this goal only, and it is no confirmation.
+        prov = sw.get("provisional") or {}
+        from . import flags
+        m["provisional"] = flags.on("provisional_goal") and m.get("mode") == "light" and not conf and bool(prov.get("hash")) and prov["hash"] == confirmed_hash(m) and self._derived_target_holds(m, prov)
+        m["provisional_over"] = bool(prov) and not conf and not m["provisional"]  # the goal was changed, the user took the yes back, or the switch is off
+        m["tracing"] = m.get("mode") == "trace" and bool(sw.get("trace"))  # nothing is held back: code writes down what happens
+        m["may_work"] = m["confirmed_by_user"] or m["provisional"] or m["tracing"]
         sb = sw.get("sandbox") or {}
         m["environment"] = dict(m.get("environment") or {}, sandbox_host=bool(sb.get("host")),
                                 sandbox_kube_contexts=list(sb.get("kube_contexts") or []))
         if m.get("status") == "paused" or sw.get("paused"):
             m["status"] = "paused" if sw.get("paused") else "active"
-        if m.get("status") == "active" and not m["confirmed_by_user"]:
+        if m.get("status") == "active" and not m["may_work"]:
             m["status"] = "draft"
         return m
 
@@ -427,7 +466,7 @@ class Mission:
         dest = past / f"{max([int(p.name) for p in past.iterdir() if p.name.isdigit()], default=0) + 1:03d}"
         dest.mkdir()
         for p in sorted(self.root.iterdir(), key=lambda p: (p.name == "mission.json", p.name == "status.jsonl")):  # these two last, so an interrupted move can be finished by a second init
-            if p.name not in ("history", "bench", "recipes", "workload.json", ".gitignore"):
+            if p.name not in ("history", "trace", "bench", "recipes", "workload.json", ".gitignore"):
                 p.rename(dest / p.name)
         return dest
 

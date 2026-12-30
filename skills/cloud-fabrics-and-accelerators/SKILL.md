@@ -1,6 +1,7 @@
 ---
 name: cloud-fabrics-and-accelerators
 description: Network and accelerator facts that differ from an NVIDIA and InfiniBand cluster. Use on AWS EFA instances, Trainium, Inferentia or Gaudi.
+disable-model-invocation: true
 ---
 
 # Cloud fabrics and other accelerators

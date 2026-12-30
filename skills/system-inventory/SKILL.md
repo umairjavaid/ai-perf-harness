@@ -1,6 +1,7 @@
 ---
 name: system-inventory
 description: Studying the machine before anything runs. Use first in every mission and after any upgrade or reboot.
+disable-model-invocation: true
 ---
 
 # System inventory

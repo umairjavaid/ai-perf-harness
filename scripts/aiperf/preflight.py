@@ -30,6 +30,12 @@ def inventory_path(m: Mission) -> Path:
     return m.root / "inventory" / "hardware.json" if m.exists() else home() / "inventory" / "hardware.json"
 
 
+def needs_inventory(m: Mission) -> bool:
+    """No inventory of this machine, or one from before the last boot or older than allowed."""
+    inv = read_json(inventory_path(m))
+    return not inv or inv.get("host", {}).get("boot_id") != hwprobe.boot_id() or time.time() - os.path.getmtime(inventory_path(m)) > INVENTORY_MAX_AGE_S
+
+
 def fallback_approval(m: Mission) -> dict | None:
     for p in sorted((m.root / "approvals").glob("fallback-*.json")):
         a = read_json(p) or {}
@@ -145,7 +151,7 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
         fails.append(f"{acc.get('summary')}. {acc.get('fix', '')}".strip())
     if device == "gpu" and (inv.get("power") or {}).get("on_battery"):
         fails.append("the machine is on battery: a GPU job would be throttled and could drain it mid-run. Plug in the charger and "
-                     "re-run `perfctl inventory`")
+                     "re-run `perfctl inventory`" + (". A program that does not use the GPU: `perfctl start` again with --device cpu" if recipe.get("device_from") else ""))
     if device == "gpu" and acc.get("status") != "usable":
         fails.append(f"recipe needs a GPU but the accelerator status is '{acc.get('status')}'")
     elif device == "gpu" and acc.get("kind") == "tpu":

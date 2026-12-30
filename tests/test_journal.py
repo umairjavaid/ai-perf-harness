@@ -119,7 +119,7 @@ class KillTest(unittest.TestCase):
             kept = decided and verdict == "reject"
             self.assertEqual((s.dir / "app.py").read_text(), app(0.12 if kept else load, 0.01))
             self.assertEqual(s.run("next")["action"], "change" if decided else "check")  # a dropped version never passes for the best one
-        self.each_step(s.dir, ["--perf-dir", perf, "check", "load less", "--part", "load=0.1", "--less", "none"], check, least)
+        self.each_step(s.dir, ["--perf-dir", perf, "check", "load less", "--part", "load=0.1", "--less", "none", "--does", "app.py: the same loop loads them", "--untimed", "a test"], check, least)
 
     def test_a_kept_version(self):
         self.light(0.0, "accept", 14)
@@ -238,7 +238,7 @@ from aiperf import memory
 who, rounds = sys.argv[2], int(sys.argv[3])
 for r in range(1, rounds + 1):
     row = dict(iteration=r, bottleneck="b", regime="io", change_key="k", change="c", verdict="accept", gain_pct=1, at="t")
-    m = Fake(mission=lambda: {"title": who, "created": "x"}, context=dict, context_hash=lambda: "h", tried=list, regressions=list, ledger=lambda: [row],
+    m = Fake(root=Path("/nowhere/.perf"), mission=lambda: {"title": who, "created": "x"}, context=dict, context_hash=lambda: "h", tried=list, regressions=list, ledger=lambda: [row],
              verdict_path=lambda n: Path("/nowhere"), contract_path=lambda n: Path("/nowhere"))
     memory.promote(m, include_untraced=True)
 """

@@ -1,6 +1,7 @@
 ---
 name: numerical-correctness
 description: Proving a faster system still gives the right answers. Use for any change touching precision, fusion, compilation, kernels or decoding.
+disable-model-invocation: true
 ---
 
 # Numerical correctness

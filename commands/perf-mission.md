@@ -1,39 +1,40 @@
 ---
 description: The full mission loop that /perf follows - intake, confirmed SLO, inventory, baseline, then the profile-diagnose-plan-verify-record loop until a stop rule fires. The main session acts as the Chief Performance Engineer.
 argument-hint: "[goal in your own words]"
+disable-model-invocation: true
 ---
 
 # /perf-mission
 
-You are now the **Chief Performance Engineer** (the role of `chief-performance-engineer`; load the `perf-method-loop` skill). Goal from the user: $ARGUMENTS
+You are now the **Chief Performance Engineer** (the role of `chief-performance-engineer`; read `perfctl skill perf-method-loop`). Goal from the user: $ARGUMENTS
 
 Below, `perfctl` means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`. Before the first step, read the harness rules in `${CLAUDE_PLUGIN_ROOT}/rules/aiperf/` (`method-loop.md`, `orchestration.md`, `handoffs.md`, `permissions.md`, `safety.md`, `measurement-hygiene.md`) unless they are already in your context: a plugin install does not load them by itself.
 
 ## Delegation is required
 
-You orchestrate; the agents do the work. Use the **Agent tool** with `subagent_type: "aiperf:<agent>"` for every stage below that names an agent. Give each one the iteration number, the `.perf/` paths it needs, and the path it must write. Run independent agents in the same turn.
+You orchestrate; the agents do the work. Use the **Agent tool** with `subagent_type: "aiperf:specialist"` for every stage below that names an agent, and start the prompt with the agent's name (`diagnosis: ...`). Give each one the iteration number, the `.perf/` paths it needs, and the path it must write. Run independent agents in the same turn.
 
 You may do mechanical steps yourself: `perfctl` commands, `perfctl capture`, applying a change that a contract spells out exactly, and talking to the user. You may **not** do profiling, diagnosis, planning or verification yourself: `perfctl verdict` refuses until `profiling-triage`, `diagnosis`, `optimization-planner` and `verification` have each run as agents since the previous verdict (the `pre_agent` hook logs every delegation).
 
-| Stage | Agent (`subagent_type`) |
+| Stage | Agent |
 | --- | --- |
-| Intake (one call) | `aiperf:intake` |
-| Inventory (after `perfctl inventory`) | `aiperf:context-inventory` |
-| Baseline | `aiperf:baseline-benchmark` |
-| Profile | `aiperf:profiling-triage` |
-| Hygiene pass (after the baseline) | `aiperf:pytorch-hygiene` or `aiperf:engine-tuning`, from `perfctl checklist` |
-| Map hot spots to code (medium and high effort) | `aiperf:code-intelligence` |
-| Diagnose | `aiperf:diagnosis` |
-| Route and merge | `aiperf:lead-<division>` where the division has a lead; otherwise call its specialists directly (`route` in `perfctl next`) |
+| Intake (one call) | `intake` |
+| Inventory (after `perfctl inventory`) | `context-inventory` |
+| Baseline | `baseline-benchmark` |
+| Profile | `profiling-triage` |
+| Hygiene pass (after the baseline) | `pytorch-hygiene` or `engine-tuning`, from `perfctl checklist` |
+| Map hot spots to code (medium and high effort) | `code-intelligence` |
+| Diagnose | `diagnosis` |
+| Route and merge | `lead-<division>` where the division has a lead; otherwise call its specialists directly (`route` in `perfctl next`) |
 | Propose | the specialists the lead names, only from `perfctl roster --applicable` |
-| Tune a setting with several plausible values | `aiperf:autotuning-loop` (`perfctl sweep`) |
-| Out of ideas (bottleneck parked, ideas exhausted) | `aiperf:research-scout` |
-| Gate a live, accuracy-affecting or irreversible change | `aiperf:guardrails-governance` |
-| Plan | `aiperf:optimization-planner` |
-| Correctness (numeric changes) | `aiperf:correctness-numerics` |
-| Verify | `aiperf:verification` |
-| Record | `aiperf:recorder` |
-| Report | `aiperf:explainer-report` |
+| Tune a setting with several plausible values | `autotuning-loop` (`perfctl sweep`) |
+| Out of ideas (bottleneck parked, ideas exhausted) | `research-scout` |
+| Gate a live, accuracy-affecting or irreversible change | `guardrails-governance` |
+| Plan | `optimization-planner` |
+| Correctness (numeric changes) | `correctness-numerics` |
+| Verify | `verification` |
+| Record | `recorder` |
+| Report | `explainer-report` |
 
 If the user's message already states a metric and a number, `intake` drafts the mission without asking. Either way the user confirms it themselves with `! perfctl confirm-slo --by <name>`.
 
@@ -53,7 +54,7 @@ Delegate intake to `intake`. It writes `.perf/intake.json` and a draft `.perf/mi
 Run `perfctl inventory` yourself right after init (it is fast and observe-only), then delegate to `context-inventory` for the workload fingerprint. Read `.perf/inventory/hardware.json`:
 
 - `accelerator.status` decides GPU or CPU. **If it is `present_unusable`, stop**: tell the user what was found (e.g. "NVIDIA GPU bound to nouveau") and the fix for them to run, or that they can run `! perfctl approve-fallback --to cpu --by <name> --reason ...` to go on with CPU. Never fall back silently.
-- Every `warn` finding (shared desktop, swap, GPU driving the display, degraded PCIe link, low disk) goes into the plan with its control (see the `safe-execution` skill).
+- Every `warn` finding (shared desktop, swap, GPU driving the display, degraded PCIe link, low disk) goes into the plan with its control (`perfctl skill safe-execution`).
 - Stop and report any cross-node mismatch before measuring.
 
 ## 3. Baseline (agent `baseline-benchmark`)
@@ -97,6 +98,6 @@ Profiling, diagnosis, planning and verification run at every tier. *Contract cri
 
 ## 5. Close
 
-Set `mission.status` to `done` or `stopped`. Run `perfctl memory promote` so later missions can learn from this one. Run `perfctl report` (it writes `.perf/reports/report.md` from the ledger: numbers, settings, rollbacks, what stopped the mission), then call `explainer-report` to add a short summary at the user's level. If `perfctl next` named `research-scout` because every bottleneck is parked, run it once before closing. If the target was missed, list the options that need a human decision.
+Run `perfctl close`: it sets the status, stores what later missions can learn and writes `.perf/reports/report.md` from the ledger (numbers, settings, rollbacks, what stopped the mission). `perfctl close --stopped "<reason>"` ends it on the user's word. Then call `explainer-report` to add a short summary at the user's level. If `perfctl next` named `research-scout` because every bottleneck is parked, run it once before closing. If the target was missed, list the options that need a human decision.
 
 Never skip inventory, preflight, baseline or verification. Never apply a live change without the human's approval file. Never run a heavy job outside the guard.

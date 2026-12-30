@@ -21,7 +21,7 @@ def main():
     if not m.exists():
         return
     ti, tr = data.get("tool_input") or {}, data.get("tool_response")
-    st = ti.get("subagent_type") or ""
+    st = delegation.typed(ti, roster.agent_ids())
     if not role_of(st, roster.agent_ids()):
         return
     tr = tr if isinstance(tr, dict) else {}

@@ -7,9 +7,8 @@ Three checks for the share a contract targets, used by `perfctl verdict` (refuse
   be newer than it (its time stamp: this catches a reused file, not a forged time).
 - claimed share: the contract's bottleneck.share must be the measured one, within SHARE_SLACK. The predicted gain and the
   ledger are built from it.
-- order: when the ranking (share, divided by effort when given; parked shares last) puts another measured share clearly ahead
-  (a quarter more score and 5 points more share),
-  the contract says why it goes first anyway in bottleneck.why_not_top (a dependency, cheaper evidence, lower risk).
+- order: when another measured share that is not parked is clearly larger (5 points more share, and a quarter more to gain), the
+  contract says why it goes first anyway in bottleneck.why_not_top (a dependency, cheaper evidence, lower risk, far less work).
 """
 from __future__ import annotations
 
@@ -19,7 +18,7 @@ from .state import read_json
 
 SHARE_SLACK = 0.05  # absolute: breakdowns round, and a profile and its table can differ by a point or two
 CLEARLY_LARGER = 0.05  # a share at least this much larger (absolute) and ranked first needs a reason to be passed over
-SCORE_MARGIN = 1.25  # ... and ranked clearly first: effort is a rough guess, so a near tie in the ranking is the planner's call
+GAIN_MARGIN = 1.25  # ... and with clearly more to gain: a near tie is the planner's call
 MIN_REASON = 15
 
 
@@ -81,7 +80,7 @@ def problems(root: Path, c: dict, bd: dict, parked: list[str] | None = None) -> 
     ranked = [r for r in stoprules.rank(bd, parked) if not r["parked"] and r["name"] != target["name"]
               and stoprules.profiler_of(next(i for i in bd["items"] if i.get("name") == r["name"]))]
     mine = next(r for r in stoprules.rank(bd, parked) if r["name"] == target["name"])
-    ahead = [r for r in ranked if r["score"] > mine["score"] * SCORE_MARGIN and r["share"] - float(measured or 0) >= CLEARLY_LARGER]
+    ahead = [r for r in ranked if r["ceiling_gain_pct"] > mine["ceiling_gain_pct"] * GAIN_MARGIN and r["share"] - float(measured or 0) >= CLEARLY_LARGER]
     reason = str(b.get("why_not_top") or "").strip()
     if ahead and len(reason) < MIN_REASON:
         top = ahead[0]

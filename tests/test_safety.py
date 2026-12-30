@@ -277,7 +277,7 @@ class GuardTest(unittest.TestCase):
         r = perfctl("/nonexistent/.perf", "guard", "--memory-gb", "0.5", "--", sys.executable, "-c", "print(1)", check=False)
         self.assertIn("--device", r.stderr)
 
-    def test_perfctl_guard_needs_an_inventory_and_runs_preflight(self):
+    def test_perfctl_guard_takes_an_inventory_first_and_runs_preflight(self):
         import os, subprocess, tempfile
         from helpers import PERFCTL
         with tempfile.TemporaryDirectory() as home:
@@ -285,12 +285,11 @@ class GuardTest(unittest.TestCase):
             base = [sys.executable, str(PERFCTL), "--perf-dir", "/nonexistent/.perf"]
             job = ["guard", "--memory-gb", "0.5", "--device", "cpu", "--", sys.executable, "-c", "print(1)"]
             r = subprocess.run(base + job, capture_output=True, text=True, env=env)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertIn("perfctl inventory", r.stderr)
-            subprocess.run(base + ["inventory"], capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("inventoried first", r.stderr)  # D-037: it looks by itself; nothing runs without a look
             self.assertTrue((Path(home) / "inventory" / "hardware.json").exists())
             r = subprocess.run(base + job, capture_output=True, text=True, env=env)
-            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn("inventoried", r.stderr)
             r = subprocess.run(base + ["guard", "--memory-gb", "100000", "--device", "cpu", "--", "true"], capture_output=True, text=True, env=env)
             self.assertIn("can be used safely", r.stderr)
 

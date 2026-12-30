@@ -1,6 +1,7 @@
 ---
 description: Get a model serving with sensible defaults (engine choice, memory fit, health checks, load test), then hand it to the tuning loop. Built for non-AI users.
 argument-hint: "[model and where it should run]"
+disable-model-invocation: true
 ---
 
 `perfctl` below means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/perfctl.py"`.

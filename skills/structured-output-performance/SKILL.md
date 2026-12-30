@@ -1,6 +1,7 @@
 ---
 name: structured-output-performance
 description: Finding and cutting the cost of JSON-schema, regex, grammar and tool-call constrained decoding. Use when a server is slower with structured output or tool calling than without.
+disable-model-invocation: true
 ---
 
 # Structured output

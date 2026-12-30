@@ -23,7 +23,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | --- | --- | --- | --- | --- |
 | [GPU idle while it waits for input data](#gpu-waits-for-data) | training | `data-pipeline` | checks: simulated demo only; two test apps showed almost no gain on the laptop GPU | 5, 8, 13 |
 | [GPU is busy, but the model step is slow](#slow-model-step) | training | `pytorch-hygiene` | session: one small app on a laptop GPU, 3.2x (Dec 18 2026; record not in the repository yet) | 9, 13, 14 |
-| [CPU busy launching many small GPU operations](#many-small-operations) | framework | `compiler` | session: one small app on a laptop GPU, 6.0x (Dec 18 2026; record not in the repository yet) | 8, 12, 13 |
+| [CPU busy launching many small GPU operations](#many-small-operations) | framework | `pytorch-hygiene` | session: one small app on a laptop GPU, 6.0x (Dec 18 2026; record not in the repository yet) | 8, 12, 13 |
 | [torch.compile is slow, recompiles or gives nothing](#compile-not-helping) | framework | `compiler` | never: no run | 13, 14 |
 | [Out of GPU memory](#out-of-memory) | memory | `memory-manager` | checks: preflight refuses runs that cannot fit; no model session | 3, 13 |
 | [More GPUs in one machine give too little](#weak-multi-gpu-scaling) | distributed | `distributed-training` | never: no run on more than one GPU | 4, 13 |
@@ -58,7 +58,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 | [The program does not use the GPU at all](#gpu-not-used) | platform | `gpu-driver-runtime` | checks: machine check and fallback detection tested, no session | 3 |
 | [The CPU side disturbs the job: jitter, far memory, too many threads](#host-interference) | platform | `os-host-tuning` | never: no run | 3 |
 | [Slower inside a container or on Kubernetes than on the machine](#container-slower) | platform | `container-cluster` | session: one CPU service with a CPU limit in Docker, 2.9x measured again (Dec 18 2026) | 3 |
-| [Several jobs or users share GPUs badly](#shared-gpu) | platform | `container-cluster` | never: no run | 2, 3 |
+| [Several jobs or users share GPUs badly](#shared-gpu) | platform | `gpu-driver-runtime` | never: no run | 2, 3 |
 | [Disk, network file system or object store is slow](#slow-storage) | platform | `data-pipeline` | never: no run | 5 |
 | [CPU, GPU and disk are all idle, yet it is slow](#everything-idle-but-slow) | platform | `code-intelligence` | session: one small service in Docker, 30x measured again (Dec 18 2026) | outside |
 | [A CPU program, script or service is slow](#ordinary-program) | platform | `code-intelligence` | session: small CPU apps in Docker, 1.4x to 5.2x measured again (Dec 18 2026) | outside |
@@ -94,7 +94,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Wait per step falls and step time falls with it. Guard: same samples, same order rule, same loss for a fixed seed.
 
-**More.** Skills: `storage-and-dataloader`.
+**More.** `perfctl skill storage-and-dataloader`.
 
 <a id="slow-model-step"></a>
 ## GPU is busy, but the model step is slow
@@ -113,7 +113,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Samples or tokens per second rises, peak memory stays inside the limit. Guard: outputs within the tolerance of the new precision, loss band at a fixed seed.
 
-**More.** Skills: `pytorch-hygiene-checklist`, `torch-compile-debugging`, `numerical-correctness`.
+**More.** `perfctl skill pytorch-hygiene-checklist torch-compile-debugging numerical-correctness`.
 
 <a id="many-small-operations"></a>
 ## CPU busy launching many small GPU operations
@@ -131,7 +131,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Operations per step and GPU idle time fall, wall time falls. Guard: same output.
 
-**More.** Skills: `cuda-graphs-and-launch`, `pytorch-hygiene-checklist`.
+**More.** `perfctl skill cuda-graphs-and-launch pytorch-hygiene-checklist`.
 
 <a id="compile-not-helping"></a>
 ## torch.compile is slow, recompiles or gives nothing
@@ -150,7 +150,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Recompiles after warm-up are zero and steady step time falls. Guard: outputs match eager mode; count compile time in the total when the job is short.
 
-**More.** Skills: `torch-compile-debugging`.
+**More.** `perfctl skill torch-compile-debugging`.
 
 <a id="out-of-memory"></a>
 ## Out of GPU memory
@@ -170,7 +170,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Peak memory falls below the limit with headroom and stays flat over many steps. Guard: step time lost is stated, same loss.
 
-**More.** Skills: `gpu-memory-management`, `workload-memory-estimation`.
+**More.** `perfctl skill gpu-memory-management workload-memory-estimation`.
 
 <a id="weak-multi-gpu-scaling"></a>
 ## More GPUs in one machine give too little
@@ -190,7 +190,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Efficiency rises and communication time outside compute falls. Guard: same global batch and loss band.
 
-**More.** Skills: `distributed-parallelism`, `nccl-and-collectives`.
+**More.** `perfctl skill distributed-parallelism nccl-and-collectives`.
 
 <a id="weak-multi-node-scaling"></a>
 ## Speed collapses beyond one machine
@@ -209,7 +209,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Collective bandwidth and scaling efficiency rise. Guard: same node set before and after, same loss band.
 
-**More.** Skills: `multinode-measurement`, `nccl-and-collectives`, `cloud-fabrics-and-accelerators`.
+**More.** `perfctl skill multinode-measurement nccl-and-collectives cloud-fabrics-and-accelerators`.
 
 <a id="straggler"></a>
 ## One rank or machine holds back the rest
@@ -227,7 +227,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Spread between slowest and median rank falls and the whole step gets faster.
 
-**More.** Skills: `distributed-parallelism`, `multinode-measurement`.
+**More.** `perfctl skill distributed-parallelism multinode-measurement`.
 
 <a id="large-model-layout"></a>
 ## Choosing how to split a model over GPUs
@@ -245,7 +245,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Throughput per GPU rises at the same peak memory limit. Guard: same loss or same outputs as the smaller reference.
 
-**More.** Skills: `distributed-parallelism`, `workload-memory-estimation`.
+**More.** `perfctl skill distributed-parallelism workload-memory-estimation`.
 
 <a id="checkpoint-stalls"></a>
 ## Checkpoints stop training
@@ -263,7 +263,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Stall per checkpoint and total overhead fall. Guard: a restore from the new checkpoint continues with the same loss.
 
-**More.** Skills: `storage-and-dataloader`.
+**More.** `perfctl skill storage-and-dataloader`.
 
 <a id="slows-down-over-time"></a>
 ## Fast at first, slower after minutes or hours
@@ -281,7 +281,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Step time stays flat over a run as long as the one that failed.
 
-**More.** Skills: `gpu-runtime-config`, `gpu-memory-management`.
+**More.** `perfctl skill gpu-runtime-config gpu-memory-management`.
 
 <a id="lost-training-time"></a>
 ## Much of the paid time trains nothing
@@ -300,7 +300,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Share of wall time in useful steps rises, measured with one failure caused on purpose in a test job.
 
-**More.** Skills: `incident-triage`, `storage-and-dataloader`.
+**More.** `perfctl skill incident-triage storage-and-dataloader`.
 
 <a id="rl-post-training"></a>
 ## Reinforcement learning or rollout-based training is slow
@@ -318,7 +318,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Time to a fixed reward falls, not only tokens per second. Guard: reward curve over several seeds.
 
-**More.** Skills: `rl-post-training`.
+**More.** `perfctl skill rl-post-training`.
 
 <a id="wrong-after-speedup"></a>
 ## Faster, but the answers or the loss changed
@@ -336,7 +336,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** The output check passes on fixed inputs of several shapes and the task score holds. A faster wrong answer is a reject.
 
-**More.** Skills: `numerical-correctness`.
+**More.** `perfctl skill numerical-correctness`.
 
 <a id="slow-first-token"></a>
 ## First token or first response comes late
@@ -356,7 +356,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Time to first token (p50 and p95) falls at the same arrival rate. Guard: time per output token and answers unchanged.
 
-**More.** Skills: `inference-serving-tuning`, `kv-cache-engineering`.
+**More.** `perfctl skill inference-serving-tuning kv-cache-engineering`.
 
 <a id="slow-token-rate"></a>
 ## Tokens come out slowly
@@ -375,7 +375,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Time per output token falls at the same load. Guard: same answers on fixed prompts, or the agreed quality floor.
 
-**More.** Skills: `inference-serving-tuning`, `speculative-decoding`, `quantization-under-accuracy-floor`.
+**More.** `perfctl skill inference-serving-tuning speculative-decoding quantization-under-accuracy-floor`.
 
 <a id="low-serving-throughput"></a>
 ## Too few requests per GPU, or too high a cost per request
@@ -393,7 +393,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Requests per GPU that meet the target rise, cost per million tokens falls. Guard: latency target and quality floor.
 
-**More.** Skills: `inference-serving-tuning`, `kv-cache-engineering`.
+**More.** `perfctl skill inference-serving-tuning kv-cache-engineering`.
 
 <a id="tail-latency"></a>
 ## Most requests are fine, some are very slow
@@ -412,7 +412,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** p95 and p99 fall at the same arrival pattern. Guard: p50, throughput, share of refused requests.
 
-**More.** Skills: `inference-serving-tuning`.
+**More.** `perfctl skill inference-serving-tuning`.
 
 <a id="kv-cache-full"></a>
 ## Key-value cache runs out while serving
@@ -429,7 +429,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Preemptions reach zero and time per token falls at the same load. Guard: peak memory headroom, answers unchanged.
 
-**More.** Skills: `kv-cache-engineering`, `gpu-memory-management`.
+**More.** `perfctl skill kv-cache-engineering gpu-memory-management`.
 
 <a id="low-cache-reuse"></a>
 ## Repeated prompts are computed again
@@ -446,7 +446,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Hit rate and first-token time improve on recorded traffic. Guard: load stays even over replicas.
 
-**More.** Skills: `kv-cache-engineering`, `agent-and-retrieval-workloads`.
+**More.** `perfctl skill kv-cache-engineering agent-and-retrieval-workloads`.
 
 <a id="split-prefill-decode"></a>
 ## Prefill and decode disturb each other, or their split is slow
@@ -464,7 +464,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Requests per GPU that meet both latency targets rise against the unsplit system with the same number of GPUs.
 
-**More.** Skills: `inference-serving-tuning`, `nccl-and-collectives`.
+**More.** `perfctl skill inference-serving-tuning nccl-and-collectives`.
 
 <a id="decoding-feature-slow"></a>
 ## Speculative decoding, JSON output or adapters make serving slower
@@ -482,7 +482,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** The gap to the feature-off run shrinks. Guard: valid outputs stay at 100%, quality per adapter.
 
-**More.** Skills: `speculative-decoding`, `structured-output-performance`, `lora-serving`.
+**More.** `perfctl skill speculative-decoding structured-output-performance lora-serving`.
 
 <a id="agents-and-retrieval"></a>
 ## An agent, chat chain or retrieval pipeline is slow
@@ -500,7 +500,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Time per finished task falls. Guard: task success and recall.
 
-**More.** Skills: `agent-and-retrieval-workloads`.
+**More.** `perfctl skill agent-and-retrieval-workloads`.
 
 <a id="slow-start"></a>
 ## Slow start: containers, model loading, warm-up
@@ -518,7 +518,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Time from start to first correct answer falls, with file caches in the same state before and after.
 
-**More.** Skills: `gpu-runtime-config`, `storage-and-dataloader`.
+**More.** `perfctl skill gpu-runtime-config storage-and-dataloader`.
 
 <a id="fixed-output-serving"></a>
 ## Serving classifiers, detectors, embeddings or speech is slow
@@ -536,7 +536,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Requests per second at the latency target rise. Guard: accuracy on a labelled set.
 
-**More.** Skills: `model-types`.
+**More.** `perfctl skill model-types`.
 
 <a id="recommender"></a>
 ## Recommender or ranking model with large embedding tables
@@ -553,7 +553,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** p99 ranking latency or step time falls. Guard: AUC or NDCG on a held-out set.
 
-**More.** Skills: `model-types`.
+**More.** `perfctl skill model-types`.
 
 <a id="image-video-generation"></a>
 ## Image, video or audio generation is slow
@@ -570,7 +570,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Seconds per image fall at fixed prompts and seeds. Guard: quality score or side-by-side check agreed with the user.
 
-**More.** Skills: `model-types`.
+**More.** `perfctl skill model-types`.
 
 <a id="cpu-only-inference"></a>
 ## Model runs on a CPU
@@ -588,7 +588,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Tokens per second rise. Guard: accuracy floor, no swapping.
 
-**More.** Skills: `cpu-inference`, `host-numa-tuning`.
+**More.** `perfctl skill cpu-inference host-numa-tuning`.
 
 <a id="quality-floor-shrink"></a>
 ## Making the model smaller or cheaper without losing quality
@@ -608,7 +608,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Speed or memory improves and quality stays above the floor on the user's own task.
 
-**More.** Skills: `quantization-under-accuracy-floor`, `numerical-correctness`.
+**More.** `perfctl skill quantization-under-accuracy-floor numerical-correctness`.
 
 <a id="edge-device"></a>
 ## Model on a phone, Jetson or other small device
@@ -625,7 +625,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Sustained latency or energy per inference falls. Guard: accuracy on the device's own outputs, temperature limit.
 
-**More.** Skills: `edge-deployment`.
+**More.** `perfctl skill edge-deployment`.
 
 <a id="slow-kernel"></a>
 ## One GPU kernel takes most of the time
@@ -645,7 +645,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Kernel time falls and the whole run falls by its share. Guard: result against a reference at several shapes, sanitizer clean.
 
-**More.** Skills: `roofline-and-warp-stalls`, `cuda-kernel-optimization`.
+**More.** `perfctl skill roofline-and-warp-stalls cuda-kernel-optimization`.
 
 <a id="host-device-copies"></a>
 ## Copies between CPU and GPU cost too much
@@ -663,7 +663,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Copy time and GPU idle time fall. Guard: same results; no buffer reused before its copy has finished.
 
-**More.** Skills: `pytorch-hygiene-checklist`, `host-numa-tuning`.
+**More.** `perfctl skill pytorch-hygiene-checklist host-numa-tuning`.
 
 <a id="wrong-custom-kernel"></a>
 ## A custom kernel crashes or gives wrong results
@@ -680,7 +680,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Sanitizer is clean and results match at three shapes. Only then measure speed.
 
-**More.** Skills: `cuda-kernel-optimization`, `numerical-correctness`.
+**More.** `perfctl skill cuda-kernel-optimization numerical-correctness`.
 
 <a id="slow-or-sick-gpu"></a>
 ## The GPU itself runs slower than it should
@@ -698,7 +698,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Clocks hold under load and the same job matches the healthy machine. Never turn off error correction or raise limits to gain speed.
 
-**More.** Skills: `gpu-runtime-config`, `incident-triage`.
+**More.** `perfctl skill gpu-runtime-config incident-triage`.
 
 <a id="gpu-not-used"></a>
 ## The program does not use the GPU at all
@@ -715,7 +715,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** GPU memory and activity appear during the run and the output matches.
 
-**More.** Skills: `gpu-runtime-config`, `system-inventory`.
+**More.** `perfctl skill gpu-runtime-config system-inventory`.
 
 <a id="host-interference"></a>
 ## The CPU side disturbs the job: jitter, far memory, too many threads
@@ -734,7 +734,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Spread between steps falls and the median improves.
 
-**More.** Skills: `host-numa-tuning`.
+**More.** `perfctl skill host-numa-tuning`.
 
 <a id="container-slower"></a>
 ## Slower inside a container or on Kubernetes than on the machine
@@ -753,7 +753,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** The gap to the machine closes with the limits unchanged, unless the user agrees to change them.
 
-**More.** Skills: `gpu-runtime-config`, `cpu-inference`.
+**More.** `perfctl skill gpu-runtime-config cpu-inference`.
 
 <a id="shared-gpu"></a>
 ## Several jobs or users share GPUs badly
@@ -770,7 +770,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Useful work per GPU hour rises. Guard: each job's own latency or step time.
 
-**More.** Skills: `gpu-runtime-config`.
+**More.** `perfctl skill gpu-runtime-config`.
 
 <a id="slow-storage"></a>
 ## Disk, network file system or object store is slow
@@ -790,7 +790,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Read speed in the job rises above what it needs and waiting falls. Guard: same data read, cache state stated.
 
-**More.** Skills: `storage-and-dataloader`.
+**More.** `perfctl skill storage-and-dataloader`.
 
 <a id="everything-idle-but-slow"></a>
 ## CPU, GPU and disk are all idle, yet it is slow
@@ -808,7 +808,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** The named wait disappears and latency falls by about its length.
 
-**More.** Skills: `symptom-tables`.
+**More.** `perfctl skill symptom-tables`.
 
 <a id="ordinary-program"></a>
 ## A CPU program, script or service is slow
@@ -828,7 +828,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Wall time falls, the output is identical.
 
-**More.** Skills: `top-down-profiling`.
+**More.** `perfctl skill top-down-profiling`.
 
 <a id="hang-or-crash"></a>
 ## The job hangs or crashes
@@ -847,7 +847,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** The same input that failed now finishes, twice.
 
-**More.** Skills: `incident-triage`, `safe-execution`.
+**More.** `perfctl skill incident-triage safe-execution`.
 
 <a id="slower-after-change"></a>
 ## It used to be faster
@@ -864,7 +864,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** The one change is named, and undoing it brings the old number back.
 
-**More.** Skills: `ledger-and-reproducibility`, `baseline-benchmarking`.
+**More.** `perfctl skill ledger-and-reproducibility baseline-benchmarking`.
 
 <a id="unstable-measurement"></a>
 ## Timings jump around or cannot be trusted
@@ -882,7 +882,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Old against old shows no difference. Before that, no speedup counts.
 
-**More.** Skills: `baseline-benchmarking`.
+**More.** `perfctl skill baseline-benchmarking`.
 
 <a id="size-or-buy"></a>
 ## Which hardware, how many GPUs, what will it cost
@@ -900,7 +900,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** The forecast is compared with a real run. Until then it is called an estimate.
 
-**More.** Skills: `workload-memory-estimation`.
+**More.** `perfctl skill workload-memory-estimation`.
 
 <a id="energy-use"></a>
 ## Too much power or energy for the work
@@ -917,7 +917,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Energy per item falls. Guard: the latency or time limit the user set.
 
-**More.** Skills: `gpu-runtime-config`.
+**More.** `perfctl skill gpu-runtime-config`.
 
 <a id="tpu-and-other-accelerators"></a>
 ## TPU, AMD, Trainium, Gaudi or another accelerator
@@ -935,7 +935,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Steady step time falls and compilations after warm-up are zero. Guard: accuracy on that device's own outputs.
 
-**More.** Skills: `tpu-xla-performance`, `cloud-fabrics-and-accelerators`, `pallas-kernels`.
+**More.** `perfctl skill tpu-xla-performance cloud-fabrics-and-accelerators pallas-kernels`.
 
 <a id="gpu-work-in-series"></a>
 ## Independent GPU work runs one after the other
@@ -953,7 +953,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** GPU idle time falls and total time falls by about the overlap found. Guard: same results over many runs, because a missing event is a race.
 
-**More.** Skills: `cuda-graphs-and-launch`, `cuda-kernel-optimization`.
+**More.** `perfctl skill cuda-graphs-and-launch cuda-kernel-optimization`.
 
 <a id="uneven-work-inside-gpu"></a>
 ## Work inside the GPU is uneven or changes at run time
@@ -971,7 +971,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Active lanes rise, the gap between longest and typical block shrinks, kernel time falls. Guard: same results for the most uneven input.
 
-**More.** Skills: `cuda-kernel-optimization`, `roofline-and-warp-stalls`.
+**More.** `perfctl skill cuda-kernel-optimization roofline-and-warp-stalls`.
 
 <a id="data-in-wrong-memory"></a>
 ## Data sits in the wrong memory: offload, unified memory, superchips
@@ -989,7 +989,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Waiting for transfers falls at the same peak GPU memory. Guard: host memory headroom, same results.
 
-**More.** Skills: `gpu-memory-management`, `kv-cache-engineering`.
+**More.** `perfctl skill gpu-memory-management kv-cache-engineering`.
 
 <a id="served-model-over-gpus"></a>
 ## One served model spread over several GPUs is slow
@@ -1008,7 +1008,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Requests per GPU at the latency target rise. Guard: same answers; no expert limit may drop tokens unnoticed.
 
-**More.** Skills: `distributed-parallelism`, `inference-serving-tuning`.
+**More.** `perfctl skill distributed-parallelism inference-serving-tuning`.
 
 <a id="unneeded-model-work"></a>
 ## The model does work nobody needs
@@ -1027,7 +1027,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Tokens per finished task and cost fall. Guard: quality on the user's own task, share of cut answers.
 
-**More.** Skills: `inference-serving-tuning`, `agent-and-retrieval-workloads`.
+**More.** `perfctl skill inference-serving-tuning agent-and-retrieval-workloads`.
 
 <a id="load-changes"></a>
 ## Settings are good at one load and bad at another
@@ -1045,7 +1045,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Requests that meet the target rise over the whole replay. Guard: no swinging between settings, quality floor at every setting.
 
-**More.** Skills: `inference-serving-tuning`.
+**More.** `perfctl skill inference-serving-tuning`.
 
 <a id="serving-failures"></a>
 ## Serving slows down or breaks when one part fails
@@ -1063,7 +1063,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** Time to normal and lost requests fall in the same test. Never cause a failure in production without the owner's yes.
 
-**More.** Skills: `inference-serving-tuning`, `incident-triage`.
+**More.** `perfctl skill inference-serving-tuning incident-triage`.
 
 <a id="best-setting-unknown"></a>
 ## The best value of a setting is not known
@@ -1082,7 +1082,7 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** The chosen value wins again in a fresh before and after comparison, not only in the sweep.
 
-**More.** Skills: `autotuning-cache`.
+**More.** `perfctl skill autotuning-cache`.
 
 <a id="early-warning"></a>
 ## Nobody notices when performance drops
@@ -1100,4 +1100,4 @@ What a user sees, the first cheap measurement, how its result separates the caus
 
 **Proof.** A slowdown caused on purpose in a test system raises the alert; a normal day does not.
 
-**More.** Skills: `ledger-and-reproducibility`, `baseline-benchmarking`.
+**More.** `perfctl skill ledger-and-reproducibility baseline-benchmarking`.

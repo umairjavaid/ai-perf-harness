@@ -20,7 +20,7 @@ python3 examples/demo_mission.py          # a whole mission with synthetic numbe
 
 ## Rules
 
-- Never edit `agents/*.md` or `rules/aiperf/agents.md` by hand. Edit `spec/roster.json` or `spec/base-prompt.md`, then run `python3 scripts/build_agents.py`.
+- Never edit `roles/*.md`, `agents/specialist.md` or `rules/aiperf/agents.md` by hand. Edit `spec/roster.json` or `spec/base-prompt.md`, then run `python3 scripts/build_agents.py`.
 - A change to a verdict, contract check, gate or stop rule needs a labelled case in `evals/cases/`. Never relabel a case to make it pass.
 - Never weaken a safety check to make a run pass.
 - A new agent needs a caller, tools, inputs, outputs and a success metric. A new skill needs an agent or command that uses it.

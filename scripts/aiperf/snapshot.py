@@ -16,11 +16,12 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
 from . import redact
-from .state import Mission, keep_out_of_git, now_iso, read_json, write_json
+from .state import MISSION_NOTE, Mission, append_jsonl, keep_out_of_git, now_iso, read_json, read_jsonl, write_json
 
 MAX_FILE = 10 * 2**20     # larger files are listed but not stored
 MAX_FILES = 20000
@@ -37,9 +38,26 @@ DATA = {".arrow", ".bin", ".csv", ".db", ".feather", ".gz", ".html", ".jpg", ".j
         ".pickle", ".pkl", ".png", ".prof", ".sqlite", ".svg", ".tsv", ".txt", ".zip"}
 SETTINGS = ("requirements*.txt", "constraints*.txt", "CMakeLists.txt", "package*.json", "tsconfig*.json")
 
+BUILD_FILES = ("CMakeLists.txt", "CMakeCache.txt", "*.cmake", "Makefile", "makefile", "GNUmakefile", "*.mk", "meson.build", "Cargo.toml", "build.rs", "setup.py")
+
+
+def needs_build(f: str) -> bool:
+    """Does a change of this file show only after the program is built again?"""
+    return Path(f).suffix in BUILT_FROM or any(Path(f).match(x) for x in BUILD_FILES)
+
 
 class Incomplete(Exception):
     pass
+
+
+def _most(root: Path, names, size=lambda f: 1) -> str:
+    """Which folder makes the project too large to copy, and the way out."""
+    sums: dict[str, int] = {}
+    for f in names:
+        top = f.split("/")[0] + "/" if "/" in f else "the project's own folder"
+        sums[top] = sums.get(top, 0) + size(f)
+    out = "add it to .gitignore if it holds no part of the program" if (root / ".git").exists() else "move it out of the project if it holds no part of the program"
+    return f"most of it is in {max(sums, key=sums.get)}: {out}, then run the same command again" if sums else ""
 
 
 def project(m: Mission) -> Path:
@@ -156,16 +174,41 @@ def _listing(root: Path, extra: list[str], more: dict | None = None) -> list[str
     return sorted(found | set(more["files"] if more else []))
 
 
-def scan(m: Mission, n: int, keep: bool = True, deadline_s: float | None = None) -> dict:
-    """{path: {sha, size, mode, stamp}} for the project now; with keep, contents go into the store."""
-    root, objects = project(m), store(m) / "objects"
+def by_build_tool(files) -> set[str]:
+    """Those of these files that CMake, Ninja or Cargo made in a folder of its own, or beside the sources. They come back with the next build. An extension module may be what runs, and CMake's cache holds the
+    options of the build (`-DCMAKE_BUILD_TYPE=Release`), so they are not among them."""
+    trees = {Path(f).parent for f in files if Path(f).name in ("CMakeCache.txt", "CACHEDIR.TAG", ".ninja_log")}
+    inside = {t for t in trees if (t / "CMakeLists.txt").as_posix() in files}  # built beside the sources
+    apart, own = trees - inside, ("cmake_install.cmake", "Makefile", "build.ninja", ".ninja_log")
+    return {f for f in files for p in (Path(f),) if p.name != "CMakeCache.txt" and apart & set(p.parents) and p.suffix not in (".so", ".pyd")
+            or p.parent in inside and p.name in own or any(t / "CMakeFiles" in p.parents for t in inside)} if trees else set()
+
+
+def compiled(m: Mission, files) -> set[str]:
+    """Those of these files that a compiler wrote: a program, an object or a library, by its name and its content."""
+    out = set()
+    for f in files:
+        if Path(f).suffix in ("", ".o", ".a", ".d", ".exe", ".class"):
+            try:
+                with open(project(m) / f, "rb") as h:
+                    if b"\0" in h.read(4096):
+                        out.add(f)
+            except OSError:
+                pass
+    return out
+
+
+def scan(m: Mission, n: int, keep: bool = True, deadline_s: float | None = None, known: dict | None = None, objects: Path | None = None) -> dict:
+    """{path: {sha, size, mode, stamp}} for the project now; with keep, contents go into the store, or into `objects` with `known` as the last look at the files."""
+    own, root, objects = objects is not None, project(m), objects or store(m) / "objects"
     c = read_json(m.contract_path(n)) or {}
     extra = [f for f in (c.get("change") or {}).get("files") or [] if isinstance(f, str)]
-    names, links = _listing(root, extra, also(m)), also(m).get("links")
+    more = {"ignored": True, "links": True, "folders": [], "submodules": False, "files": []} if own else also(m)
+    names, links = _listing(root, extra, more), more.get("links")
     if len(names) > MAX_FILES:
-        raise Incomplete(f"the project holds more than {MAX_FILES} files")
-    known = {}
-    for phase in ("before", "after"):
+        raise Incomplete(f"the project holds more than {MAX_FILES} files; {_most(root, names)}")
+    known = dict(known or {})
+    for phase in () if own else ("before", "after"):
         known.update((manifest(m, n, phase) or {}).get("files") or {})
     files, total, t0 = {}, 0, time.time()
     for f in names:
@@ -180,6 +223,8 @@ def scan(m: Mission, n: int, keep: bool = True, deadline_s: float | None = None)
         old = known.get(f)
         if st.st_size > MAX_FILE:
             row["sha"] = f"unstored:{st.st_size}:{st.st_mtime_ns}"
+        elif own and redact.SECRET_FILES.match(p.name):  # a folder without git lists such files too
+            row["sha"] = f"unstored:{st.st_size}:{st.st_mtime_ns}"
         elif old and old["stamp"] == stamp and (objects / old["sha"]).exists():
             row["sha"] = old["sha"]
         else:
@@ -192,7 +237,7 @@ def scan(m: Mission, n: int, keep: bool = True, deadline_s: float | None = None)
         if st.st_size <= MAX_FILE:
             total += st.st_size
         if total > MAX_TOTAL:
-            raise Incomplete(f"the project's files add up to more than {MAX_TOTAL // 2**20} MB")
+            raise Incomplete(f"the project's files add up to more than {MAX_TOTAL // 2**20} MB; {_most(root, files, lambda x: files[x]['size'])}")
         if deadline_s and time.time() - t0 > deadline_s:
             raise Incomplete("reading the project took too long")
         files[f] = row
@@ -265,12 +310,15 @@ def before_edit(m: Mission, path: Path, text: str = "", removes: bool = False) -
 
     Most files are in the before copy already. This is for the others: files that git ignores, in a submodule or an environment, or behind a link."""
     from .shellwrite import is_project_code
-    n = m.next_iteration() if read_json(m.mission_path, {}).get("mode") == "light" else max(m.open_contracts(), default=0)
+    lone = read_json(m.mission_path, {}).get("mode") == "light"
+    n = m.next_iteration() if lone else max(m.open_contracts(), default=0)
     doc, root = manifest(m, n, "before"), project(m)
     if not doc:
         return None
     here, real = path.parent.resolve() / path.name, path.resolve()
     inside = root in real.parents
+    if lone and (inside or real == root) and m.root.resolve() not in (real, *real.parents):
+        note_written(m, n, [os.path.relpath(x, root) for x in {real, here} if root in (x, *x.parents)])
     if real == root or m.root.resolve() in (real, *real.parents) or root / ".git" in (real, *real.parents):
         return None
     if here.is_symlink() and root in here.parents and (real.is_file() or removes):
@@ -295,6 +343,76 @@ def before_edit(m: Mission, path: Path, text: str = "", removes: bool = False) -
                 "So the change could not be undone. Put the setting in another file, or ask the user to make this change")
     _cover(m, {f: _copy(m, real) if real.exists() else None})
     return None
+
+
+def leaves_the_project(m: Mission, path: Path) -> str | None:
+    """Why a write to this path cannot be put back: it goes through a link in the project to a file outside. Holds in every mode."""
+    root, real = project(m), path.resolve()
+    if real == root or root in real.parents or root not in Path(os.path.abspath(path)).parents or not real.exists():
+        return None
+    return (f"{path} is reached through a link in the project but lies outside it ({real}), so it could not be put back. "
+            "Give the program a copy inside the project, or ask the user")
+
+
+def note_written(m: Mission, n: int, files) -> None:
+    """Remember what Claude's own calls write for version n (the hooks see them before they run)."""
+    for f in sorted(set(files) - written(m, n)):
+        append_jsonl(store(m) / "written.jsonl", {"n": n, "file": f})
+
+
+def written(m: Mission, n: int) -> set[str]:
+    return {r["file"] for r in read_jsonl(m.root / "snapshots" / "written.jsonl") if r["n"] == n and "file" in r}
+
+
+OWN = re.compile(r"\s*(?:\S*python[\d.]*\s+)?\S*perfctl(?:\.py)?(?:\s|$)")
+
+
+def note_call(m: Mission, command: str | None = None) -> None:
+    """A shell command may write files that no hook can name, so note when it starts; the next call, or the end of the turn, bounds it.
+
+    perfctl's own commands do not count: they can take minutes, in which the user may be editing."""
+    if read_json(m.mission_path, {}).get("mode") == "light" and m.baseline():
+        append_jsonl(store(m) / "written.jsonl", {"n": m.next_iteration(), "at": time.time_ns(), "ran": bool(command) and not OWN.match(command)})
+
+
+def _during_a_call(m: Mission, n: int):
+    """A test: did this file change while a command of Claude's ran? By its ctime, which moving or unpacking a file does not carry over."""
+    calls = [r for r in read_jsonl(m.root / "snapshots" / "written.jsonl") if "at" in r]
+    spans = [(r["at"] - 10**7, calls[i + 1]["at"] if i + 1 < len(calls) else None) for i, r in enumerate(calls) if r["ran"] and r["n"] == n]
+
+    def test(f: str) -> bool:
+        p = project(m) / f
+        if not os.path.lexists(p):
+            return bool(spans)  # it is gone: nothing says when
+        times = {p.lstat().st_ctime_ns, *([p.stat().st_ctime_ns] if p.exists() else [])}  # a link, and the file it leads to
+        return any(a <= t and (b is None or t <= b) for a, b in spans for t in times)
+    return test
+
+
+def mark_others(m: Mission, n: int, dropping: bool = False) -> list[str]:
+    """Which changed files no call of Claude's was seen to write: they may be the user's own work, so dropping a version leaves them alone.
+
+    Where nothing was seen at all (no hooks), a version that Claude checks counts as Claude's, without the files that were left alone before.
+    When Claude is only `dropping` what is there, hooks that saw its earlier writes would have seen these too."""
+    mine, doc, during = written(m, n), manifest(m, n, "after"), _during_a_call(m, n)
+    if not doc:
+        return []
+    diff = list(changed(m, n))
+    left = [f for f in diff if not mine & {f, *(p.as_posix() for p in Path(f).parents)} and not during(f)]
+    if not mine and len(left) == len(diff) and not (dropping and (m.root / "snapshots" / "written.jsonl").exists()):
+        left = [f for f in diff if f in still_others(m, n, doc["files"])]
+    write_json(store(m) / f"{n:03d}-after.json", dict(doc, others=left))
+    return left
+
+
+def still_others(m: Mission, n: int, files: dict) -> set[str]:
+    """Files that the version before n left alone, and that look the same in `files`."""
+    was = (manifest(m, n - 1, "after") or {}).get("files") or {}
+    return {f for f in others(m, n - 1) if (files.get(f) or {}).get("sha") == (was.get(f) or {}).get("sha")}
+
+
+def others(m: Mission, n: int) -> set[str]:
+    return set((manifest(m, n, "after") or {}).get("others") or [])
 
 
 def _before_folder(m: Mission, d: Path, f: str, removes: bool) -> None:
@@ -439,7 +557,49 @@ def changed(m: Mission, n: int, new: dict | None = None) -> dict:
         if f in skip or (x and y and x["sha"] == y["sha"] and runnable(x["mode"]) == runnable(y["mode"])):
             continue
         out[f] = "added" if not x else "removed" if not y else "modified"
-    return out
+    beside = scratch(m, b["files"], a["files"])
+    return {f: how for f, how in out.items() if f not in beside}
+
+
+def scratch(m: Mission, b: dict, a: dict) -> set[str]:
+    """The files of `a` in a new top folder whose name stands in no other file and not in the recipe: a copy with timers, a try. They are no part of
+    a version: nobody compares, moves or undoes them, and they may come and go."""
+    old = {f.split("/")[0] for f in b}
+    tops = {f.split("/")[0] for f in a if f not in b and "/" in f and not f.startswith(".")} - old
+    if not tops or m.mission().get("mode") != "light":  # a contract names the files of its change itself
+        return set()
+    texts = [m.root / "recipes" / "main.json", *(m.root / "bench").rglob("*")]
+    for f, row in a.items():
+        if f.split("/")[0] not in tops and Path(f).suffix.lower() not in (".md", ".log", ".csv", ".tsv", ".html", ".svg"):
+            kept = store(m) / "objects" / str((row or {}).get("sha"))  # as it stood in that version: another one may be in place now
+            texts.append(kept if kept.is_file() else project(m) / f)
+    for p in texts:
+        try:
+            text = p.read_text(errors="replace") if p.is_file() and p.stat().st_size < 2**20 else ""
+        except OSError:
+            continue
+        tops = {t for t in tops if not re.search(rf"(?<!\w){re.escape(t)}(?!\w)", text)}
+    return {f for f in a if f.split("/")[0] in tops}
+
+
+def best_copy(m: Mission, n: int) -> Path:
+    """The best version's own files in a folder outside the project, for timers while a change is already in the project."""
+    d = copy_folder(m, n)
+    if d.is_dir():
+        return d  # Claude may have put timers in it already
+    d.mkdir(parents=True, exist_ok=True)
+    (d / MISSION_NOTE).write_text(f"{m.root.resolve()}\n")  # so that perfctl finds the mission from there
+    for f, row in ((manifest(m, n, "before") or {}).get("files") or {}).items():
+        try:
+            _put(m, d / f, row)
+        except (OSError, KeyError):
+            continue  # a file too large to be stored, or a link
+    return d
+
+
+def copy_folder(m: Mission, n: int) -> Path:
+    key = hashlib.sha256(f"{m.root.resolve()}:{m.mission().get('created')}".encode()).hexdigest()[:8]
+    return Path(tempfile.gettempdir()) / f"aiperf-best-{key}-{n}"
 
 
 def data_files(diff: dict, hows=("added",)) -> list[str]:
@@ -556,9 +716,9 @@ def _forget_bytecode(p: Path) -> None:
             pyc.unlink(missing_ok=True)
 
 
-def restore(m: Mission, n: int, to: str = "before", force: bool = False, everything: bool = False) -> dict:
+def restore(m: Mission, n: int, to: str = "before", force: bool = False, everything: bool = False, skip=()) -> dict:
     """Put the change's files into the `to` state. A file edited since the other state is left alone, or with force
-    replaced after a copy of it is kept (`edits_kept`)."""
+    replaced after a copy of it is kept (`edits_kept`). Files in `skip` stay as they are."""
     b, a = manifest(m, n, "before"), manifest(m, n, "after")
     res: dict = {"restored": [], "moved_aside": [], "left_alone": [], "edits_kept": {}}
     if not b or not a:
@@ -567,12 +727,13 @@ def restore(m: Mission, n: int, to: str = "before", force: bool = False, everyth
     if b.get("project") != str(root):
         return dict(res, note=f"the snapshot was taken in {b.get('project')}, not here")
     target, other = (b, a) if to == "before" else (a, b)
-    mine, others = ours(m, n)
-    if others:
-        res["not_declared"] = {"files": others, "why": "these changed while the contract was open, but change.files does not name them, so they "
+    mine, extra = ours(m, n)
+    mine = [f for f in mine if f not in skip]
+    if extra:
+        res["not_declared"] = {"files": extra, "why": "these changed while the contract was open, but change.files does not name them, so they "
                                "stay as they are. If one belongs to the change, put it back by hand: `perfctl snapshot restore --iteration "
                                f"{n} --all`"}
-    for f in mine + (others if everything else []):
+    for f in mine + (extra if everything else []):
         p, want, had = root / f, target["files"].get(f), other["files"].get(f)
         if root not in p.parent.resolve().parents and p.parent.resolve() != root:
             res["left_alone"].append({"file": f, "why": "its folder now points outside the project"})
@@ -630,19 +791,33 @@ def versions(m: Mission) -> list[int]:
     return [int(p.stem) for p in sorted((m.root / "verdicts").glob("[0-9]*.json")) if manifest(m, int(p.stem), "before") and manifest(m, int(p.stem), "after")]
 
 
-def place(m: Mission, target: dict, tag: int) -> dict:
+def _moved(m: Mission, root: Path) -> bool:
+    """Is this the same project in another folder? Only when every file that a version changed holds, here, what one of the versions had."""
+    done = versions(m)
+    for f in {f for k in done for f in changed(m, k)}:
+        had = {(manifest(m, k, phase)["files"].get(f) or {}).get("sha") for k in done for phase in ("before", "after")}
+        try:
+            if _current(root / f, root) not in had:
+                return False
+        except OSError:
+            return False
+    return bool(done)
+
+
+def place(m: Mission, target: dict, tag: int, everything: bool = False) -> dict:
     """Give every file that any version changed the content it has in `target`, a copy of the whole project's files.
 
-    Files that no version changed are the user's own work and stay. Content that no version ever had is kept as a copy first (`edits_kept`)."""
+    Files that no version changed, or that changed without a call of Claude's, are the user's own work and stay (unless `everything`). Content that no version ever had is kept as a copy first (`edits_kept`)."""
     res: dict = {"restored": [], "moved_aside": [], "left_alone": [], "edits_kept": {}, "stay": []}
     root = project(m)
-    if target.get("project") != str(root):
+    if target.get("project") != str(root) and not _moved(m, root):
         return dict(res, left_alone=[{"file": "every file", "why": f"the copy was taken in {target.get('project')}, not here"}])
     known: dict[str, set] = {}
     done = versions(m)
     for k in done:
         for f in changed(m, k):
-            known.setdefault(f, set())
+            if everything or f not in others(m, k):
+                known.setdefault(f, set())
     for k in done:
         for phase in ("before", "after"):
             files = manifest(m, k, phase)["files"]

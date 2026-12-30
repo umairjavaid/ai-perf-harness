@@ -151,7 +151,7 @@
     },
     "outputs": {
       "type": "object",
-      "description": "The program's result file and how to compare it: file, compare (exact, text or json), rtol, atol, min_match"
+      "description": "The program's result file and how to compare it: file, compare (exact, text or json), rtol, atol, min_match, leave_out (fields of a printed JSON line that are not compared, such as the measured time), leave_times (true: no time or rate that the command prints is compared)"
     },
     "hash_files": {
       "type": "array",

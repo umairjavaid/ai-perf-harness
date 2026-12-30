@@ -1,6 +1,7 @@
 ---
 description: Explain how the human approves a live change. Claude cannot approve; the hook blocks it.
 argument-hint: "[iteration]"
+disable-model-invocation: true
 ---
 
 Show the user the pending live change for iteration $ARGUMENTS from `.perf/approval-requests/NNN.json` (written by `guardrails-governance`): the exact command(s), the reason, the blast radius and the rollback. Then tell them to run one of these themselves, with the `!` prefix so it runs in their shell:

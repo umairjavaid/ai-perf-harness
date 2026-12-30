@@ -62,7 +62,7 @@
     {"if": "fixed shapes, still launch-bound after fusion", "cause": "launch cost itself", "fix": "CUDA Graphs (reduce-overhead mode)"},
     {"if": "Python loops over tensors or parameters", "cause": "work done one item at a time", "fix": "vectorize; fused or foreach optimizer"}],
    "proof": "Operations per step and GPU idle time fall, wall time falls. Guard: same output.",
-   "stuck": "compiler",
+   "stuck": "pytorch-hygiene",
    "more": ["cuda-graphs-and-launch", "pytorch-hygiene-checklist"],
    "book": "8, 12, 13",
    "tested": {"level": "session", "note": "one small app on a laptop GPU, 6.0x (Dec 18 2026; record not in the repository yet)"}
@@ -666,7 +666,7 @@
     {"if": "jobs slow each other", "cause": "same resource wanted", "fix": "pair different kinds of jobs, or partition"},
     {"if": "idle GPUs and a queue", "cause": "placement or reserved but unused", "fix": "pack by topology, release idle reservations"}],
    "proof": "Useful work per GPU hour rises. Guard: each job's own latency or step time.",
-   "stuck": "container-cluster",
+   "stuck": "gpu-driver-runtime",
    "more": ["gpu-runtime-config"],
    "book": "2, 3",
    "tested": {"level": "never", "note": "no run"}

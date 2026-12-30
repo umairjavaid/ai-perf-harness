@@ -34,9 +34,9 @@ def task_kind(task_type: str | None) -> str | None:
     return None
 
 
-def facts(m: Mission) -> dict:
+def facts(m: Mission, hw: dict | None = None) -> dict:
     """What the filter knows: GPUs and tools from `perfctl inventory`, nodes and task from the mission's own files."""
-    hw = read_json(inventory_path(m)) or {}
+    hw = (read_json(inventory_path(m)) or {}) if hw is None else hw
     wl = m.inventory() if m.exists() else {}
     tools = hw.get("tools") or {}
     acc = hw.get("accelerator") or {}

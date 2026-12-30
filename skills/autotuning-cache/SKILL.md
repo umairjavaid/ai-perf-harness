@@ -1,6 +1,7 @@
 ---
 name: autotuning-cache
 description: The six-step autotuning loop. Use to pick kernels or configs per shape or traffic pattern and reuse the choice.
+disable-model-invocation: true
 ---
 
 # Autotuning cache

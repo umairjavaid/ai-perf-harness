@@ -1,6 +1,7 @@
 ---
 name: slo-elicitation
 description: Turning a user's goal into confirmed, measurable SLO targets, guards, constraints and budget in .perf/mission.json, with persona-aware defaults for non-AI users. Use at mission intake.
+disable-model-invocation: true
 ---
 
 # SLO elicitation

@@ -1,6 +1,7 @@
 ---
 name: speculative-decoding
 description: Producing more tokens per decode step. Use when decode (TPOT) dominates and outputs must stay equivalent.
+disable-model-invocation: true
 ---
 
 # Speculative decoding

@@ -1,6 +1,7 @@
 ---
 name: pallas-kernels
 description: Writing and tuning TPU kernels with JAX Pallas. Use when an XProf trace shows one fused op or attention block dominating TPU time and XLA's fusion cannot be steered further.
+disable-model-invocation: true
 ---
 
 # Pallas kernels on TPU

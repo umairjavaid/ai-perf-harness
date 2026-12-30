@@ -68,13 +68,34 @@ class LightMissionTest(unittest.TestCase):
         self.assertEqual(r["route"], "specialist")
         self.assertIn("perfctl stuck", r["next"])
 
-    def test_failures_across_many_parts_hand_over_to_the_team(self):
+    def parts(self, *rows, **more):
+        write_json(self.perf / "left.json", dict({"parts": [{"name": n, "share": s} for n, s in rows], "unexplained": 0.1}, **more))
+
+    def test_an_ordinary_program_with_two_misses_is_not_sent_to_the_team(self):
         self.fail_at("parse", 2)
-        write_json(self.perf / "left.json", {"parts": [{"name": n, "share": s} for n, s in (("parse", 0.4), ("io", 0.3), ("sort", 0.2))],
-                                             "unexplained": 0.1})
+        self.parts(("parse", 0.4), ("io", 0.3), ("sort", 0.2))
         r = self.advise()
-        self.assertEqual(r["route"], "team")
-        self.assertIn("perfctl mode quick", r["next"])
+        self.assertEqual(r["route"], "specialist")
+        self.assertIn("perfctl scenario", r["next"])
+        self.assertNotIn("perfctl mode", r["next"])
+        self.assertNotIn("route", json.loads(perfctl(self.perf, "next").stdout))
+
+    def test_failures_over_several_machines_do_call_the_team(self):
+        self.fail_at("parse", 2)
+        write_json(self.perf / "workload.json", {"nodes": 2, "gpus": 8})
+        self.assertEqual(self.advise()["route"], "team")
+
+    def test_a_kept_gain_on_the_part_ends_the_count(self):
+        for verdict in ("reject", "reject", "accept", "reject"):
+            append_jsonl(self.perf / "ledger.jsonl", {"iteration": 1, "verdict": verdict, "bottleneck": "parse", "gain_pct": 0})
+        self.assertEqual(self.advise()["route"], "stay")
+
+    def test_a_list_of_parts_that_cannot_be_read_counts_as_none(self):
+        for doc in ({"parts": [{"share": 0.4}]}, {"parts": ["parse"]}, {"parts": [{"name": "parse", "share": "much"}]}, ["parse"], {"version": 0}):
+            with self.subTest(doc=doc):
+                write_json(self.perf / "left.json", doc)
+                for cmd in ("route", "stuck", "next"):
+                    perfctl(self.perf, cmd)
 
     def test_counts_written_in_words_do_not_break_the_advice(self):
         write_json(self.perf / "workload.json", {"nodes": "two machines"})

@@ -27,10 +27,9 @@ claude plugin install aiperf@aiperf
 Use your own program, or [the sample workload](../examples/first_run/README.md).
 
 1. In the project folder, run `claude --permission-mode default` and type `/aiperf:perf "<what is too slow, and what must stay the same>"`.
-2. Read the goal Claude proposes. Is the right command timed? Is the right output compared, and does it cover every result file you care about? Say so if not.
-3. Confirm it by typing the line Claude gives you, which starts with `! python3` and ends with `confirm-slo --by <name>`. Put your name there. The `!` runs it as you, not as Claude.
-4. Approve commands as they come. Claude times the original, times its parts, changes the largest one and has each version checked.
-5. When it is done, read `.perf/reports/report.md` and then `git diff`. Look at "What is left", and run the final version once on other input. Commit only what you agree with.
+2. Approve commands as they come. Claude measures, finds the largest part and changes it, and code writes down every command, number and version. Nobody has to confirm the goal, and the report says so.
+3. When Claude is done, AIPERF runs the original and the changed versions in turn and compares their answers, for a few minutes at most. Is the right command timed, and does the compared output cover every result file you care about? Say so if not.
+4. Read `.perf/reports/report.md` and then `git diff`, and run the final version once on other input. Commit only what you agree with.
 
 To stop at any time, press Esc. `/aiperf:perf-status` says where the mission stands, also in a later session.
 
@@ -41,7 +40,7 @@ To stop at any time, press Esc. `/aiperf:perf-status` says where the mission sta
 | your project's files | the best version so far |
 | `.perf/` in the project | goal, runs, versions, copies of changed files, report |
 | `~/.aiperf/` | results across projects; set `AIPERF_MEMORY_DIR` to keep clients apart |
-| `~/.cache/aiperf/` | profilers, after `perfctl tools --install`, or when `perfctl where` finds py-spy missing and downloads it |
+| `~/.cache/aiperf/` | profilers, after `perfctl tools --install` |
 
 `.perf/` can hold commands, paths and pieces of your output. Look through it before you share it, or add it to `.gitignore`.
 

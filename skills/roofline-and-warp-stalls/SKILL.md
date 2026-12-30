@@ -1,9 +1,12 @@
 ---
 name: roofline-and-warp-stalls
 description: Placing a kernel on the roofline (arithmetic intensity vs ridge point), reading Nsight Compute warp-stall reasons and occupancy, and naming the kernel regime. Use before editing any kernel.
+disable-model-invocation: true
 ---
 
 # Roofline and warp stalls
+
+A warp is 32 threads that issue one instruction together (SIMT). Threads that take different branches run one branch after the other, so divergence shows as fewer active threads per instruction.
 
 ## Roofline in four numbers
 

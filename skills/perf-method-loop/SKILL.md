@@ -1,11 +1,12 @@
 ---
 name: perf-method-loop
 description: The seven-stage before/after loop every AI performance mission runs (inventory, baseline, profile, diagnose, plan, verify, record). Use when starting or resuming any optimization of training or inference speed, cost or efficiency.
+disable-model-invocation: true
 ---
 
 # The performance method loop
 
-Every mission runs the same loop. One iteration fixes exactly one bottleneck, the one with the best Amdahl ceiling for its effort, and every iteration is a controlled experiment with a written contract.
+Every mission runs the same loop. One iteration fixes exactly one bottleneck, the largest one still open, and every iteration is a controlled experiment with a written contract.
 
 ## When to use
 

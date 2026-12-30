@@ -19,8 +19,8 @@ from .livecheck import program, segments
 from .state import Damaged, Mission
 
 PROTECTED_FILES = {"baseline.json", "baselines.jsonl", "ledger.jsonl", "tried.jsonl", "delegations.jsonl", "confirmations.jsonl",
-                   "captures.jsonl", "timings.jsonl", "left.json", "rounds.json", ".mission.lock", "intent.json", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "integrity.jsonl", "audit.jsonl", "status.jsonl", "unattended.jsonl"}
-PROTECTED_DIRS = ("approvals", "verdicts", "inventory", "snapshots", "outputs", "provenance", "history")
+                   "captures.jsonl", "timings.jsonl", "left.json", "rounds.json", ".mission.lock", "intent.json", "regressions.jsonl", "voids.jsonl", "profiles.jsonl", "integrity.jsonl", "audit.jsonl", "status.jsonl", "unattended.jsonl", "briefs.jsonl", "readings.jsonl", "steps.json", "steps.jsonl"}
+PROTECTED_DIRS = ("approvals", "verdicts", "inventory", "snapshots", "outputs", "provenance", "history", "trace")
 
 HARNESS = Path(__file__).resolve().parents[2]
 HARNESS_PARTS = {"scripts", "spec", "agents", "hooks", "rules", "skills", "commands", "schemas", "evals", "config"}
@@ -307,15 +307,44 @@ def _spelled_out(p: Path) -> list[Path]:
     return [p, *map(Path, sorted(glob.glob(str(p)))[:500])] if re.search(r"[*?\[]", str(p)) else [p]
 
 
+def _folder(cmd: str, n: int, cwd: Path) -> Path:
+    """The folder in which here-document number `n` of this command is read: after every `cd` in front of it."""
+    lines, before, i, seen = cmd.split("\n"), [], 0, 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        for mm in HEREDOC.finditer(line):
+            if seen == n:
+                before.append(HEREDOC.sub(" ", line[:mm.start()]))
+                for s in segments(_mark("\n".join(before))):
+                    k = program(s["tokens"])
+                    if k is not None and s["tokens"][k] in ("cd", "pushd"):
+                        to = _args(s["tokens"][k + 1:])
+                        cwd = cwd / os.path.expanduser(to[0]) if to else Path.home()
+                return cwd
+            seen += 1
+            while i < len(lines) and lines[i].strip() != mm.group(2):
+                i += 1
+            i += 1
+        before.append(HEREDOC.sub(" ", line))
+    return cwd
+
+
 def targets(cmd: str, cwd: str | os.PathLike, removed: bool = False) -> list[Path]:
     """Absolute paths the line writes (or, with `removed`, deletes or moves away), as far as the text shows."""
-    here, out = Path(cwd), []
+    here, out, typed = Path(cwd), [], cmd
     cmd, bodies = _split_heredocs(cmd)
-    for line, body in bodies:  # a body is data, unless an interpreter reads it
-        if re.search(r"(^|[\s/;&|])python[\d.]*(\s+-\w*)*\s*<<", line):
-            out += [Path(os.path.normpath(here / os.path.expanduser(t))) for t in _python(body, removed)]
+    for n, (line, body) in enumerate(bodies):  # a body is data, unless an interpreter reads it
+        if py := re.search(r"(?:^|[\s/;&|])python[\d.]*(?:\s+-\w*)*((?<=\s-)(?:\s+[^\s<>|;&]+)+)?\s*<<", line):
+            args = [t.strip("'\"") for t in (py.group(1) or "").split()]
+            if args:
+                body = re.sub(r"\b(?:sys\.)?argv\[([1-9])\]", lambda k: repr(args[int(k.group(1)) - 1]) if int(k.group(1)) <= len(args) else k.group(0), body)
+            at = _folder(typed, n, here)
+            for t in _python(body, removed):
+                p = Path(os.path.normpath(at / os.path.expanduser(t)))
+                out.append(p if p.exists() or not (q := Path(os.path.normpath(here / os.path.expanduser(t)))).exists() else q)
         elif re.search(r"(^|[\s/;&|])(ba|z|da)?sh(\s+-\w*)*\s*<<", line):
-            out += targets(body, here, removed)
+            out += targets(body, _folder(typed, n, here), removed)
     for s in segments(_mark(cmd)):
         toks = s["tokens"]
         i = program(toks)
@@ -411,8 +440,13 @@ def _holds_code(d: Path) -> bool:
 
 def unconfirmed(path: str | Path, mission: dict) -> str:
     """Why a project file may not change yet: a mission is open and its goal is not (or no longer) confirmed."""
+    if mission.get("mode") == "light" and not mission.get("confirmation_stale") and not mission.get("provisional_over"):
+        from . import flags
+        if flags.on("provisional_goal"):
+            return (f"aiperf method gate: the original was not timed yet, so {path} may not change yet. Run `perfctl measure` first: it works with the goal as provisional until the user "
+                    "confirms it.")
     why = ("the goal, guards, budget or thresholds changed after the user confirmed them" if mission.get("confirmation_stale")
-           else "the user has not confirmed its goal")
+           else "the user took the yes back, or its goal changed after the original was measured (then put it back as it was)" if mission.get("provisional_over") else "the user has not confirmed its goal")
     return (f"aiperf method gate: a mission is open and {why}, so {path} may not change yet. Show the user the target, guards and budget and "
             "ask them to run `perfctl confirm-slo --by <name>` (you cannot run it). `perfctl next` shows whether they have; check it once, "
             "do not wait in a loop. A benchmark or measuring script goes in `.perf/bench/`, which needs no contract. "
@@ -479,6 +513,8 @@ def decide(cmd: str, m: Mission, cwd: str | os.PathLike, method_gate: bool = Tru
         if judges_the_mission(p, m):
             return (f"aiperf: {p} is part of the harness that judges this mission, so it cannot change while the mission is active, "
                     "even under a contract. Improve the harness separately with /perf-improve.")
+    if mi.get("tracing"):
+        return None
     draft = mi["status"] == "draft"
     hit = next((p for p in paths if is_project_code(p, m)), None)
     if hit and not draft:

@@ -5,9 +5,11 @@ the next proposal, not evidence: it still needs its own contract and its own bef
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 
 from . import integrity, redact
@@ -42,6 +44,31 @@ def mission_id(m: Mission) -> str:
     return stable_hash([mi.get("title"), mi.get("created")])
 
 
+def program(m: Mission) -> dict:
+    """What an entry is recognised by later: the project's folder, and the measured command with the content that its files had at `start`."""
+    return {"project": stable_hash(str(m.root.resolve().parent)), "program": m.mission().get("program")}
+
+
+def print_of(command: str, folder: Path) -> str:
+    """The measured command and what the files it names hold: the same program in another folder has the same one."""
+    try:
+        files = {t: hashlib.sha256((folder / t).read_bytes()).hexdigest() for t in shlex.split(command) if (folder / t).is_file()}
+    except (OSError, ValueError):
+        files = {}
+    return stable_hash([command, files])
+
+
+def same_program(m: Mission) -> list[dict]:
+    """What earlier missions on this very program or in this folder tried, newest first. Another program's results are not among them."""
+    mine, mid = program(m), mission_id(m)
+    return sorted((e for e in load() if e.get("mission_id") != mid and any(v and e.get(k) == v for k, v in mine.items())), key=lambda e: str(e.get("judged_at") or ""), reverse=True)
+
+
+def line(e: dict) -> str:
+    kept = "kept, later slower again" if e.get("regressed") else "kept" if e["verdict"] == "accept" else "not kept"
+    return f"{kept} ({e['gain_pct']:+.0f}%, {e['bottleneck']}): {str(e['change'])[:120]}"
+
+
 def promote(m: Mission, include_untraced: bool = False) -> dict:
     """Copy this mission's judged iterations into the store. Safe to repeat."""
     with _alone(store_path()):
@@ -72,7 +99,7 @@ def _promote(m: Mission, include_untraced: bool) -> dict:
             "reason": v.get("reason"), "gain_pct": r["gain_pct"], "traced": bool(v.get("traced")), "context_hash": ctx,
             # The inventory may have changed since this verdict; only record facts known to be from then.
             "context": {k: inv[k] for k in keys if inv.get(k) is not None} if ctx == ctx_now else None,
-            "regressed": regressed.get(n), "judged_at": r.get("at"),
+            "regressed": regressed.get(n), "judged_at": r.get("at"), **program(m),
         }
         old = known.get(entry["id"])
         if old:

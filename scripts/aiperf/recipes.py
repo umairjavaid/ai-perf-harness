@@ -31,6 +31,7 @@ LIGHT_HELP = """examples:
   perfctl start "faster report" --run "python3 report.py data.csv" --output out/report.json --compare json --rtol 1e-6 --keep "reads every row"
   perfctl start "faster scoring" --run "python3 score.py" --output - --keep "scores all users"    the answer is what it prints
   perfctl start "lower p95" --run "python3 .perf/bench/load.py" --metric p95_ms --unit ms --guard errors=max:0 --keep "answers every request"
+  perfctl start "shorter steps" --system --run "jobctl bench --json" --metric step_ms --guard completed=min:1 --keep "trains on all data"   changed only through commands
 
 Without --metric perfctl times the whole command itself. With --metric the command prints JSON lines such as
 {"p95_ms": 41.2, "errors": 0}: at least 3 lines, or one per run. A script in .perf/bench/ may be written any time."""
@@ -204,9 +205,10 @@ def light(a, slo: dict, guards: list, inv: dict, root) -> dict:
     if guards and not a.metric:
         raise SystemExit("perfctl: --guard reads a field the command prints as JSON, so it needs --metric too")
     cmd = shlex.split(a.run)
-    recipe = {"name": "light-main", "device": device, "limits": limits, "timeout_s": a.timeout, "command": cmd, "cwd": "../..",
+    recipe = {"name": "light-main", "device": device, "limits": limits, "timeout_s": a.timeout, "command": cmd, "cwd": "../.." if not getattr(a, "cwd", None) or a.cwd == "." else f"../../{a.cwd}",
               "env": {"PYTHONPATH": "."}, "outcome_metric": metric, "unit": slo.get("unit"), "gpus": 0 if device == "cpu" else 1, "parse": parse,
-              **({} if a.metric else {"repeat": 5})}
+              **({} if a.metric else {"repeat": 5}),
+              **({"device_from": "inventory"} if device != "cpu" and not a.device else {})}  # nobody said that the program uses it: it is guarded as if it did
     bench = [t for t in cmd if (root / t).is_file() and (root / ".perf" / "bench") in (root / t).resolve().parents]
     named = [t for t in cmd if ".perf/bench/" in t]
     if bench or named:  # a changed benchmark counts as another recipe
@@ -216,5 +218,6 @@ def light(a, slo: dict, guards: list, inv: dict, root) -> dict:
     if a.pass_env:
         recipe["pass_env"] = a.pass_env
     if a.output:
-        recipe["outputs"] = {"file": a.output, "compare": a.compare or ("json" if a.rtol else "exact"), **({"rtol": a.rtol} if a.rtol else {})}
+        recipe["outputs"] = {"file": a.output, "compare": a.compare or ("json" if a.rtol else "exact"), **({"rtol": a.rtol} if a.rtol else {}),
+                             **({"leave_out": [a.metric]} if a.metric and a.output == "-" else {})}
     return recipe

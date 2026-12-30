@@ -1,6 +1,7 @@
 ---
 name: quantization-under-accuracy-floor
 description: Lowering precision for speed and memory in training and inference (BF16, FP8, FP4, INT8, GPTQ, AWQ, torchao, Transformer Engine, QAT) while proving the accuracy floor holds. Use for any precision change.
+disable-model-invocation: true
 ---
 
 # Quantization under an accuracy floor

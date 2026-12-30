@@ -1,6 +1,7 @@
 ---
 name: safe-execution
 description: Running heavy work (model servers, training, benchmarks) without crashing or freezing the machine. Use before any command that loads a model or saturates CPU, GPU or RAM.
+disable-model-invocation: true
 ---
 
 # Safe execution

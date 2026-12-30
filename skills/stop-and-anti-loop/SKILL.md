@@ -1,6 +1,7 @@
 ---
 name: stop-and-anti-loop
 description: The seven stop rules (target met, speed of light, diminishing returns, budget spent, ideas exhausted, guard conflict, void loop) and anti-loop rules (ratchet, tried-change ledger, oscillation block, attempt limit, mission budget). Use after every verdict and when deciding to continue, stop or escalate.
+disable-model-invocation: true
 ---
 
 # Stopping and convergence
@@ -35,4 +36,4 @@ Record a guard conflict or exhausted division with `perfctl escalate --type guar
 
 ## Ending a mission
 
-Set `mission.status` to `done` or `stopped`, then hand the ledger to Explainer & Report. If the target was missed, list the options that need a human decision: more hardware, lower precision, a smaller model, or a relaxed SLO.
+Run `perfctl close` (`--stopped "<reason>"` on the user's word), then hand the ledger to Explainer & Report. If the target was missed, list the options that need a human decision: more hardware, lower precision, a smaller model, or a relaxed SLO.

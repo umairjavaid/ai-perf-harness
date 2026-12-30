@@ -22,11 +22,11 @@ def flag_env(**kw):
 
 
 class TestFlags(unittest.TestCase):
-    def test_every_flag_starts_off(self):
+    def test_every_flag_starts_off_but_those_with_a_decision(self):
         with mock.patch.dict(os.environ, {}, clear=False):
             for k in [k for k in os.environ if k.startswith("AIPERF_FLAG_")]:
                 os.environ.pop(k)
-            self.assertEqual({n: v["value"] for n, v in flags.listing().items()}, {n: "off" for n in flags.FLAGS})
+            self.assertEqual({n: v["value"] for n, v in flags.listing().items()}, {n: "on" if n in flags.DEFAULT else "off" for n in flags.FLAGS})  # D-032, D-033
         self.assertEqual(json.loads((ROOT / "config" / "flags.json").read_text()), {})
 
     def test_env_wins_and_bad_values_are_off(self):
