@@ -18,7 +18,9 @@
 | A run is refused for memory | the job's limit does not fit beside what is running | free memory, or give the job a smaller `--memory-gb` |
 | "waiting for ... to finish measuring", or "not measured: ... is measuring" | another mission on this machine is timing something | let it finish. Run one mission at a time |
 | The team route refuses to measure, or voids a verdict, and names `--no-answer-check` | nothing says that the answer is still right | name the output, or waive the check yourself as [EARLY_ACCESS.md](EARLY_ACCESS.md#known-problems) says |
-| A GPU is there but the mission stops | the driver does not work. AIPERF does not quietly use the CPU | run `nvidia-smi`, repair the driver, start again |
+| A GPU is there but the mission stops | AIPERF cannot use the GPU, and does not quietly use the CPU for a program that may need it | run `nvidia-smi` in a normal terminal. It works there: a sandbox around the session (Codex has one) hides the GPU, so allow that command outside it. It fails there too: repair the driver or reboot |
+| The same, but the program does not use the GPU | nobody said so | let Claude start again with `--device cpu` |
+| "stated to need only the CPU, but ... names ..." | the command or the project's code names a GPU or a library that uses one, such as `torch` | if it is to run on the CPU all the same, run the `approve-fallback` line that the message shows, with your name and reason. It holds for one mission |
 | A program cannot find its API key or a variable | jobs get only a part of your environment | name the variable: `--pass-env HF_TOKEN` |
 | "changed outside perfctl" | a record in `.perf/` was edited or restored by something else | `perfctl verify` names it and shows how to accept it |
 | A session died, or `perfctl` says that records disagree or are damaged | the last step was cut off | work through [RECOVERY.md](RECOVERY.md) |

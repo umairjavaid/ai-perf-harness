@@ -93,7 +93,7 @@ def give_way(m: Mission, why: str) -> None:
     """A mission of another kind takes over: this one ends and moves to the history. Its list of commands stays where it is."""
     if m.tracing():
         m.set_status(dict(read_json(m.mission_path) or {}, stopped_because=why), "stopped")
-        m.archive()
+        m.archive(same_work=True)
 
 
 def replaced(m: Mission) -> None:

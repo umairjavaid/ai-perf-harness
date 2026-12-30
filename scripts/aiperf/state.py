@@ -453,8 +453,11 @@ class Mission:
         files = sorted((self.root / "breakdowns").glob("*.json"))
         return read_json(files[-1]) if files else None
 
-    def archive(self) -> Path | None:
+    def archive(self, same_work: bool = False) -> Path | None:
         """Move a finished mission to history/NNN so a new goal can start; what describes the project and not the mission stays.
+
+        A person's yes to the CPU in place of a GPU that cannot be used goes along to the next mission when they gave it after this one had ended, or when the next one takes over
+        the same work (`same_work`). Otherwise it ends with the mission that it was given for.
 
         Ledgers and the integrity chain move together, so the old record can still be verified. The confirmation
         moves too: the new mission is a draft until a human confirms its goal.
@@ -468,6 +471,11 @@ class Mission:
         for p in sorted(self.root.iterdir(), key=lambda p: (p.name == "mission.json", p.name == "status.jsonl")):  # these two last, so an interrupted move can be finished by a second init
             if p.name not in ("history", "trace", "bench", "recipes", "workload.json", ".gitignore"):
                 p.rename(dest / p.name)
+        for p in (dest / "approvals").glob("fallback-*.json"):
+            row = read_json(p) or {}
+            later = row.pop("for_the_next_mission", None)
+            if not row.get("revoked") and (same_work or later):
+                write_json(self.root / "approvals" / p.name, row)
         return dest
 
     def init(self, title: str = "") -> None:

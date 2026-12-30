@@ -16,6 +16,12 @@ from . import goodput, tools
 from .state import now_iso, read_json, write_json
 
 USES = re.compile(r"\bcuda\b|\bcupy\b|\.cuda\(|\bnvcc\b|\bvllm\b|\bpynvml\b|\bcudf\b|\btriton\b|\brocm\b|\bhipcc\b|#include\s*<cuda", re.I)
+LIBRARIES = (r"(?:torch\w*|pytorch_lightning|lightning|tensorflow|tf_keras|keras|jax|flax|transformers|sentence_transformers|diffusers|accelerate|deepspeed|vllm|sglang|llama_cpp|ctranslate2|"
+             r"faster_whisper|whisper|ultralytics|onnxruntime|paddle|mxnet|cuml|cugraph|rmm|warp|moderngl|wgpu)\b")  # each may use a GPU, most of them with a silent way back to the CPU
+NAMES_GPU = re.compile(USES.pattern + r"|(?<![a-z])gpus?(?![a-z])|CUDA_VISIBLE_DEVICES|\b(?:opencl|pyopencl|sycl|nvenc|nvdec|hwaccel|torchrun|tensorrt|trtexec|ollama|llama-server|sglang)\b|\bCL/cl2?\.h"
+                       r"|(?:^|[;\"'])[ \t]*(?:from|import)[ \t]+(?:[\w.]+(?:[ \t]+as[ \t]+\w+)?[ \t]*,[ \t]*)*" + LIBRARIES + r"|import(?:_module|__)\([\"']" + LIBRARIES, re.I | re.M)
+LINKS_GPU = re.compile(rb"libcuda\.so|cudaRegisterFatBinary|libcudart|libamdhip64|libOpenCL\.so|libze_loader")
+SOURCES = {".py", ".sh", ".c", ".cc", ".cpp", ".cxx", ".cu", ".h", ".hpp", ".cl", ".hip", ".rs", ".go", ".java", ".js", ".ts", ".jl", ".f90", ".toml", ".yaml", ".yml", ".cmake"}
 PROFILES = re.compile(r"\bnsys\s+profile\b|torch\.profiler|\bProfilerActivity\b|\brocprof(?:v3)?\b|\bperfctl(?:\.py)?\b[^;&|]*\s(?:goodput\s|profile\s[^;&|]*--device[ =]gpu)", re.I)
 SECONDS = (20, 120)  # a longer sample when the first one saw no kernel: loading a model takes time
 MOST = 3
@@ -29,7 +35,11 @@ def has_gpu() -> bool:
 
 def _texts(top: Path, at: Path, cmds: list[str]) -> list[str]:
     """The commands, the files that they name, and the modules of the project that these import."""
-    out, todo, seen = list(cmds), [], set()
+    return [*cmds, *[text for _, text in _sources(top, at, cmds)]]
+
+
+def _sources(top: Path, at: Path, cmds: list[str]) -> list[tuple[Path, str]]:
+    out, todo, seen = [], [], set()
     for c in cmds:
         for t in re.findall(r"[^\s'\"=;&|<>()]+", c):
             todo += [p for p in (at / t, top / t) if p.suffix in (".py", ".sh", ".cu", ".cpp", ".c", ".cc") and p.is_file()][:1]
@@ -44,12 +54,59 @@ def _texts(top: Path, at: Path, cmds: list[str]) -> list[str]:
             if p.stat().st_size > 400_000:
                 continue
             text = p.read_text(errors="replace")
-            out.append(text)
+            out.append((p, text))
             for name in re.findall(r"^\s*(?:from|import)\s+\.*([\w.]+)", text, re.M):
                 rel = name.replace(".", "/")
                 todo += [q for base in (p.parent, top) for q in (base / f"{rel}.py", base / rel / "__init__.py") if q.is_file()][:1]
             todo += [q for s in re.findall(r"[\"']([\w./-]+\.(?:py|cu))[\"']", text)[:20] if (q := p.parent / s).is_file()]
     return out
+
+
+def _code(text: str) -> str:
+    """The text without lines that are only a comment. `#include`, `#pragma`, `#!` and `#SBATCH` say something."""
+    return "\n".join(x for x in text.splitlines() if not re.match(r"\s*(?://|#(?!include|pragma|!|SBATCH))", x))
+
+
+def _project_files(top: Path, most: int = 3000):
+    skip = {"node_modules", "__pycache__", "venv", "env", "site-packages", "dist", "build", "target"}
+    for folder, dirs, files in os.walk(top):
+        dirs[:] = sorted(d for d in dirs if d not in skip and not d.startswith("."))
+        for f in sorted(files):
+            if Path(f).suffix.lower() in SOURCES or f in ("Makefile", "Dockerfile", "Pipfile", "CMakeLists.txt") or re.match(r"requirements.*\.txt$", f):
+                yield Path(folder) / f
+                most -= 1
+                if not most:
+                    return
+
+
+def sign_of_a_gpu(top: Path, at: Path, cmd: list | str) -> str | None:
+    """What says that this command may use a GPU, or None: a word in the command, in the project's files that it runs, or in a compiled program. When the command names no file that can be
+    read (`make bench`, `cargo run`), the whole project is looked through. A library that is installed elsewhere is not read, so None is no proof."""
+    text = cmd if isinstance(cmd, str) else shlex.join(str(x) for x in cmd)
+    if m := NAMES_GPU.search(text):
+        return f"the command names `{m.group(0).strip()}`"
+    def named(p: Path, t: str) -> str | None:
+        m = NAMES_GPU.search(_code(t))
+        return f"{os.path.relpath(p, top)} names `{' '.join(m.group(0).split())}`" if m else None
+    words = {w for w in re.findall(r"[^\s'\"=;&|<>()]+", text)}
+    files = {p.resolve() for w in words for p in (at / w, top / w) if p.is_file()} | {Path(p) for w in text.split()[:1] if (p := shutil.which(w))}
+    for p in sorted(files):
+        if p.suffix == ".cu":
+            return f"{p.name} is a CUDA program"
+        with contextlib.suppress(OSError):
+            with open(p, "rb") as f:
+                if f.read(4) == b"\x7fELF" and (m := LINKS_GPU.search(f.read(200_000_000))):
+                    return f"the program {p.name} uses `{m.group(0).decode()}`"
+    read = _sources(top, at, [text])
+    started = [n for _, t in read for n in re.findall(r"[\"']([\w./-]+\.(?:py|sh|cu|cpp|cc|c))[\"']", t)]  # by a benchmark script, from the folder where the command starts
+    for p, t in [*read, *(_sources(top, at, [" ".join(started)]) if started else [])]:
+        if said := named(p, t):
+            return said
+    for p in _project_files(top) if not read else ():
+        with contextlib.suppress(OSError):
+            if said := named(p, p.read_text(errors="replace")[:400_000]):
+                return said
+    return None
 
 
 def before_the_first_change(top: Path, d: Path, rows: list[dict], cmd: str | None, at: str, perfctl: Path) -> str | None:

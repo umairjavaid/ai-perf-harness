@@ -80,6 +80,16 @@
         "test_audit_delegation.DelegationEvidenceTest.test_an_answer_to_another_question_is_not_the_answer"
       ]
     },
+    "DEVICE": {
+      "what": "beside a GPU that cannot be used, a program that may need it never runs on the CPU without a person's yes, which holds for one mission; a CPU job is not held up",
+      "tests": [
+        "test_unreadable_gpu.StartTest",
+        "test_unreadable_gpu.ApprovalTest",
+        "test_unreadable_gpu.RecordTest",
+        "test_unreadable_gpu.SignTest",
+        "test_safety.PreflightTest.test_gpu_present_unusable_blocks_until_human_fallback"
+      ]
+    },
     "AUDIT": {
       "what": "the audit itself: a missing, skipped or failing critical test fails it, and so does a mutant nobody catches",
       "tests": [

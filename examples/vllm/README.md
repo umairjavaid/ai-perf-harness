@@ -22,8 +22,8 @@ $PERFCTL doctor --python ~/temp/vllm/venv/bin/python   # one line per check, wit
 
 `doctor` also writes the hardware inventory. On a laptop, plug in the charger first: GPU recipes are refused on battery.
 
-If it reports `GPU_PRESENT_UNUSABLE` (for example an NVIDIA card on the `nouveau` driver), fix the
-driver first (`sudo ubuntu-drivers install`, reboot, run `inventory` again). To knowingly go on with
+If it reports `GPU_PRESENT_UNUSABLE` (for example an NVIDIA card on the `nouveau` driver, or a sandbox
+that hides the GPU), fix the driver first (`sudo ubuntu-drivers install`, reboot, run `inventory` again). To knowingly go on with
 the CPU backend instead, run `$PERFCTL approve-fallback --to cpu --by <you> --reason "..."` yourself.
 
 ## 1. Install and deploy (before)

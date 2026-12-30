@@ -2,6 +2,25 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-044 A GPU that cannot be used stops the jobs that may need it, not every job (in a draft, waiting for the owner, 2026-12-30)
+
+**Class.** Open source core: it is the safety and the reach of one mission.
+
+**Problem.** In the owner's first run in Codex, `nvidia-smi` failed, most likely because Codex's sandbox hid the GPU: the same job passed outside it. AIPERF refused a program that never uses a GPU, also with `--device cpu`. The way out that it printed, `approve-fallback`, failed too, because it needed a mission and `start` had refused to open one. `guard`, the commands of `/perf` and its closing comparison stopped in the same way, and so did a machine with an AMD graphics chip and no ROCm.
+
+**Decision.** `preflight.without_the_gpu` answers for every route. Beside a GPU that cannot be used:
+- **A job runs when it is stated to be a CPU job and nothing contradicts that.** The statement is `--device cpu`, or `"device": "cpu"` in a recipe. Against it speaks a GPU, or a library that uses one, named in the command, in the project's files that it runs, or in a compiled program. When the command names no file (`make bench`), the whole project is read.
+- **A device that perfctl took from the inventory is no statement.** The inventory says "cpu" exactly when the GPU fails, so this is where a GPU program would quietly run on the CPU. The job stops and the message says how to state it.
+- **The closing comparison of `/perf` asks nobody.** It repeats a command that ran on this machine a moment ago, so only a sign of a GPU stops it.
+- **Everything else needs a person**, as before: `approve-fallback` stays behind the hooks in Claude Code, Codex and Cursor. It now works without a mission. It holds for one mission: the open one, the one that takes over the same work, or the next one when none is open.
+- **It is never quiet.** `start`, every run and the report say that a GPU was there, was not measured, and why the job ran.
+
+**Alternatives.** Only making `approve-fallback` work earlier would ask a person about every CPU job in a sandbox. Believing `--device cpu` alone would let an agent get past the stop by typing it. Deciding from the code alone would trust a search for words with nobody's statement beside it.
+
+**Trade-offs.** The search is for words. A program whose GPU use lies in an installed library with an unknown name is not recognised, and then only the statement and the report show it. A CPU program that imports `torch` or has "gpu" in its code needs a person's yes once per mission.
+
+**Status.** Implemented. Tested with simulated machines: a failing `nvidia-smi`, `nouveau`, AMD without ROCm, a working GPU, none. Not tried on a real machine with a broken driver or in Codex's real sandbox.
+
 ## D-043 Codex and Cursor run the light route behind the same gates (in a draft, waiting for the owner, 2026-12-30)
 
 **Class.** Shared interface / integration: another client for the same open engine.

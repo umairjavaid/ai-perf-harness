@@ -130,11 +130,13 @@ class PreflightTest(unittest.TestCase):
         inv = hwprobe.probe()
         inv["accelerator"] = hwprobe.accelerator_status(NOUVEAU_LAPTOP)
         write(self.p.perf / "inventory" / "hardware.json", inv)
-        r = preflight.check(self.m, self.recipe)
+        recipe = dict(self.recipe, command=["python3", "-c", "import torch; print(torch.cuda.is_available())"])  # called a CPU job, and it names CUDA
+        r = preflight.check(self.m, recipe)
         self.assertFalse(r["ok"])
         self.assertTrue(any("nouveau" in f for f in r["failures"]))
+        self.assertTrue(preflight.check(self.m, self.recipe)["ok"])  # a CPU job (D-044)
         perfctl(self.p.perf, "approve-fallback", "--by", "umair", "--reason", "driver later")
-        r = preflight.check(self.m, self.recipe)
+        r = preflight.check(self.m, recipe)
         self.assertTrue(r["ok"], r["failures"])
         self.assertTrue(any("approved by umair" in w for w in r["warnings"]))
 

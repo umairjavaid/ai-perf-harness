@@ -77,6 +77,7 @@ def build(kind: str, inv: dict, model: str | None = None, port: int | None = Non
     device = ("tpu" if acc.get("kind") == "tpu" else "gpu") if acc.get("status") == "usable" else "cpu"
     if kind in EDGE_KINDS:
         device = "edge"
+    unread = acc.get("status") == "present_unusable" and device == "cpu"
     b = guard.budget(inv)
     limits = {"memory_gb": max(1.0, _floor_half(min(d["memory_gb"], b["memory_cap_gb"]))), "disk_gb": d["disk_gb"]}
     notes = [f"memory_gb: the lower of what a {kind} job usually needs ({d['memory_gb']} GB) and what this machine can give now "
@@ -92,7 +93,7 @@ def build(kind: str, inv: dict, model: str | None = None, port: int | None = Non
         notes.append(f"vram_gb: the lower of the usual need ({d['vram_gb']} GB) and the card's free memory minus the reserve "
                      f"({cap} GB). If the model does not fit in vram_gb, use a smaller or quantized model; do not raise the limit.")
     if device == "cpu":
-        notes.append("device is cpu: perfctl inventory found no usable accelerator.")
+        notes.append("device is cpu: perfctl inventory found no usable accelerator." + (" There is one that cannot be used, so say whether the program needs it: without it, remove device_from." if unread else ""))
     if device != "tpu" and kind in ("jax", "torch_xla"):
         notes.append(f"device is {device}: a {kind} recipe usually runs on a TPU; on this machine it runs on {device}.")
     ports = [port] if port else list(d["ports"])
@@ -181,7 +182,7 @@ def build(kind: str, inv: dict, model: str | None = None, port: int | None = Non
         recipe_extra = {}
     recipe = {"_notes": notes, "name": f"{kind}-main", "device": device, "limits": limits, "timeout_s": d["timeout_s"],
               "command": cmd, "cwd": "../..", "env": {}, "outcome_metric": d["metric"], "unit": d["unit"],
-              "gpus": 1 if device in ("gpu", "tpu", "edge") else 0, "parse": parse}
+              "gpus": 1 if device in ("gpu", "tpu", "edge") else 0, "parse": parse, **({"device_from": "inventory"} if unread else {})}
     if kind == "script":
         recipe.update(env={"PYTHONPATH": "."}, hash_files=["../bench/measure.py"])
     if ports:
@@ -208,7 +209,7 @@ def light(a, slo: dict, guards: list, inv: dict, root) -> dict:
     recipe = {"name": "light-main", "device": device, "limits": limits, "timeout_s": a.timeout, "command": cmd, "cwd": "../.." if not getattr(a, "cwd", None) or a.cwd == "." else f"../../{a.cwd}",
               "env": {"PYTHONPATH": "."}, "outcome_metric": metric, "unit": slo.get("unit"), "gpus": 0 if device == "cpu" else 1, "parse": parse,
               **({} if a.metric else {"repeat": 5}),
-              **({"device_from": "inventory"} if device != "cpu" and not a.device else {})}  # nobody said that the program uses it: it is guarded as if it did
+              **({"device_from": "inventory"} if not a.device and (device != "cpu" or base.get("device_from")) else {})}  # nobody said that the program uses it: it is guarded as if it did
     bench = [t for t in cmd if (root / t).is_file() and (root / ".perf" / "bench") in (root / t).resolve().parents]
     named = [t for t in cmd if ".perf/bench/" in t]
     if bench or named:  # a changed benchmark counts as another recipe

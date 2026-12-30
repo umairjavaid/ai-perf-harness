@@ -24,6 +24,39 @@
    ]
   },
   {
+   "id": "device-sign-ignored",
+   "invariant": "DEVICE",
+   "what": "--device cpu is believed for a program whose code names a GPU",
+   "file": "scripts/aiperf/preflight.py",
+   "find": "    if sign:\n        return {\"ok\": False,",
+   "replace": "    if False:\n        return {\"ok\": False,",
+   "tests": [
+    "test_unreadable_gpu.StartTest"
+   ]
+  },
+  {
+   "id": "device-inventory-states",
+   "invariant": "DEVICE",
+   "what": "a CPU that only the inventory chose counts as a statement that the job is a CPU job",
+   "file": "scripts/aiperf/preflight.py",
+   "find": "    if device != \"cpu\" or recipe.get(\"device_from\") == \"inventory\":",
+   "replace": "    if device != \"cpu\":",
+   "tests": [
+    "test_unreadable_gpu.StartTest"
+   ]
+  },
+  {
+   "id": "device-yes-for-good",
+   "invariant": "DEVICE",
+   "what": "a person's yes to the CPU holds for every later mission",
+   "file": "scripts/aiperf/state.py",
+   "find": "            if not row.get(\"revoked\") and (same_work or later):",
+   "replace": "            if not row.get(\"revoked\"):",
+   "tests": [
+    "test_unreadable_gpu.ApprovalTest"
+   ]
+  },
+  {
    "id": "deleg-stale-window",
    "invariant": "DELEG",
    "what": "work recorded in the second of the last verdict counts for the next one, whatever its order",

@@ -434,7 +434,7 @@ def _capture(m: Mission, recipe_file: str, out_file: str, label: str | None, ext
            "outcome": {"metric": recipe.get("outcome_metric", okey), "unit": recipe.get("unit") or light.unit_of(str(okey), [r for r in allrows if isinstance(r, dict) and _dig(r, okey) is not None]), "values": values},
            "mechanism": {k: picker(k)(v) for k, v in mech.items()}, "guards": {k: picker(k)(v) for k, v in guards.items()},
            "gpu_hours": round(wall * float(recipe.get("gpus", 0)) / 3600, 4), "wall_seconds": round(wall, 3), "starts": len(reports),
-           "label": label, "captured_at": now_iso(), "device": pf["device"], **({"device_from": recipe["device_from"]} if recipe.get("device_from") else {}), "accelerator": pf["accelerator"], "machine": machine,
+           "label": label, "captured_at": now_iso(), "device": pf["device"], **({"device_from": recipe["device_from"]} if recipe.get("device_from") else {}), "accelerator": pf["accelerator"], **({"without_the_gpu": pf["without_the_gpu"]} if pf.get("without_the_gpu") else {}), "machine": machine,
            "provenance": made_in,
            "guard": {"peak_rss_gb": max(r["peak_rss_gb"] for r in reports), "memory_cap_gb": reports[0]["memory_cap_gb"],
                      "peak_gpu_used_gb": max((r.get("peak_gpu_used_gb") or 0) for r in reports) or None,
@@ -1393,11 +1393,23 @@ def cmd_decline(a, m: Mission):
     out("no record is kept for this work. `perfctl start` opens one at any time.", a.json)
 
 
+def _unread(inv: dict) -> bool:
+    return (inv.get("accelerator") or {}).get("status") == "present_unusable"
+
+
+def _the_job(m: Mission, inv: dict) -> dict | None:
+    """With a GPU that cannot be used: what holds for this mission's own job, or for whatever comes next when a person approved the CPU. None: no job is known yet."""
+    recipe = read_json(m.root / "recipes" / "main.json") if m.exists() else None
+    if not _unread(inv) or not (recipe or preflight.fallback_approval(m)):
+        return None
+    return preflight.without_the_gpu(m, recipe or {}, inv["accelerator"], m.root / "recipes" / str((recipe or {}).get("cwd") or "."))
+
+
 def cmd_doctor(a, m: Mission):
     from aiperf import doctor
     inv = hwprobe.probe()
     write_json(preflight.inventory_path(m), inv)
-    res = doctor.run(inv, python=a.python)
+    res = doctor.run(inv, python=a.python, job=_the_job(m, inv))
     out(res if a.json else doctor.render(res), a.json)
     if not res["ok"]:
         sys.exit(4)
@@ -1839,7 +1851,10 @@ def cmd_inventory(a, m: Mission):
         print(f"model: {det['type'] or 'unknown'} ({det['confidence']} confidence from static evidence; "
               f"used only when declared in workload.json or the model_types flag is on)")
         print(f"\nwritten: {preflight.inventory_path(m)}" + (f" and {modeltypes.model_path(m).name}" if m.exists() else ""))
-    if any(f["severity"] == "block" for f in inv["findings"]):
+    job = _the_job(m, inv)
+    if job and job["ok"]:
+        print(f"perfctl: {job['why']}", file=sys.stderr)
+    if any(f["severity"] == "block" and not (f["code"] == "GPU_PRESENT_UNUSABLE" and job and job["ok"]) for f in inv["findings"]):
         sys.exit(4)
 
 
@@ -2077,7 +2092,7 @@ def _in_record(argv: list, m: Mission) -> None:
         sys.exit(f"perfctl {name}: this machine has a GPU: say --device gpu or --device cpu before --")
     memory = float(opt.get("memory-gb") or max(round((inv.get("memory") or {}).get("available_gb", 2) * 0.5, 1), 0.5))
     limits = {"memory_gb": memory, "cpus": None, **({"vram_gb": float(opt["vram-gb"])} if opt.get("vram-gb") else {})}
-    pf = preflight.check(m, {"device": opt.get("device") or "cpu", "limits": limits, "ports": [], "command": run})
+    pf = preflight.check(m, {"device": opt.get("device") or "cpu", "limits": limits, "ports": [], "command": run, **({} if opt.get("device") else {"device_from": "inventory"})})
     if not pf["ok"]:
         sys.exit(f"perfctl {name}: refused:\n  - " + "\n  - ".join(pf["failures"]))
 
@@ -2216,6 +2231,7 @@ def cmd_profile(a, m):
     a.memory_gb = a.memory_gb if a.memory_gb is not None else rlimits.get("memory_gb")
     a.vram_gb = a.vram_gb if a.vram_gb is not None else rlimits.get("vram_gb")
     a.cpus = a.cpus if a.cpus is not None else rlimits.get("cpus")
+    where = {"device_from": recipe["device_from"]} if recipe.get("device_from") and not a.device else {}
     a.device = a.device or recipe.get("device")
     a.timeout = a.timeout if a.timeout is not None else recipe.get("timeout_s")
     if a.memory_gb is None or a.device is None:
@@ -2236,7 +2252,7 @@ def cmd_profile(a, m):
     limits = {"memory_gb": a.memory_gb, "cpus": a.cpus}
     if a.vram_gb is not None:
         limits["vram_gb"] = a.vram_gb
-    where = {"cwd": recipe.get("cwd", ".")} if recipe else {}
+    where = {**where, "cwd": recipe.get("cwd", ".")} if recipe else {}
     if recipe:
         limits = dict(rlimits, **{k: v for k, v in limits.items() if v is not None})
     pf = preflight.check(m, dict({"device": a.device, "limits": limits, "ports": recipe.get("ports") or [], "command": full}, **where),
@@ -2624,15 +2640,20 @@ def _start(a, m: Mission):
     unused = old.get("mode") == "light" and (not m.baseline() or unguarded) and not m.ledger() and not m.switches().get("paused")  # nothing is measured, so a better goal may replace it; another goal has to be confirmed again
     if m.exists() and unused and m.baseline():
         m.set_status(read_json(m.mission_path), "stopped")
-        m.archive()
+        m.archive(same_work=True)
         old = {}
     if m.exists() and not unused and (old.get("confirmed_by_user") or old.get("status") != "draft" or m.baseline()):
         sys.exit(f"perfctl: a mission is open here already: {old.get('title')!r}. Run `perfctl next`")
     inv = hwprobe.probe()
-    checks = doctor.run(inv)
+    if unread := _unread(inv):
+        a.device = a.device or ("cpu" if a.goes_on else None)
+    job = preflight.without_the_gpu(m, {"device": a.device, "command": a.run, **({"device_from": "record"} if a.goes_on else {})}, inv["accelerator"],
+                                    snapshot.project(m) / (a.cwd or ".")) if unread else None
+    checks = doctor.run(inv, job=job)
     if not checks["ok"]:
         print(doctor.render(checks))
-        sys.exit("perfctl: this machine failed the check, so nothing may run. Show the user the FAIL lines and their fixes")
+        sys.exit("perfctl: this machine failed the check, so nothing may run. Show the user the FAIL lines and their fixes"
+                 + (f". {job['why']}. {job['fix']}" if a.goes_on and job and not job["ok"] else ""))  # `finish` shows only this line
     itself = None if a.metric or a.system or a.guard or a.target is not None or a.output != outputs.PRINTED else light.measures_itself(shlex.split(a.run), snapshot.project(m))
     if itself:
         itself = None if itself == "wall_seconds" else itself
@@ -2644,6 +2665,8 @@ def _start(a, m: Mission):
     a.better = a.better or ("higher" if by_name else "lower")
     slo, guards = _light_goal(a)
     recipe = recipes.light(a, slo, guards, inv, snapshot.project(m))
+    if unread and a.goes_on:
+        recipe["device_from"] = "record"  # nobody was asked: the comparison repeats a command that ran here
     bad = [*goal_problems({"slo": slo, "guards": guards}), *(f"{x} (here: --pass-env NAME)" for x in jobenv.problems(recipe))]
     if bad:  # before anything is written: the open mission and the user's yes to it stay
         sys.exit("perfctl: " + "; ".join(bad))
@@ -2693,7 +2716,7 @@ def _start(a, m: Mission):
              "command instead: `start` again with --metric wall_seconds"} if itself else {}),
          **({"its_own_time": f"the command's script seems to print a field `{own}`. If that is the time of the program's own work, run `start` again with --metric {own} (and --unit) before anything else: now the whole "
              "command is timed, with the start of a container or an interpreter in it"} if own else {}),
-         "mission": str(m.root), "goal": goal, **({"more_is_better": f"taken from the name {a.metric}. If less is better: `start` again with --better lower"} if by_name else {}), **({"tried_here_before": past} if past else {}), **({"what_changed_then": f"read this before the first change: {', '.join(told)}"} if (told := light.earlier_records(m)) else {}), **({"cpu_limit": cpus} if cpus else {}), "must_hold": same + [f"it still does this work: {k}" for k in a.keep] + [f"{g['name']} {g['kind']} {g['limit']:g}" for g in guards], "recipe": str(path),
+         "mission": str(m.root), "goal": goal, **({"without_the_gpu": f"{job['why']}. Tell the user"} if job else {}), **({"more_is_better": f"taken from the name {a.metric}. If less is better: `start` again with --better lower"} if by_name else {}), **({"tried_here_before": past} if past else {}), **({"what_changed_then": f"read this before the first change: {', '.join(told)}"} if (told := light.earlier_records(m)) else {}), **({"cpu_limit": cpus} if cpus else {}), "must_hold": same + [f"it still does this work: {k}" for k in a.keep] + [f"{g['name']} {g['kind']} {g['limit']:g}" for g in guards], "recipe": str(path),
          "limits": dict(recipe["limits"], device=recipe["device"]), **({"not_given_to_the_program": f"{', '.join(unseen)}: set in this shell and named in the project's code. If the program needs one, "
              "add its name to pass_env in the recipe before `perfctl measure`; the value is not stored"} if unseen else {}), **({"fix_before_measuring": pf["failures"]} if pf["failures"] else {}),
          **({"confirmed": "the user has confirmed this goal", "next": "`perfctl measure`"} if sure else {
@@ -3363,7 +3386,7 @@ def cmd_time(a, m: Mission):
     if not cmd:
         sys.exit("perfctl: give the command after --: perfctl time -- python3 /tmp/scratch/app_with_timers.py")
     main_recipe = load(str(m.root / "recipes" / "main.json"))
-    pf = preflight.check(m, {**{k: main_recipe[k] for k in ("device", "limits", "ports") if k in main_recipe}, "command": cmd})
+    pf = preflight.check(m, {**{k: main_recipe[k] for k in ("device", "device_from", "limits", "ports") if k in main_recipe}, "command": cmd})
     for w in pf["warnings"]:
         print(f"perfctl: preflight warning: {w}", file=sys.stderr)
     if not pf["ok"]:
@@ -3675,7 +3698,7 @@ def cmd_finish(a, m: Mission):
     try:
         trace.give_way(m, "`perfctl finish` compares its versions in a mission of their own")
         trace.put(m, d, 0, leave)
-        _step(m, "start", goal[:200], "--run", cmd, "--output", a.output or trace.result_file(d, cmd) or outputs.PRINTED, "--keep", "all the work that the original program did", "--cwd", where, *target,
+        _step(m, "start", goal[:200], "--run", cmd, "--output", a.output or trace.result_file(d, cmd) or outputs.PRINTED, "--keep", "all the work that the original program did", "--cwd", where, "--goes-on", *target,
               *[x for k in ("compare", "rtol", "metric", "unit", "better") if getattr(a, k) is not None for x in (f"--{k}", str(getattr(a, k)))], *[x for g in a.guard or [] for x in ("--guard", g)])
         write_json(m.mission_path, dict(read_json(m.mission_path), trace=d.name))
         if a.build and a.build != "none":
@@ -3789,10 +3812,12 @@ def cmd_session(a, m):
 
 
 def cmd_approve_fallback(a, m: Mission):
+    """Also before a mission is open: `start` and `guard` stop at a GPU that cannot be used, and this is the way out that they name."""
     path = m.root / "approvals" / f"fallback-{a.to}.json"
-    row = {"fallback_to": a.to, "approved_by": a.by, "reason": a.reason, "approved_at": now_iso(), "revoked": False}
+    waits = not m.exists() or m.status() in ("done", "stopped")
+    row = {"fallback_to": a.to, "approved_by": a.by, "reason": a.reason, "approved_at": now_iso(), "revoked": False, **({"for_the_next_mission": True} if m.exists() and waits else {})}
     write_json(path, row)
-    out(row, True)
+    out(dict(row, project=str(m.root.resolve().parent), holds_for="the next mission in this project" if waits else "this mission"), True)
 
 
 def cmd_check_live(a, m):
@@ -4020,7 +4045,7 @@ def main(argv=None):
     s.add_argument("--target", type=float); s.add_argument("--ratio", type=float, help="target as a share of today's value (default 0.5)")
     s.add_argument("--guard", action="append", metavar="NAME=KIND:LIMIT", help="another printed field that must hold, such as errors=max:0")
     s.add_argument("--device", choices=["gpu", "tpu", "cpu"]); s.add_argument("--memory-gb", type=float); s.add_argument("--vram-gb", type=float)
-    s.add_argument("--port", type=int, action="append"); s.add_argument("--timeout", type=float, default=1800); s.add_argument("--cwd", help=argparse.SUPPRESS); s.add_argument("--keep", action="append", metavar="WORK", help="work the program must go on doing, in the user's words; repeat for more")
+    s.add_argument("--port", type=int, action="append"); s.add_argument("--timeout", type=float, default=1800); s.add_argument("--cwd", help=argparse.SUPPRESS); s.add_argument("--goes-on", action="store_true", help=argparse.SUPPRESS); s.add_argument("--keep", action="append", metavar="WORK", help="work the program must go on doing, in the user's words; repeat for more")
     s.add_argument("--pass-env", action="append", metavar="NAME", help="a variable of this shell the program needs, such as DATABASE_URL or HF_TOKEN; its value is not stored"); s.set_defaults(f=cmd_start)
     s = sub.add_parser("check", help="light mission: time the program as it is now, compare its answer, keep it or put the best version back")
     s.add_argument("change", help="what you changed and why it should help, in one line")
@@ -4153,7 +4178,7 @@ def main(argv=None):
     COMMAND = COMMAND or a.cmd  # the command that was typed, not the steps it runs
     tools.add_to_path()
     m = trace.where(Mission(Path(a.perf_dir) if a.perf_dir else None), bool(a.perf_dir))
-    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "goodput", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "takeaways", "skill", "agent", "how", "allow-live-load", "decline") and not m.exists():
+    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "goodput", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "takeaways", "skill", "agent", "how", "allow-live-load", "decline", "approve-fallback") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     try:
         if (m.root / integrity.INTENT).exists() and a.cmd != "verify":

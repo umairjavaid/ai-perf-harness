@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+- **A CPU job no longer stops at a GPU that cannot be read** (D-044, tested with simulated machines only). `perfctl start`, `guard`, the commands of `/perf` and its closing comparison refused every job when a GPU was present and `nvidia-smi` failed, also with `--device cpu`. Now a job stated to need only the CPU runs, unless its code names a GPU; the start, each run and the report say that no GPU was measured. A program that may use the GPU still stops, and so does one of which nobody said which it is.
+- **`perfctl approve-fallback` works before a mission is open**, when `start` and `guard` first name it, and the message shows it as a whole command. It holds for one mission: the open one, or the next.
+- The message for a failing `nvidia-smi` also names a sandbox that hides the GPU, as Codex's can.
+
 ### Added
 - **Codex and Cursor, per project** (D-043, [CLIENTS.md](docs/CLIENTS.md)): `scripts/install_client.py` copies the engine, skills and roles into a project and registers the same refusals as in Claude Code through each client's own hooks. Light route only. Tested with the real Codex client and a stand-in model; not tested in Cursor.
 - `perfctl start` and `close` no longer crash where `~/.aiperf` cannot be written, as in Codex's sandbox. `close` writes its report and notes that nothing was saved for other missions.

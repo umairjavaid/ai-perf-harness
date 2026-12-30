@@ -1,8 +1,8 @@
 """Preflight: list every known failure point before a recipe runs, and refuse if any is blocking.
 
 Checked, in order: a fresh hardware inventory for this boot; the accelerator decision (a GPU that
-is present but unusable blocks unless a human approved a CPU fallback); the recipe's declared
-device; its declared peak memory against the guard budget; disk for downloads and caches; ports
+is present but cannot be used stops every job that uses it, or may use it, unless a human approved
+the CPU; see `without_the_gpu`); the recipe's declared device; its declared peak memory against the guard budget; disk for downloads and caches; ports
 it will bind; and that its command exists.
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ import socket
 import time
 from pathlib import Path
 
-from . import guard, hwprobe, jobenv, livecheck, platforms
+from . import gpuprofile, guard, hwprobe, jobenv, livecheck, platforms
 from .state import Mission, read_json
 
 INVENTORY_MAX_AGE_S = 24 * 3600
@@ -42,6 +42,33 @@ def fallback_approval(m: Mission) -> dict | None:
         if not a.get("revoked"):
             return dict(a, file=str(p))
     return None
+
+
+def without_the_gpu(m: Mission, recipe: dict, acc: dict, base: Path | None = None) -> dict:
+    """May this job run while the machine has a GPU (or another accelerator) that cannot be used? {ok, why, fix}.
+
+    Yes when a person approved the CPU, or when the job is stated to be a CPU job (`--device cpu`, or "device": "cpu" in a recipe) and nothing in its code names a GPU. A device that
+    perfctl only read from the inventory states nothing: this is where a GPU program would quietly run on the CPU (D-044)."""
+    top, device, what = m.root.resolve().parent, recipe.get("device"), acc.get("summary") or "a GPU is present but cannot be used"
+    repair = acc.get("repair") or acc.get("fix") or "Repair its driver"
+    decide = f"a person decides that: `{hwprobe.approve_command(m.root)}`"
+    fb = fallback_approval(m)
+    if fb:
+        return {"ok": True, "why": f"running on CPU although a GPU is present: approved by {fb.get('approved_by')} ({fb.get('reason')})"}
+    if device == "edge":
+        return {"ok": True, "why": f"{what}. The job runs on the edge device, not here"}
+    if device in ("gpu", "tpu"):
+        return {"ok": False, "why": what, "fix": f"{repair}. To run it on the CPU instead, {decide}. Then start it again with `--device cpu`"}
+    if device != "cpu" or recipe.get("device_from") == "inventory":
+        return {"ok": False, "why": f"{what}. Nobody said whether this program uses the GPU",
+                "fix": "If it does not, say so with `--device cpu`, before `--` where the command has one (in a recipe: \"device\": \"cpu\", without \"device_from\"). "
+                       f"If it does: {repair[0].lower()}{repair[1:]}. To run it on the CPU all the same, {decide}"}
+    sign = gpuprofile.sign_of_a_gpu(top, base or Path.cwd(), recipe.get("command") or "")
+    if sign:
+        return {"ok": False, "why": f"{what}. The job is stated to need only the CPU, but {sign}, so it may be a GPU program that would quietly run on the CPU",
+                "fix": f"{repair}. To run it on the CPU all the same, {decide}"}
+    how = "its command had run here already" if recipe.get("device_from") == "record" else "it is stated to need only the CPU"
+    return {"ok": True, "why": f"{what}. This job runs without it: {how}, and nothing in its code names a GPU"}
 
 
 def _port_free(port: int) -> bool:
@@ -146,22 +173,21 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
         fails.append("recipe must declare \"device\": \"gpu\" | \"tpu\" | \"edge\" | \"cpu\" | \"any\" (decided from the inventory, never assumed)")
     if device == "edge":
         _edge_checks(m, fails, warns)
-    fb = fallback_approval(m) if m.exists() else None
-    if acc.get("status") == "present_unusable" and not fb:
-        fails.append(f"{acc.get('summary')}. {acc.get('fix', '')}".strip())
+    gpu = None
+    if acc.get("status") == "present_unusable":
+        gpu = without_the_gpu(m, recipe, acc, recipe_path.parent / recipe.get("cwd", ".") if recipe_path else None)
+        (warns if gpu["ok"] else fails).append(gpu["why"] + (f". {gpu['fix']}" if gpu.get("fix") else ""))
     if device == "gpu" and (inv.get("power") or {}).get("on_battery"):
         fails.append("the machine is on battery: a GPU job would be throttled and could drain it mid-run. Plug in the charger and "
                      "re-run `perfctl inventory`" + (". A program that does not use the GPU: `perfctl start` again with --device cpu" if recipe.get("device_from") else ""))
     if device == "gpu" and acc.get("status") != "usable":
-        fails.append(f"recipe needs a GPU but the accelerator status is '{acc.get('status')}'")
+        fails.append(f"recipe needs a GPU but the accelerator status is '{acc.get('status')}'" + (". A person approved the CPU: start it again with `--device cpu`" if acc.get("status") == "present_unusable" and fallback_approval(m) else ""))
     elif device == "gpu" and acc.get("kind") == "tpu":
         fails.append("recipe declares device gpu but this machine's accelerator is a TPU: declare \"device\": \"tpu\"")
     if device == "tpu" and (acc.get("status") != "usable" or acc.get("kind") != "tpu"):
         fails.append(f"recipe needs a TPU but the accelerator is '{acc.get('kind')}' with status '{acc.get('status')}'")
     if device in ("cpu", "any") and acc.get("status") == "usable":
         warns.append(f"a usable accelerator ({acc.get('summary')}) exists but this recipe may run on CPU: confirm that is intended")
-    if acc.get("status") == "present_unusable" and fb:
-        warns.append(f"running on CPU although a GPU is present: approved by {fb.get('approved_by')} ({fb.get('reason')})")
     for f in inv.get("findings", []):
         if f["severity"] == "block" and f["code"] != "GPU_PRESENT_UNUSABLE":
             fails.append(f"{f['code']}: {f['message']}")
@@ -240,4 +266,4 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
             if ev:
                 b["vram"] = ev  # the watchdog then reads the device's temperature once a second
     return {"ok": not fails, "failures": fails, "warnings": warns, "budget": b, "vram": vram,
-            "accelerator": acc.get("status"), "device": device}
+            "accelerator": acc.get("status"), "device": device, **({"without_the_gpu": gpu["why"]} if gpu else {})}

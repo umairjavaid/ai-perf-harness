@@ -211,7 +211,7 @@ These rules are code in `perfctl` and the hooks, not advice in a prompt. "Team" 
 | **The machine is safe** | | | |
 | The hardware is studied and each run checked before it starts: memory, disk, ports, device, battery | yes | yes | `perfctl inventory` and `preflight` |
 | Model servers, training and profilers run only with limits on memory, and on GPU memory and temperature | yes | yes | `pre_bash` hook and the resource guard |
-| A GPU that is present but unusable stops the work; it does not fall back to the CPU quietly | yes | yes | `preflight` |
+| When a GPU is present and cannot be used, a program that may need it stops and never runs on the CPU quietly; a CPU job goes on | yes | yes | `preflight` |
 | **The method of the team** | | | |
 | Every change has a contract: one change, its predicted effect, what must hold, how to undo it | no | yes | `post_write` hook and `perfctl contract check` |
 | Diagnosis, planning and verification are done by separate agents | no | yes | `perfctl verdict` refuses without their answers |

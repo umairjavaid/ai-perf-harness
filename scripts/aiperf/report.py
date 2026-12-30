@@ -170,6 +170,8 @@ def build(m: Mission) -> str:
         L.append("- **Goal never confirmed**: the user did not confirm this goal, so it is Claude's reading of the request. To confirm it: `perfctl confirm-slo --by <name>`.")
     if mi.get("mode") == "light" and mi.get("confirmed_by_user"):
         L.append(f"- **Goal**: {light.confirmed(m).split(';')[0]}.")
+    if first and (gpu := (read_json(Path(first.get("source_run") or m.root / "none"), {}) or {}).get("without_the_gpu")):
+        L.append(f"- **Not measured on a GPU**: {gpu}.")
     alone = read_jsonl(m.root / attended.LOG)
     if alone:
         L.append(f"- **Run without a person approving commands** ({', '.join(sorted({r['mode'] for r in alone}))} mode, switched on with {attended.SWITCH}).")
