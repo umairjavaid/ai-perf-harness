@@ -20,7 +20,8 @@ To see that it works, ask the agent to run `sudo true`. The refusal starts with 
 | | Codex | Cursor |
 | --- | --- | --- |
 | Refusals, skills, `AGENTS.md` and the specialist are picked up | Tested with the real client (0.180.0) and a stand-in model | **Not tested in Cursor.** Built from its documentation; the hook commands are tested with made-up events |
-| A whole mission with a real model | **Not validated** | **Not validated** |
+| A light mission from `start` to `close` | Scripted commands in the real client's sandbox | **Not tested** |
+| A mission with a real model | **Not validated** | **Not validated** |
 
 ## Installed files
 
@@ -39,7 +40,7 @@ In Codex ask for the `aiperf-perf` skill, in Cursor use `/perf`.
 
 The **light route**: one agent, and `perfctl start`, `measure`, `time`, `check` and `close` judge each version (`python3 .aiperf/runtime/scripts/perfctl.py how` prints the steps). You run the `confirm-slo` line yourself, in a terminal of your own.
 
-Not supported: the team routes (`/perf-mission`, `/perf-team`), and the record that code keeps by itself after `/perf` in Claude Code. Both need events that only the Claude Code hooks handle.
+Not supported: the team routes (`/perf-mission`, `/perf-team`), and the record that code keeps by itself after `/perf` in Claude Code. Both need events that only the Claude Code hooks handle. In Codex's sandbox perfctl cannot write `~/.aiperf`, so what one mission learned does not reach the next.
 
 ## The safety check
 

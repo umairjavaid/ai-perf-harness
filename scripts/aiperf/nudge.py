@@ -4,6 +4,7 @@ Real sessions read /perf and then worked with the system's own commands from sta
 that is read once does not change that; the exact next command beside a result may."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -315,7 +316,8 @@ def guide_before(m: Mission) -> str | None:
     """The guide that was opened here in the last hour, once."""
     p = _guides(m.root.parent)
     doc = read_json(p) or {}
-    p.unlink(missing_ok=True)
+    with contextlib.suppress(OSError):  # Codex lets a command write in the project only
+        p.unlink(missing_ok=True)
     return doc.get("guide") if time.time() - float(doc.get("at") or 0) < 3600 else None
 
 

@@ -1,5 +1,8 @@
 """Project-local Codex and Cursor installation, and the safety check that it registers in both clients."""
+import contextlib
+import errno
 import importlib.util
+import io
 import json
 import os
 import re
@@ -172,6 +175,26 @@ class CutShortTest(Installed):
             installer.update(self.project, "codex")
         installer.update(self.project, "codex", uninstall=True)
         self.assertEqual(mine.read_text(), "my edits")
+
+
+class SandboxTest(Installed):
+    """Codex lets a command write in the project and /tmp only. `start` and `close` stopped there on the shared folder ~/.aiperf (seen in Codex 0.180.0)."""
+
+    def test_the_mission_goes_on_without_the_shared_folder(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from aiperf import memory, nudge
+        from aiperf.state import Mission
+        m = Mission(self.project / ".perf")
+        full = OSError(errno.EROFS, "Read-only file system")
+        with mock.patch.dict(os.environ, {"AIPERF_MEMORY_DIR": str(self.project / "store")}):
+            nudge.guide_opened(m, "slow-kernel")
+            with mock.patch.object(Path, "unlink", side_effect=full):
+                self.assertEqual(nudge.guide_before(m), "slow-kernel")
+            with mock.patch.object(memory, "_alone", side_effect=full), contextlib.redirect_stderr(io.StringIO()) as said:
+                self.assertEqual(memory.promote(m)["added"], 0)
+            self.assertIn("cannot be written", said.getvalue())
+            with mock.patch.object(memory, "_alone", side_effect=OSError(errno.ENOSPC, "No space left")), self.assertRaises(OSError):
+                memory.promote(m)
 
 
 class HooksFileTest(Installed):

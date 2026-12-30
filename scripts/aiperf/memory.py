@@ -5,11 +5,13 @@ the next proposal, not evidence: it still needs its own contract and its own bef
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 import re
 import shlex
+import sys
 from pathlib import Path
 
 from . import integrity, redact
@@ -71,8 +73,15 @@ def line(e: dict) -> str:
 
 def promote(m: Mission, include_untraced: bool = False) -> dict:
     """Copy this mission's judged iterations into the store. Safe to repeat."""
-    with _alone(store_path()):
-        return _promote(m, include_untraced)
+    try:
+        with _alone(store_path()):
+            return _promote(m, include_untraced)
+    except OSError as e:  # Codex lets a command write in the project only. The mission and its report are whole without the shared store
+        if e.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
+            raise
+        why = f"{store_path().parent} cannot be written here, so other missions will not know what was tried in this one"
+        print(f"perfctl: note: {why}", file=sys.stderr)
+        return {"store": str(store_path()), "mission_id": mission_id(m), "added": 0, "updated": 0, "skipped_untraced": [], "not_saved": why}
 
 
 def _promote(m: Mission, include_untraced: bool) -> dict:
