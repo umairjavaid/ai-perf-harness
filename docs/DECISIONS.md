@@ -2,6 +2,45 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-042 Every practice of the book comes up when and where a job needs it, and only then (in a draft on top of D-041, 2026-12-30)
+
+**Class.** Open source core: it is how one job is done and explained.
+
+**Problem.** The owner's definition of ready is that the harness uses all the best practices of the book when and where they are needed. A check of PR 50 and D-041 together, with ten whole jobs on stand-ins, found places where the right practice did not come up and others where a wrong one did. A plain CPU program was offered guides about GPUs and stragglers. A vLLM service was not taken for a service, so slow requests were not looked for. The footer of the GPU profile ("a sample of at most 20 s") was read as the largest part, and a profile with one kernel did not count as a split, so the first change of a GPU program was asked again for a split that it had. An out-of-memory error, a straggler or a compiler message printed after the first split brought no checks of their own. `ncu --set full` was taken for a change of the system. Nsight Compute without the right to read the counters was not explained. Fifteen tips of the appendix were only in guides.
+
+**Decision.**
+- **What fits the kind of job.** Guides come only where they can be about the job: none about GPUs for a program that names no GPU or AI library, none about several GPUs for one, none about requests for a program that serves none. On a system reached through commands the program is not here, so only what the words say excludes a guide. The best guide for the part and the best for the user's words come first; the user's words may name a failure or a regression.
+- **An ordinary program hears nothing about GPUs**: not in the questions, the report or the list of layers. The 16 steps and the nine practices still get their states.
+- **The GPU profile fills `goodput` and `split`**, also with a single kernel, and its own footer is no part.
+- **Signs of a field.** An out-of-memory error, a compiler that starts again or a slow rank in the user's words point to memory, compiling or waiting when the name of the part says nothing, and a later output of a tool brings its own field. The words for a service include its engine.
+- **Counters that may not be read** are quoted once, with the driver setting that only an administrator changes and that needs the user's yes, and the work goes on without them. The report says that the counters were not read.
+- **The machine** also shows a hot GPU, error correction off on a data-centre GPU, inactive NVLink, a small MTU on a fast card and swap in use, each only for the field it belongs to.
+- **Every line has a way in.** Thirteen checklist items give fourteen tips of the appendix a way into a job; A.21 (designs that can grow) stays in its guide with the reason. Against the PDF, the list missed one takeaway of chapter 8 (FLOPS of the PyTorch profiler are a formula, not counters), now 8.8, and A.139 (scaling fused into the operation) is no longer left out.
+
+**Trade-offs.** Still found by words: an unusual name of a part, a goal in other words or an engine that is not named brings nothing. The tests check that each line can come up with its own field and sign and stays away without; whether Claude uses what is shown well is not tested.
+
+**Status.** Implemented. Tested by script only: no session with Claude, no GPU, no several GPUs, no Kubernetes.
+
+## D-041 The practices behind the book's key takeaways are checked in every job (in a draft on top of D-040, 2026-12-30)
+
+**Class.** Open source core: it is how one job is done and explained.
+
+**Problem.** The owner asked to read the key takeaways of all 20 chapters again and to enforce the practices in them. Most name a technique for one kind of work, and stay in the guides, because a technique forced on every job is wrong for most. The others say how to work, and come back in chapter after chapter. The steps of D-040 cover the most frequent ones (measure, split, largest first, reason, all layers, software first, small gains, sources). Eight had no check on `/perf`: what limits the part, measuring that part again after the change, a quiet fallback to a slow path, accuracy after lower precision, a clock that waits for the GPU, slow requests and not only the average, the built-in version before an own kernel, and communication and the slowest GPU.
+
+**Decision.**
+- **Practices with the states of the steps** (`spec/practices.json`, `aiperf/practices.py`, flag `practices`, on by the owner's request). Code decides which apply. The report and `perfctl steps` show the state. The 16 steps and `steps.jsonl` stay as they are.
+- **What to know, never what to do.** No practice names a fix or refuses a step.
+- **No new moment to ask.** `limit` comes with the question before the first change, if there is one. At the end a practice that applies and is missing is asked for in the one question of D-040. That question now also comes when only a practice is missing, except for `limit` and `confirmed`.
+- **A message about a slower path is told at once**, once each, because everything measured on that path may be about the wrong thing. The list holds messages that tools print, and those about a GPU count only where a GPU is part of the job.
+
+- **Each takeaway on its own line.** The owner tested a first version, which grouped the takeaways, with those of chapter 3, and most were in guides that nobody opens. So all 162 of the chapters and the 180 tips of the appendix stand one by one in `spec/takeaways.json`, each with what brings it into a job; a test fails when one has nothing.
+- **One mechanism for the rest, not one rule each.** On GPU and AI jobs, `aiperf/settings.py` reads the machine once and maps the name of the largest part to fields (data, copy, network, kernel, decode and so on). It shows the findings and the checklist items that belong there. An item can need a sign in what was said or printed: bank conflicts come up when a profiler reports them. At most four at a time and three times in a job, with the guides, so there is no new message. What the code already sets is left out.
+- **A check is not a change.** Items that alter the machine, the service or the answers say that they need the user's yes. The ninth practice, `checks`, holds what became of each, and is asked for at the end if Claude did not say it.
+
+**Trade-offs.** What applies is found by words, so an unusual name is missed and a common one may match by chance; the report says so. A practice can cost one more answer at the end of a job with lower precision, a service, an own kernel or several GPUs. `timing` sees that a line waits for the GPU, not that it stands in the right place. That the measured part is measured again is shown, and asked for only beside something else, because a second profile costs time.
+
+**Status.** Implemented. Tested by script only: no model session and no GPU. It needs a round with and without the flag before a claim about its use. `AIPERF_FLAG_PRACTICES=off` switches it off.
+
 ## D-040 The record is the engineer's proof, and every job goes through the same steps (in the draft, 2026-12-29)
 
 **Class.** Open source core: it is how one job is done, explained and repeated. Loops that run unattended, a protected record and learning across jobs are not part of it and are not built here.

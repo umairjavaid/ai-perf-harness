@@ -21,7 +21,7 @@ KINDS = {"time": re.compile(r"^(?:ns|us|µs|ms|s|secs?|seconds?|milliseconds?|mi
 _THINGS = r"(?:tok(?:en)?s?|reqs?|requests?|items|images|imgs?|samples|steps|its?|frames|rows|[kmg]i?b)"  # `step_s` is a time
 RATE_NAME = re.compile(rf"(?:^|[_.]){_THINGS}_s(?:ec)?$|(?:^|[_.])(?:per_s(?:ec(?:ond)?)?|throughput|goodput|tps|rps|qps|iops|fps|[kmg]bps|bandwidth)(?:[_.]|$)", re.I)
 TIME_NAME = re.compile(r"(?:^|[_.])(?:ns|us|ms|s|secs?|seconds?|latency|lat|ttft|tpot|itl|time|duration)(?:[_.]|$)", re.I)
-SAME = [(r"time[ _-]to[ _-](?:the[ _-])?first[ _-]token", "ttft"), (r"(?:inter|between)[ _-]tokens?(?:[ _-]latency)?", "itl"), (r"time[ _-]per[ _-](?:output[ _-])?token", "tpot"),
+SAME = [(r"time[ _-]to[ _-](?:the[ _-])?first[ _-]token", "ttft"), (r"\bfirst[ _-]tokens?\b", "ttft"), (r"(?:inter|between)[ _-]tokens?(?:[ _-]latency)?", "itl"), (r"time[ _-]per[ _-](?:output[ _-])?token", "tpot"),
         (r"\b(\d\d)(?:th|st|nd|rd)[ _-]percentile\b", r"p\1"), (r"\bpercentile[ _-](\d\d)\b", r"p\1"), (r"\bmedian\b", "p50"), (r"\bq(?:uerie|uery|p)s?\b", "req s"), (r"\brps\b", "req s"), (r"\btps\b", "tok s"),
         (r"\b(?:error|failure|drop|timeout|success)s?[ _-]rates?\b", lambda m: re.split(r"[ _-]", m.group())[0])]
 WORD = {"tokens": "tok", "token": "tok", "toks": "tok", "requests": "req", "request": "req", "reqs": "req", "seconds": "s", "second": "s", "sec": "s", "secs": "s", "milliseconds": "ms", "millisecond": "ms",

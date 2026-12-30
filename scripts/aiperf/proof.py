@@ -11,7 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import fields, figures, nudge, shellwrite, snapshot
+from . import fields, figures, flags, nudge, shellwrite, snapshot
 from .redact import GONE, likely
 from .state import Mission, append_jsonl, read_json, read_jsonl, write_json
 
@@ -119,7 +119,7 @@ def reason(d: Path, data: dict, state: tuple[int, int], kind: str, what: str, la
         write_json(d / "why-asked.json", [*asked, me])
         return ("aiperf: before this change, " + (f"the record still lacks: {first}. Measure it now if a command can, since after the change it is too late, and otherwise write such a line with the reason why it could not be measured or does not apply. " if first else "")
                 + ("No reason for the change is on record either, and one that is written after the result proves nothing" if first else "the record lacks the reason, and one that is written after the result proves nothing") * silent
-                + (". Say in one or two sentences which measured part it goes after and how large that is, why it comes before the others, and what you leave for later. " if silent else "") + NOTHING_RAN)
+                + (". Say in one or two sentences which measured part it goes after and how large that is, " + "what limits it (computing, memory, data, network, waiting or overhead), " * flags.on("practices") + "why it comes before the others, and what you leave for later. " if silent else "") + NOTHING_RAN)
     text = likely("\n".join(texts[-3:]))[-1500:] if texts else None
     words = next((likely(t)[-600:] for k, t in reversed(new) if k == "text" and len(t.split()) >= 8), None) if not text else None
     if same and not text:
@@ -148,7 +148,7 @@ def late(d: Path, data: dict, state: tuple[int, int], what: str) -> None:
 # ---- sizes
 
 NO_PART = re.compile(r"(?:^|_)(?:ttft|tpot|itl|e2e|p\d\d\w*|max|min|std\w*|mdev|stdev|variance|largest|longest|smallest|worst|best|peak|any|time_to\w*|time_per\w*|warm_?up\w*|start_?up\w*|boot|cold_start|hits?|miss\w*|rate|ratio|util\w*|usage|used|accura\w*|"
-                     r"errors?|fail\w*|loss|efficien\w*|score|match|speed_?up|duration|elapsed|total|wall|took|real|uptime|trials?|interval|timeout|deadline|target|limit|gain\w*|vs|faster|slower|change[sd]?|confidence|free|available|progress|done|more|within|than|the|is|are|was|about|under|below|above|over|must|should|until|ready|(?:step|iteration|epoch|total|run)_time)(?:_|$)", re.I)  # no part of one whole
+                     r"errors?|fail\w*|loss|efficien\w*|score|match|speed_?up|duration|elapsed|total|wall|took|real|uptime|trials?|interval|timeout|deadline|target|limit|gain\w*|vs|faster|slower|change[sd]?|confidence|free|available|progress|done|more|within|than|the|is|are|was|about|under|below|above|over|must|should|until|ready|at_most|at_least|up_to|(?:step|iteration|epoch|total|run)_time)(?:_|$)", re.I)  # no part of one whole
 MEMORY = re.compile(r"(?:^|_)(?:mem|memory|ram|vram|rss|disk|swap|cache|cpu|gpu|sm)$", re.I)  # a share of these is mostly how full or busy they are
 A_WHOLE = {"step", "iteration", "iter", "epoch", "request", "batch", "job", "query", "call", "user", "sy", "sys", "id", "wa", "st", "ni", "hi", "si", "us"}  # alone: the whole itself, or a column of top and vmstat
 CODE = re.compile(r"\.so\b|::|\.py\b|\w\(|\[[.k]\]")  # names of functions, which any word may be part of
@@ -404,7 +404,20 @@ def parts(text: str, values: dict, metric: str | None) -> list[dict]:
     if sum(shares) > 110:  # more than one whole: how busy or full several things are
         rows = [x for x in rows if "s" in x or x["name"] not in values]
     rows = once(rows)
+    rows = without_the_sum(rows)
     return order(rows, whole[1] if whole[0] == "time" else None)[:15] if len(rows) > 1 else rows
+
+
+NO_WHOLE = re.compile(r"(?:^|_)(?:total|wall|elapsed|working)(?:_|$)", re.I)  # the name of a whole, not of a part
+WHOLE_NAME = re.compile(r"(?:^|_)(?:step|iter(?:ation)?|epoch|batch|request|latency|e2e|end_to_end|total|wall)(?:_(?:time|total))?(?:_(?:ns|us|ms|s|sec|seconds))?$", re.I)
+
+
+def without_the_sum(rows: list[dict]) -> list[dict]:
+    """Without `step_ms`, when the other times printed beside it add up to it: it is the whole, and would always be the largest part."""
+    big = max((x for x in rows if "s" in x), key=lambda x: x["s"], default=None)
+    rest = [x["s"] for x in rows if "s" in x and x is not big]
+    whole = len(rest) > 1 and WHOLE_NAME.search(re.sub(r"\W+", "_", big["name"])) and abs(sum(rest) - big["s"]) <= 0.05 * big["s"]
+    return [x for x in rows if x is not big] if whole else rows
 
 
 def _named(name: str, text: str) -> bool:
@@ -429,7 +442,7 @@ def without_the_whole(m: Mission, d: Path, rows: list[dict]) -> list[dict]:
     for r in rows:
         if r.get("parts"):
             left = [p for p in r["parts"] if words(p["name"]) not in whole]
-            if len(left) == 1 and len(left) == len(r["parts"]) and left[0]["name"] in (r.get("values") or {}):
+            if len(left) == 1 and len(left) == len(r["parts"]) and left[0]["name"] in (r.get("values") or {}) and "gpu_working_share_pct" not in (r.get("values") or {}):  # one kernel of a GPU profile is a part of the GPU's time
                 left = []
             r = dict({k: v for k, v in r.items() if k != "parts"}, **({"parts": left} if left else {}))
         out.append(r)
@@ -649,6 +662,9 @@ def _layers(d: Path, rows: list[dict]) -> str:
     for name, words in LAYERS.items():
         test = re.compile(rf"(?<![a-z])(?:{words})(?![a-z])", re.I)
         seen[name] = "measured" if test.search(text.replace("-", "_")) else "named" if test.search(whys) else None
+    from . import practices
+    if not practices.accelerated(d):  # no GPU in this job: its layers are not missing
+        seen = {k: v for k, v in seen.items() if v or not k.startswith("GPU")}
     says = lambda how: ", ".join(k for k, v in seen.items() if v == how) or "none"  # noqa: E731
     return f"numbers or commands about: {says('measured')}. Only named in a reason: {says('named')}. **Nothing recognised about**: {says(None)}. Found by words, so take it as a hint"
 

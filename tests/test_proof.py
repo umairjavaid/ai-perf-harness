@@ -69,6 +69,11 @@ class ProofBase(Base):
     def report(self):
         return (self.m.root / "reports/report.md").read_text()
 
+    def checks(self):
+        """The line on what AIPERF showed for the largest part (D-041)."""
+        got = [x["id"] for p in (self.m.root / "trace").glob("0*/settings.json") for x in read_json(p)["shown"]]
+        return "\nchecks: " + "; ".join(f"{x}: left, because nothing measured points to it" for x in got) if got else ""
+
     def perfctl(self, *argv):
         return subprocess.run([sys.executable, str(ROOT / "scripts/perfctl.py"), *argv], cwd=self.p, env=self.env, capture_output=True, text=True)
 
@@ -86,7 +91,7 @@ class ReasonTest(ProofBase):
 
     def test_the_report_holds_sizes_reason_order_and_what_was_left(self):
         self.job()
-        self.stop("p95 fell from 400 ms to 150 ms." + LAST)
+        self.stop("p95 fell from 400 ms to 150 ms." + LAST + self.checks())
         t = self.report()
         self.assertLess(t.index("| queue_wait | 300 ms"), t.index("| decode | 60 ms"))
         self.assertIn("> " + self.WHY, t)
@@ -96,7 +101,7 @@ class ReasonTest(ProofBase):
         self.assertIn("**Nothing recognised about**", t)
         self.assertIn("The user named a price of $2.50 per hour", t)
         self.assertIn("completed 200 and then 200", t)
-        self.assertNotIn("missing", t)
+        self.assertEqual([x.split("|")[1].strip() for x in t.splitlines() if "missing" in x], ["The part that a change went after was measured again"])
 
     def test_a_change_without_a_reason_is_sent_back_once_and_shown_as_missing_if_none_comes(self):
         self.perf("p95 must be under 200 ms")
@@ -207,7 +212,7 @@ class StepsTest(ProofBase):
         seen = self.p.parent / "seen"
         self.env["AIPERF_ON_STEP"] = f"tee -a {seen}"
         ReasonTest.job(self)
-        self.stop("done" + LAST)
+        self.stop("done" + LAST + self.checks())
         doc = read_json(self.m.root / "steps.json")
         self.assertEqual((doc["schema"], doc["missing"]), ("aiperf.steps/1", []))
         rows = [json.loads(x) for x in (self.m.root / "steps.jsonl").read_text().splitlines()]
@@ -563,13 +568,15 @@ class ClosedTest(ProofBase):
 
     REASON = "The loop takes most of the time because it adds in Python, so it goes first."
 
+    CLOSED = "print(3000000 * 2999999 // 2)\n"  # FAST still adds in a loop: its gain is near the limit below, and a busy machine decides
+
     def one_command(self, change, folder=".", measured=True):
         """A whole job in which one Bash call changes the program and times it: the change, the start and the end must be right."""
         w = self.p / folder
         w.mkdir(exist_ok=True)
         (w / "app.py").write_text(SLOW)
-        (w / "fast.txt").write_text(FAST)
-        (w / "p.diff").write_text("--- a/app.py\n+++ b/app.py\n@@ -1,%d +1,%d @@\n" % (len(SLOW.splitlines()), len(FAST.splitlines())) + "".join(f"-{x}\n" for x in SLOW.splitlines()) + "".join(f"+{x}\n" for x in FAST.splitlines()))
+        (w / "fast.txt").write_text(self.CLOSED)
+        (w / "p.diff").write_text("--- a/app.py\n+++ b/app.py\n@@ -1,%d +1,%d @@\n" % (len(SLOW.splitlines()), len(self.CLOSED.splitlines())) + "".join(f"-{x}\n" for x in SLOW.splitlines()) + "".join(f"+{x}\n" for x in self.CLOSED.splitlines()))
         self.perf("make app.py faster")
         if measured:
             self.in_folder(w, "python3 app.py")
@@ -586,7 +593,7 @@ class ClosedTest(ProofBase):
         self.assertGreater(got["times_better"], 1.6)
 
     def test_a_change_and_its_measurement_in_one_command(self):
-        for name, change in {"heredoc": "cat > app.py <<'EOF'\n" + FAST + "\nEOF\npython3 app.py", "sed": "sed -i -e 1,3d -e 's/print(n)/print(sum(range(3000000)))/' app.py && python3 app.py",
+        for name, change in {"heredoc": "cat > app.py <<'EOF'\n" + self.CLOSED + "\nEOF\npython3 app.py", "sed": "sed -i -e 1,3d -e 's/print(n)/print(3000000 * 2999999 \\/\\/ 2)/' app.py && python3 app.py",
                              "python": "python3 - <<'EOF'\nopen('app.py', 'w').write(open('fast.txt').read())\nEOF\npython3 app.py", "git apply": "git apply p.diff && time python3 app.py"}.items():
             for folder, measured in ((".", False), ("work", True)):
                 with self.subTest(name, folder=folder):
@@ -749,7 +756,7 @@ class ClosedTest(ProofBase):
         self.assertFalse([r for r in trace.rows(d) if "latency_ms" in (r.get("values") or {})])
         text = (self.p / ".perf/reports/report.md").read_text()
         reason = text.split("Reason")[1].split("- Order")[0]
-        self.assertNotIn("31 times", text.split("## What Claude told")[0])
+        self.assertNotRegex(text.split("## What Claude told")[0], r"(?<![\d.])31 times")  # a measured "3.31 times" is right
         self.assertIn("**Not backed by a measurement: 8.8 s**", text)
         self.assertIn("Printed by a command: 5.2 s (`python3 app.py", reason)
         self.assertIn("**Not backed by a measurement**: 77.7 s, 64%.", reason)
@@ -839,7 +846,7 @@ class ClosedTest(ProofBase):
         self.edit("work/app/prog.py", FAST)
         self.in_folder(w, "python3 ../timer.py")
         r = self.stop("done", again=True)
-        self.assertIn("ran in turn", r.stdout, r.stderr)
+        self.assertIn("ran in turn", r.stdout + r.stderr)  # with a doubt about the size on a busy machine it comes as a question
         text = (self.p / ".perf/reports/report.md").read_text()
         self.assertIn("apart from the times it prints", text)
         self.assertIn("- **seconds**: ", text)  # the time of one run, and not of the whole command

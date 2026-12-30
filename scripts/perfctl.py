@@ -1211,9 +1211,9 @@ def cmd_memory(a, m: Mission):
 
 def cmd_steps(a, m: Mission):
     """The state of each step of the job (docs/COMPONENTS.md)."""
-    from aiperf import steps
+    from aiperf import practices, steps
     doc = steps.evaluate(m) if m.exists() else {"schema": steps.SCHEMA, "steps": [], "note": "there is no mission here"}
-    out(doc if a.json else "\n".join(steps.table(doc)) if doc["steps"] else doc["note"], a.json)
+    out(doc if a.json else "\n".join(steps.table(doc) + practices.table(doc)) if doc["steps"] else doc["note"], a.json)
 
 
 def cmd_step(a, m: Mission):
@@ -1226,7 +1226,8 @@ def cmd_step(a, m: Mission):
     if not steps.lines([f"{a.name}: {text}"]):
         sys.exit("perfctl: refused: give the reason in at least four words")
     steps.tell(d, a.name, " ".join(redact.likely(text).split())[:600], how, "command")
-    row = next(x for x in steps.write(m)["steps"] if x["step"] == a.name)
+    doc = steps.write(m)
+    row = next((x for x in [*doc["steps"], *(doc.get("practices") or [])] if a.name in (x.get("step"), x.get("practice"))), None) or sys.exit("perfctl: noted, but the flag `practices` is off, so nothing shows it")
     out(row if a.json else f"{a.name}: {row['state']}" + (", because a command printed it or code did it, which goes before words" if row["by"] == "code" and row["state"] == "done" else ""), a.json)
 
 
@@ -1279,6 +1280,16 @@ def cmd_brief(a, m: Mission):
         sys.exit(f"perfctl: there is no agent {name!r}. `perfctl stuck` lists those that fit")
     print(specialist.brief(m, name))
     append_jsonl(m.root / "briefs.jsonl", {"agent": name, "at": now_iso()})
+
+
+def cmd_takeaways(a, m: Mission):
+    from aiperf import takeaways
+    if a.markdown:
+        print(takeaways.markdown())
+    elif a.json:
+        out([{**x, "level": takeaways.level(x)} for x in takeaways.load()], True)
+    else:
+        print("\n".join(f"{x['id']:>5}  {takeaways.level(x):8}  {x['title']} ({takeaways.by(x)})" for x in takeaways.load() if not a.chapter or x["id"].split(".")[0] == a.chapter.upper()))
 
 
 def cmd_routes(a, m: Mission):
@@ -1450,11 +1461,15 @@ def cmd_checklist(a, m: Mission):
         out(res, True)
         return
     print(f"quick wins to check ({len(res['todo'])} open, {len(res['done'])} done, {len(res['not_applicable_here'])} not for this machine or task):")
-    for it in res["todo"]:
+    signs = {x["id"] for x in checklist.items() if x.get("sign")}
+    later = [it for it in res["todo"] if it["id"] in signs]
+    for it in res["todo"] if a.full else [it for it in res["todo"] if it["id"] not in signs]:
         tag = " [outside the book]" if it.get("outside_book") else f" [{it.get('book_ref')}]"
         print(f"- {it['id']} ({it['state']}): {it['title']}{tag}")
         if a.full:
             print(f"    check: {it['how_to_check']}\n    change_key: {it['change_key']}")
+    if later and not a.full:
+        print(f"and {len(later)} that only matter when a measurement points there (perfctl checklist --full)")
     if not res["todo"]:
         print("nothing open: go on to profiling-led iterations")
     else:
@@ -2053,7 +2068,7 @@ def _in_record(argv: list, m: Mission) -> None:
         return _profile_the_gpu(m, cmd, opt)
     run = inrecord.profiled(cmd) if name in ("profile", "where") else cmd
     if run is None:
-        sys.exit(f"perfctl {name}: this times the functions of a Python program. For another one use its own profiler, `perf record` and `perf report`, or timers around its phases that print `<part>: <seconds> s`; "
+        sys.exit(f"perfctl {name}: this times the functions of a Python program. For another one use its own profiler, `perf record` and `perf report` (in a container where perf may not read the counters: `valgrind --tool=callgrind`, then `callgrind_annotate`), or timers around its phases that print `<part>: <seconds> s`; "
                  "on a GPU the PyTorch profiler or Nsight Systems, whose trace `perfctl goodput <file>` reads. What they print is written down")
     if preflight.needs_inventory(m):
         write_json(preflight.inventory_path(m), hwprobe.probe())
@@ -3877,6 +3892,8 @@ def main(argv=None):
     s = sub.add_parser("allow-live-load", help="human only: allow load on a system that serves live users, or say that it serves none")
     s.add_argument("--by", required=True); s.set_defaults(f=cmd_allow_live_load)
     s = sub.add_parser("decline", help="the user wants no record of this work: no reminders until /perf is called again"); s.set_defaults(f=cmd_decline)
+    s = sub.add_parser("takeaways", help="every key takeaway of the book and what brings it into a job")
+    s.add_argument("--markdown", action="store_true", help="the table of docs/KEY_TAKEAWAYS.md"); s.add_argument("--chapter", help="one chapter, or A for the appendix"); s.set_defaults(f=cmd_takeaways)
     s = sub.add_parser("routes", help="which problem leads to each agent and skill")
     s.add_argument("--markdown", action="store_true", help="the table of docs/ROUTES.md"); s.set_defaults(f=cmd_routes)
     s = sub.add_parser("brief", help="light mission: what the named specialist needs to answer; `next` writes the call out")
@@ -4102,7 +4119,8 @@ def main(argv=None):
     s.add_argument("--by"); s.add_argument("--reason"); s.set_defaults(f=cmd_verify)
     s = sub.add_parser("steps", help="the steps of the job and the state of each; with --json for a program"); s.set_defaults(f=cmd_steps)
     s = sub.add_parser("step", help="say why a step was left out, or what was found, in words")
-    s.add_argument("name", choices=("goal", "goodput", "baseline", "split", "layers", "keep", "hardware", "sources", "next"))
+    from aiperf import practices
+    s.add_argument("name", choices=("goal", "goodput", "baseline", "split", "layers", "keep", "hardware", "sources", "next", *practices.NAMES))
     g = s.add_mutually_exclusive_group(required=True)
     for k in ("--not-measured", "--not-applicable", "--says"):
         g.add_argument(k, metavar="WHY" if k != "--says" else "WORDS")
@@ -4135,7 +4153,7 @@ def main(argv=None):
     COMMAND = COMMAND or a.cmd  # the command that was typed, not the steps it runs
     tools.add_to_path()
     m = trace.where(Mission(Path(a.perf_dir) if a.perf_dir else None), bool(a.perf_dir))
-    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "goodput", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "skill", "agent", "how", "allow-live-load", "decline") and not m.exists():
+    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "goodput", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "takeaways", "skill", "agent", "how", "allow-live-load", "decline") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     try:
         if (m.root / integrity.INTENT).exists() and a.cmd != "verify":

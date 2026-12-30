@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "note": "Working practices that the key takeaways of the book ask for beyond the sixteen steps, in our own words. scripts/aiperf/practices.py decides for each job which of them apply and whether the record shows them. They say what has to be known, never which fix to make. `slow_paths` are messages that tools print when they quietly take a slower way; a line there is a reason to look, no proof.",
+  "practices": [
+    {"id": "limit", "title": "What limits the largest part", "chapters": "1, 5, 6, 8, 12", "when": "something was changed", "ask": "what limits the largest part: computing, memory, data or storage, network, waiting for something, or overhead, and what shows it"},
+    {"id": "confirmed", "title": "The part that a change went after was measured again", "chapters": "7, 8, 12", "when": "a change names a measured part", "ask": "the size of that part after the change, measured the same way as before, or why it was not measured again"},
+    {"id": "fallback", "title": "No quiet fallback to a slow path", "chapters": "4, 13, 14", "when": "always", "ask": "what the message about a slower path means for this job, and whether it was dealt with"},
+    {"id": "precision", "title": "Accuracy checked after lower precision", "chapters": "8, 13, 14, 16", "when": "a change lowers the precision", "ask": "the accuracy, loss or another measure of the answers before and after the lower precision, from a command, or why nobody measured it"},
+    {"id": "timing", "title": "The clock waits for the GPU", "chapters": "13", "when": "the program times GPU work itself", "ask": "how the program's clock waits for the GPU to finish (GPU work runs on after the call returns), or why the number is right without it"},
+    {"id": "tail", "title": "Slow requests seen, first and later tokens apart", "chapters": "16, 17", "when": "a service answers requests", "ask": "p95 or p99 and not only an average; for a language model the time to the first token and the time per later token apart (the engine's own numbers: its `/metrics` page or its benchmark, e.g. `vllm bench serve`); or why they are not known"},
+    {"id": "kernel", "title": "Built-in or compiled version before an own kernel", "chapters": "9, 10, 14", "when": "a change adds a GPU kernel", "ask": "how fast the library's or the compiler's own version is, and why an own kernel is still needed"},
+    {"id": "scaling", "title": "Communication and the slowest GPU measured", "chapters": "4, 5, 12", "when": "several GPUs work together", "ask": "the time spent on communication, and how far the slowest GPU or rank is behind (a timeline of every rank, e.g. `nsys profile -o rank_%q{RANK}` in front of each rank's command, and NCCL's own log with `NCCL_DEBUG=INFO`), or why they were not measured"},
+    {"id": "checks", "title": "Settings that fit the largest part were looked at", "chapters": "3, 5, 13, 16", "when": "AIPERF showed some for the largest part", "ask": "for each setting that AIPERF showed for the largest part, by its name: tried, already set, does not apply, or left and why"}
+  ],
+  "slow_paths": [
+    {"id": "cpu-not-gpu", "gpu": true, "find": "CUDA initialization: |Torch not compiled with CUDA enabled|CUDA is not available|CUDA-enabled jaxlib is not installed|GPU will not be used|provider '(?:CUDA|Tensorrt|ROCM)ExecutionProvider' is not in available", "means": "the work may run on the CPU and not on the GPU"},
+    {"id": "gloo", "gpu": true, "find": "ProcessGroupGloo|\\b(?:dist[_ ])?backend['\"]?\\s*[=:]\\s*['\"]?gloo\\b", "means": "the GPUs may exchange data through the CPU (Gloo) and not through NCCL"},
+    {"id": "sockets", "gpu": true, "find": "\\bvia NET/Socket", "means": "NCCL sends data over plain network sockets, not over the fast network"},
+    {"id": "no-peer-to-peer", "gpu": true, "find": "\\b(?:P2P|peer[- ]to[- ]peer)\\b[^\\n]{0,60}(?:falling back|not supported|unable)|unable to enable P2P", "means": "the GPUs may not talk to each other directly"},
+    {"id": "recompiling", "find": "Recompiling function", "times": 4, "means": "the compiler starts again and again, so something changes from step to step"},
+    {"id": "recompile-limit", "find": "torch\\._dynamo hit config\\.\\w*(?:cache_size|recompile)_limit", "means": "the compiler gave up on a function, which now runs uncompiled"},
+    {"id": "graph-break", "find": "Graph break (?:in user code|from|:)", "means": "the compiled model is cut into pieces"},
+    {"id": "slow-attention", "find": "(?:Flash|Memory[- ]efficient) attention kernel not used because|not compiled with (?:flash|memory efficient) attention", "means": "attention may run in a slower version"},
+    {"id": "tensor-cores", "find": "tensor cores for float32 matrix multiplication available but not enabled|has Tensor Cores\\. To properly utilize them", "means": "the matrix units of the GPU are not used for these numbers; a lower precision changes the results a little, so check the accuracy"},
+    {"id": "offloaded", "find": "on the meta device[^\\n]{0,20}because they were offloaded", "means": "part of the model does not fit and is moved to and fro"},
+    {"id": "preempted", "find": "is preempted by \\S+ mode because there is not enough KV cache", "means": "the engine throws finished work away because its cache is full"},
+    {"id": "throttled", "find": "\\b[HS]W (?:Thermal )?Slowdown\\s*:\\s*Active", "means": "the GPU lowers its clock, so timings are not comparable"},
+    {"id": "too-many-workers", "find": "This DataLoader will create \\d+ worker processes in total\\. Our suggested max", "means": "more data workers than this machine has cores"},
+    {"id": "tokenizer-serial", "find": "after parallelism has already been used\\. Disabling parallelism", "means": "the tokenizer runs on one thread"},
+    {"id": "other", "find": "\\b(?:falling|fell|falls) back (?:to|on) (?:the )?(?:\\w+ )?(?:cpu|eager|python|slow\\w*|tcp|sockets?|ethernet|host|copy|copying|gloo|software|single[- ]thread\\w*)\\b", "means": "the program says itself that it takes a slower way"}
+  ]
+}
