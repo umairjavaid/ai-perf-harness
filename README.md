@@ -26,9 +26,7 @@ AIPERF is an open-source harness that makes Claude Code work like an AI performa
 
 ## Codex and Cursor
 
-Project-local adapters are available for Codex and Cursor. See
-[client installation and limitations](docs/CLIENTS.md) for setup and supported
-workflows. The Claude Code installation below remains available.
+The light route also runs in Codex and Cursor, installed per project, with the same engine and the same refusals once you have allowed the project's hooks. Codex was tried with a stand-in model, Cursor not at all: [setup, status and limits](docs/CLIENTS.md). Everything below is about Claude Code.
 
 ## Install
 

@@ -13,6 +13,7 @@ Last reviewed: 2026-12-26.
 | Scripted mission on a small Python program, CPU | Shown | `examples/first_run/RESULT.md`: 5.66 s to 0.51 s with identical output, timed again without perfctl. The waste was planted and the changes written beforehand |
 | Scripted mission on a small PyTorch text generator, CPU | Shown | `examples/pytorch_text/RESULT.md`: 7.05 s to 1.88 s with identical output, timed again without perfctl. The changes were written beforehand, so it says nothing about what Claude finds |
 | Install and uninstall in an empty home folder | Tested | `tests/test_release.py` for the manual install; the plugin by hand with Claude Code 2.1.358 and a stand-in model: hooks load, `sudo` is refused, nothing is loaded after the uninstall |
+| Codex and Cursor adapters (`scripts/install_client.py`) | **Not validated** | `tests/test_client_install.py`; by hand the real Codex 0.180.0 with a stand-in model: `confirm-slo`, `sudo`, `kubectl delete`, `vllm serve` and a patch to `.perf/baseline.json` were refused, plain commands and an edit of the program ran. No real model, and nothing in Cursor |
 | Laptop GPU | Shown, small | vLLM before and after on an RTX 3050 6 GB; GPU case drafts with reference speedups (for example 1.12x for dataloader defaults on the RTX 3050) |
 | Colab T4 | Cases built | 5 GPU cases (PyTorch, Triton, CUDA C++) with reference speedups; harness missions not yet recorded on them |
 | Simulated benchmark (aiperf-bench v2, 1000 cases) | Built, not run | no model runs yet; draft PR 1 there adds the agent-team experiment |

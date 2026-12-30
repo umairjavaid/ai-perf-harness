@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -18,15 +20,20 @@ BLOCK = f"""{BEGIN}
 
 For AI performance tasks, use the aiperf-perf skill. The shared engine is
 `python3 .aiperf/runtime/scripts/perfctl.py` from the project root.
-Read role playbooks in `.aiperf/runtime/agents/` as needed. The main agent
-owns the mission and collects specialist findings. Use available native
-subagents for bounded independent work when appropriate.
 
-Use the light route with this integration. Obtain the user's goal confirmation
-through the documented human command. Do not invent delegation records or
-claim the Claude Code lifecycle integration is active. If a full-team mission
-requires unavailable lifecycle records, report the limitation.
+Never run `confirm-slo`, `approve`, `sandbox`, `pause`, `resume` or
+`allow-live-load`: they record a decision of the user, so give the user the
+command. The same holds for sudo, drivers and changes to a live system. Run
+model servers, training and other heavy jobs only through perfctl
+(`perfctl guard --help`). Hooks refuse these when the user has allowed the
+project's hooks; the rules hold also without them.
 {END}"""
+
+# The file in which each client reads a project's hooks, and what goes into it.
+HOOKS = {"codex": ".codex/hooks.json", "cursor": ".cursor/hooks.json"}
+GATE = "scripts/clients/pre_client.py"
+LIMIT = 90  # seconds. After this limit both clients let the call through, so it is longer than all that pre_client.py waits for
+TEAM_ONLY = {"perf-method-loop", "experiment-contract", "verification-verdict", "stop-and-anti-loop", "team-handoff"}  # the full-team method, which needs Claude Code
 
 
 def digest(data):
@@ -45,18 +52,69 @@ def frontmatter(text):
     return fields, match[2]
 
 
+def hook_command(client):
+    """Find the project's copy from the folder the client works in. Every failure ends in 2, the one exit code that refuses in both clients."""
+    gate = f".aiperf/runtime/{GATE}"
+    return (f'd="$PWD"; while [ "$d" != / ] && [ ! -f "$d/{gate}" ]; do d="$(dirname "$d")"; done; '
+            f'[ -f "$d/{gate}" ] || {{ echo "aiperf: the safety check is missing here: run install_client.py again, or with --uninstall" >&2; exit 2; }}; '
+            f'python3 "$d/{gate}" {client} || exit 2')
+
+
+def hook_entries(client):
+    command = {"command": hook_command(client), "timeout": LIMIT}
+    if client == "codex":
+        return {"PreToolUse": [{"matcher": "^(Bash|apply_patch|mcp__.*)$", "hooks": [{"type": "command", **command}]}]}
+    return {"beforeShellExecution": [command], "beforeMCPExecution": [command], "preToolUse": [{"matcher": "Write|Delete", **command}]}
+
+
+def with_hooks(text, client, add):
+    """The client's hooks file with our entries put in or taken out. The user's own entries stay."""
+    try:
+        doc = json.loads(text) if text.strip() else {}
+    except ValueError as e:
+        raise ValueError(f"{HOOKS[client]} is not valid JSON ({e}); repair or move it first") from None
+    hooks = doc.get("hooks", {}) if isinstance(doc, dict) else None
+    if not isinstance(hooks, dict) or not all(isinstance(v, list) and all(isinstance(e, dict) for e in v) for v in hooks.values()):
+        raise ValueError(f"{HOOKS[client]} does not look like a hooks file; repair or move it first")
+    kept = {}
+    for event, entries in hooks.items():
+        rows = []
+        for e in entries:
+            if GATE in str(e.get("command", "")):
+                continue
+            if isinstance(e.get("hooks"), list):
+                inner = [h for h in e["hooks"] if not (isinstance(h, dict) and GATE in str(h.get("command", "")))]
+                if not inner and e["hooks"]:
+                    continue
+                e = {**e, "hooks": inner}
+            rows.append(e)
+        if rows or not entries:
+            kept[event] = rows
+    if add:
+        for event, entries in hook_entries(client).items():
+            kept[event] = [*kept.get(event, []), *entries]
+        if client == "cursor":
+            doc.setdefault("version", 1)
+    return {**doc, "hooks": kept}
+
+
 def portable(body):
     return body.replace("${CLAUDE_PLUGIN_ROOT}", ".aiperf/runtime").replace("aiperf:", "aiperf_")
 
 
 def plan(clients):
     files = {}
-    for folder in ("scripts/aiperf", "spec", "schemas", "skills", "agents", "commands", "rules", "contexts", "docs"):
+    for folder in ("scripts/aiperf", "scripts/hooks", "scripts/clients", "spec", "schemas", "skills", "agents", "roles", "examples", "config", "commands", "rules", "contexts", "docs"):
         for src in sorted((ROOT / folder).rglob("*")):
             if src.is_file() and "__pycache__" not in src.parts and src.suffix != ".pyc":
-                files[".aiperf/runtime/" + src.relative_to(ROOT).as_posix()] = src.read_bytes()
+                data = src.read_bytes()
+                if src.suffix == ".md":  # Claude Code fills this in for a plugin; perfctl prints these files as they are
+                    data = data.replace(b"${CLAUDE_PLUGIN_ROOT}", b".aiperf/runtime")
+                files[".aiperf/runtime/" + src.relative_to(ROOT).as_posix()] = data
     files[".aiperf/runtime/scripts/perfctl.py"] = (ROOT / "scripts/perfctl.py").read_bytes()
     for src in sorted((ROOT / "skills").glob("*/SKILL.md")):
+        if src.parent.name in TEAM_ONLY:
+            continue
         fields, body = frontmatter(src.read_text())
         name = "aiperf-" + src.parent.name
         desc = fields["description"]
@@ -70,23 +128,26 @@ description: Measure and improve AI training or inference performance using AIPE
 
 # AIPERF performance mission
 
-Run commands from the project root. Use
-`python3 .aiperf/runtime/scripts/perfctl.py` as the engine.
+`perfctl` below means `python3 .aiperf/runtime/scripts/perfctl.py`, run from the
+project root.
 
-Read `.aiperf/runtime/skills/perf-method-loop/SKILL.md` for the experiment
-method. Use the relevant `aiperf-*` skills and role playbooks in
-`.aiperf/runtime/agents/` for domain guidance.
+1. Run `perfctl how` and follow the steps it prints: that is the light route, the
+   one route this integration supports. One agent works, perfctl times each
+   version, compares its answer with the original's and keeps the record.
+   `perfctl <command> --help` shows the options.
+2. Give the user the `confirm-slo` line that `perfctl start` prints. Never run it
+   yourself, alone or in a chain: it says that a person confirmed the goal. They
+   run it in a terminal of their own.
+3. `perfctl scenario` lists guides to causes and fixes. The `aiperf-*` skills hold
+   more on one subject.
+4. Where perfctl names a specialist (`aiperf:specialist` and an agent name such as
+   `diagnosis`), start the subagent `aiperf_specialist` in Codex or
+   `aiperf-specialist` in Cursor and begin its prompt with that name. Without
+   subagents, run `perfctl agent <name>` and take that view yourself. It advises;
+   you make the change and measure it.
 
-1. Identify the workload, representative command, expected output and goal.
-2. Use `perfctl start --help` to prepare a light mission with an output
-   comparison or numeric guard and explicit work to preserve.
-3. Ask the user to run the displayed confirmation command.
-4. Run `perfctl measure` for the baseline. Make one measured change, then
-   run `perfctl check` with the hypothesis. Follow the engine's result.
-5. Use `perfctl close` when the mission is complete and report measured results.
-
-Native specialists can be used for analysis. Their lifecycle is not recorded
-by this adapter, so full-team missions requiring those records are unsupported.
+The team routes (contracts, verdicts, `/perf-mission`, `/perf-team`) need records
+that only the Claude Code hooks write. If a job needs them, say so.
 """
     files[".agents/skills/aiperf-perf/SKILL.md"] = entry.encode()
     if "cursor" in clients:
@@ -104,7 +165,7 @@ Apply it to the performance goal in the user's message.
 """
     for src in sorted((ROOT / "agents").glob("*.md")):
         fields, body = frontmatter(src.read_text())
-        role, desc = src.stem, fields.get("description", src.stem)
+        role, desc = src.stem, fields.get("description", src.stem)  # one file: it asks perfctl for the role that its prompt names
         instructions = ("You are an AIPERF specialist. Work on the bounded task supplied by the parent. "
                         "Read project paths relative to the project root. The shared runtime is .aiperf/runtime. "
                         "Return findings and evidence to the parent. Use native client tools. "
@@ -131,21 +192,42 @@ def strip_block(text):
     return text[:start] + text[end:]
 
 
+def put(path, data):
+    """Write a file whole or not at all: a full disk or a stop in between leaves the old one."""
+    path = path.resolve()  # AGENTS.md may be a link
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_name(path.name + ".aiperf-new")
+    try:
+        new.write_bytes(data)
+        if path.exists():
+            shutil.copymode(path, new)
+        os.replace(new, path)
+    finally:
+        new.unlink(missing_ok=True)
+
+
+def as_json(doc):
+    return (json.dumps(doc, indent=2, ensure_ascii=False) + "\n").encode()
+
+
 def update(project, client, uninstall=False):
     project = project.resolve()
     if not project.is_dir():
         raise ValueError("project directory must already exist")
     state_path = project / STATE
     state = json.loads(state_path.read_text()) if state_path.exists() else {"clients": [], "files": {}}
-    clients = set(state["clients"])
+    # An install that was cut short left the clients and files it was going to write, so this run can go on from there.
+    clients = set(state["clients"]) | set(state.get("writing", {}).get("clients", []))
     requested = {"codex", "cursor"} if client == "both" else {client}
     clients = clients - requested if uninstall else clients | requested
     desired = plan(clients) if clients else {}
-    previous = state["files"]
+    previous = {rel: {sha} for rel, sha in state["files"].items()}
+    for rel, sha in state.get("writing", {}).get("files", {}).items():
+        previous.setdefault(rel, set()).add(sha)
     warnings = []
-    for rel, expected in previous.items():
+    for rel, ours in previous.items():
         p = project / rel
-        if p.exists() and digest(p.read_bytes()) != expected:
+        if p.exists() and digest(p.read_bytes()) not in ours:
             if not uninstall:
                 raise ValueError(f"modified installed file: {rel}; preserve or move it before updating")
             warnings.append(f"kept modified file {rel}")
@@ -160,25 +242,49 @@ def update(project, client, uninstall=False):
     if not state_path.exists() and (BEGIN in text or END in text):
         raise ValueError("untracked AIPERF block in AGENTS.md; resolve it before installing")
     cleaned = strip_block(text)
-    for rel, expected in previous.items():
+    hooks_created = dict(state.get("hooks_created", {}))
+    hooks = {}
+    for name, rel in HOOKS.items():
+        p = project / rel
+        before = p.read_text() if p.exists() else ""
+        if name in clients:
+            hooks_created.setdefault(name, not p.exists())
+            hooks[p] = as_json(with_hooks(before, name, True))
+        elif name in hooks_created and p.exists():
+            doc = with_hooks(before, name, False)
+            hooks[p] = None if hooks_created[name] and not doc["hooks"] and set(doc) <= {"hooks", "version"} else as_json(doc)
+
+    # Everything that could refuse has run. From here on only a fault can stop the work, and the state file says what was under way.
+    if clients:
+        known = {"agents_created": agents_created, "hooks_created": hooks_created}
+        put(state_path, as_json({"clients": state["clients"], **known, "files": state["files"],
+                                 "writing": {"clients": sorted(clients), "files": {r: digest(d) for r, d in desired.items()}}}))
+    for p, data in hooks.items():
+        if data is None:  # first: without its file a hook refuses every command
+            p.unlink()
+        elif not any(project / HOOKS[n] == p for n in clients):
+            put(p, data)
+    for rel, ours in previous.items():
         if rel not in desired:
             p = project / rel
-            if p.exists() and digest(p.read_bytes()) == expected:
+            if p.exists() and digest(p.read_bytes()) in ours:
                 p.unlink()
     for rel, data in desired.items():
-        p = project / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(data)
+        put(project / rel, data)
     if clients:
-        agents.write_text(cleaned.rstrip() + ("\n\n" if cleaned.strip() else "") + BLOCK + "\n")
-        state_path.parent.mkdir(parents=True, exist_ok=True)
-        state_path.write_text(json.dumps({"clients": sorted(clients), "agents_created": agents_created, "files": {r: digest(d) for r, d in desired.items()}}, indent=2) + "\n")
+        put(agents, (cleaned.rstrip() + ("\n\n" if cleaned.strip() else "") + BLOCK + "\n").encode())
+        for p, data in hooks.items():
+            if data is not None and (not p.exists() or p.read_bytes() != data):
+                put(p, data)
+        kept_hooks = {n: made for n, made in hooks_created.items() if n in clients}
+        put(state_path, as_json({"clients": sorted(clients), "agents_created": agents_created, "hooks_created": kept_hooks,
+                                 "files": {r: digest(d) for r, d in desired.items()}}))
     else:
         if cleaned != text:
             if agents_created and not cleaned.strip():
                 agents.unlink()
             else:
-                agents.write_text(cleaned.rstrip() + ("\n" if cleaned.strip() else ""))
+                put(agents, (cleaned.rstrip() + ("\n" if cleaned.strip() else "")).encode())
         if state_path.exists():
             state_path.unlink()
     return warnings
@@ -197,6 +303,11 @@ def main():
     for warning in warnings:
         print(warning, file=sys.stderr)
     print("AIPERF client configuration updated.")
+    if not args.uninstall:
+        if args.client != "cursor":
+            print("Codex runs a project's hooks only after you allow them: open Codex in the project, type /hooks and trust the aiperf entry. Until then nothing is refused.")
+        if args.client != "codex":
+            print("Cursor: open the project as a trusted workspace and look for the aiperf entries under Hooks in the settings. Without them nothing is refused.")
 
 
 if __name__ == "__main__":
