@@ -75,6 +75,14 @@
           "evidence_file": {
             "type": "string",
             "description": "Existing file (relative to .perf/) that shows this share."
+          },
+          "share_basis": {
+            "enum": [
+              "elapsed_exposed",
+              "device_time",
+              "unknown"
+            ],
+            "description": "Use elapsed_exposed only for a measured, non-overlapped share of end-to-end elapsed time. Device activity sums cannot establish an Amdahl ceiling."
           }
         }
       }

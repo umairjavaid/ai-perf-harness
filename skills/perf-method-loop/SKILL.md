@@ -76,3 +76,14 @@ One GPU (or none) and one node start in light mode, where one agent works freely
 - **Plan**: show the user the contract in five lines: change, hypothesis, predicted gain, guards, rollback.
 - **Verify**: on `suspicious`, capture the after run once more and judge it with `--rerun` (perfctl refuses an after run it already judged or one captured before that verdict); on `reject`, perfctl puts the project's files back; undo anything else with the contract's rollback step and confirm.
 - **One kernel**: confirm from the breakdown that the kernel matters (under 5% of step time, stop). `kernel-analyst` places it on the roofline and names the regime; `kernel-optimizer` fixes it in that regime; `kernel-author` writes a new kernel only when libraries and the compiler cannot reach the target, and proves it with Compute Sanitizer first.
+
+## Workload coverage and interactions
+
+Confirm quality and service constraints for representative load regimes.
+Use separate named guards for each scenario, including tail latency and errors
+where appropriate. Check convergence over a suitable training horizon.
+For changes that depend on one another, describe one coherent bundle and its
+rollback in the contract. Use `perfctl interaction` to examine matched
+baseline/A/B/A+B blocks, then validate the chosen bundle with a fresh
+before/after experiment. See `docs/MEASUREMENT_METHOD.md` in the repository
+for limitations and the agent-team comparison protocol.

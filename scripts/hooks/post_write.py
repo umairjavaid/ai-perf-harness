@@ -110,7 +110,9 @@ def main():
         if att < th["min_attributed_share"]:
             sys.stderr.write(f"aiperf: breakdown attributes {att:.0%} of time; aim for {th['min_attributed_share']:.0%}.\n")
         top = stoprules.rank(doc)[:3]
-        sys.stderr.write("aiperf: Amdahl ranking: " + "; ".join(f"{r['name']} {r['share']:.0%} -> max {r['ceiling_x']}x" for r in top) + "\n")
+        sys.stderr.write("aiperf: Amdahl ranking: " + "; ".join(
+            f"{r['name']} {r['share']:.0%}" + (f" -> max {r['ceiling_x']}x" if r["ceiling_x"] is not None else " (ceiling unconfirmed)")
+            for r in top) + "\n")
     elif rel.startswith("work-orders/"):
         need = ["iteration", "bottleneck", "regime", "share", "confirmed_cause", "evidence", "owning_division", "target_metric"]
         errs = [f"missing field: {k}" for k in need if k not in doc]

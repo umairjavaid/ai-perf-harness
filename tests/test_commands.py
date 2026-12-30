@@ -199,11 +199,12 @@ class QuickModeTest(unittest.TestCase):
 
     def test_solo_tier_until_a_fix_is_rejected(self):
         th = {"effort_high_ceiling_pct": 30.0, "effort_low_ceiling_pct": 10.0}
-        item = {"share": 0.4}
+        item = {"share": 0.4, "share_basis": "elapsed_exposed"}
         self.assertEqual(nextstep.effort(item, 0, th, "quick")["tier"], "solo")
         self.assertEqual(nextstep.effort(item, 0, th, "quick")["one_call"], "diagnosis")
         self.assertEqual(nextstep.effort(item, 1, th, "quick")["tier"], "high")
         self.assertEqual(nextstep.effort(item, 0, th, "full")["tier"], "high")
+        self.assertEqual(nextstep.effort({"share": 0.4}, 0, th, "full")["tier"], "medium")
 
     def test_changing_the_mode_needs_a_new_confirmation(self):
         p = Project()

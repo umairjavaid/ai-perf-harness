@@ -27,7 +27,9 @@ def effort(item: dict | None, rejects: int, th: dict, mode: str | None = None) -
         return dict(EFFORT["solo"], tier="solo", why="quick mode and no rejected fix on this bottleneck yet")
     if not item:
         return dict(EFFORT["medium"], tier="medium", why="no ranked bottleneck yet")
-    ceiling = (stats.amdahl_ceiling(float(item.get("share", 0))) - 1) * 100
+    if item.get("share_basis") != "elapsed_exposed" and not rejects:
+        return dict(EFFORT["medium"], tier="medium", why="elapsed-time share is unconfirmed; measure the critical path")
+    ceiling = (stats.amdahl_ceiling(float(item.get("share", 0))) - 1) * 100 if item.get("share_basis") == "elapsed_exposed" else 0
     if rejects:
         tier, why = "high", f"{rejects} rejected fix(es) on this bottleneck in this context"
     elif ceiling >= float(th["effort_high_ceiling_pct"]):

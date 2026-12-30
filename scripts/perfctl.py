@@ -433,6 +433,7 @@ def _capture(m: Mission, recipe_file: str, out_file: str, label: str | None, ext
     run = {"recipe_hash": rh, "recipe_file": str(recipe_path),
            "outcome": {"metric": recipe.get("outcome_metric", okey), "unit": recipe.get("unit") or light.unit_of(str(okey), [r for r in allrows if isinstance(r, dict) and _dig(r, okey) is not None]), "values": values},
            "mechanism": {k: picker(k)(v) for k, v in mech.items()}, "guards": {k: picker(k)(v) for k, v in guards.items()},
+           "guard_ranges": {k: {"min": min(v), "max": max(v), "n": len(v), "expected": len(values)} for k, v in guards.items()},
            "gpu_hours": round(wall * float(recipe.get("gpus", 0)) / 3600, 4), "wall_seconds": round(wall, 3), "starts": len(reports),
            "label": label, "captured_at": now_iso(), "device": pf["device"], **({"device_from": recipe["device_from"]} if recipe.get("device_from") else {}), "accelerator": pf["accelerator"], **({"without_the_gpu": pf["without_the_gpu"] + (f". {gpuwatch.in_words(reports)}" if pf["budget"].get("no_gpu") else "")} if pf.get("without_the_gpu") else {}), "machine": machine,
            "provenance": made_in,
@@ -563,6 +564,7 @@ def _pool(m: Mission, n: int, rows: dict, looks: str | None) -> tuple[dict, list
         run["machine"] = dict(seen[-1], exclusive=all(s.get("exclusive") for s in seen))
         if any(s.get("other_cpus") is not None for s in seen):
             run["machine"]["other_cpus"] = st.median([s["other_cpus"] for s in seen if s.get("other_cpus") is not None])
+        run["guard_rounds"] = [{"guards": x.get("guards") or {}, "ranges": x.get("guard_ranges") or {}} for x in rs]
         for part in ("mechanism", "guards"):
             names = {name for x in rs for name in x[part]}
             run[part] = {name: st.median([x[part][name] for x in rs if name in x[part]]) for name in names}
@@ -2162,6 +2164,26 @@ def _profile_the_gpu(m: Mission, cmd: list, opt: dict) -> None:
     print(f"A sample of at most {doc['sampled_s']} s by {doc['from']}, kept in {doc['file']}. Profilers slow a program down, so take no total from it. One kernel that is large and not understood: Nsight Compute on that kernel only.")
 
 
+def cmd_interaction(a, m):
+    """Analyze a matched four-arm experiment in the original metric units."""
+    from aiperf import interaction
+    try:
+        result = interaction.analyze(load(a.blocks), a.direction)
+    except ValueError as e:
+        sys.exit(f"perfctl interaction: {e}")
+    out(result, True)
+
+
+def cmd_timeline(a, m):
+    """Inspect overlapping GPU intervals in a trace within a caller-specified step window."""
+    from aiperf import timeline
+    try:
+        result = timeline.analyze(Path(a.trace), a.start_us, a.end_us, a.device, a.frame)
+    except (OSError, ValueError) as e:
+        sys.exit(f"perfctl timeline: {e}")
+    out(result, True)
+
+
 def cmd_mechanism(a, m):
     """Add a mechanism metric to a captured run from a registered profile: the sample share of matching frames.
 
@@ -2187,11 +2209,23 @@ def cmd_mechanism(a, m):
             sys.exit("perfctl mechanism: 'ALL KERNELS' is for GPU kernel tables (nsys or torch profiler)")
         hit = [{"frame": "ALL KERNELS", "share": 1.0, "ns": top["samples"]}]
     elif a.frame == ["ALL"]:
-        hit = list(top.get(a.kind) or [])  # every row of the chosen table, e.g. all copy time with --kind memcpy
+        kind = "self" if a.kind == "inclusive" and top.get("unit") in ("ns", "count") else a.kind
+        totals = {"self": "samples", "memcpy": "memcpy_ns", "cuda_api": "cuda_api_ns"}
+        if top.get("unit") == "ns" and kind in totals:
+            if not top.get(kind):
+                sys.exit(f"perfctl mechanism: the requested {kind} table is unavailable in this profile")
+            total = top.get(totals[kind], 0)
+            hit = [{"frame": "ALL", "share": float(total > 0), "ns": total}]
+        elif top.get("unit") == "count" and kind == "self":
+            hit = [{"frame": "ALL", "share": 1.0, "count": top["samples"]}]
+        else:
+            sys.exit("perfctl mechanism: ALL requires a complete GPU time or count table; name CPU frames explicitly")
     else:
         rows = top.get(a.kind) or []
-        if not rows and top.get("unit") in ("ns", "count"):
-            rows = top.get("self") or []  # kernel and count tables have one kind of row: time per kernel or op, count per name
+        if not rows and a.kind == "inclusive" and top.get("unit") in ("ns", "count"):
+            rows = top.get("self") or []  # default inclusive means device self time for these tables
+        if not rows and a.kind in ("memcpy", "cuda_api"):
+            sys.exit(f"perfctl mechanism: the requested {a.kind} table is unavailable in this profile")
         hit = [r for r in rows if any(f in r["frame"] for f in a.frame)]
     if a.count:
         if top.get("unit") != "count":
@@ -2345,7 +2379,8 @@ def cmd_breakdown(a, m: Mission):
     if not items:
         sys.exit("perfctl: the profile's table has no row of 1% or more")
     doc = {"iteration": a.iteration, "attributed_share": round(sum(i["share"] for i in items), 4), "method": f"perfctl breakdown from {entry['file']}",
-           "items": [dict(i, regime=a.regime, source_tool=entry["tool"], evidence_file=entry["file"]) for i in items]}
+           "items": [dict(i, regime=a.regime, share_basis="device_time" if top.get("unit") == "ns" else "unknown",
+                          source_tool=entry["tool"], evidence_file=entry["file"]) for i in items]}
     write_json(path, doc)
     out({"written": str(path), "items": [{"name": i["name"], "share": i["share"]} for i in items], "note": f"every regime is set to {a.regime}: change the "
          "ones that wait rather than compute (io_bound, communication_bound, ...). A contract's bottleneck.name must be one of these names"}, True)
@@ -4104,6 +4139,17 @@ def main(argv=None):
     s = sub.add_parser("skill", help="print the text of one or more skills; without a name, the list")
     s.add_argument("name", nargs="*"); s.set_defaults(f=cmd_skill)
     s = sub.add_parser("how", help="print how the light route's own commands work (start, measure, time, check, close), for work that you want to judge step by step"); s.set_defaults(f=lambda a, m: print(_text("contexts/light-route.md")))
+    s = sub.add_parser("interaction", help="analyze matched baseline/A/B/A+B experiment blocks")
+    s.add_argument("--blocks", required=True, help="JSON list of blocks with baseline, a, b and both values")
+    s.add_argument("--direction", required=True, choices=["lower", "higher"])
+    s.set_defaults(f=cmd_interaction)
+    s = sub.add_parser("timeline", help="analyze GPU overlap within a step window in a Chrome trace")
+    s.add_argument("--trace", required=True)
+    s.add_argument("--start-us", type=float, required=True, help="step start in trace timestamp microseconds")
+    s.add_argument("--end-us", type=float, required=True, help="step end in trace timestamp microseconds")
+    s.add_argument("--device", required=True, help="GPU device identifier from trace event args")
+    s.add_argument("--frame", action="append", required=True, help="selected GPU event name substring")
+    s.set_defaults(f=cmd_timeline)
     s = sub.add_parser("mechanism", help="set a run's mechanism metric from a registered profile (py-spy, callgrind, nsys or torch profiler kernel table): perfctl mechanism --run runs/001-before.json --name hot_share --iteration 1 --phase before --frame 'fn (file.py'")
     s.add_argument("--run", required=True); s.add_argument("--name", required=True)
     s.add_argument("--iteration", type=int, required=True); s.add_argument("--phase", choices=["before", "after"], required=True)
@@ -4180,7 +4226,7 @@ def main(argv=None):
     COMMAND = COMMAND or a.cmd  # the command that was typed, not the steps it runs
     tools.add_to_path()
     m = trace.where(Mission(Path(a.perf_dir) if a.perf_dir else None), bool(a.perf_dir))
-    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "goodput", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "takeaways", "skill", "agent", "how", "allow-live-load", "decline", "approve-fallback") and not m.exists():
+    if a.cmd not in ("init", "start", "stats", "interaction", "timeline", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "goodput", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "takeaways", "skill", "agent", "how", "allow-live-load", "decline", "approve-fallback") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     try:
         if (m.root / integrity.INTENT).exists() and a.cmd != "verify":

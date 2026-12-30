@@ -64,3 +64,14 @@ A profiler that launches the job is as heavy as the job: hooks block `nsys profi
 - Profiler overhead: never compare a profiled run's step time against an unprofiled baseline.
 - Profile after warm-up; skip compile and first-iteration allocator growth.
 - One rank is not the job: compare ranks for stragglers.
+
+## Elapsed time and overlap
+
+Kernel-duration sums and GPU busy fractions do not establish critical-path
+shares. Use `perfctl timeline --trace <trace.json> --device <id> --start-us <start> --end-us <end> --frame <name>`
+to inspect interval overlap within a step. Exclusive GPU coverage still
+requires inspection of host work and dependencies before claiming an exposed
+elapsed share. Mark each breakdown item `share_basis` as `elapsed_exposed`,
+`device_time` or `unknown`. Only use `elapsed_exposed` when the share is
+measured against end-to-end time with overlap accounted for. See
+[measurement methodology](../../docs/MEASUREMENT_METHOD.md).

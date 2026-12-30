@@ -107,7 +107,7 @@ def ctl(perf: Path, *args) -> tuple[int, str]:
 def run_doc(r: dict) -> dict:
     return {"recipe_hash": r.get("recipe_hash", "r1"), "outcome": {"metric": r.get("metric", "step_time_ms"), "values": r["values"]},
             "mechanism": r["mechanism"], "guards": r["guards"], "gpu_hours": 0.5,
-            **{k: r[k] for k in ("device", "device_from", "telemetry", "cluster_fingerprint", "ranks", "rounds", "looks") if k in r}}
+            **{k: r[k] for k in ("device", "device_from", "telemetry", "cluster_fingerprint", "ranks", "rounds", "looks", "guard_ranges", "guard_rounds") if k in r}}
 
 
 def must(result: tuple[int, str]) -> str:

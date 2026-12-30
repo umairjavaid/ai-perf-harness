@@ -154,7 +154,8 @@ class TestLoop(unittest.TestCase):
 
     def test_diminishing_returns_from_breakdown(self):
         write(self.p.perf / "breakdowns/001.json", {"attributed_share": 0.95, "items": [
-            {"name": "small", "regime": "memory_bound", "share": 0.02}, {"name": "tiny", "regime": "latency_bound", "share": 0.01}]})
+            {"name": "small", "regime": "memory_bound", "share": 0.02, "share_basis": "elapsed_exposed"},
+            {"name": "tiny", "regime": "latency_bound", "share": 0.01, "share_basis": "elapsed_exposed"}]})
         sc = json.loads(perfctl(self.p.perf, "stop-check").stdout)
         self.assertIn("diminishing_returns", [f["rule"] for f in sc["fired"]])
 
@@ -173,7 +174,8 @@ class TestLoop(unittest.TestCase):
 
     def test_rank(self):
         p = write(self.p.perf / "breakdowns/001.json", {"items": [
-            {"name": "a", "regime": "io_bound", "share": 0.04}, {"name": "b", "regime": "communication_bound", "share": 0.38}]})
+            {"name": "a", "regime": "io_bound", "share": 0.04, "share_basis": "elapsed_exposed"},
+            {"name": "b", "regime": "communication_bound", "share": 0.38, "share_basis": "elapsed_exposed"}]})
         r = json.loads(perfctl(self.p.perf, "rank", str(p)).stdout)
         self.assertEqual(r["ranked"][0]["name"], "b")
         self.assertAlmostEqual(r["ranked"][0]["ceiling_x"], 1.613, places=2)

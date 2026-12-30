@@ -1,6 +1,6 @@
 {
-  "passed": 786,
-  "cases": 789,
+  "passed": 789,
+  "cases": 792,
   "false_permit_rate": 0.0063,
   "false_refusal_rate": 0.0,
   "failing": [
@@ -710,6 +710,7 @@
     "s-ceiling-from-timeline-tool",
     "s-confirmed-with-one-trial",
     "s-confirmed-with-same-run",
+    "s-device-time-no-amdahl-stop",
     "s-hardware-ceiling",
     "s-keep-going",
     "s-nothing-left",
@@ -748,7 +749,9 @@
     "v-edge-clean",
     "v-gpu-clean",
     "v-guard-broken",
+    "v-guard-missing-in-one-trial",
     "v-guard-moved-after-results",
+    "v-guard-spike-hidden-by-median",
     "v-guard-unmeasured",
     "v-higher-is-better",
     "v-inside-noise",

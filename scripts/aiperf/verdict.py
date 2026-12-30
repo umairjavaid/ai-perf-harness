@@ -69,28 +69,53 @@ def _mechanism(contract: dict, before: dict, after: dict, th: dict) -> dict:
     return dict(res, moved=bool(actual >= frac * predicted))
 
 
+def _guard_observations(run: dict, name: str) -> list[tuple[float, float]] | None:
+    """Return observed extrema per round, or None if any measured round lacks the guard."""
+    rounds = run.get("guard_rounds") or [run]
+    result = []
+    for row in rounds:
+        value = (row.get("guards") or {}).get(name)
+        bounds = (row.get("ranges") or row.get("guard_ranges") or {}).get(name)
+        if value is None:
+            return None
+        if bounds:
+            if bounds.get("n") != bounds.get("expected"):
+                return None
+            result.append((bounds["min"], bounds["max"]))
+        else:
+            result.append((value, value))
+    return result
+
+
 def _guards(contract: dict, before: dict, after: dict) -> list[dict]:
     out = []
-    measured = after.get("guards") or {}
-    base = before.get("guards") or {}
     for g in contract["guards"]:
-        k, lim = g["kind"], g["limit"]
-        v = measured.get(g["name"])
-        b = base.get(g["name"])
-        if v is None:
-            ok, why = False, "not measured in the after run (an unmeasured guard counts as broken)"
+        k, lim, name = g["kind"], g["limit"], g["name"]
+        v = (after.get("guards") or {}).get(name)
+        b = (before.get("guards") or {}).get(name)
+        observed = _guard_observations(after, name)
+        prior = _guard_observations(before, name)
+        if not observed:
+            ok, why = False, "not measured in every after trial (an unmeasured guard counts as broken)"
         elif k == "max":
-            ok, why = v <= lim, f"{v} <= {lim}"
+            worst = max(hi for lo, hi in observed)
+            ok, why = worst <= lim, f"worst observed {worst} <= {lim}"
         elif k == "min":
-            ok, why = v >= lim, f"{v} >= {lim}"
-        elif b is None:
-            ok, why = False, "relative guard needs the same metric in the before run's guards"
+            worst = min(lo for lo, hi in observed)
+            ok, why = worst >= lim, f"worst observed {worst} >= {lim}"
+        elif not prior or len(prior) != len(observed):
+            ok, why = False, "relative guard needs matching before and after rounds"
         else:
-            delta = (v - b) if "increase" in k else (b - v)
-            if k.endswith("_pct"):
-                delta = delta / abs(b) * 100 if b else float("inf")
-            ok, why = delta <= lim, f"{'+' if 'increase' in k else '-'}{delta:.6g}{'%' if k.endswith('_pct') else ''} <= {lim} (before {b}, after {v})"
-        out.append({"name": g["name"], "value": v, "before": b, "limit": lim, "kind": k, "held": bool(ok), "check": why})
+            deltas = []
+            for (blo, bhi), (alo, ahi) in zip(prior, observed):
+                delta = (ahi - blo) if "increase" in k else (bhi - alo)
+                if k.endswith("_pct"):
+                    denom = (min(abs(blo), abs(bhi)) if delta >= 0 else max(abs(blo), abs(bhi))) if blo * bhi > 0 else 0
+                    delta = delta / denom * 100 if denom else float("inf")
+                deltas.append(delta)
+            worst = max(deltas)
+            ok, why = worst <= lim, f"worst observed change {worst:.6g} <= {lim}"
+        out.append({"name": name, "value": v, "before": b, "limit": lim, "kind": k, "held": bool(ok), "check": why})
     return out
 
 
