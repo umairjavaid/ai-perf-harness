@@ -381,6 +381,31 @@ class VramTest(unittest.TestCase):
         t = self.guarded({"temp_c": 88.0, "util_pct": 97.0}, seconds=3.5)["telemetry"]
         self.assertTrue(t["thermal_throttle_likely"])
 
+    def test_short_gpu_trials_do_not_falsely_void_when_merged(self):
+        import perfctl as engine
+        short = [{"gpu_index": 0, "samples": 1, "gpu_util_mean_pct": 0.0, "gpu_temp_peak_c": 55.0,
+                  "gpu_power_mean_w": 30.0, "gpu_memory_growth_gb": 0.0, "job_seen_on_gpu": False,
+                  "thermal_throttle_likely": False} for _ in range(3)]
+        merged = engine._merge_telemetry(short)
+        self.assertEqual(merged["samples"], 3)
+        self.assertEqual(merged["max_trial_samples"], 1)
+        void, warns = engine._telemetry_void({
+            "before": ("b", {"device": "gpu", "telemetry": {"samples": 4, "max_trial_samples": 4, "job_seen_on_gpu": True, "thermal_throttle_likely": False}}),
+            "after": ("a", {"device": "gpu", "telemetry": merged}),
+        })
+        self.assertIsNone(void)
+        self.assertTrue(any("too little" in w for w in warns))
+        # A genuinely long trial (>= 3 samples) that never touches the GPU still voids as CPU fallback.
+        long_miss = [{"gpu_index": 0, "samples": 3, "gpu_util_mean_pct": 0.0, "gpu_temp_peak_c": 55.0,
+                      "gpu_power_mean_w": 30.0, "gpu_memory_growth_gb": 0.0, "job_seen_on_gpu": False,
+                      "thermal_throttle_likely": False}]
+        void2, _ = engine._telemetry_void({
+            "before": ("b", {"device": "gpu", "telemetry": {"samples": 4, "max_trial_samples": 4, "job_seen_on_gpu": True, "thermal_throttle_likely": False}}),
+            "after": ("a", {"device": "gpu", "telemetry": engine._merge_telemetry(long_miss)}),
+        })
+        self.assertIsNotNone(void2)
+        self.assertIn("fell back to CPU", void2)
+
 
 class ContainerTest(unittest.TestCase):
     B = {"memory_cap_gb": 8.0, "cpus": [0, 1]}

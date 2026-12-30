@@ -238,16 +238,19 @@ def _merge_telemetry(rows: list) -> dict | None:
     if not rows:
         return None
     n = sum(r["samples"] for r in rows) or 1
+    max_trial = max(r.get("samples", 0) for r in rows)
+    long_rows = [r for r in rows if r.get("samples", 0) >= 3]
     utils = [r for r in rows if r.get("gpu_util_mean_pct") is not None]
     temps = [r["gpu_temp_peak_c"] for r in rows if r.get("gpu_temp_peak_c") is not None]
     powers = [r for r in rows if r.get("gpu_power_mean_w") is not None]
     return {"gpu_index": rows[0]["gpu_index"], "samples": sum(r["samples"] for r in rows),
+            "max_trial_samples": max_trial,
             "gpu_util_mean_pct": round(sum(r["gpu_util_mean_pct"] * r["samples"] for r in utils) / n, 1) if utils else None,
             "gpu_temp_peak_c": max(temps) if temps else None,
             "gpu_power_mean_w": (round(sum(r["gpu_power_mean_w"] * r["samples"] for r in powers) / (sum(r["samples"] for r in powers) or 1), 2)
                                  if powers else None),
             "gpu_memory_growth_gb": max(r["gpu_memory_growth_gb"] for r in rows),
-            "job_seen_on_gpu": all(r["job_seen_on_gpu"] for r in rows),
+            "job_seen_on_gpu": all(r["job_seen_on_gpu"] for r in long_rows) if long_rows else any(r["job_seen_on_gpu"] for r in rows),
             "thermal_throttle_likely": any(r["thermal_throttle_likely"] for r in rows)}
 
 
@@ -260,11 +263,12 @@ def _telemetry_void(runs: dict, m: Mission | None = None) -> tuple[str | None, l
         label = "TPU" if dev == "tpu" else "GPU"
         # A program that only runs on a machine with a GPU is no fallback, unless the version before did use the GPU.
         plain = run.get("device_from") == "inventory" and not (name == "after" and ((runs.get("before") or ("", {}))[1].get("telemetry") or {}).get("job_seen_on_gpu"))
-        if dev in ("gpu", "tpu") and not plain and t and t.get("samples", 0) >= 3 and t.get("job_seen_on_gpu") is False:
+        per_trial = t.get("max_trial_samples", t.get("samples", 0))
+        if dev in ("gpu", "tpu") and not plain and t and per_trial >= 3 and t.get("job_seen_on_gpu") is False:
             fix = "JAX or PyTorch/XLA build, libtpu, a device flag" if dev == "tpu" else "CUDA build, device flag"
             return (f"{name} run was declared a {label} run but the job was never seen on the {label} (no process on it, no memory "
                     f"taken): it most likely fell back to CPU. Fix the environment ({fix}) and capture again"), warnings
-        if dev in ("gpu", "tpu") and not plain and t.get("samples", 0) < 3:
+        if dev in ("gpu", "tpu") and not plain and per_trial < 3 and not t.get("job_seen_on_gpu"):
             warnings.append(f"{name} run has {'too little' if t else 'no'} {label} telemetry, so a silent CPU fallback or thermal throttling cannot be ruled out")
     fps = {n: run.get("cluster_fingerprint") for n, (_, run) in runs.items()}
     if len(set(fps.values())) > 1 and all(fps.values()):
