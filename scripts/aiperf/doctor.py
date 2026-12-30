@@ -38,7 +38,8 @@ def python_sees_cuda(python: str) -> tuple[str, str]:
     return ("ok" if kind == "cuda" else "fail"), f"{python}: torch {' / CUDA '.join(rest)} sees {'the GPU' if kind == 'cuda' else 'NO GPU'}"
 
 
-def run(inv: dict | None = None, python: str | None = None, cwd: Path | None = None) -> dict:
+def run(inv: dict | None = None, python: str | None = None, cwd: Path | None = None, job: dict | None = None) -> dict:
+    """`job`: what preflight.without_the_gpu says of the job at hand, when there is one. A GPU that cannot be used fails the check only for a job that may need it."""
     inv = inv or hwprobe.probe()
     cwd = Path(cwd or os.getcwd())
     checks = []
@@ -51,6 +52,8 @@ def run(inv: dict | None = None, python: str | None = None, cwd: Path | None = N
     if acc.get("status") == "usable":
         drv = gpus[0].get("driver_version") if gpus else None
         add("accelerator", "ok", f"{acc.get('summary')}" + (f", driver {drv}" if drv else ""))
+    elif acc.get("status") == "present_unusable" and job:
+        add("accelerator", "warn" if job["ok"] else "fail", job["why"], job.get("fix"))
     elif acc.get("status") == "present_unusable":
         add("accelerator", "fail", acc.get("summary", "a GPU is present but unusable"), acc.get("fix"))
     else:

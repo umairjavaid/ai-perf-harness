@@ -53,7 +53,7 @@ Delegate intake to `intake`. It writes `.perf/intake.json` and a draft `.perf/mi
 
 Run `perfctl inventory` yourself right after init (it is fast and observe-only), then delegate to `context-inventory` for the workload fingerprint. Read `.perf/inventory/hardware.json`:
 
-- `accelerator.status` decides GPU or CPU. **If it is `present_unusable`, stop**: tell the user what was found (e.g. "NVIDIA GPU bound to nouveau") and the fix for them to run, or that they can run `! perfctl approve-fallback --to cpu --by <name> --reason ...` to go on with CPU. Never fall back silently.
+- `accelerator.status` decides GPU or CPU. **If it is `present_unusable`, stop**, unless the program uses no GPU (`"device": "cpu"` in the recipe; perfctl checks the code and watches the run): tell the user what was found (e.g. "NVIDIA GPU bound to nouveau", or a sandbox that hides it) and the fix for them to run, or that they can run `! perfctl approve-fallback --to cpu --by <name> --reason ...` to go on with CPU. Never fall back silently.
 - Every `warn` finding (shared desktop, swap, GPU driving the display, degraded PCIe link, low disk) goes into the plan with its control (`perfctl skill safe-execution`).
 - Stop and report any cross-node mismatch before measuring.
 

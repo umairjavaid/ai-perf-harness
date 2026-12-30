@@ -30,7 +30,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import containers, hwprobe, jobenv
+from . import containers, gpuwatch, hwprobe, jobenv
 from .containers import GuardRefused, kill_container  # noqa: F401
 
 GIB = 1024 ** 3
@@ -304,7 +304,7 @@ class Watchdog(threading.Thread):
         self.job, self.left_behind = job or Job(), 0
         self.job.pid = proc.pid
         self.proc, self.b, self.interval, self.cgroup, self.on_kill = proc, b, interval, cgroup, on_kill
-        self.killed, self.reason, self.peak_rss = False, None, 0
+        self.killed, self.reason, self.peak_rss, self.pids = False, None, 0, []
         self.swap0 = self._swap_used()
         self.vram = b.get("vram")  # set by preflight for GPU jobs
         from . import platforms  # the device the job runs on is read through its platform adapter
@@ -322,7 +322,7 @@ class Watchdog(threading.Thread):
         return mi.get("SwapTotal", 0) - mi.get("SwapFree", 0)
 
     def check(self):
-        pids = self.job.pids()
+        pids = self.pids = self.job.pids()
         used = rss(pids)
         self.peak_rss = max(self.peak_rss, used)
         b = self.b
@@ -430,7 +430,9 @@ def wrap_command(cmd: list, b: dict, before: list = ()) -> list:
 
 def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, nice: int = 10) -> dict:
-    """Run cmd under the guard. Returns returncode, stdout, stderr and the guard report."""
+    """Run cmd under the guard. Returns returncode, stdout, stderr and the guard report.
+
+    With `no_gpu` in the budget the job is watched for GPU libraries, and one that reaches for them ends in gpuwatch.ReachedForTheGpu once it is over: it is never stopped halfway for that."""
     cpus = set(b["cpus"])
 
     def pre():
@@ -501,7 +503,11 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
                 pass
     wd = Watchdog(proc, b, cgroup=full[0] == "systemd-run", on_kill=stop_containers, job=job)
     wd.start()
+    watch = gpuwatch.Watch(proc.pid, lambda: wd.pids) if b.get("no_gpu") else None
+    if watch:
+        watch.start()
     timed_out = False
+    out = err = None
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -511,6 +517,7 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
         out, err = proc.communicate()
     finally:
         t1 = time.time()
+        gpu = watch.end("\n".join(x for x in (out, err) if x)) if watch else None
         wd.stop()
         wd.join(timeout=60)
         job.close()
@@ -538,5 +545,7 @@ def run(cmd: list, b: dict, cwd=None, env=None, timeout: float | None = None, st
     report = {"memory_cap_gb": b["memory_cap_gb"], "cpus": b["cpu_count"], "cores": [seen, b["cpu_count"] + len(b.get("reserved_cpus") or [])], "cgroup": in_cgroup, "enforced_by": "kernel (cgroup)" if in_cgroup else f"watchdog, every {wd.interval} s", "left_behind": wd.left_behind, "container": bool(cidfile or running),
               "peak_rss_gb": round(wd.peak_rss / GIB, 3), "peak_gpu_used_gb": round(wd.peak_vram, 3) if wd.vram else None, "killed": wd.killed or timed_out, "telemetry": wd.telemetry(),
               "reason": wd.reason or ("timeout" if timed_out else None), "wall_seconds": round(time.time() - t0, 1),
-              "seconds": round(t1 - t0, 4)}
+              "seconds": round(t1 - t0, 4), **({"gpu_watch": gpu} if gpu else {})}
+    if gpu and gpu["found"] and not proc.returncode and not report["killed"]:  # one that failed or was stopped counts for nothing anyway, and its own reason goes first
+        raise gpuwatch.ReachedForTheGpu(b["no_gpu"].replace("{found}", gpu["found"]), out or "", err or "")
     return {"returncode": proc.returncode, "stdout": out or "", "stderr": err or "", "guard": report}

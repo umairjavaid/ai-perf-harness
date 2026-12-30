@@ -17,6 +17,7 @@ import os
 import platform
 import re
 import resource
+import shlex
 import shutil
 import socket
 import subprocess
@@ -435,6 +436,21 @@ def _discrete(d):
     return d["vendor"] == "Intel" and d["class"] in ("0x0302", "0x1200")
 
 
+PERFCTL = Path(__file__).resolve().parents[1] / "perfctl.py"
+
+
+def approve_command(root=None) -> str:
+    """The person's own decision for the CPU, as they can paste it, also before a mission is open. `root`: the project's .perf folder."""
+    where = f" --perf-dir {shlex.quote(str(Path(root).resolve()))}" if root else ""
+    return f"python3 {shlex.quote(str(PERFCTL))}{where} approve-fallback --to cpu --by NAME --reason \"WHY\""
+
+
+def _unusable(kind, devs, summary, repair):
+    return {"status": "present_unusable", "kind": kind, "count": len(devs), "drivers": sorted({d.get("driver") or "none" for d in devs}), "summary": summary,
+            "repair": repair, "fix": f"{repair}. A job that does not use it can run now: `perfctl start` finds out by itself. To run a program that does use it on the CPU, "
+                                     f"a person decides that, in the project's folder: `{approve_command()}`"}
+
+
 def accelerator_status(inv):
     """usable | present_unusable | none, with the reason. This decides GPU vs CPU, not a guess."""
     pci = [d for d in inv.get("pci_accelerators", []) if _discrete(d)]
@@ -452,20 +468,17 @@ def accelerator_status(inv):
     nvpci = [d for d in pci if d["vendor"] == "NVIDIA"]
     if nvpci:
         drivers = sorted({d.get("driver") or "none" for d in nvpci})
-        why = (f"NVIDIA GPU on PCI {', '.join(d['pci'] for d in nvpci)} is bound to driver {'/'.join(drivers)}, "
-               f"not the NVIDIA driver, so CUDA cannot use it")
+        install = "a person installs or repairs the NVIDIA driver (Ubuntu: `sudo ubuntu-drivers install`, then reboot)"
         if "nvidia" in drivers:
-            why = "NVIDIA driver is bound but nvidia-smi fails (driver/library version mismatch or a reboot is pending)"
-        return {"status": "present_unusable", "kind": "nvidia", "count": len(nvpci), "drivers": drivers, "summary": why,
-                "fix": "A human installs or repairs the NVIDIA driver (Ubuntu: `sudo ubuntu-drivers install`, then reboot) "
-                       "and re-runs `perfctl inventory`. To proceed on CPU instead, a human runs "
-                       "`perfctl approve-fallback --to cpu --by <name> --reason ...`."}
+            return _unusable("nvidia", nvpci, "NVIDIA driver is bound but nvidia-smi fails",
+                             "A sandbox around this session may hide the GPU, the driver and its library may differ in version, or a reboot may be pending. Run `nvidia-smi` in a normal "
+                             f"terminal. If it works there, it is the sandbox, and only the user can let a command run outside it. If it fails there too, {install}. Then run `perfctl inventory` again")
+        return _unusable("nvidia", nvpci, f"NVIDIA GPU on PCI {', '.join(d['pci'] for d in nvpci)} is bound to driver {'/'.join(drivers)}, not the NVIDIA driver, so CUDA cannot use it",
+                         f"{install[0].upper()}{install[1:]}. Then run `perfctl inventory` again")
     others = [d for d in pci if d["vendor"] != "NVIDIA"]
     if others:
-        return {"status": "present_unusable", "kind": others[0]["vendor"].lower(), "count": len(others),
-                "drivers": sorted({d.get("driver") or "none" for d in others}),
-                "summary": f"{others[0]['vendor']} accelerator found but no working runtime (rocm-smi/oneAPI) was detected",
-                "fix": "Install the vendor runtime, or approve a CPU fallback with `perfctl approve-fallback`."}
+        return _unusable(others[0]["vendor"].lower(), others, f"{others[0]['vendor']} accelerator found but no working runtime (rocm-smi/oneAPI) was detected",
+                         "Its runtime is not installed, or a sandbox around this session hides it: only the user can let a command run outside it. Install the runtime if it is missing. Then run `perfctl inventory` again")
     return {"status": "none", "kind": "cpu", "count": 0, "summary": "no discrete accelerator; CPU only"}
 
 

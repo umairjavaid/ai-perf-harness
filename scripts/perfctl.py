@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiperf import __version__  # noqa: E402
 from aiperf import contract as C  # noqa: E402
-from aiperf import attended, doubts, failures, fields, flags, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, nudge, outputs, preflight, proof, provenance, redact, snapshot, stats, stoprules, tools, trace, window  # noqa: E402
+from aiperf import attended, doubts, failures, fields, flags, gpuwatch, guard, hwprobe, integrity, jobenv, journal, light, livecheck, memory, metrics, nextstep, nudge, outputs, preflight, proof, provenance, redact, snapshot, stats, stoprules, tools, trace, window  # noqa: E402
 from aiperf import verdict as V  # noqa: E402
 from aiperf.state import confirmed_hash, Damaged, Mission, append_jsonl, goal_problems, keep_out_of_git, loosened, now_iso, read_json, read_jsonl, recipe_hash, run_digest, stable_hash, write_json  # noqa: E402
 
@@ -434,7 +434,7 @@ def _capture(m: Mission, recipe_file: str, out_file: str, label: str | None, ext
            "outcome": {"metric": recipe.get("outcome_metric", okey), "unit": recipe.get("unit") or light.unit_of(str(okey), [r for r in allrows if isinstance(r, dict) and _dig(r, okey) is not None]), "values": values},
            "mechanism": {k: picker(k)(v) for k, v in mech.items()}, "guards": {k: picker(k)(v) for k, v in guards.items()},
            "gpu_hours": round(wall * float(recipe.get("gpus", 0)) / 3600, 4), "wall_seconds": round(wall, 3), "starts": len(reports),
-           "label": label, "captured_at": now_iso(), "device": pf["device"], **({"device_from": recipe["device_from"]} if recipe.get("device_from") else {}), "accelerator": pf["accelerator"], "machine": machine,
+           "label": label, "captured_at": now_iso(), "device": pf["device"], **({"device_from": recipe["device_from"]} if recipe.get("device_from") else {}), "accelerator": pf["accelerator"], **({"without_the_gpu": pf["without_the_gpu"] + (f". {gpuwatch.in_words(reports)}" if pf["budget"].get("no_gpu") else "")} if pf.get("without_the_gpu") else {}), "machine": machine,
            "provenance": made_in,
            "guard": {"peak_rss_gb": max(r["peak_rss_gb"] for r in reports), "memory_cap_gb": reports[0]["memory_cap_gb"],
                      "peak_gpu_used_gb": max((r.get("peak_gpu_used_gb") or 0) for r in reports) or None,
@@ -738,6 +738,7 @@ def _build(m: Mission, command: str, recipe_file: str) -> None:
     _refuse_live(m, command, "--build")
     pf = preflight.check(m, recipe, Path(recipe_file))
     pf["failures"] = [f for f in pf["failures"] if not re.match(r"(?:command|script) '.*' not found", f)]  # the build makes it
+    pf["budget"].pop("no_gpu", None)  # a build is not timed, and a compiler may load what it links
     if pf["failures"]:
         sys.exit("perfctl: preflight refused to build:\n  - " + "\n  - ".join(pf["failures"]))
     g = platforms.get(pf["budget"].get("platform")).run(shlex.split(command), pf["budget"], cwd=snapshot.project(m), env=jobenv.build(recipe), timeout=3600)
@@ -1393,11 +1394,23 @@ def cmd_decline(a, m: Mission):
     out("no record is kept for this work. `perfctl start` opens one at any time.", a.json)
 
 
+def _unread(inv: dict) -> bool:
+    return (inv.get("accelerator") or {}).get("status") == "present_unusable"
+
+
+def _the_job(m: Mission, inv: dict) -> dict | None:
+    """With a GPU that cannot be used: what holds for this mission's own job, or for whatever comes next when a person approved the CPU. None: no job is known yet."""
+    recipe = read_json(m.root / "recipes" / "main.json") if m.exists() else None
+    if not _unread(inv) or not (recipe or preflight.fallback_approval(m)):
+        return None
+    return preflight.without_the_gpu(m, recipe or {}, inv["accelerator"], m.root / "recipes" / str((recipe or {}).get("cwd") or "."))
+
+
 def cmd_doctor(a, m: Mission):
     from aiperf import doctor
     inv = hwprobe.probe()
     write_json(preflight.inventory_path(m), inv)
-    res = doctor.run(inv, python=a.python)
+    res = doctor.run(inv, python=a.python, job=_the_job(m, inv))
     out(res if a.json else doctor.render(res), a.json)
     if not res["ok"]:
         sys.exit(4)
@@ -1839,7 +1852,10 @@ def cmd_inventory(a, m: Mission):
         print(f"model: {det['type'] or 'unknown'} ({det['confidence']} confidence from static evidence; "
               f"used only when declared in workload.json or the model_types flag is on)")
         print(f"\nwritten: {preflight.inventory_path(m)}" + (f" and {modeltypes.model_path(m).name}" if m.exists() else ""))
-    if any(f["severity"] == "block" for f in inv["findings"]):
+    job = _the_job(m, inv)
+    if job and job["ok"]:
+        print(f"perfctl: {job['why']}", file=sys.stderr)
+    if any(f["severity"] == "block" and not (f["code"] == "GPU_PRESENT_UNUSABLE" and job and job["ok"]) for f in inv["findings"]):
         sys.exit(4)
 
 
@@ -2044,6 +2060,10 @@ def cmd_guard(a, m):
         g = guard.run(cmd, b, env=jobenv.build(None, _budget_env(pf), a.pass_env), timeout=a.timeout, **({} if kept else {"stdout": None, "stderr": None}))
     except guard.GuardRefused as e:
         sys.exit(f"perfctl guard: refused: {e}")
+    except gpuwatch.ReachedForTheGpu as e:
+        print(e.stdout, end="")
+        print(e.stderr, end="", file=sys.stderr)
+        raise
     if kept:  # held back to look for part times in it
         print(g["stdout"] or "", end="")
         print(g["stderr"] or "", end="", file=sys.stderr)
@@ -2077,7 +2097,7 @@ def _in_record(argv: list, m: Mission) -> None:
         sys.exit(f"perfctl {name}: this machine has a GPU: say --device gpu or --device cpu before --")
     memory = float(opt.get("memory-gb") or max(round((inv.get("memory") or {}).get("available_gb", 2) * 0.5, 1), 0.5))
     limits = {"memory_gb": memory, "cpus": None, **({"vram_gb": float(opt["vram-gb"])} if opt.get("vram-gb") else {})}
-    pf = preflight.check(m, {"device": opt.get("device") or "cpu", "limits": limits, "ports": [], "command": run})
+    pf = preflight.check(m, {"device": opt.get("device") or "cpu", "limits": limits, "ports": [], "command": run, **({} if opt.get("device") else {"device_from": "inventory"})})
     if not pf["ok"]:
         sys.exit(f"perfctl {name}: refused:\n  - " + "\n  - ".join(pf["failures"]))
 
@@ -2216,6 +2236,7 @@ def cmd_profile(a, m):
     a.memory_gb = a.memory_gb if a.memory_gb is not None else rlimits.get("memory_gb")
     a.vram_gb = a.vram_gb if a.vram_gb is not None else rlimits.get("vram_gb")
     a.cpus = a.cpus if a.cpus is not None else rlimits.get("cpus")
+    where = {"device_from": recipe["device_from"]} if recipe.get("device_from") and not a.device else {}
     a.device = a.device or recipe.get("device")
     a.timeout = a.timeout if a.timeout is not None else recipe.get("timeout_s")
     if a.memory_gb is None or a.device is None:
@@ -2236,7 +2257,7 @@ def cmd_profile(a, m):
     limits = {"memory_gb": a.memory_gb, "cpus": a.cpus}
     if a.vram_gb is not None:
         limits["vram_gb"] = a.vram_gb
-    where = {"cwd": recipe.get("cwd", ".")} if recipe else {}
+    where = {**where, "cwd": recipe.get("cwd", ".")} if recipe else {}
     if recipe:
         limits = dict(rlimits, **{k: v for k, v in limits.items() if v is not None})
     pf = preflight.check(m, dict({"device": a.device, "limits": limits, "ports": recipe.get("ports") or [], "command": full}, **where),
@@ -2624,15 +2645,17 @@ def _start(a, m: Mission):
     unused = old.get("mode") == "light" and (not m.baseline() or unguarded) and not m.ledger() and not m.switches().get("paused")  # nothing is measured, so a better goal may replace it; another goal has to be confirmed again
     if m.exists() and unused and m.baseline():
         m.set_status(read_json(m.mission_path), "stopped")
-        m.archive()
+        m.archive(same_work=True)
         old = {}
     if m.exists() and not unused and (old.get("confirmed_by_user") or old.get("status") != "draft" or m.baseline()):
         sys.exit(f"perfctl: a mission is open here already: {old.get('title')!r}. Run `perfctl next`")
     inv = hwprobe.probe()
-    checks = doctor.run(inv)
+    job = preflight.without_the_gpu(m, {"device": a.device, "command": a.run}, inv["accelerator"], snapshot.project(m) / (a.cwd or ".")) if _unread(inv) else None
+    checks = doctor.run(inv, job=job)
     if not checks["ok"]:
         print(doctor.render(checks))
-        sys.exit("perfctl: this machine failed the check, so nothing may run. Show the user the FAIL lines and their fixes")
+        sys.exit("perfctl: this machine failed the check, so nothing may run. Show the user the FAIL lines and their fixes"
+                 + (f". {job['why']}. {job['fix']}" if COMMAND != "start" and job and not job["ok"] else ""))  # `finish` shows only this line
     itself = None if a.metric or a.system or a.guard or a.target is not None or a.output != outputs.PRINTED else light.measures_itself(shlex.split(a.run), snapshot.project(m))
     if itself:
         itself = None if itself == "wall_seconds" else itself
@@ -2693,7 +2716,7 @@ def _start(a, m: Mission):
              "command instead: `start` again with --metric wall_seconds"} if itself else {}),
          **({"its_own_time": f"the command's script seems to print a field `{own}`. If that is the time of the program's own work, run `start` again with --metric {own} (and --unit) before anything else: now the whole "
              "command is timed, with the start of a container or an interpreter in it"} if own else {}),
-         "mission": str(m.root), "goal": goal, **({"more_is_better": f"taken from the name {a.metric}. If less is better: `start` again with --better lower"} if by_name else {}), **({"tried_here_before": past} if past else {}), **({"what_changed_then": f"read this before the first change: {', '.join(told)}"} if (told := light.earlier_records(m)) else {}), **({"cpu_limit": cpus} if cpus else {}), "must_hold": same + [f"it still does this work: {k}" for k in a.keep] + [f"{g['name']} {g['kind']} {g['limit']:g}" for g in guards], "recipe": str(path),
+         "mission": str(m.root), "goal": goal, **({"without_the_gpu": f"{job['why']}. Tell the user"} if job else {}), **({"more_is_better": f"taken from the name {a.metric}. If less is better: `start` again with --better lower"} if by_name else {}), **({"tried_here_before": past} if past else {}), **({"what_changed_then": f"read this before the first change: {', '.join(told)}"} if (told := light.earlier_records(m)) else {}), **({"cpu_limit": cpus} if cpus else {}), "must_hold": same + [f"it still does this work: {k}" for k in a.keep] + [f"{g['name']} {g['kind']} {g['limit']:g}" for g in guards], "recipe": str(path),
          "limits": dict(recipe["limits"], device=recipe["device"]), **({"not_given_to_the_program": f"{', '.join(unseen)}: set in this shell and named in the project's code. If the program needs one, "
              "add its name to pass_env in the recipe before `perfctl measure`; the value is not stored"} if unseen else {}), **({"fix_before_measuring": pf["failures"]} if pf["failures"] else {}),
          **({"confirmed": "the user has confirmed this goal", "next": "`perfctl measure`"} if sure else {
@@ -3363,7 +3386,7 @@ def cmd_time(a, m: Mission):
     if not cmd:
         sys.exit("perfctl: give the command after --: perfctl time -- python3 /tmp/scratch/app_with_timers.py")
     main_recipe = load(str(m.root / "recipes" / "main.json"))
-    pf = preflight.check(m, {**{k: main_recipe[k] for k in ("device", "limits", "ports") if k in main_recipe}, "command": cmd})
+    pf = preflight.check(m, {**{k: main_recipe[k] for k in ("device", "device_from", "limits", "ports") if k in main_recipe}, "command": cmd})
     for w in pf["warnings"]:
         print(f"perfctl: preflight warning: {w}", file=sys.stderr)
     if not pf["ok"]:
@@ -3672,6 +3695,7 @@ def cmd_finish(a, m: Mission):
     build = ["--build", a.build] if a.build else []
     stated = "nobody stated it: only the compared answers show it" if a.at_stop or not a.less else "stated by Claude with --less none"
     write_json(d / "lent.json", {"back_to": last, "pid": os.getpid()})
+    (d / "no-gpu.json").unlink(missing_ok=True)
     try:
         trace.give_way(m, "`perfctl finish` compares its versions in a mission of their own")
         trace.put(m, d, 0, leave)
@@ -3703,6 +3727,7 @@ def cmd_finish(a, m: Mission):
                     break
         _step(m, "close", "--from-record", "--left", left, *build)
     except BaseException as e:
+        trace.note_the_gpu(d, str(e))
         if m.exists() and light.on(m) and m.status() not in ("done", "stopped"):
             m.set_status(dict(read_json(m.mission_path), stopped_because=f"the comparison did not finish: {str(e)[:300]}"), "stopped")
         nothing = not m.exists() or not m.baseline()
@@ -3789,10 +3814,12 @@ def cmd_session(a, m):
 
 
 def cmd_approve_fallback(a, m: Mission):
+    """Also before a mission is open: `start` and `guard` stop at a GPU that cannot be used, and this is the way out that they name."""
     path = m.root / "approvals" / f"fallback-{a.to}.json"
-    row = {"fallback_to": a.to, "approved_by": a.by, "reason": a.reason, "approved_at": now_iso(), "revoked": False}
+    waits = not m.exists() or m.status() in ("done", "stopped")
+    row = {"fallback_to": a.to, "approved_by": a.by, "reason": a.reason, "approved_at": now_iso(), "revoked": False, **({"for_the_next_mission": True} if m.exists() and waits else {})}
     write_json(path, row)
-    out(row, True)
+    out(dict(row, project=str(m.root.resolve().parent), holds_for="the next mission in this project" if waits else "this mission"), True)
 
 
 def cmd_check_live(a, m):
@@ -4153,7 +4180,7 @@ def main(argv=None):
     COMMAND = COMMAND or a.cmd  # the command that was typed, not the steps it runs
     tools.add_to_path()
     m = trace.where(Mission(Path(a.perf_dir) if a.perf_dir else None), bool(a.perf_dir))
-    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "goodput", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "takeaways", "skill", "agent", "how", "allow-live-load", "decline") and not m.exists():
+    if a.cmd not in ("init", "start", "stats", "recipe-hash", "check-live", "status", "inventory", "guard", "session", "memory", "roster", "doctor", "goodput", "tools", "platform", "ncu-label", "flags", "distmatch", "model", "scenario", "routes", "takeaways", "skill", "agent", "how", "allow-live-load", "decline", "approve-fallback") and not m.exists():
         sys.exit(f"perfctl: no mission at {m.root}; run `perfctl.py init` first")
     try:
         if (m.root / integrity.INTENT).exists() and a.cmd != "verify":

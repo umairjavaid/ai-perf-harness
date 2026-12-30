@@ -2,6 +2,31 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-044 A GPU that cannot be used stops the jobs that may need it, not every job (in a draft, waiting for the owner, 2026-12-30)
+
+**Class.** Open source core: it is the safety and the reach of one mission.
+
+**Problem.** In the owner's first run in Codex, `nvidia-smi` failed, most likely because Codex's sandbox hid the GPU: the same job passed outside it. AIPERF refused a program that never uses a GPU, also with `--device cpu`. The way out that it printed, `approve-fallback`, failed too, because it needed a mission and `start` had refused to open one. `guard`, the commands of `/perf` and its closing comparison stopped in the same way, and so did a machine with an AMD graphics chip and no ROCm.
+
+**Decision.** perfctl decides it, on every route (`preflight.without_the_gpu`). Beside a GPU that cannot be used:
+- **A job whose code names no GPU runs on the CPU, and nobody has to say so.** Read are the command, the project's files that it runs and a compiled program. When the command names no file (`make bench`), the whole project is read. `--device cpu` is still taken, and changes nothing about these checks.
+- **It is watched while it runs** (`gpuwatch.py`), because code does not show everything: a library that another library loads, or one chosen at run time. The watch reads, from outside, which libraries the job's processes have loaded and which GPU devices they hold open, and it reads what they print.
+- **A run that reaches for a GPU does not count.** It is not stopped halfway, so that no file is left half written. No baseline and no verdict comes from it, the message says what was found, and a person can approve the CPU. After `/perf` the timings of Claude's own runs are no stand-in then, and the report says why.
+- **A library that computes on a GPU counts also when it was only loaded to ask for one.** With the GPU out of reach that question is the place where a program quietly takes the CPU, and nobody can tell the two apart from outside. One that only monitors (NVML), and the OpenCL and Vulkan loaders, do not count.
+- **Everything else needs a person**, as before: a GPU named in the code, `--device gpu`, a recipe that allows both. `approve-fallback` stays behind the hooks in Claude Code, Codex and Cursor. It now works without a mission. It holds for one mission: the open one, the one that takes over the same work, or the next one when none is open.
+- **It is never quiet.** `start`, every run and the report say that a GPU was there, was not measured, why the job ran, and what the watch could see.
+- **Without a way to watch** (no `/proc`, or a cluster's nodes) perfctl does not decide alone: somebody states `--device cpu`.
+
+The first version of this decision asked for the statement `--device cpu` every time. The owner asked why the harness cannot decide it. A statement typed by an agent adds little beside the code, and watching the run adds more.
+
+**Alternatives.** Deciding from the code alone would miss what a library does. Stopping the job at the first sign would save time and could leave its files half written. `LD_PRELOAD` or `strace` would see every load, also of a very short process, and would change what is measured or need another tool.
+
+**Cost.** The watch takes at most 1% of one core after its first 10 ms, and looks less often at a process with many mappings. In 70 pairs of runs of 0.36 s with and without it, the median difference was +0.3% (95% interval -1.6% to +3.6%, on a noisy virtual machine): no effect that could be told from the noise. Every version is watched alike. On a machine whose GPU works, or that has none, it is off.
+
+**Trade-offs.** The watch cannot see into a container or another machine, a process that ends within about 50 ms, or a library that is unloaded between two looks. A device that a sandbox hides cannot be seen as opened. The record says so when a run could not be watched. A CPU program that imports `torch`, has "gpu" in its code or uses a library that asks for a GPU by itself needs a person's yes once per mission.
+
+**Status.** Implemented. Tested with simulated machines: a failing `nvidia-smi`, `nouveau`, AMD without ROCm, a working GPU, none, and a stand-in file with the name of a CUDA library. Not tried on a real machine with a broken driver, with real CUDA libraries or in Codex's real sandbox.
+
 ## D-043 Codex and Cursor run the light route behind the same gates (in a draft, waiting for the owner, 2026-12-30)
 
 **Class.** Shared interface / integration: another client for the same open engine.
