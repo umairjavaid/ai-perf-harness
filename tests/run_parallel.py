@@ -25,8 +25,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = ROOT / "tests"
-# Modules that measure machine-wide CPU load or stress memory/cgroups run alone after the parallel wave.
-SERIAL_MODULES = {"test_window", "test_guard_tree"}
+# Modules that measure machine-wide CPU load, stress memory/cgroups, or run real timing checks sensitive to sibling CPU load.
+SERIAL_MODULES = {"test_window", "test_guard_tree", "test_journal"}
 # Heavy modules started first so workers stay balanced (LPT scheduling).
 PRIORITY_MODULES = (
     "test_light",
