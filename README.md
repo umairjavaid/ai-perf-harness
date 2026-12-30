@@ -24,6 +24,12 @@ AIPERF is an open-source harness that makes Claude Code work like an AI performa
 
 [SCENARIOS.md](docs/SCENARIOS.md) has all 56 guides and says for each one how it was tested. [BOOK_COVERAGE.md](docs/BOOK_COVERAGE.md) maps them to the book.
 
+## Codex and Cursor
+
+Project-local adapters are available for Codex and Cursor. See
+[client installation and limitations](docs/CLIENTS.md) for setup and supported
+workflows. The Claude Code installation below remains available.
+
 ## Install
 
 You need Linux, Python 3.9 or later as `python3`, git, and Claude Code 2.1.295 or later (`claude --version`).
