@@ -68,6 +68,7 @@ def candidates(d: Path, rows: list[dict], split: tuple | None = None) -> list[di
 
 
 SHARE = re.compile(r"\d(?:\.\d+)?\s?(?:%|percent\b)", re.I)
+GPU_SHARE = re.compile(r"gpu_(?:working|copy|idle)_share_pct$")  # what `perfctl profile --device gpu` and `perfctl goodput` print: the GPU's time, split
 
 
 def _back_to(d, v: dict) -> int | None:
@@ -155,7 +156,8 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
     got, by = proof._sized(rows, first, 0)
     if any(proof.says_larger(got, x["text"]) for x in todo[:1]):
         got, by = [], []
-    if len(got) > 1 or got and proof.CODE.search(got[0]["name"]):  # a profile may show one function alone
+    of_the_gpu = any(GPU_SHARE.match(k) for r in rows[:first] for k in r.get("values") or {})
+    if len(got) > 1 or got and (proof.CODE.search(got[0]["name"]) or of_the_gpu):  # a profile may show one function alone, and the GPU's time may be one kernel
         put("split", "done", parts=[{"part": p["name"], "size": proof._size(p)} for p in got[:10]], printed_by=by[:4], **({"written_during_the_job": mine} if (mine := [x for c in by if (x := proof.written_here(d, c))]) else {}))
         put("ranking", "done", largest=got[0]["name"], candidates=candidates(d, rows, (got, by))[:10])
     elif todo and not _told(d, "split") and (said := next((x["text"] for x in todo if x["text"] and SHARE.search(x["text"])), None)):
@@ -224,7 +226,8 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
     else:
         else_told("next", "AIPERF recognised no sentence that says what is left and why the work stops")
     more = {"practices": practices.evaluate(m, d, rows, lambda name: _told(d, name))} if flags.on("practices") else {}
-    return {"schema": SCHEMA, "mission": raw.get("title"), "status": m.status(), "closed": (d / "closed.json").exists(), "steps": [out[k] for k in NAMES], "missing": [k for k in NAMES if out[k]["state"] == "missing"], **more}
+    plain = not practices.accelerated(d)
+    return {"schema": SCHEMA, "mission": raw.get("title"), "status": m.status(), "closed": (d / "closed.json").exists(), "steps": [out[k] for k in NAMES], "missing": [k for k in NAMES if out[k]["state"] == "missing"], **more, **({"plain": True} if plain else {})}
 
 
 def write(m: Mission, session: str | None = None) -> dict:
@@ -261,9 +264,12 @@ def lacking(m: Mission, names: tuple, session: str | None = None) -> list[str]:
     return [x["step"] for x in evaluate(m, session)["steps"] if x["step"] in names and x["state"] == "missing"]
 
 
-def request(names: list[str]) -> str:
-    """The question for what is missing."""
-    return "; ".join(f"`{k}:` {ASK.get(k) or practices.ASK[k]}" for k in names)
+ASK_PLAIN = {"goodput": "the useful share of the time and what the rest waits for (from a profile or from timers around the phases)"}
+
+
+def request(names: list[str], plain: bool = False) -> str:
+    """The question for what is missing. `plain`: an ordinary program, which is asked nothing about GPUs."""
+    return "; ".join(f"`{k}:` {(ASK_PLAIN.get(k) if plain else None) or ASK.get(k) or practices.ASK[k]}" for k in names)
 
 
 def following(m: Mission) -> dict:

@@ -9,7 +9,7 @@ Written from spec/takeaways.json with `python3 scripts/perfctl.py takeaways --ma
 | known | Only in a guide or a role. Claude has to open it |
 | left out | Nothing to do in one job; the reason stands beside it |
 
-Of the 162 takeaways of the 20 chapters, 40 are ensured, 117 shown, 0 only known and 5 left out. Before D-041 it was 21 ensured, none shown, 136 only known and 5 nowhere. Of the 180 tips of the appendix, 22 are ensured, 138 shown, 15 only known and 5 left out.
+Of the 163 takeaways of the 20 chapters, 40 are ensured, 118 shown, 0 only known and 5 left out. Before D-041 it was 21 ensured, none shown, 136 only known and 6 nowhere. Of the 180 tips of the appendix, 23 are ensured, 152 shown, 1 only known and 4 left out.
 
 **What was tested.** That the right lines come up and wrong ones stay away: by script, with made-up output, at least one case for each chapter (tests/test_takeaways.py). The steps were also in sessions with Claude, on CPU programs and simulated systems. That Claude makes good use of what is shown was not tested yet, and nothing here ran on a GPU. The last column says which hardware a real test needs; the project has single GPUs only.
 
@@ -34,9 +34,9 @@ Where it is in the code: steps in scripts/aiperf/steps.py, practices in scripts/
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2.1 | CPU and GPU in one package: put each tensor in the right memory | the machine is a superchip | Nsight Systems | known (`spec/scenarios.json`) | shown | check `superchip-memory` | a superchip |
 | 2.2 | One address space does not make far memory near | unified memory is used | Nsight Systems, cudaMemPrefetchAsync | known (`spec/scenarios.json`) | shown | check `page-moves`, `superchip-memory` | a superchip |
-| 2.3 | GPUs that talk much belong on the fastest link | several GPUs, network is the largest part | nvidia-smi topo | known (`roles/collectives-network.md`) | shown | check `topology-placement`, `nccl-path` | several GPUs |
+| 2.3 | GPUs that talk much belong on the fastest link | several GPUs, network is the largest part | nvidia-smi topo | known (`roles/collectives-network.md`) | shown | check `topology-placement`, `nccl-path`; finding of the machine `NVLINK_INACTIVE` | several GPUs |
 | 2.4 | Keep a job inside one fast domain of a rack | many GPUs in several domains | nvidia-smi topo | known (`roles/capacity-planning.md`) | shown | check `topology-placement`, `model-over-gpus` | several GPUs |
-| 2.5 | Heat and power decide the clock | the GPU slows down under load | nvidia-smi | known (`spec/scenarios.json`) | ensured | practice `fallback`; check `clocks-and-heat` | one GPU |
+| 2.5 | Heat and power decide the clock | the GPU slows down under load | nvidia-smi | known (`spec/scenarios.json`) | ensured | practice `fallback`; check `clocks-and-heat`; finding of the machine `GPU_HOT` | one GPU |
 | 2.6 | New hardware gains from its lower precisions | computing is the largest part | Transformer Engine | known (`skills/quantization-under-accuracy-floor/SKILL.md`) | shown | check `mixed-precision`, `low-precision-serving` | one GPU |
 | 2.7 | Libraries have to be recent enough for the hardware | a new GPU or an old stack | release notes | known (`roles/gpu-driver-runtime.md`) | shown | check `current-stack`, `container-gpu-stack` | one GPU or a service |
 | 2.8 | Vendor roadmap | planning only |  | known (`roles/capacity-planning.md`) | left out | background, nothing to do in a job | - |
@@ -52,7 +52,7 @@ Where it is in the code: steps in scripts/aiperf/steps.py, practices in scripts/
 | 3.5 | Pinned memory for copies to the GPU | copying or loading is the largest part | DataLoader pin_memory | known (`skills/host-numa-tuning/SKILL.md`) | shown | check `pin-memory`; finding of the machine `MEMLOCK_LOW` | one GPU |
 | 3.6 | Large pages and locked memory for big transfers | the CPU side or copying is the largest part | ulimit, sysfs | known (`skills/system-inventory/SKILL.md`) | shown | check `thp-setting`; finding of the machine `THP_ALWAYS`, `MEMLOCK_LOW` | one GPU or a service |
 | 3.7 | Communicate while computing | network is the largest part | DDP, Nsight Systems | known (`spec/scenarios.json`) | shown | check `overlap-communication` | several GPUs |
-| 3.8 | Network stack set for the traffic: RDMA, MTU, buffers, interrupts | several nodes, network is the largest part | ethtool, sysctl | known (`skills/host-numa-tuning/SKILL.md`) | shown | check `network-settings` | several machines |
+| 3.8 | Network stack set for the traffic: RDMA, MTU, buffers, interrupts | several nodes, network is the largest part | ethtool, sysctl | known (`skills/host-numa-tuning/SKILL.md`) | shown | check `network-settings`; finding of the machine `MTU_SMALL` | several machines |
 | 3.9 | The same software stack on every machine | containers or several nodes | NVIDIA Container Toolkit | known (`spec/scenarios.json`) | shown | check `container-gpu-stack` | one GPU or a service |
 | 3.10 | A container without cost of its own | the job runs in a container | docker, Kubernetes | known (`skills/nccl-and-collectives/SKILL.md`) | shown | check `container-overhead`; finding of the machine `CGROUP_LIMITS` | one GPU or a service |
 | 3.11 | The scheduler places by hardware layout | Kubernetes or Slurm with several GPUs | Topology Manager | known (`roles/container-cluster.md`) | shown | check `topology-placement` | several GPUs |
@@ -64,7 +64,7 @@ Where it is in the code: steps in scripts/aiperf/steps.py, practices in scripts/
 
 | No. | Takeaway | Needed when | Tool | Before | Now | By | Real test needs |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 4.1 | Use the fastest link there is, and check that it is used | network is the largest part | NCCL_DEBUG, NCCL tests | known (`roles/collectives-network.md`) | ensured | practice `fallback`; check `nccl-path` | several GPUs |
+| 4.1 | Use the fastest link there is, and check that it is used | network is the largest part | NCCL_DEBUG, NCCL tests | known (`roles/collectives-network.md`) | ensured | practice `fallback`; check `nccl-path`; finding of the machine `NVLINK_INACTIVE` | several GPUs |
 | 4.2 | Combine inside a node first, then between nodes | several nodes | NCCL | known (`roles/collectives-network.md`) | shown | check `model-over-gpus`, `nccl-path` | several GPUs |
 | 4.3 | Tune environment and system: threads, buffers, interrupts, CPU binding | several nodes, network is the largest part | NCCL variables | known (`skills/nccl-and-collectives/SKILL.md`) | shown | check `nccl-threads-buffers`, `network-settings`, `numa-pinning` | one GPU |
 | 4.4 | Reductions in the switch | InfiniBand with SHARP | NCCL SHARP plugin | known (`roles/collectives-network.md`) | shown | check `reduce-in-switch` | switches with SHARP |
@@ -120,6 +120,7 @@ Where it is in the code: steps in scripts/aiperf/steps.py, practices in scripts/
 | 8.5 | Instructions that do not wait for each other | dependency stalls | Nsight Compute | known (`skills/cuda-kernel-optimization/SKILL.md`) | shown | check `kernel-dependencies` | one GPU |
 | 8.6 | Profile again after each change | every job | the same profiler | ensured (`scripts/aiperf/steps.py`) | ensured | step `check`; practice `confirmed` | any machine |
 | 8.7 | Compare the numbers with full precision | precision was lowered | asserts, tolerances | ensured (`scripts/aiperf/steps.py`) | ensured | step `check`; practice `precision` | any machine |
+| 8.8 | Counted FLOPS come from the GPU's counters, not from the framework's formula | a claim about FLOPS or the use of the matrix units | Nsight Compute | nowhere | shown | check `tensor-cores-used`, `kernel-regime` | one GPU |
 
 ## Chapter 9
 
@@ -296,16 +297,16 @@ The appendix repeats much of the chapters, so only what brings each tip up is li
 | A.9 | Mindset | Batch size and other settings of the model | shown | check `gradient-accumulation` |
 | A.10 | Mindset | Write down what was done and use it again | ensured | step `record`, `repeat` |
 | A.11 | Mindset | The simplest change that is enough | ensured | step `choice`; practice `kernel` |
-| A.12 | Mindset | Models that predict bottlenecks | left out | research, left out |
+| A.12 | Mindset | Models that predict bottlenecks | left out | needs the telemetry of many runs and learning across jobs, which this harness leaves to a separate product (D-026) |
 | A.13 | Reproducible | Versions of all configuration | ensured | step `record`, `repeat` |
 | A.14 | Reproducible | Performance tests in CI | shown | check `keep-the-gain` |
 | A.15 | Reproducible | The whole chain, not one part | ensured | step `layers` |
 | A.16 | Reproducible | Automatic monitoring | shown | check `watch-in-service` |
-| A.17 | Reproducible | Recovery after failures | known | guide `lost-training-time`, `serving-failures` |
-| A.18 | Reproducible | Compiler flags and profile-guided builds | known | guide `ordinary-program` |
-| A.19 | Reproducible | Security together with speed | known | guide `serving-failures` |
+| A.17 | Reproducible | Recovery after failures | shown | check `resume-after-failure`; guide `lost-training-time`, `serving-failures` |
+| A.18 | Reproducible | Compiler flags and profile-guided builds | shown | check `build-flags`; guide `ordinary-program` |
+| A.19 | Reproducible | Security together with speed | shown | check `protections-kept`; guide `serving-failures` |
 | A.20 | Reproducible | Knowledge shared in the team | ensured | step `record` |
-| A.21 | Reproducible | Designs that can grow | known | guide `size-or-buy` |
+| A.21 | Reproducible | Designs that can grow | known | guide `size-or-buy`. Stays there: a design question about the system as a whole: no measurement of one job points to it, so it stays in the guide |
 | A.22 | Hardware planning | Useful work per price and watt | ensured | step `goodput`; check `cost-per-work` |
 | A.23 | Hardware planning | The right accelerator | shown | check `cost-per-work`; guide `size-or-buy` |
 | A.24 | Hardware planning | Fast links between GPUs | shown | check `topology-placement`, `nccl-path` |
@@ -329,7 +330,7 @@ The appendix repeats much of the chapters, so only what brings each tip up is li
 | A.42 | Many GPUs | Two levels between racks | shown | check `model-over-gpus` |
 | A.43 | Many GPUs | Mixed clouds and edges | left out | coordination of many sites, not one job |
 | A.44 | Host | A lean system with the performance governor | shown | finding of the machine `CPU_GOVERNOR` |
-| A.45 | Host | No swapping | shown | check `swap-and-paging`; finding of the machine `MEMORY_PRESSURE` |
+| A.45 | Host | No swapping | shown | check `swap-and-paging`; finding of the machine `MEMORY_PRESSURE`, `SWAP_IN_USE` |
 | A.46 | Host | Large blocks allocated once | shown | check `steady-allocations` |
 | A.47 | Host | Threads of the CPU libraries | shown | check `threads-fixed` |
 | A.48 | Host | NUMA binding | shown | check `numa-pinning`; finding of the machine `MULTI_NUMA` |
@@ -338,7 +339,7 @@ The appendix repeats much of the chapters, so only what brings each tip up is li
 | A.51 | Host | Locked memory | shown | finding of the machine `MEMLOCK_LOW` |
 | A.52 | Host | Recent driver and CUDA everywhere | shown | check `current-stack`, `container-gpu-stack` |
 | A.53 | Host | Persistence, also with MIG | shown | check `gpu-persistence`; finding of the machine `GPU_PERSISTENCE_OFF` |
-| A.54 | Host | Cores set aside for the system | known | guide `host-interference` |
+| A.54 | Host | Cores set aside for the system | shown | check `cores-for-the-system`; guide `host-interference` |
 | A.55 | Host | Disk scheduler, read-ahead, noatime | shown | check `file-system-settings` |
 | A.56 | Host | Firmware kept current | shown | check `current-stack` |
 | A.57 | Host | Container limits and shared memory | shown | check `container-overhead`; finding of the machine `MEMLOCK_LOW` |
@@ -347,10 +348,10 @@ The appendix repeats much of the chapters, so only what brings each tip up is li
 | A.60 | Sharing GPUs | MIG | shown | check `gpu-sharing`; finding of the machine `MIG_ENABLED` |
 | A.61 | Sharing GPUs | Persistence keeps MIG | shown | check `gpu-persistence`; finding of the machine `GPU_PERSISTENCE_OFF` |
 | A.62 | Sharing GPUs | Fixed clocks for steady numbers | shown | check `clocks-and-heat` |
-| A.63 | Sharing GPUs | Error correction stays on | known | guide `slow-or-sick-gpu` |
+| A.63 | Sharing GPUs | Error correction stays on | shown | finding of the machine `ECC_OFF`; guide `slow-or-sick-gpu` |
 | A.64 | Sharing GPUs | A scheduler that knows GPUs | shown | check `topology-placement` |
 | A.65 | Sharing GPUs | No more jobs than the CPU can feed | shown | check `threads-fixed`, `dataloader-workers` |
-| A.66 | Sharing GPUs | Fabric manager runs | known | guide `weak-multi-gpu-scaling` |
+| A.66 | Sharing GPUs | Fabric manager runs | shown | check `fabric-manager`; guide `weak-multi-gpu-scaling` |
 | A.67 | Sharing GPUs | Jobs packed well | shown | check `cost-per-work`; guide `shared-gpu` |
 | A.68 | Input | Load in parallel | shown | check `dataloader-workers` |
 | A.69 | Input | Pinned buffers | shown | check `pin-memory` |
@@ -359,14 +360,14 @@ The appendix repeats much of the chapters, so only what brings each tip up is li
 | A.72 | Input | Several readers and stripes | shown | check `packed-shards` |
 | A.73 | Input | Small files packed | shown | check `packed-shards` |
 | A.74 | Input | Cache on the client | shown | check `local-data` |
-| A.75 | Input | Light compression | known | guide `slow-storage` |
+| A.75 | Input | Light compression | shown | check `light-compression`; guide `slow-storage` |
 | A.76 | Input | Measure what the input delivers | ensured | step `split`; check `workers-grow-with-gpus` |
 | A.77 | Input | Storage that grows with the nodes | shown | check `workers-grow-with-gpus` |
 | A.78 | Input | Checkpoints and logs aside | shown | check `checkpoint-aside` |
 | A.79 | Data | Binary formats | shown | check `packed-shards` |
 | A.80 | Data | File system settings | shown | check `file-system-settings` |
-| A.81 | Data | Hyperthreading off for CPU-bound input | known | guide `host-interference` |
-| A.82 | Data | Priority for loader threads | known | guide `host-interference` |
+| A.81 | Data | Hyperthreading off for CPU-bound input | shown | check `smt-for-input`; guide `host-interference` |
+| A.82 | Data | Priority for loader threads | shown | check `loader-priority`; guide `host-interference` |
 | A.83 | Data | Often used data in RAM | shown | check `local-data` |
 | A.84 | Data | Load ahead | shown | check `prefetch` |
 | A.85 | Data | Parallel transforms | shown | check `prepare-ahead`, `dataloader-workers` |
@@ -378,7 +379,7 @@ The appendix repeats much of the chapters, so only what brings each tip up is li
 | A.91 | Profiling | Bottleneck and root cause | ensured | step `split`; practice `limit` |
 | A.92 | Profiling | Less Python in the loop | shown | check `fuse-small-operations`, `no-sync-in-loop` |
 | A.93 | Profiling | Gaps in the GPU's work | ensured | step `goodput` |
-| A.94 | Profiling | Named ranges in the timeline | known | guide `gpu-waits-for-data` |
+| A.94 | Profiling | Named ranges in the timeline | shown | check `named-ranges`; guide `gpu-waits-for-data` |
 | A.95 | Profiling | Kernel tools beyond the framework's | shown | check `kernel-regime` |
 | A.96 | Profiling | Divergence | shown | check `kernel-divergence` |
 | A.97 | Profiling | Even load over ranks | ensured | practice `scaling`; check `slowest-rank` |
@@ -398,12 +399,12 @@ The appendix repeats much of the chapters, so only what brings each tip up is li
 | A.111 | CUDA | Fetch in bulk | shown | check `kernel-async-load` |
 | A.112 | CUDA | Small groups synchronize | shown | check `kernel-barriers` |
 | A.113 | CUDA | Uniform warps | shown | check `kernel-divergence` |
-| A.114 | CUDA | Exchange inside a warp | known | guide `uneven-work-inside-gpu` |
+| A.114 | CUDA | Exchange inside a warp | shown | check `warp-exchange`; guide `uneven-work-inside-gpu` |
 | A.115 | CUDA | Streams side by side | shown | check `own-streams` |
 | A.116 | CUDA | Library functions | ensured | practice `kernel`; check `library-kernel` |
 | A.117 | CUDA | CUDA Graphs | shown | check `replay-the-graph` |
 | A.118 | CUDA | How a kernel grows with its input | shown | check `kernel-regime` |
-| A.119 | CUDA | The generated code | known | guide `slow-kernel` |
+| A.119 | CUDA | The generated code | shown | check `generated-code`; guide `slow-kernel` |
 | A.120 | CUDA | The PyTorch compiler | shown | check `torch-compile` |
 | A.121 | CUDA | Changing shapes | shown | check `no-recompiles` |
 | A.122 | CUDA | Triton inside compiled models | shown | check `triton-settings` |
@@ -423,17 +424,17 @@ The appendix repeats much of the chapters, so only what brings each tip up is li
 | A.136 | Precision | Structured sparsity | shown | check `structured-sparsity` |
 | A.137 | Precision | Gradients and activations in fewer bits | shown | check `fewer-larger-syncs` |
 | A.138 | Precision | Quantized inference | shown | check `low-precision-serving`, `quantized-when-vram-bound` |
-| A.139 | Precision | Scaling inside the operation | left out | done by the libraries, see library-kernel |
+| A.139 | Precision | Scaling inside the operation | ensured | practice `precision`; check `library-kernel` |
 | A.140 | Algorithms | Tuners for kernels | shown | check `triton-settings` |
 | A.141 | Algorithms | Joined operations of the libraries | shown | check `fused-optimizer`, `sdpa-attention` |
 | A.142 | Algorithms | Memory-saving attention | shown | check `sdpa-attention` |
 | A.143 | Algorithms | Exchange while computing | shown | check `overlap-communication` |
 | A.144 | Algorithms | Pipeline stages | shown | check `model-over-gpus` |
 | A.145 | Algorithms | Optimizer states over GPUs | shown | check `model-over-gpus` |
-| A.146 | Algorithms | Asynchronous training | known | guide `straggler` |
+| A.146 | Algorithms | Asynchronous training | shown | check `async-training`; guide `straggler` |
 | A.147 | Algorithms | Pruning | shown | check `structured-sparsity`; guide `quality-floor-shrink` |
 | A.148 | Network | RDMA | shown | check `network-settings`, `nccl-path` |
-| A.149 | Network | TCP buffers and MTU | shown | check `network-settings` |
+| A.149 | Network | TCP buffers and MTU | shown | check `network-settings`; finding of the machine `MTU_SMALL` |
 | A.150 | Network | Interrupts near the card | shown | check `network-settings` |
 | A.151 | Network | NCCL variables | shown | check `nccl-threads-buffers`, `reduce-in-switch` |
 | A.152 | Network | Accumulate on slow networks | shown | check `fewer-larger-syncs` |
@@ -451,13 +452,13 @@ The appendix repeats much of the chapters, so only what brings each tip up is li
 | A.164 | Serving | Warm-up | shown | check `warm-before-traffic` |
 | A.165 | Serving | A guaranteed share for the service | shown | check `gpu-sharing` |
 | A.166 | Serving | Preprocessing on a superchip's CPU | shown | check `superchip-memory` |
-| A.167 | Serving | Edge devices | known | guide `edge-device` |
+| A.167 | Serving | Edge devices | shown | check `edge-budget`; guide `edge-device` |
 | A.168 | Serving on many nodes | Prefill and decode apart | shown | check `split-prefill-decode` |
 | A.169 | Serving on many nodes | Continuous batching | shown | check `continuous-batching` |
 | A.170 | Serving on many nodes | Models over GPUs | shown | check `model-over-gpus` |
 | A.171 | Serving on many nodes | Memory in tiers for long texts | shown | check `cache-in-tiers` |
 | A.172 | Power | Energy as a cost | shown | check `work-per-watt` |
-| A.173 | Power | Temperature and clocks | shown | check `clocks-and-heat` |
+| A.173 | Power | Temperature and clocks | shown | check `clocks-and-heat`; finding of the machine `GPU_HOT` |
 | A.174 | Power | Limits that follow the energy price | left out | coordination of a data centre, not one job |
 | A.175 | Power | Work per watt | shown | check `work-per-watt` |
 | A.176 | Power | Heavy work in cool hours | left out | coordination of a data centre, not one job |

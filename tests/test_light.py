@@ -1091,7 +1091,7 @@ class LightMissionTest(unittest.TestCase):
         copy = s.dir.parent / "copy.py"
 
         def timed(load):
-            copy.write_text(app(load, 0.02) + f"print('load={load}')\nprint('score=0.02')\n")
+            copy.write_text(app(load, 0.02).replace('open("out.json"', f'open(r"{copy.parent}/out.json"') + f"print('load={load}')\nprint('score=0.02')\n")  # its output stays out of the working directory
         s.write("app.py", app(0.9, 0.02))
         self.start(more="--output out.json")
         self.confirm()

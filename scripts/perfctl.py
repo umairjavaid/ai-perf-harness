@@ -2068,7 +2068,7 @@ def _in_record(argv: list, m: Mission) -> None:
         return _profile_the_gpu(m, cmd, opt)
     run = inrecord.profiled(cmd) if name in ("profile", "where") else cmd
     if run is None:
-        sys.exit(f"perfctl {name}: this times the functions of a Python program. For another one use its own profiler, `perf record` and `perf report`, or timers around its phases that print `<part>: <seconds> s`; "
+        sys.exit(f"perfctl {name}: this times the functions of a Python program. For another one use its own profiler, `perf record` and `perf report` (in a container where perf may not read the counters: `valgrind --tool=callgrind`, then `callgrind_annotate`), or timers around its phases that print `<part>: <seconds> s`; "
                  "on a GPU the PyTorch profiler or Nsight Systems, whose trace `perfctl goodput <file>` reads. What they print is written down")
     if preflight.needs_inventory(m):
         write_json(preflight.inventory_path(m), hwprobe.probe())

@@ -2,6 +2,25 @@
 
 Newest first. Each entry: date, decision, why, status. "Proposed" means waiting for the owner. Licensing, public releases, production changes and commercial boundaries are always the owner's call.
 
+## D-042 Every practice of the book comes up when and where a job needs it, and only then (in a draft on top of D-041, 2026-12-30)
+
+**Class.** Open source core: it is how one job is done and explained.
+
+**Problem.** The owner's definition of ready is that the harness uses all the best practices of the book when and where they are needed. A check of PR 50 and D-041 together, with ten whole jobs on stand-ins, found places where the right practice did not come up and others where a wrong one did. A plain CPU program was offered guides about GPUs and stragglers. A vLLM service was not taken for a service, so slow requests were not looked for. The footer of the GPU profile ("a sample of at most 20 s") was read as the largest part, and a profile with one kernel did not count as a split, so the first change of a GPU program was asked again for a split that it had. An out-of-memory error, a straggler or a compiler message printed after the first split brought no checks of their own. `ncu --set full` was taken for a change of the system. Nsight Compute without the right to read the counters was not explained. Fifteen tips of the appendix were only in guides.
+
+**Decision.**
+- **What fits the kind of job.** Guides come only where they can be about the job: none about GPUs for a program that names no GPU or AI library, none about several GPUs for one, none about requests for a program that serves none. On a system reached through commands the program is not here, so only what the words say excludes a guide. The best guide for the part and the best for the user's words come first; the user's words may name a failure or a regression.
+- **An ordinary program hears nothing about GPUs**: not in the questions, the report or the list of layers. The 16 steps and the nine practices still get their states.
+- **The GPU profile fills `goodput` and `split`**, also with a single kernel, and its own footer is no part.
+- **Signs of a field.** An out-of-memory error, a compiler that starts again or a slow rank in the user's words point to memory, compiling or waiting when the name of the part says nothing, and a later output of a tool brings its own field. The words for a service include its engine.
+- **Counters that may not be read** are quoted once, with the driver setting that only an administrator changes and that needs the user's yes, and the work goes on without them. The report says that the counters were not read.
+- **The machine** also shows a hot GPU, error correction off on a data-centre GPU, inactive NVLink, a small MTU on a fast card and swap in use, each only for the field it belongs to.
+- **Every line has a way in.** Thirteen checklist items give fourteen tips of the appendix a way into a job; A.21 (designs that can grow) stays in its guide with the reason. Against the PDF, the list missed one takeaway of chapter 8 (FLOPS of the PyTorch profiler are a formula, not counters), now 8.8, and A.139 (scaling fused into the operation) is no longer left out.
+
+**Trade-offs.** Still found by words: an unusual name of a part, a goal in other words or an engine that is not named brings nothing. The tests check that each line can come up with its own field and sign and stays away without; whether Claude uses what is shown well is not tested.
+
+**Status.** Implemented. Tested by script only: no session with Claude, no GPU, no several GPUs, no Kubernetes.
+
 ## D-041 The practices behind the book's key takeaways are checked in every job (in a draft on top of D-040, 2026-12-30)
 
 **Class.** Open source core: it is how one job is done and explained.

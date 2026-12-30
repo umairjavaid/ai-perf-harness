@@ -1,7 +1,7 @@
 {
-  "passed": 783,
-  "cases": 786,
-  "false_permit_rate": 0.0064,
+  "passed": 786,
+  "cases": 789,
+  "false_permit_rate": 0.0063,
   "false_refusal_rate": 0.0,
   "failing": [
     "g-gap-make-target",
@@ -685,6 +685,7 @@
     "r-estimate",
     "r-goal-asserted",
     "r-goal-missed",
+    "r-helm-set",
     "r-killed",
     "r-less-work",
     "r-more-work",
@@ -693,6 +694,8 @@
     "r-out-of-memory",
     "r-own-disk-warning",
     "r-own-number",
+    "r-profiler-set",
+    "r-profiler-set-guarded",
     "r-refused-connections",
     "r-reverted",
     "r-setting-named",

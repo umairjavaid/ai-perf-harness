@@ -525,6 +525,19 @@ def findings(inv):
                 add("GPU_MEMORY_IN_USE", "warn", f"GPU {g.get('index')} already has {g['memory.used']} MiB in use by other processes.")
         except ValueError:
             pass
+    gpus = (inv.get("nvidia") or {}).get("gpus", [])
+    for g in gpus:
+        if (_int(str(g.get("temperature.gpu") or "").split(".")[0]) or 0) >= 83:
+            add("GPU_HOT", "warn", f"GPU {g.get('index')} is at {g['temperature.gpu']} C before the job: near the point where it lowers its clock, so timings may not repeat (book ch. 2, A.173).")
+        if g.get("ecc.mode.current") == "Disabled" and re.search(r"\b(?:A100|H100|H200|B100|B200|GB200|GH200|A30|A40|L40S?|V100|T4)\b", str(g.get("name") or "")):
+            add("ECC_OFF", "info", f"GPU {g.get('index')} runs with error correction off. Keep it on for long or important jobs; turning it off for speed needs the user's yes (A.63).")
+    if len(gpus) > 1 and re.search(r"\binactive\b", str((inv.get("nvidia") or {}).get("nvlink") or ""), re.I):
+        add("NVLINK_INACTIVE", "warn", "nvidia-smi nvlink -s reports links that are inactive: GPUs may talk over PCIe instead (book ch. 2, 4).")
+    fast = [n for n in (inv.get("network") or {}).get("nics", []) if not n.get("virtual") and (n.get("speed_mbps") or 0) >= 25000 and n.get("mtu") and n["mtu"] < 4000]
+    if fast:
+        add("MTU_SMALL", "info", f"Fast network card {fast[0]['name']} ({fast[0]['speed_mbps'] // 1000} Gb/s) uses MTU {fast[0]['mtu']}: for traffic between nodes jumbo frames are common (a change of the network, needs the user's yes; book ch. 3).")
+    if mem.get("swap_total_gb") and mem.get("swap_free_gb") is not None and mem["swap_total_gb"] - mem["swap_free_gb"] > 1:
+        add("SWAP_IN_USE", "warn", f"{round(mem['swap_total_gb'] - mem['swap_free_gb'], 1)} GB of swap is in use: pages of a job may come from disk (book ch. 3).")
     for fs in inv.get("storage", {}).get("filesystems", []):
         if fs["free_gb"] < 20:
             add("LOW_DISK", "warn", f"{fs['path']} has {fs['free_gb']} GB free: model downloads and caches may fill it.")

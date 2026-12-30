@@ -111,10 +111,29 @@ def sure(text: str, beside: str = "") -> str | None:
     return best["id"] if best and (best["words"] >= 2 or best["whole"] and best["words"] == best["of"]) else None
 
 
-def candidates(text: str, beside: str = "", most: int = 3) -> list[dict]:
-    """The cards to choose from when none is sure: the nearest ones to the part's name, then to the goal."""
-    near = [r["id"] for r in _scores(text, beside, failures=False)[:2]] + [r["id"] for r in _scores(beside, failures=False)]
+# Cards that are about a GPU or an AI library, and those that are about several GPUs or machines. A job that names neither is shown none of them (D-042).
+FOR_ACCELERATORS = {"training", "framework", "memory", "distributed", "kernel"}
+ALSO_ON_A_CPU = {"tail-latency", "load-changes", "serving-failures", "cpu-only-inference", "fixed-output-serving", "agents-and-retrieval"}
+NEEDS_AN_ACCELERATOR = {"slow-or-sick-gpu", "gpu-not-used", "shared-gpu", "tpu-and-other-accelerators", "wrong-after-speedup"}
+SERVICE = {"tail-latency", "load-changes", "serving-failures"}  # about requests, so for a program that serves none they cannot fit
+FOR_SEVERAL = {"weak-multi-gpu-scaling", "weak-multi-node-scaling", "straggler", "large-model-layout", "served-model-over-gpus", "lost-training-time", "rl-post-training"}
+
+
+def fits(s: dict, ai: bool, several: bool, serves: bool = True) -> bool:
+    """Can this card be about the job: one that names a GPU or an AI library (`ai`), one on several GPUs or machines (`several`), one that answers requests (`serves`)?"""
+    if s["id"] in FOR_SEVERAL and not several:
+        return False
+    if ai:
+        return True
+    return not (s["area"] in FOR_ACCELERATORS or s["id"] in NEEDS_AN_ACCELERATOR or s["area"] == "inference" and (s["id"] not in ALSO_ON_A_CPU or not serves))
+
+
+def candidates(text: str, beside: str = "", most: int = 3, ai: bool = True, several: bool = True, serves: bool = True) -> list[dict]:
+    """The cards to choose from when none is sure: the nearest ones to the part's name, then to the goal. Only those that can be about the job (`fits`)."""
     by = {s["id"]: s for s in load()["scenarios"]}
+    ok = lambda rows: [r["id"] for r in rows if fits(by[r["id"]], ai, several, serves) and (serves or by[r["id"]]["id"] not in SERVICE)]  # noqa: E731
+    part, goal = ok(_scores(text, beside, failures=False)), ok(_scores(beside))  # a part of the time is no failure, but the user's words may name one
+    near = part[:1] + goal[:1] + part[1:2] + goal[1:]  # the best for the part and the best for the goal, then the rest
     return [by[k] for k in dict.fromkeys(near)][:most]
 
 

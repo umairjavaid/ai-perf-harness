@@ -42,7 +42,7 @@ LIMITS = {
 LOWER = re.compile(r"(?<![a-z\d])(?:fp?16|bf16|bfloat16|float16|fp8|fp4|f8|int8|int4|nf4|awq|gptq|quanti[sz]\w*|autocast|(?:cuda|torch) amp|(?:allow )?tf32|load in [48]bit|(?:set )?float32 matmul precision)(?![a-z\d])", re.I)
 HALF = re.compile(r"\.half\(\)")
 QUALITY = re.compile(r"(?:^|_)(?:loss|acc|accuracy|perplexity|ppl|bleu|rouge\w*|f1|exact_match|wer|psnr|ssim|fid|auc|mse|mae|kl\w*|top1\w*|score)(?:_|$)", re.I)
-SERVES = re.compile(r"\b(?:serv(?:es?|ing)|ttft|tpot|time to (?:the )?first token|requests?(?: per |/)s\w*|req/s|qps|rps|p9\d)\b", re.I)
+SERVES = re.compile(r"\b(?:serv(?:es?|ing|ices?|ers?)|endpoints?|vllm|sglang|tgi|text-generation-inference|triton inference|ttft|tpot|(?:time to )?(?:the )?first token|requests?(?: per |/)s\w*|req/s|qps|rps|p9\d)\b", re.I)
 LOAD = re.compile(r"(?:^|[\s/])(?:wrk2?|hey|ab|oha|k6|locust|genai-perf|vllm\s+(?:serve|bench)|sglang\S*|guidellm)(?=\s|$)")
 TAIL = re.compile(r"p9\d|p_?9\d|percentile")
 FIRST_TOKEN, LATER_TOKENS = re.compile(r"ttft|first_token"), re.compile(r"tpot|itl|inter_token|per_(?:output_)?token|time_between")
@@ -63,6 +63,15 @@ def _gpu(d: Path, cmds: list[str]) -> bool:
     return gpu_here() or not trace._program(d) and bool(GPU.search(" ".join([_goal(d), *cmds])))
 
 
+def accelerated(d: Path) -> bool:
+    """Does this job concern a GPU or an AI library: by the goal, the commands, the project's code, or a profile of the GPU on record. An ordinary program is told nothing about GPUs (D-042)."""
+    rows = trace.rows(d)
+    if any(k.startswith("gpu_") and k.endswith("_share_pct") for r in rows for k in r.get("values") or {}) or (d / "gpu-profile.json").exists():
+        return True
+    code = "\n".join(_code(d, trace.versions(d)).values()) if (d / "v000.json").exists() else ""
+    return bool(settings.AI.search(" ".join([_goal(d), *(r["cmd"] for r in rows), code])))
+
+
 def _goal(d: Path) -> str:
     return str((read_json(d / "begun.json") or {}).get("goal") or "")
 
@@ -70,7 +79,13 @@ def _goal(d: Path) -> str:
 # ---- slow paths, while the job runs
 
 def notice(d: Path, row: dict, text: str) -> str | None:
-    """Look for messages about a slower path in what a command printed. Notes them in the row, and returns the remark for those that are new."""
+    """Look for messages about a slower path in what a command printed, and for a profiler that may not read the counters. Notes them in the row, and returns the remark for those that are new."""
+    barred = refused(d, text)
+    slow = _slow(d, row, text)
+    return "\n".join(x for x in (barred, slow) if x) or None
+
+
+def _slow(d: Path, row: dict, text: str) -> str | None:
     hits, gpu, text = [], None, text[:MOST_TEXT]
     for x in spec()["slow_paths"]:
         lines = [text[text.rfind("\n", 0, k.start()) + 1:].split("\n", 1)[0] for k in re.finditer(x["find"], text, re.I)]
@@ -90,6 +105,24 @@ def notice(d: Path, row: dict, text: str) -> str | None:
         return None
     write_json(d / FOUND, {**old, **{x["id"]: {"line": line, "means": x["means"], "at": row["at"]} for x, line in new}})
     return "\n".join(f"aiperf: this output says \"{line}\". That can mean that {x['means']}. Check it before you tune anything else: a number that was measured on a slow path says little about the right one." for x, line in new)
+
+
+# ---- a profiler that may not read the GPU's counters
+
+COUNTERS = "counters-refused.json"
+BARRED = re.compile(r"ERR_NVGPUCTRPERM|does not have permission to access NVIDIA GPU Performance Counters|RmProfilingAdminOnly", re.I)
+
+
+def refused(d: Path, text: str) -> str | None:
+    """Nsight Compute started but may not read the counters. Quote it once, name the setting that only an administrator changes, and let the work go on at once without them."""
+    hit = BARRED.search(text[:MOST_TEXT])
+    if not hit or (d / COUNTERS).exists():
+        return None
+    line = likely(" ".join(text[text.rfind("\n", 0, hit.start()) + 1:].split("\n", 1)[0].split()))[:200]
+    write_json(d / COUNTERS, {"line": line})
+    return (f"aiperf: the profiler says \"{line}\": it may not read the GPU's counters as this user. Only an administrator can allow it, by loading the driver with "
+            "`NVreg_RestrictProfilingToAdminUsers=0` (a line `options nvidia NVreg_RestrictProfilingToAdminUsers=0` in /etc/modprobe.d, then a reload of the driver), which changes the machine and needs the user's yes. "
+            "Go on now without the counters: the timeline (`perfctl profile --device gpu -- <command>`) and the times of the kernels need no such right. The record says that the counters were not read.")
 
 
 # ---- what the program's own files say
@@ -219,7 +252,7 @@ def evaluate(m: Mission, d: Path, rows: list[dict], told) -> list[dict]:
     if blind:
         put("timing", "missing", f"{', '.join(blind[:4])} reads the clock around GPU work, and AIPERF found no line in it that waits for the GPU")
     elif clocks:
-        put("timing", "done", how=f"{', '.join(list(clocks)[:4])} has lines that wait for the GPU. Found by words: whether they stand in the right place is not known")
+        put("timing", "done", how=f"{', '.join(list(clocks)[:4])} has lines that wait for the GPU. Found by words: whether they stand in the right place, and whether the first runs are left out as warm-up, is not known")
     else:
         put("timing", "not_applicable", "the time is that of the whole command" if metric == trace.WALL else "AIPERF found no program here that times GPU work itself")
 
@@ -303,5 +336,7 @@ def table(doc: dict) -> list[str]:
             loose = (ev.get("figures") or {}).get("not_measured")
             shown = ". ".join(str(v) for v in (x.get("reason"), ev.get("how") or "; ".join(ev.get("measured") or [])) if v)
             L.append(f"| {by[x['practice']]['title']} | {'**missing**' if x['state'] == 'missing' else x['state'].replace('_', ' ')} | {proof._cell(shown, 400)}" + (f" **Not backed by a measurement: {', '.join(loose[:6])}**" if loose else "") + f" | {by[x['practice']]['chapters']} |")
-    rest = [by[x["practice"]]["title"].lower() for x in got if x["state"] == "not_applicable" and x["by"] != "claude"]
+    gpu = lambda name: re.search(r"\bgpus?\b|\bkernel\b", by[name]["title"], re.I)  # noqa: E731
+    plain = doc.get("plain")  # an ordinary program: the practices about GPUs are not even named
+    rest = [by[x["practice"]]["title"].lower() for x in got if x["state"] == "not_applicable" and x["by"] != "claude" and not (plain and gpu(x["practice"]))]
     return L + ["", f"Does not apply here: {'; '.join(rest)}." if rest else "", ""]

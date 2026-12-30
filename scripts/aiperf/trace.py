@@ -833,6 +833,18 @@ def _read_a_profile(m: Mission, d: Path, data: dict, cmd: str) -> None:
     return None
 
 
+def _kind_of_job(m: Mission, d: Path) -> tuple[bool, bool, bool]:
+    """(does the job name a GPU or an AI library, does it run on several GPUs or machines, does it answer requests), by the same words that decide which settings and practices apply (D-041, D-042)."""
+    from . import practices, settings
+    goal, cmds = (read_json(d / "begun.json") or {}).get("goal") or "", " ".join(r["cmd"] for r in rows(d))
+    system = nudge._no_program(m)  # its program is not here, so what the words do not say excludes nothing
+    code = settings._source(d) if not system else ""
+    about = f"{goal} {cmds}"
+    one = re.search(r"\b(?:one|a single|single|1)\s?(?:x\s?)?(?:[\w-]+ )?gpu\b", about, re.I)
+    return (bool(settings.AI.search(f"{about} {code}")) or system, bool(practices.MANY.search(about)) or system and not one,
+            bool(practices.SERVES.search(about) or practices.LOAD.search(cmds)) or system)
+
+
 def _from_the_book(m: Mission, d: Path, row: dict, stuck: bool) -> str | None:
     """Bring up what the book knows at the moment it can be used: guides near the largest measured part once the time is split, and the specialist after two changes without a gain. Once each, and on record."""
     shown = read_json(d / "shown.json") or []
@@ -850,7 +862,7 @@ def _from_the_book(m: Mission, d: Path, row: dict, stuck: bool) -> str | None:
         name = parts[0]["name"]
     else:
         name = parts[0]["name"]
-        near = scenarios.candidates(re.sub(r"_(?:ns|us|ms|s|pct)$", "", name).replace("_", " "), (read_json(d / "begun.json") or {}).get("goal") or "", 2)
+        near = scenarios.candidates(re.sub(r"_(?:ns|us|ms|s|pct)$", "", name).replace("_", " "), (read_json(d / "begun.json") or {}).get("goal") or "", 2, *_kind_of_job(m, d))
     if not near:
         return None
     write_json(d / "shown.json", [*shown, {"why": "split", "part": name, "guides": [s["id"] for s in near], "agent": near[0]["stuck"], "at": now_iso()}])
@@ -2069,7 +2081,7 @@ def stop(m: Mission, session: str | None, text: str, again: bool, transcript: st
         if names and _once(d, "steps"):
             whole = os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk")  # a program that called Claude Code gets only the last message
             ask = ("aiperf: the record of this job still lacks steps that only you can tell. Write one line for each, true and specific to this job, also when it does not apply or could not be measured, with the reason: "
-                   + steps.request(names) + ". ")
+                   + steps.request(names, not practices.accelerated(d)) + ". ")
             lines_only = ask + ("Write your whole answer to the user again with these lines at its end." if whole else "The user has your answer already: reply with these lines only.")
             ask += "Put these lines at the end."
             if _program(d):

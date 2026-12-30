@@ -216,7 +216,7 @@ def build(m: Mission) -> str:
     if left:
         L.append(f"- **Largest part still open**: {left['name']}, {left['share']:.0%} of the time in the latest breakdown"
                  + (". No fix for it was judged." if left["name"] not in {r.get("bottleneck") for r in ledger} else "."))
-    L.append(f"- **Cost of the work**: {stop.get('iterations', 0)} iteration(s), {stop.get('gpu_hours_used', 0):.2f} GPU-hours.")
+    L.append(f"- **Cost of the work**: {stop.get('iterations', 0)} iteration(s)" + (f", {stop.get('gpu_hours_used', 0):.2f} GPU-hours." if stop.get("gpu_hours_used") else "."))
     L.append("")
 
     if mi.get("mode") == "light":

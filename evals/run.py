@@ -442,6 +442,8 @@ def solve_reading(tmp: Path, case: dict) -> str:
         return "measured" if (0, 0) in trace._course(d, "seconds", "s", True) else "no measurement"
     if "undone" in case:
         return "undone" if trace.says_undone(case["text"]) else "measured"
+    if "changes" in case:  # a line that changes the system measures nothing; one that only profiles it is a measurement
+        return "no measurement" if trace.changes_system(case["cmd"]) else "measured"
     if "name" in case:
         return "no measurement" if fields.settings(case["cmd"], case["name"], case.get("goal", "")) else "measured"
     if "first" in case:
