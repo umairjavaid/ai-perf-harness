@@ -2,7 +2,7 @@
 
 Recipe: "outputs": {"file": "out/preds.jsonl", "compare": "exact" | "text" | "json", "rtol": 1e-3, "atol": 0, "min_match": 1.0}
   exact  the same bytes
-  text   min_match is the share of lines that must be equal (1.0 = all)
+  text   min_match is the share of lines that must be equal (1.0 = all); with rtol/atol > 0, numbers inside matching line templates are compared within tolerance
   json   JSON or JSON lines: numbers within rtol/atol, everything else equal; min_match is the share of values that agree
   leave_out  fields of a printed JSON line that are not compared: the number that the mission measures differs from run to run
   leave_times  true: no time or rate that the command prints is compared. Set by `perfctl finish` when the original printed other times on each run
@@ -194,6 +194,22 @@ def _same(x, y, rtol: float, atol: float) -> bool:
     return type(x) is type(y) and x == y
 
 
+_NUM_RE = re.compile(r"(?<![A-Za-z0-9_.])[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?(?![A-Za-z0-9_.])")
+
+
+def _same_line(x: str | None, y: str | None, rtol: float, atol: float) -> bool:
+    if rtol == 0 and atol == 0:
+        return x == y
+    if x is None or y is None:
+        return False
+    if x == y:
+        return True
+    if _NUM_RE.sub("#", x) != _NUM_RE.sub("#", y):
+        return False
+    nx, ny = _NUM_RE.findall(x), _NUM_RE.findall(y)
+    return len(nx) == len(ny) and all(_same(float(a), float(b), rtol, atol) for a, b in zip(nx, ny))
+
+
 def compare(rule: dict, before: Path, after: Path) -> tuple[bool, float, str]:
     """(holds, share that agrees, what was seen)."""
     kind, need = rule.get("compare", "exact"), float(rule.get("min_match", 1.0))
@@ -206,7 +222,8 @@ def compare(rule: dict, before: Path, after: Path) -> tuple[bool, float, str]:
     if kind == "text":
         la, lb = ta.splitlines(), tb.splitlines()
         pairs = {i: (la[i] if i < len(la) else None, lb[i] if i < len(lb) else None) for i in range(max(len(la), len(lb)))}
-        same = {k: x == y for k, (x, y) in pairs.items()}
+        rtol, atol = float(rule.get("rtol", 0)), float(rule.get("atol", 0))
+        same = {k: _same_line(x, y, rtol, atol) for k, (x, y) in pairs.items()}
         label = "line"
     else:
         try:

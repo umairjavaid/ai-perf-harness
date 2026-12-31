@@ -2,7 +2,7 @@
 
 ## Install
 
-You need Linux, `python3` 3.9 or later, git, and Claude Code 2.1.295 or later. On a machine without `python3`, the hooks refuse every Bash command and edit, so check first:
+You need Linux, `python3` 3.9 or later, git, and Claude Code 2.1.295 or later (older versions still run hooks, but `"onFailure": "block"` on hook timeouts requires 2.1.295+). On a machine without `python3`, the hooks refuse every Bash command and edit, so check first:
 
 ```bash
 python3 --version && claude --version
@@ -10,7 +10,7 @@ claude plugin marketplace add umairjavaid/ai-perf-harness
 claude plugin install aiperf@aiperf
 ```
 
-This installs the current state of `main`: no release is tagged yet. Start a new session afterwards. `claude plugin list` should show `aiperf@aiperf`, version 0.3.0-beta.1, enabled.
+This installs `v0.3.0-beta.1` from `main` (tagged at [v0.3.0-beta.1](https://github.com/umairjavaid/ai-perf-harness/releases/tag/v0.3.0-beta.1)). Start a new session afterwards. `claude plugin list` should show `aiperf@aiperf`, version 0.3.0-beta.1, enabled.
 
 To have it in one project only, add `--scope local` to the install command.
 

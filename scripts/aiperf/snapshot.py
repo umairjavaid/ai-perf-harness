@@ -504,6 +504,22 @@ def watch_ran(m: Mission) -> None:
         write_json(m.root / WATCHED, dict(seen, written=sorted(f for f in {*now, *seen["files"]} if now.get(f) != seen["files"].get(f))))
 
 
+def uncopied_now(m: Mission) -> dict:
+    """Snapshot of currently ignored/uncopied files before a --build step."""
+    return _uncopied(m)[0] if (m.root / WATCHED).exists() else {}
+
+
+def watch_built(m: Mission, before: dict) -> None:
+    """After --build ran: ignored files written strictly by the build command are compiled artifacts, not unseen edits."""
+    seen = read_json(m.root / WATCHED)
+    if not seen:
+        return
+    now = _uncopied(m)[0]
+    built = [f for f in {*now, *before} if now.get(f) != before.get(f)]
+    if built:
+        write_json(m.root / WATCHED, dict(seen, written=sorted({*seen.get("written", []), *built})))
+
+
 def unseen(m: Mission) -> list[str]:
     """Files without a copy that changed since then. Of new files only code and settings: a version may write other results."""
     from .shellwrite import CODE_SUFFIXES

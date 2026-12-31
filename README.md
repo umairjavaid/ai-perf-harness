@@ -9,7 +9,7 @@ AIPERF is an open-source harness that makes Claude Code work like an AI performa
 - **A local record** in `.perf/` in your project holds what was tried, what was kept or dropped and why, with a readable report.
 - **Hooks enforce the rules,** so Claude is stopped when it tries to confirm its own goal, edit a result or start a model server that takes all your memory.
 
-**How far it is proven.** The measuring, checking and undoing are tested and were used in real sessions on CPU programs, on one laptop GPU (RTX 3050 6 GB) and on a single Colab Tesla T4 (including `perfctl profile --tool nsys`, PyTorch profiler and `perfctl goodput`). No real session has yet shown a wrong answer being caught; that is shown only in tests. Large datacenter GPUs (A100/H100), TPUs, several GPUs and clusters are written but have never run on real hardware. [What works where](#what-works-where) has the details. AIPERF does not promise a speedup.
+**How far it is proven.** The measuring, checking and undoing are tested and were used in real sessions on CPU programs, on one laptop GPU (RTX 3050 6 GB) and on a single Colab Tesla T4 (including `perfctl profile --tool nsys`, PyTorch profiler and `perfctl goodput`). No real session has yet shown a wrong answer being caught; that is shown only in tests. Large datacenter GPUs (A100/H100), TPUs, several GPUs and clusters are written but have never run on real hardware. [How it works (profiling, measurement, ML & FAQ)](docs/HOW_IT_WORKS.md) and [What works where](#what-works-where) have the details. AIPERF does not promise a speedup.
 
 ## What it works on
 
@@ -24,9 +24,9 @@ AIPERF is an open-source harness that makes Claude Code work like an AI performa
 
 [SCENARIOS.md](docs/SCENARIOS.md) has all 56 guides and says for each one how it was tested. [BOOK_COVERAGE.md](docs/BOOK_COVERAGE.md) maps them to the book.
 
-## Codex and Cursor
+## Codex, Cursor, and other agents
 
-The light route also runs in Codex and Cursor, installed per project, with the same engine and the same refusals once you have allowed the project's hooks. Codex was tried with a stand-in model, Cursor not at all: [setup, status and limits](docs/CLIENTS.md). Everything below is about Claude Code.
+`perfctl` is a standalone stdlib-only Python CLI that works with any coding agent or by hand (validated end to end with Google Antigravity on CPU, RTX 3050, and Colab Tesla T4). The light route also installs per project into Codex and Cursor with the same safety refusals once you allow the project's hooks: [setup, status and limits](docs/CLIENTS.md). Everything below is about Claude Code.
 
 ## Install
 
@@ -134,7 +134,7 @@ perfctl close --stopped "good enough"
 perfctl report --print
 ```
 
-`perfctl <command> --help` shows the options, such as `--output -` for a result that is printed, `--compare json --rtol 0.01` for numbers that may differ a little, and `--metric` for a number that the program prints itself.
+`perfctl <command> --help` shows the options, such as `--output -` for a result that is printed, `--compare text --rtol 0.05` (or `--compare json --rtol 0.05`) for ML losses or metrics that may shift slightly under mixed precision, `--build make` for compiled CUDA/C++ programs, and `--metric` for a number the program prints itself. For long-running model servers (vLLM / SGLang), see [examples/vllm/README.md](examples/vllm/README.md) and [HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md).
 
 ## How a mission runs
 
@@ -205,7 +205,7 @@ These rules are code in `perfctl` and the hooks, not advice in a prompt. "Team" 
 | A different answer is dropped, however fast it is | yes | yes | `perfctl check` and `verdict`; only you can waive the check, on the team route |
 | Work that has to stay is accounted for: before a version is timed, `check` asks for times of the parts and where the new code still does that work. The answers are Claude's word | only with `perfctl start` | no | `perfctl check` |
 | A dropped change to your project's files is undone, and your own edits stay | yes | yes | file copies in `.perf/snapshots/` |
-| A GPU program is profiled once before its first change, or the record says why it could not be | yes, asked three times at most | a profile behind each share | `pre_edit` and `pre_bash` hooks; not tried on a GPU yet |
+| A GPU program is profiled once before its first change, or the record says why it could not be | yes, asked three times at most | a profile behind each share | `pre_edit` and `pre_bash` hooks; `nsys`, PyTorch profiler and `goodput` validated on RTX 3050 and Colab Tesla T4 |
 | A GPU run must really use the GPU, and one side may not be throttled alone | yes | yes | telemetry from the guard |
 | Claude's normal ways of editing results and history are blocked, and a changed record shows | yes | yes | hooks and `perfctl verify`; evidence, not a lock |
 | **The machine is safe** | | | |
@@ -302,7 +302,14 @@ A real run of the sample program on a 4-core cloud machine. Its waste was plante
 
 On another machine the times differ, and so can the reason a version is dropped. Timed again without AIPERF, 8 runs each in turn: 5.66 s before, 0.51 s after, with identical output. [Full report](examples/first_run/RESULT.md).
 
-**How improvements are measured.** The same command runs several times before and after, under a memory limit. Then both versions run in turn, once for a clear gain and up to 12 rounds for a small one, until it is clear whether the gain is real. The original and the best version are timed once more at the end. Two missions on one machine take turns, but other programs can still disturb a result.
+**A real GPU result (Colab Tesla T4, 25M-parameter PyTorch training loop):**
+
+| Stage | Wall time (`perfctl`) | `nsys` + `perfctl goodput` trace | Top kernels (`nsys`) | Output check |
+| --- | --- | --- | --- | --- |
+| Before (PyTorch defaults) | 22.07 s | 20.6 s span (79.9% working, 1.5% copy, 18.6% idle) | FP32 `volta_sgemm_128x64_*` (2.93 s, 2.31 s, 2.23 s) | baseline |
+| After (FP16 autocast, SDPA, fused AdamW, deferred sync) | **9.08 s (2.43x)** | 7.23 s span (55.2% working, 0.3% copy, 44.5% idle) | Turing FP16 `turing_fp16_s1688gemm` (0.52 s), fused attention `fmha_cutlassB` (0.28 s), `FusedAdamMathFunctor` (0.23 s) | identical output, verified in turn (23.62 s vs 9.50 s) |
+
+**How improvements are measured.** The same command runs several times before and after, under a memory limit. Then both versions run in turn, once for a clear gain and up to 12 rounds for a small one, until it is clear whether the gain is real. The original and the best version are timed once more at the end. Two missions on one machine take turns, but other programs can still disturb a result. See [HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) and [MEASUREMENT_METHOD.md](docs/MEASUREMENT_METHOD.md) for profiling tools, goodput calculation, and statistical rules.
 
 **How correctness is checked.** `perfctl` compares the output you named with the original's: exact bytes, text, or JSON with a tolerance. Only that output is compared, so name one that covers everything. The comparison cannot notice work that was skipped without changing that output, so read the diff.
 
