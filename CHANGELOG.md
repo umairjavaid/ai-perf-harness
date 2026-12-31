@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.3.0-beta.1 (2026-12-31)
+
+First Early Access pre-release.
+
+### Highlights since earlier development builds
+- **Measurement methodology and bottleneck attribution** (PR #65): added `docs/MEASUREMENT_METHOD.md`, `aiperf/timeline.py`, `aiperf/interaction.py`, breakdown schema attribution fields, stricter verdict/stop-rule handling of unknown share bases and null ceilings, and regression tests (`tests/test_measurement_methodology.py`).
+- **Faster CI and local tests** (PR #69, PR #70): added zero-dependency parallel unittest runner (`tests/run_parallel.py`), deduplicated push/PR CI runs with concurrency cancellation, and kept load-sensitive suites (`test_window`, `test_guard_tree`, `test_journal`) serial after the parallel wave (~2x faster CI with no weakened checks).
+- **Real GPU validation and fixes on Tesla T4 and RTX 3050** (PR #70, PR #71):
+  - Validated `perfctl profile --tool nsys`, `perfctl goodput` (both Nsight Systems `.sqlite` and PyTorch profiler `.json`), and end-to-end GPU missions on a real Colab Tesla T4 and local RTX 3050 6 GB.
+  - Fixed `_merge_telemetry` / `_telemetry_void` so short GPU trials (<3 watchdog samples per trial) emit a low-telemetry warning instead of falsely voiding as a CPU fallback.
+  - Deduplicated repeated preflight warnings within one `perfctl` command and skipped GPU-only hardware warnings (`PCIE_LINK_DEGRADED`, `GPU_PERSISTENCE_OFF`) on explicit `--device cpu` recipes.
+  - Suppressed the stale `next` hint on `perfctl check --time` when `--time` runs in the same call.
+  - Fixed `light.list_times()` so a dominant bottleneck slightly over 100% from timer overhead is not dropped as a duplicate total, and added ML metric keys (`loss*`, `accuracy`, `perplexity`, `ppl`, `checksum`, `bleu`, `rouge`) to `light.NO_PART`.
+  - Documented `--vram-gb M` for GPU runs in `commands/perf.md`.
 
 ### Fixed
 - **A CPU job no longer stops at a GPU that cannot be read, and nobody has to say that it is one** (D-044, tested with simulated machines only). `perfctl start`, `guard`, the commands of `/perf` and its closing comparison refused every job when a GPU was present and `nvidia-smi` failed. Now perfctl decides by itself: a job whose code names no GPU runs, and a program that may use the GPU still stops. The start, each run and the report say that no GPU was measured.
