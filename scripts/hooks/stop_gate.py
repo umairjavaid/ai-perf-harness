@@ -6,12 +6,13 @@ After /perf, in every profile: Claude is sent back once when the record is open 
 gain, or that there is no record or that it is still open (aiperf/ending.py)."""
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
 
 from _common import at_least, block, disabled, mission_for, read_input
 
-from aiperf import ending, flags, light, nudge, snapshot, trace
+from aiperf import ending, flags, light, nudge, snapshot, story, trace
 from aiperf.state import read_json
 
 
@@ -56,6 +57,8 @@ def main():
         gates(m)
     if m.exists():
         trace.last_answer(m, data.get("session_id"), str(data.get("last_assistant_message") or ""), data.get("transcript_path"))
+    with contextlib.suppress(Exception):
+        story.after_turn(m)
     record(m, data)
 
 

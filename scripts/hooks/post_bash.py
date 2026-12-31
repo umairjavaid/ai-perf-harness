@@ -5,7 +5,8 @@ import json
 
 from _common import disabled, mission_for, read_input
 
-from aiperf import nudge, trace
+from aiperf import nudge, sessionlog, trace
+from aiperf.state import now_iso
 
 
 def main():
@@ -45,8 +46,12 @@ def main():
             print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": say}}))
         return
     nudge.note(m, data.get("session_id"), ti["command"], data.get("tool_response"))
+    with contextlib.suppress(Exception):
+        sessionlog.session(m, data, now_iso())
     say = nudge.after(m, data.get("session_id"), ti["command"], data.get("tool_response"))
     if say:
+        with contextlib.suppress(Exception):
+            sessionlog.reminder(m, now_iso())
         print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": say}}))
 
 
