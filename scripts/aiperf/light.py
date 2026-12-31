@@ -36,6 +36,7 @@ CALL_SECONDS = 480     # no new round starts when it would end after this, so th
 STALLED = 3          # versions in a row that were not kept
 
 HUGE_PART = 0.50     # a part of this share hides its own largest step
+WHOLE_IN_COPY = "perfctl copies compare: the whole program, timed beside an unchanged copy"
 LARGE_PART = 1 / 3    # the largest part is not given up after one lost try while it takes this much
 BIG_PART = 0.10      # a leftover part of this share is worth an attempt, and so is time nobody can name
 SMALL_GAIN_PCT = 5   # a kept version of the second pass that won less than this ends it

@@ -49,6 +49,8 @@ FLAGS = {
     "checker": ("off", "on"),
     # Refuse to judge a version that also changed tests or test settings, until restored or changed during `perfctl pause` (D-035).
     "protect_checks": ("off", "on"),
+    # Offer `perfctl copies` for writing and comparing ideas side by side (D-036).
+    "side_by_side": ("off", "on"),
 }
 
 DEFAULT = {"specialists": "on", "open_record": "on", "provisional_goal": "on", "trace": "on", "quiet": "on", "proof": "on", "practices": "on", "trace_loop": "on", "trace_guide": "on"}  # every other flag starts off
