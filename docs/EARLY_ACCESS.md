@@ -9,7 +9,7 @@ Problems here are bugs, and we want to hear about them. All of it is for one pro
 - **Measuring:** the original first, then before and after with the same command, in turn when the gain is small.
 - **Checking the answer** you name: exact bytes, text, or JSON with a tolerance.
 - **Putting the best version back** when a change is dropped, and any version or the original when you ask (`perfctl use N`, `use original`), for files in the project, also after the mission.
-- **Profiling** Python programs with py-spy, when timings do not show where the time goes. Other profilers are tested on recorded output only.
+- **Profiling** Python programs with `py-spy`, and NVIDIA GPU programs with Nsight Systems (`nsys`), PyTorch profiler, and `perfctl goodput` (validated on a local RTX 3050 6 GB and a Colab Tesla T4). Other profilers (`ncu`, `rocprof`, `jax-profiler`) are tested on recorded output only.
 - **The report**, and the history of what was tried, on your machine.
 - Installing, updating and uninstalling.
 
@@ -17,7 +17,7 @@ Problems here are bugs, and we want to hear about them. All of it is for one pro
 
 Expect rough edges.
 
-- One NVIDIA GPU, and work on CUDA kernels. Used on one laptop GPU.
+- One NVIDIA GPU, and work on CUDA kernels and PyTorch training. Validated end to end on a laptop RTX 3050 6 GB and a Colab Tesla T4 (see [VALIDATION.md](VALIDATION.md)).
 - PyTorch and other frameworks. A [PyTorch sample](../examples/pytorch_text/README.md) runs on the CPU.
 - The team routes, `/aiperf:perf-team` and `/aiperf:perf-mission`, and the 43 agents behind them. They accept nothing without a check of the answer. Whether they beat one agent is not known.
 - `/aiperf:perf-deploy`, `/aiperf:perf-incident`, `/aiperf:perf-estimate`, `/aiperf:perf-regression` and `/aiperf:perf-improve`.
@@ -67,7 +67,7 @@ Changes to live systems, `sudo`, and confirming a goal always need you. AIPERF g
 - AIPERF does not isolate measurements. Missions on the same machine take turns, but containers take turns only if they share the lock folder (`AIPERF_LOCK_DIR`), and other programs can still disturb a result. Run one mission at a time, on a quiet machine.
 - If a session dies while a result is recorded, the next `perfctl` command finishes the record. That was tested by killing the process, not with a power cut. If `perfctl` says the records disagree, look at them and run `perfctl verify --accept --by <name> --reason "<why>"` yourself. [RECOVERY.md](RECOVERY.md) has the steps.
 - The team route accepts nothing without a check of the answer. If your program has no answer to compare, only you can waive the check, with `perfctl confirm-slo --by <name> --no-answer-check "<reason>"`, and the report says so. When a guard is marked as the check, `perfctl` cannot tell whether it really measures the answer.
-- The resource guard limits a job's memory and processes and keeps it on the allowed CPU cores. A job's containers must fit its memory limit together, and what it leaves running is stopped. But its own processes and its containers count separately, so together they can take twice the limit. A program written to open Docker's socket, to use `at` or to reset its CPU cores gets past the guard. GPU runs so far used earlier versions; the guard of this version was not tried on a GPU.
+- The resource guard limits a job's memory and processes and keeps it on the allowed CPU cores. A job's containers must fit its memory limit together, and what it leaves running is stopped. But its own processes and its containers count separately, so together they can take twice the limit. A program written to open Docker's socket, to use `at` or to reset its CPU cores gets past the guard. The GPU guard has been tested on a laptop RTX 3050 and a Colab Tesla T4, not yet on datacenter A100/H100 or multi-GPU hosts.
 - In a session started with `perfctl session`, a program outside the guard that reaches the session's limit can stall instead of being stopped. End it yourself. Jobs that `perfctl` starts have a limit of their own.
 - Programs that use Docker's API (Docker SDKs, testcontainers) cannot be measured. The `docker` command works, also inside scripts.
 - If your program prints a time or a date, its answer differs from run to run and `perfctl measure` stops. Claude can then write a small script in `.perf/bench/` that leaves out only that value. Check what the report says is compared.

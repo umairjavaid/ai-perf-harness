@@ -746,9 +746,11 @@ def _build(m: Mission, command: str, recipe_file: str) -> None:
     pf["budget"].pop("no_gpu", None)  # a build is not timed, and a compiler may load what it links
     if pf["failures"]:
         sys.exit("perfctl: preflight refused to build:\n  - " + "\n  - ".join(pf["failures"]))
+    built_before = snapshot.uncopied_now(m)
     g = platforms.get(pf["budget"].get("platform")).run(shlex.split(command), pf["budget"], cwd=snapshot.project(m), env=jobenv.build(recipe), timeout=3600)
     if g["guard"]["killed"] or g["returncode"] != 0:
         sys.exit(f"perfctl: --build failed: {g['guard'].get('reason') or g['stderr'][-1500:]}")
+    snapshot.watch_built(m, built_before)
 
 
 def cmd_snapshot(a, m: Mission):
