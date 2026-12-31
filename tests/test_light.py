@@ -140,6 +140,28 @@ class ReadTimesTest(unittest.TestCase):
         text = "load=0.5\npart score = 250 ms\nscore: 0.05 s\n{\"write\": 0.1, \"name\": \"x\"}\nrows=1000\nhello world\n"
         self.assertEqual({k: round(v, 3) for k, v in light.read_times(text, 1.0).items()}, {"load": 0.5, "score": 0.3, "write": 0.1})
 
+    def test_json_ml_metrics_are_not_scraped_as_part_times(self):
+        text = "forward=5.0\nbackward=9.8\n{\"steps\": \"80\", \"loss_last20\": 7.0852, \"val_loss\": 7.0845, \"accuracy\": 0.91}\n"
+        self.assertEqual(light.read_times(text, 20.0), {"forward": 5.0, "backward": 9.8})
+
+    def test_dominant_part_slightly_above_whole_is_not_dropped_as_total(self):
+        from aiperf.state import Mission, write_json
+        with tempfile.TemporaryDirectory() as d:
+            perf = Path(d) / ".perf"
+            perf.mkdir(parents=True)
+            m = Mission(perf)
+            write_json(m.mission_path, {"id": "m", "mode": "light", "status": "active", "slo": {"outcome_metric": "wall_seconds", "direction": "lower"}})
+            write_json(m.baseline_path, {"iteration": 0, "median": 2.45})
+            doc = light.list_times(m, {"pool_imap_ipc_and_encode": 1.03, "digest_update": 0.04, "pool_start": 0.001})
+            self.assertIsNotNone(doc)
+            names = {x["name"] for x in doc["parts"]}
+            self.assertIn("pool_imap_ipc_and_encode", names)
+            self.assertLess(doc["unexplained"], 0.1)
+            # A genuine duplicate total beside parts that sum to it is still dropped.
+            doc2 = light.list_times(m, {"run": 1.01, "load": 0.55, "compute": 0.45})
+            self.assertIsNotNone(doc2)
+            self.assertNotIn("run", {x["name"] for x in doc2["parts"]})
+
 
 class LightMissionTest(unittest.TestCase):
     def setUp(self):

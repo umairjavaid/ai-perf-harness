@@ -368,8 +368,7 @@ def _capture(m: Mission, recipe_file: str, out_file: str, label: str | None, ext
         print(f"perfctl: warning: {why}", file=sys.stderr)
     env = jobenv.build(recipe)
     pf = preflight.check(m, recipe, recipe_path)
-    for w in pf["warnings"]:
-        print(f"perfctl: preflight warning: {w}", file=sys.stderr)
+    _warn_preflight(pf["warnings"])
     if not pf["ok"]:
         sys.exit("perfctl: preflight refused to run this recipe:\n  - " + "\n  - ".join(pf["failures"]))
     env.update(_budget_env(pf))
@@ -2553,12 +2552,22 @@ RATE = 100  # samples per second of `perfctl where`
 UNEVEN_PCT = 10  # from here one number for a version's time says too much
 
 
-def _shown(m: Mission, **more) -> None:
+_SEEN_PREFLIGHT_WARNINGS: set[str] = set()
+
+
+def _warn_preflight(warnings: list[str], prefix: str = "perfctl: preflight warning") -> None:
+    for w in warnings:
+        if w not in _SEEN_PREFLIGHT_WARNINGS:
+            _SEEN_PREFLIGHT_WARNINGS.add(w)
+            print(f"{prefix}: {w}", file=sys.stderr)
+
+
+def _shown(m: Mission, suppress_next: bool = False, **more) -> None:
     """What a light command prints: its result, where the mission stands and the next step."""
     stand = light.progress(m)
     if stand.pop("target_met", False) or (m.mission().get("slo") or {}).get("target_ratio_to_baseline") is not None:
         stand.pop("target", None)  # a target that is met, or that the user did not name, is no reason to stop
-    out({**more, **stand, "next": light.advise(m)["why"]}, True)
+    out({**more, **stand, **({} if suppress_next else {"next": light.advise(m)["why"]})}, True)
 
 
 def cmd_left(a, m: Mission):
@@ -3218,7 +3227,8 @@ def _check(a, m: Mission):
     more.update(snapshot.not_covered(m))
     _step(m, "report")  # the trail is readable at any time, also when the mission is never closed
     o = res["outcome"] or {}
-    _shown(m, version=n, verdict={"accept": "kept", "reject": "not kept", "void": "not judged"}[res["verdict"]], reason=res["reason"],
+    _shown(m, suppress_next=bool(a.time and res["verdict"] == "accept"),
+           version=n, verdict={"accept": "kept", "reject": "not kept", "void": "not judged"}[res["verdict"]], reason=res["reason"],
            **({"before": o["before"]["median"], "after": o["after"]["median"], "gain_pct": round(o["gain_pct"], 1)} if o else {}),
            **({"uneven_runs": {k: [o[k]["min"], o[k]["max"]] for k in ("before", "after")}, "tell_the_user": "a range, not one number: the runs differ a lot"}
               if o and o["noise_pct"] > UNEVEN_PCT else {}), **more)
@@ -3426,8 +3436,7 @@ def cmd_time(a, m: Mission):
         sys.exit("perfctl: give the command after --: perfctl time -- python3 /tmp/scratch/app_with_timers.py")
     main_recipe = load(str(m.root / "recipes" / "main.json"))
     pf = preflight.check(m, {**{k: main_recipe[k] for k in ("device", "device_from", "limits", "ports") if k in main_recipe}, "command": cmd})
-    for w in pf["warnings"]:
-        print(f"perfctl: preflight warning: {w}", file=sys.stderr)
+    _warn_preflight(pf["warnings"])
     if not pf["ok"]:
         sys.exit("perfctl: preflight refused to run this command:\n  - " + "\n  - ".join(pf["failures"]))
     env = jobenv.build(main_recipe, _budget_env(pf))
