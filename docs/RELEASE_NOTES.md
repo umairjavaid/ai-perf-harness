@@ -1,32 +1,25 @@
 # Release notes: AIPERF 0.3.0-beta.1, Early Access
 
-The first version for people outside the project: 10 to 20 engineers who try it on their own programs, on a trusted Linux development machine, and say what happened. It is experimental and supervised: you approve what Claude runs.
+The first Early Access release of AIPERF for engineers testing it on real AI and systems workloads on a trusted Linux development machine. It is experimental and supervised: you approve what the agent runs.
 
-## What you can do with it
+## Highlights in `0.3.0-beta.1`
 
-Point Claude Code at a slow program. AIPERF times the original, times every change with the same command, compares the output, undoes what is not faster or gives another answer, and leaves a report. See [install](INSTALL.md) and [getting started](GETTING_STARTED.md).
+- **Deterministic measurement & rollback (`perfctl`):** runs baseline and candidate versions in turn (interleaved) under memory/CPU/GPU limits, verifies outputs (exact bytes, plain text with `--rtol/--atol`, or JSON with `--rtol/--atol`), and automatically restores files on regressions or wrong answers.
+- **Real GPU profiling & goodput:** `perfctl profile --tool nsys`, PyTorch profiler support, and `perfctl goodput` (GPU working vs. copy vs. idle share + host-wait stacks), validated end to end on a local RTX 3050 6 GB and a Colab Tesla T4 15 GB.
+- **Compiled CUDA/C++ & ML workflows:** `--build <cmd>` rebuilds on check and rollback without false `not_covered` warnings on `.gitignore`d binaries; plain-text `--compare text --rtol 0.05` handles small mixed-precision loss/metric drift without a JSON wrapper.
+- **Safety gates & client adapters:** hooks block `sudo`, live-system changes, unguarded model servers, unattended runs (`claude -p` / auto mode), and edits to `.perf/` records. Standalone `perfctl` works with any coding agent, and `scripts/install_client.py` installs safety hooks for Codex and Cursor.
+- **Full documentation:** new [HOW_IT_WORKS.md](HOW_IT_WORKS.md) (profiling tools, `goodput`, ML/CUDA/vLLM workflows, FAQ) and [MEASUREMENT_METHOD.md](MEASUREMENT_METHOD.md).
 
-## What is in this version
-
-- `/aiperf:perf`, a light workflow with one agent for one CPU program. Only you can confirm the goal.
-- Results that hold up better: gains are judged over runs in turn, two missions on one machine take turns, an interrupted record is repaired, and `perfctl reproduce N` repeats an experiment.
-- The team route accepts nothing without a check of the answer, or your recorded waiver.
-- Any kept or dropped version, and the original, can be put back in place, also after the mission (`perfctl use`).
-- Jobs run under a memory limit, reach Docker only through the `docker` command, and do not receive keys from your environment.
-- Installing and uninstalling leave your settings as they were.
-
-[CHANGELOG.md](../CHANGELOG.md) has every change.
+See [CHANGELOG.md](../CHANGELOG.md) for the full list of changes and [VALIDATION.md](VALIDATION.md) for measured evidence.
 
 ## What it is not
 
-- **Not shown to be better than plain Claude Code.** It uses more tokens and time. What you get is the measuring, the check and the record.
-- **Not proof against every false gain.** It checks the output you name for the input it times, and a mission can end while a bigger part is still open. [Known problems](EARLY_ACCESS.md#known-problems) lists the cases.
-- **Not a security sandbox.** Hooks and limits prevent common accidents.
-- **Not for unattended runs, production systems or untrusted code.** Unattended missions are refused.
-- **Not validated** on A100 or H100, several GPUs, distributed training, TPU, AMD or edge devices. GPU, PyTorch and the specialist agents are experimental.
+- **Not guaranteed faster than plain Claude Code:** its value is deterministic verification, automatic rollback, safety guardrails, and a reproducible record. It uses more tokens and time.
+- **Not a security sandbox:** hooks prevent common accidents; run only on a trusted Linux development box without production credentials.
+- **Not validated on datacenter/multi-GPU/TPU yet:** A100/H100, multi-GPU distributed training, TPU (`examples/tpu/`), AMD GPUs, Kubernetes, and edge devices have code/guides but have not yet run on real hardware. Windows is unsupported; macOS and WSL are untested.
 
-Everything else that is known to be missing is in [EARLY_ACCESS.md](EARLY_ACCESS.md).
+Everything else that is known to be limited is listed in [EARLY_ACCESS.md](EARLY_ACCESS.md).
 
-## Tell us
+## Feedback
 
-Use the [feedback form](https://github.com/umairjavaid/ai-perf-harness/issues/new/choose), also when it did not help. Leave out source code and private data. Security problems go to [SECURITY.md](../SECURITY.md).
+Open an issue using the [feedback form](https://github.com/umairjavaid/ai-perf-harness/issues/new/choose) (omit private code or credentials). Security reports: [SECURITY.md](../SECURITY.md).
