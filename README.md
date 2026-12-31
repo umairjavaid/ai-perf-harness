@@ -9,7 +9,7 @@ AIPERF is an open-source harness that makes Claude Code work like an AI performa
 - **A local record** in `.perf/` in your project holds what was tried, what was kept or dropped and why, with a readable report.
 - **Hooks enforce the rules,** so Claude is stopped when it tries to confirm its own goal, edit a result or start a model server that takes all your memory.
 
-**How far it is proven.** The measuring, checking and undoing are tested and were used in real sessions, mostly on CPU programs and mostly with development versions. No real session has yet shown a wrong answer being caught; that is shown only in tests. The AI side has been used on one laptop GPU. Large GPUs, several GPUs and clusters are written but have never run on real hardware. [What works where](#what-works-where) has the details. AIPERF does not promise a speedup.
+**How far it is proven.** The measuring, checking and undoing are tested and were used in real sessions on CPU programs, on one laptop GPU (RTX 3050 6 GB) and on a single Colab Tesla T4 (including `perfctl profile --tool nsys`, PyTorch profiler and `perfctl goodput`). No real session has yet shown a wrong answer being caught; that is shown only in tests. Large datacenter GPUs (A100/H100), TPUs, several GPUs and clusters are written but have never run on real hardware. [What works where](#what-works-where) has the details. AIPERF does not promise a speedup.
 
 ## What it works on
 
@@ -311,7 +311,7 @@ On another machine the times differ, and so can the reason a version is dropped.
 | | Status |
 | --- | --- |
 | **Enabled:** one program on one Linux machine, on the CPU, through `/aiperf:perf`: timing, answer check, rollback, report, local history, CPU profiling with py-spy | tested; timing, answer check and rollback also used in real sessions ([counts](docs/VALIDATION.md)) |
-| **Experimental:** one NVIDIA GPU, CUDA, PyTorch and other frameworks | used on one laptop GPU (RTX 3050) and a CPU sample |
+| **Experimental:** one NVIDIA GPU, CUDA, PyTorch and other frameworks | tested end to end on a laptop GPU (RTX 3050 6 GB) and a single Colab Tesla T4, including `perfctl profile --tool nsys` and `perfctl goodput` ([counts](docs/VALIDATION.md)) |
 | **Experimental:** the specialist agents (`/aiperf:perf-team`, `/aiperf:perf-mission`) | tested without a model; their benefit is unknown |
 | **Not validated:** A100 or H100, several GPUs or nodes, distributed training, TPU, AMD GPUs, Jetson and Android, Kubernetes | code exists, never run on the real hardware |
 | **Disabled:** unattended runs | refused, but by a rule, not a sandbox |

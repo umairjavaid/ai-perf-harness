@@ -2,20 +2,21 @@
 
 What has been shown on real systems, and what has not. Every performance claim the project makes must point to a row here with its before and after evidence. Nothing is "production validated" without a row.
 
-Last reviewed: 2026-12-26.
+Last reviewed: 2026-12-31.
 
 ## Summary
 
 | Area | Status | Evidence |
 | --- | --- | --- |
-| Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 668 unit tests and 639 labelled eval cases (636 pass, 3 documented gaps, false permits 1%, false refusals 0%); CI on Python 3.9 and 3.12 |
+| Deterministic engine (contracts, verdicts, gates, stop rules) | Tested | 1,204 unit tests (parallel runner `tests/run_parallel.py`) and 792 labelled eval cases (789 pass, 3 documented gaps, 0 regressions against `evals/baseline.json`); audit contracts and mutants pass on Python 3.9 and 3.12 |
 | End-to-end mission on CPU workloads in Docker | Shown | 5 real-problem cases, independently re-measured (below) |
 | Scripted mission on a small Python program, CPU | Shown | `examples/first_run/RESULT.md`: 5.66 s to 0.51 s with identical output, timed again without perfctl. The waste was planted and the changes written beforehand |
 | Scripted mission on a small PyTorch text generator, CPU | Shown | `examples/pytorch_text/RESULT.md`: 7.05 s to 1.88 s with identical output, timed again without perfctl. The changes were written beforehand, so it says nothing about what Claude finds |
 | Install and uninstall in an empty home folder | Tested | `tests/test_release.py` for the manual install; the plugin by hand with Claude Code 2.1.358 and a stand-in model: hooks load, `sudo` is refused, nothing is loaded after the uninstall |
 | Codex and Cursor adapters (`scripts/install_client.py`) | **Not validated** | `tests/test_client_install.py`; by hand the real Codex 0.180.0 with a stand-in model: `confirm-slo`, `sudo`, `kubectl delete`, `vllm serve` and a patch to `.perf/baseline.json` were refused, plain commands and an edit of the program ran, and a scripted light mission went from `start` to `close` inside its sandbox. No real model, and nothing in Cursor |
-| Laptop GPU | Shown, small | vLLM before and after on an RTX 3050 6 GB; GPU case drafts with reference speedups (for example 1.12x for dataloader defaults on the RTX 3050) |
-| Colab T4 | Cases built | 5 GPU cases (PyTorch, Triton, CUDA C++) with reference speedups; harness missions not yet recorded on them |
+| Laptop GPU | Shown, small | RTX 3050 6 GB: blind end-to-end light mission on an unseen 25M-parameter PyTorch training loop (`20.14 s` to `7.03 s` closing in-turn, `2.86x`, loss within +1.2% of 5% bar; PyTorch profiler + `perfctl goodput` 91.99% to 99.14% GPU active; 5 versions kept, 1 regressive version cleanly reverted); earlier vLLM check and GPU case drafts |
+| Colab T4 | Shown, single-GPU | Tesla T4 15 GB (CUDA 13.0): blind end-to-end light mission on an unseen CUDA C++ kernel (`2.07 s` to `0.97 s` closing in-turn, `2.14x`, exact checksum, 95.1% of measured T4 D2D bandwidth; `perfctl profile --tool nsys` + `perfctl goodput` before and after); scripted `perfctl` + `nsys` + `goodput` PyTorch training mission (`22.07 s` to `9.08 s`, `2.43x`, identical output); 3 unseen GPU benchmark workloads calibrated (CUDA C++ `1.80x`, PyTorch training `2.51x`, vLLM serving `3.36x`) |
+| Blind cross-agent self-evaluations (`5ab8bf8`, 2026-12-31) | Shown (3 missions) | 3 fresh blind Google Antigravity agents following `perfctl` end-to-end on unseen workloads with zero stop-the-launch faults: local CPU multiprocessing (`2.98 s` to `0.307 s`, `9.7x` closing in-turn, exact bytes, 1 marginal version reverted), Colab T4 CUDA C++ (`2.14x` closing in-turn), local RTX 3050 PyTorch training (`2.86x` closing in-turn). Surfaced 5 UX/parser issues fixed in PR #71. Live Claude Code sessions on `v0.3.0-beta.1` are still pending |
 | Simulated benchmark (aiperf-bench v2, 1000 cases) | Built, not run | no model runs yet; draft PR 1 there adds the agent-team experiment |
 | Datacenter GPU (A100 or H100 class) | **Not validated** | no run |
 | Multi-GPU training | **Not validated** | no run on more than one GPU |
