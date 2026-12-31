@@ -11,10 +11,11 @@
 | "this session runs commands without asking a person" | Claude Code starts in auto mode by default, and AIPERF does not run missions unattended yet | press Shift+Tab until the status line says manual mode, then ask again. Or start with `claude --permission-mode default` |
 | "goal is not confirmed" | only you can confirm it. On `/perf` this comes only when you took your yes back or the goal changed | run the `confirm-slo` line Claude showed you, with your name |
 | Claude's edits are refused | a mission is open and the original is not timed yet, or on the team route its goal is unconfirmed | let Claude run `perfctl measure`, or confirm the goal. `perfctl pause` lifts the gate, `perfctl resume` sets it again |
-| "the result is not the same" though it looks right | the output has a time stamp, random numbers or rounding in it | ask Claude to fix the seed, or to compare JSON with a tolerance |
+| "the result is not the same" though it looks right | the output has a time stamp, random numbers or FP16/BF16 rounding in it | fix the seed, or pass `--compare text --rtol 0.05` (or `--compare json --rtol 0.05`) to `perfctl start` |
 | "does not give the same answer twice" | the program prints a time, a date or random numbers | Claude can leave out only that value with a small script in `.perf/bench/`; check what the report says is compared. For random numbers, fix the seed |
 | "not shown to be faster" though one run was | runs differ by more than the gain | close other programs, use a larger input, try again |
 | "no cgroup cap" from `perfctl doctor` | there is no systemd user session, as in many containers | fine for small jobs: a watchdog limits memory instead |
+| `ncu` fails with `ERR_NVGPUCTRPERM` or `perf` is blocked (`perf_event_paranoid=4`) | non-root GPU/CPU hardware counters are restricted by the host OS/driver | run `perfctl doctor` for the optional `sudo` host fix, or use `nsys` GPU tracing, PyTorch profiler, `perfctl goodput`, and `perfctl time` which work without root |
 | A run is refused for memory | the job's limit does not fit beside what is running | free memory, or give the job a smaller `--memory-gb` |
 | "waiting for ... to finish measuring", or "not measured: ... is measuring" | another mission on this machine is timing something | let it finish. Run one mission at a time |
 | The team route refuses to measure, or voids a verdict, and names `--no-answer-check` | nothing says that the answer is still right | name the output, or waive the check yourself as [EARLY_ACCESS.md](EARLY_ACCESS.md#known-problems) says |
