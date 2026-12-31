@@ -1057,6 +1057,12 @@ def cmd_verdict(a, m: Mission):
     answer = outputs.checked_by(m, bool(match))
     if res["verdict"] in ("accept", "suspicious") and not answer:  # void, not reject: the same runs can be judged once a check or a waiver is there
         res = {"verdict": "void", "reason": f"faster, but {outputs.NO_CHECK}", "measured_gain_pct": res["outcome"]["gain_pct"]}
+    from aiperf import checks
+    diff = snapshot.changed(m, int(c["iteration"]))
+    weaker = checks.changed(m, int(c["iteration"]), diff)
+    if weaker and res["verdict"] in ("accept", "suspicious") and flags.on("protect_checks"):
+        res = {"verdict": "void", "reason": checks.refusal(weaker), "measured_gain_pct": res["outcome"]["gain_pct"]}
+    warnings += checks.says(weaker, checks.answer_names(m), *doubts.lines_changed(m, int(c["iteration"]), diff))
     if answer and not void:
         res["answer"] = answer
         if answer["by"] == "nobody":
@@ -1376,9 +1382,14 @@ def cmd_sandbox(a, m: Mission):
 
 
 def cmd_pause(a, m: Mission):
+    from aiperf import checks
     on = a.cmd == "pause"
+    if on and not m.switches().get("paused"):
+        checks.at_pause(m)
+    yours = [] if on else checks.at_resume(m)
     _switch(m, paused=on, paused_by=a.by, paused_at=now_iso())
-    out("mission paused: the contract gate on edits is off until `perfctl resume`." if on else "mission resumed.", a.json)
+    out("mission paused: the contract gate on edits is off until `perfctl resume`." if on else "mission resumed." + (
+        f" Changed during the pause, and from now on your change and not Claude's: {', '.join(yours)}. Have a look at them (git diff): they check the answer." if yours else ""), a.json)
 
 
 def cmd_allow_live_load(a, m: Mission):
@@ -3137,8 +3148,13 @@ def _check(a, m: Mission):
     alone = judged(best, after) if not (going and going["done"]) else None  # from separate runs
     res = {"verdict": "turns"} if going else alone
     if not going and res["verdict"] in ("accept", "turns"):
+        from aiperf import checks
+        weaker = checks.changed(m, n, files)
+        if weaker and flags.on("protect_checks"):
+            sys.exit(f"perfctl: not judged, and your files are as you left them: {checks.refusal(weaker)}. Then the same check")
         text = doubts.lines_changed(m, n, files)
-        seen = {"doubts": doubts.find(original, best, after, d == "lower", *text, new_data, light.in_system(m), bool(m.raw().get("trace"))), "because": a.because, "beside": {k: after[k] for k in ("wrote", "left_by_earlier_runs") if k in after}}
+        found = doubts.find(original, best, after, d == "lower", *text, new_data, light.in_system(m), bool(m.raw().get("trace"))) + checks.says(weaker, checks.answer_names(m), *text)
+        seen = {"doubts": found, "because": a.because, "beside": {k: after[k] for k in ("wrote", "left_by_earlier_runs") if k in after}}
         if seen["doubts"] and not (a.because or "").strip():
             sys.exit(_ask_about(seen["doubts"]))
         if base.get("second") and files and not a.outside:
