@@ -47,6 +47,8 @@ FLAGS = {
     "trace_guide": ("off", "on"),
     # An agent that did not do the work reads the finished record once (D-038).
     "checker": ("off", "on"),
+    # Refuse to judge a version that also changed tests or test settings, until restored or changed during `perfctl pause` (D-035).
+    "protect_checks": ("off", "on"),
 }
 
 DEFAULT = {"specialists": "on", "open_record": "on", "provisional_goal": "on", "trace": "on", "quiet": "on", "proof": "on", "practices": "on", "trace_loop": "on", "trace_guide": "on"}  # every other flag starts off
