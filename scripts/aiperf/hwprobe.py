@@ -151,16 +151,33 @@ def numa_info():
     return {"nodes": nodes, "count": len(nodes) or 1, "numa_balancing": _read("/proc/sys/kernel/numa_balancing")}
 
 
+PERF_ENV_VARS = ("CUDA_LAUNCH_BLOCKING", "TORCH_USE_CUDA_DSA", "NCCL_P2P_DISABLE", "NCCL_SHM_DISABLE", "NCCL_IB_DISABLE", "NCCL_DEBUG")
+
+
+def env_info(environ=None):
+    """Read-only allowlist of runtime environment variables that silence GPU overlap, collectives, or debug overhead (book ch. 4, 13)."""
+    src = os.environ if environ is None else environ
+    return {k: str(src[k]) for k in PERF_ENV_VARS if src.get(k) not in (None, "")}
+
+
 def memory_info():
     mi = meminfo()
     thp = _read("/sys/kernel/mm/transparent_hugepage/enabled")
     sel = re.search(r"\[(\w+)\]", thp or "")
+    shm_mb = None
+    try:
+        if Path("/dev/shm").exists():
+            st = os.statvfs("/dev/shm")
+            shm_mb = round(st.f_blocks * st.f_frsize / (1024 ** 2), 1)
+    except OSError:
+        pass
     return {"total_gb": round(mi.get("MemTotal", 0) / GIB, 2), "available_gb": round(mi.get("MemAvailable", 0) / GIB, 2),
             "swap_total_gb": round(mi.get("SwapTotal", 0) / GIB, 2), "swap_free_gb": round(mi.get("SwapFree", 0) / GIB, 2),
             "hugepages_total": mi.get("HugePages_Total"), "hugepage_size_kb": (mi.get("Hugepagesize", 0) // 1024) or None,
             "thp": sel.group(1) if sel else thp, "swappiness": _int(_read("/proc/sys/vm/swappiness")),
             "overcommit_memory": _int(_read("/proc/sys/vm/overcommit_memory")), "pressure_some_avg10": memory_pressure(),
-            "memlock_limit": _limit(resource.RLIMIT_MEMLOCK), "open_files_limit": _limit(resource.RLIMIT_NOFILE)}
+            "memlock_limit": _limit(resource.RLIMIT_MEMLOCK), "open_files_limit": _limit(resource.RLIMIT_NOFILE),
+            "shm_mb": shm_mb}
 
 
 def _limit(which):
@@ -412,7 +429,8 @@ def probe(extra_paths=()):
     inv = {"schema": "aiperf.hardware/1", "host": host_info(), "cpu": cpu_info(), "numa": numa_info(),
            "memory": memory_info(), "pci_accelerators": pci, "nvidia": nvidia_info(), "display": display_info(),
            "storage": storage_info([os.getcwd(), "~", os.environ.get("HF_HOME", "~/.cache/huggingface"), "/tmp", *extra_paths]),
-           "network": network_info(), "software": software_info(), "tools": tools_info(), "power": power_info()}
+           "network": network_info(), "software": software_info(), "tools": tools_info(), "power": power_info(),
+           "env": env_info()}
     if any(d["vendor"] == "AMD" and d["class"] != "0x0300" for d in pci) or shutil.which("rocm-smi"):
         inv["amd"] = amd_info()
     from .platforms import tpu_vm
@@ -559,6 +577,17 @@ def findings(inv):
     cg = inv.get("host", {}).get("cgroup_limits", {})
     if cg:
         add("CGROUP_LIMITS", "info", f"This process runs under cgroup limits {cg}: budgets use these, not the host totals.")
+    if inv.get("host", {}).get("container") and mem.get("shm_mb") is not None and mem["shm_mb"] <= 128:
+        add("SMALL_SHM", "warn", f"/dev/shm is {mem['shm_mb']} MB inside a container: PyTorch DataLoader workers and NCCL shared memory can fail or fall back without --ipc=host or a larger --shm-size (book ch. 3).")
+    env = inv.get("env") or {}
+    dbg = [f"{k}={env[k]}" for k in ("CUDA_LAUNCH_BLOCKING", "TORCH_USE_CUDA_DSA") if str(env.get(k, "")).lower() in ("1", "true", "yes")]
+    if dbg:
+        add("DEBUG_ENV_SET", "warn", f"Debug environment variable(s) active ({', '.join(dbg)}): GPU kernel launches serialize or pay debug overhead, so timings do not reflect real speed (book ch. 4, 13).")
+    nccl_bad = [f"{k}={env[k]}" for k in ("NCCL_P2P_DISABLE", "NCCL_SHM_DISABLE", "NCCL_IB_DISABLE") if str(env.get(k, "")).lower() in ("1", "true", "yes")]
+    if str(env.get("NCCL_DEBUG", "")).upper() in ("INFO", "TRACE"):
+        nccl_bad.append(f"NCCL_DEBUG={env['NCCL_DEBUG']}")
+    if nccl_bad:
+        add("NCCL_ENV_OVERRIDE", "warn", f"NCCL override/debug environment variable(s) active ({', '.join(nccl_bad)}): fast transports may be disabled or verbose logging left on in the run (book ch. 4).")
     return f
 
 

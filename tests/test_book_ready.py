@@ -117,6 +117,11 @@ class EveryLineTest(unittest.TestCase):
                     self.assertIn(code, settings.FINDINGS)
         desktop = inventory(nvidia={"gpus": [dict(inventory()["nvidia"]["gpus"][0], name="NVIDIA GeForce RTX 4090", **{"ecc.mode.current": "Disabled"})]})
         self.assertNotIn("ECC_OFF", {x["code"] for x in hwprobe.findings(desktop)}, "a desktop card has no error correction to keep on")
+        self.assertIn("SMALL_SHM", {x["code"] for x in hwprobe.findings(inventory(host={"container": True}, memory={"shm_mb": 64}))})
+        self.assertNotIn("SMALL_SHM", {x["code"] for x in hwprobe.findings(inventory(host={"container": False}, memory={"shm_mb": 64}))})
+        self.assertIn("DEBUG_ENV_SET", {x["code"] for x in hwprobe.findings(inventory(env={"CUDA_LAUNCH_BLOCKING": "1"}))})
+        self.assertIn("NCCL_ENV_OVERRIDE", {x["code"] for x in hwprobe.findings(inventory(env={"NCCL_P2P_DISABLE": "1"}))})
+        self.assertIn("NCCL_ENV_OVERRIDE", {x["code"] for x in hwprobe.findings(inventory(env={"NCCL_DEBUG": "INFO"}))})
 
     def test_steps_practices_guides_and_reasons(self):
         guides = {s["id"] for s in scenarios.load()["scenarios"]}

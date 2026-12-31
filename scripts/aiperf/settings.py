@@ -39,6 +39,7 @@ FINDINGS = {  # those of hwprobe that belong to a field; the ones for "any" make
     "ON_BATTERY": "any", "POWER_SAVER": "any", "MEMORY_PRESSURE": "any", "GPU_PRESENT_UNUSABLE": "any", "PCIE_LINK_DEGRADED": "copy data", "MEMLOCK_LOW": "copy network", "MULTI_NUMA": "cpu copy data",
     "CPU_GOVERNOR": "cpu data start", "THP_ALWAYS": "cpu", "GPU_PERSISTENCE_OFF": "start", "MIG_ENABLED": "compute memory", "GPU_MEMORY_IN_USE": "memory compute", "CGROUP_LIMITS": "cpu data",
     "GPU_HOT": "any", "ECC_OFF": "compute memory", "NVLINK_INACTIVE": "network copy", "MTU_SMALL": "network", "SWAP_IN_USE": "cpu memory data",
+    "SMALL_SHM": "data network cpu", "DEBUG_ENV_SET": "any", "NCCL_ENV_OVERRIDE": "network copy",
 }
 SIGNS = {  # messages of the tools that point to one field, when the name of the largest part points to none
     "memory": r"\bCUDA out of memory\b|\bOutOfMemoryError\b|\bout of memory\b|\bOOM\b|\bRESOURCE_EXHAUSTED\b",
@@ -60,7 +61,7 @@ def machine(d: Path) -> dict:
         write_json(d / MACHINE, {"not_known": "the reading did not finish"})  # a hook that is stopped here does not try again
         try:
             inv = hwprobe.probe()
-            got = {"at": now_iso(), **{k: inv.get(k) for k in ("cpu", "numa", "memory", "accelerator", "nvidia", "network", "storage", "tools", "power", "findings")}}
+            got = {"at": now_iso(), **{k: inv.get(k) for k in ("cpu", "numa", "memory", "accelerator", "nvidia", "network", "storage", "tools", "power", "env", "findings")}}
         except Exception as e:  # noqa: BLE001  the record is worth more than its environment
             got = {"not_known": str(e)[:200]}
         write_json(d / MACHINE, got)

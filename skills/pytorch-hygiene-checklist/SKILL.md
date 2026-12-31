@@ -12,7 +12,7 @@ Framework waste is the cheapest fix. Check each item with evidence from the prof
 | --- | --- | --- |
 | Hidden syncs | `torch.cuda.set_sync_debug_mode("warn")`; nsys shows `cudaStreamSynchronize` mid-step | remove `.item()`, `.cpu()`, `print(t)`, host timing; log every N steps |
 | FP32 matmuls | profiler shows `sgemm`/non-Tensor-Core kernels | `torch.backends.cuda.matmul.allow_tf32=True` or `torch.set_float32_matmul_precision("high")`; autocast to BF16 |
-| BF16 vs FP16 | loss scaling overhead and overflow | prefer BF16 on Ampere and later |
+| BF16 vs FP16 | loss scaling overhead and overflow | prefer BF16 only on Ampere+ (`get_device_capability()[0] >= 8`); Turing/Volta (`SM < 8.0`) emulate BF16 in software, so use FP16 + GradScaler there |
 | Unfused optimizer | many small `aten::add_`/`mul_` per param | `fused=True` (AdamW) or `foreach=True` |
 | Attention | eager softmax/matmul kernels | `F.scaled_dot_product_attention` (SDPA); FlexAttention for custom masks; FlexDecoding for decode |
 | Small pointwise ops | many tiny kernels | `torch.compile` |
