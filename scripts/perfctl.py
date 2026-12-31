@@ -3031,13 +3031,250 @@ def cmd_check(a, m: Mission):
             sys.exit("perfctl: --time takes the command that prints the part times, in quotes")
         _refuse_live(m, a.time, "--time")
     had, began = len(m.ledger()), time.time()
+    if getattr(a, "copy", None):
+        _from_copy(a, m)
     _check(a, m)
     led = m.ledger()
+    if getattr(a, "copy", None) and len(led) > had and led[-1]["verdict"] in ("accept", "reject"):
+        from aiperf import copies
+        if led[-1]["verdict"] == "reject":
+            copies.tidy(m, led[-1]["iteration"], [a.copy])
+        copies.drop(m, [a.copy])
     if not a.time or len(led) == had or led[-1]["verdict"] != "accept":
         return
     if _time_too(a, m, began, "The part times of the kept version:", "the version is kept") and a.close and light.advise(m)["action"] == "close":
         print("Nothing big is left, so the mission ends:")
         cmd_close(argparse.Namespace(stopped=None, left=None, from_record=False, build=a.build, why=None, json=a.json), m)
+
+
+def _from_copy(a, m: Mission) -> None:
+    """Bring the change of a copy into the project; what follows is a check like any other."""
+    from aiperf import copies
+    _light_only(m)
+    doc = copies.load(m)
+    if a.copy not in doc:
+        sys.exit(f"perfctl: --from: there is no copy {a.copy!r}. {'There are: ' + ', '.join(doc) if doc else 'None stands'}")
+    try:
+        files = copies.bring(m, a.copy)
+    except ValueError as e:
+        sys.exit(f"perfctl: refused, and nothing was changed: {e}")
+    a.part = a.part or [doc[a.copy]["part"]]
+    seen = doc[a.copy].get("result") or {}
+    if seen.get("verdict") == "faster" and not a.untimed and not light.timings(m):  # another copy was kept since the parts were timed
+        a.untimed = f"timed as a whole in its own copy, beside the unchanged version {seen['version'] - 1}: {seen['times_better']} times better"
+    print(f"perfctl: brought into the project from copy {a.copy}: {_some(files)}", file=sys.stderr)
+
+
+def _several(m: Mission) -> None:
+    """What `perfctl copies` needs: a light mission on this machine with a measured original."""
+    if not light.on(m):
+        sys.exit("perfctl: copies are for the light route; in quick and full mode a contract's search has its own (recipe.search.separate_copies)")
+    if light.in_system(m):
+        sys.exit("perfctl: this mission changes a system that is reached through commands, and there is only one of it: one change at a time")
+    if not m.baseline():
+        sys.exit("perfctl: nothing to copy yet: run `perfctl measure` on the original program first")
+    if m.mission().get("status") != "active":
+        sys.exit(f"perfctl: the mission is {m.mission().get('status')}: run `perfctl next`")
+
+
+def _no_timing(m: Mission):
+    """Hold the machine for a build: it would slow down a timing of another project, and that timing would not show why."""
+    return window.alone([("machine", True)], f"a build of `perfctl {COMMAND}` in {m.root.resolve().parent.name}",
+                        min(window.LONGEST_WAIT_S, max(30, _call_seconds() - (time.monotonic() - STARTED))))
+
+
+def cmd_copies(a, m: Mission):
+    """Several ideas at once, each in its own copy of the best version: new, compare, link, list, drop."""
+    from aiperf import copies
+    if a.action == "drop":
+        gone = copies.drop(m, a.what or None)
+        out({"dropped": gone, "left": sorted(copies.load(m))}, True)
+        return
+    if a.action == "list":
+        out({k: {"part": r["part"], "idea": r["idea"], "folder": str(copies.folder(m, k)), "changed": list(copies.changed(m, k)), "result": r.get("result")}
+             for k, r in copies.load(m).items()}, True)
+        return
+    _several(m)
+    if a.action == "link":
+        try:
+            for k in copies.load(m):
+                copies.link(m, k, a.what)
+        except ValueError as e:
+            sys.exit(f"perfctl: {e}")
+        out({"linked": a.what, "in": sorted(copies.load(m))}, True)
+        return
+    if a.action == "compare":
+        with integrity.alone(m.root, "copies compare"):
+            _compare_copies(a, m)
+        return
+    try:
+        copies.recipe_for(m, copies.CONTROL)
+        ideas = []
+        doc, base = light.leftovers(m), m.baseline()
+        for x in a.what:
+            part, sep, idea = x.partition(": ")
+            if not sep or not idea.strip():
+                raise ValueError(f"{x!r}: write each idea as \"<part>: <what you change and why it helps>\"")
+            if part.strip().lower() != light.EVERYTHING:
+                light.parse_parts([part.strip()], base, light.timings(m), {p["name"]: p["share"] for p in doc["parts"]} if doc else {})
+            ideas.append((part.strip(), idea.strip()))
+        if not ideas:
+            raise ValueError("name the ideas: `perfctl copies new \"<part>: <idea>\" \"<part>: <idea>\"`")
+        made = copies.new(m, ideas, a.link or [])
+        lost = copies.missing(m, copies.load(m)[next(iter(made))]["files"], a.link or [])
+    except (ValueError, OSError) as e:
+        sys.exit(f"perfctl: no copy was made: {e}")
+    out({"copies": {k: str(copies.folder(m, k)) for k in made}, **({"not_in_the_copies": lost, "about_them": "git ignores them. What the program only reads: --link <path>. It is the project's own then, so what a run writes there is written in the project"} if lost else {}),
+         "next": "write each idea in its own folder, small ones yourself in one go. Then `perfctl copies compare`" + (" --build \"<command>\" for a compiled program" if not light.builds_itself(load(str(m.root / "recipes" / "main.json")), snapshot.project(m)) else ""),
+         "briefs": {k: copies.brief(m, k) for k in made}}, True)
+
+
+def _build_copies(m: Mission, names: list[str], command: str) -> dict:
+    """Build all copies side by side; together they stay under the job's memory limit. Returns {name: why it failed}."""
+    from concurrent.futures import ThreadPoolExecutor
+    from aiperf import copies, platforms
+    if str(snapshot.project(m)) in command:
+        sys.exit("perfctl: --build names the project by its full path, so every copy would build the project: use a path from the project's top")
+    _refuse_live(m, command, "--build")
+    path = copies.recipe_for(m, copies.CONTROL)
+    recipe = load(str(path))
+    pf = preflight.check(m, recipe, path)
+    if not pf["ok"]:
+        sys.exit("perfctl: preflight refused to build:\n  - " + "\n  - ".join(pf["failures"]))
+    jobs = min(len(names), 4, os.cpu_count() or 1)
+    budget = dict(pf["budget"], memory_cap_gb=round(float(pf["budget"]["memory_cap_gb"]) / jobs, 3))
+    env, plat = jobenv.build(recipe), platforms.get(pf["budget"].get("platform"))
+
+    def one(name):
+        was = copies.here(m, name)
+        g = plat.run(shlex.split(command), budget, cwd=copies.folder(m, name), env=dict(env, **copies.surroundings(m, name, env)), timeout=3600)
+        return name, was, (g["guard"].get("reason") or _said(g)) if g["guard"]["killed"] or g["returncode"] != 0 else None
+
+    failed = {}
+    with _no_timing(m), ThreadPoolExecutor(jobs) as pool:
+        done = list(pool.map(one, names))
+    for name, was, why in done:
+        if name != copies.CONTROL:
+            copies.note_generated(m, name, was)
+        if why:
+            failed[name] = why[-600:]
+    return failed
+
+
+def _note_copies(m: Mission, doc: dict, res: dict, gains: dict, same: bool) -> None:
+    """An idea that did not gain in its copy counts as a try at its part; one that did goes on record with its check."""
+    seen, had = light.timings(m), {(x.get("attempt") or x.get("unjudged"), x.get("version")) for x in read_jsonl(m.root / "timings.jsonl")}
+    for k, r in res.items():
+        row = doc[k]
+        if (row["idea"], m.baseline()["iteration"]) in had:
+            continue
+        if r["verdict"] in ("failed", "does not build", "wrong answer"):
+            light.note_unjudged(m, m.next_iteration(), row["idea"], f"in a copy: {r['verdict']}: {r['why']}")
+        elif r["verdict"] == "not faster" and not same and row["part"].lower() in seen:
+            light.note_attempt(m, row["idea"], {row["part"]: seen[row["part"].lower()]}, light.WHOLE_IN_COPY)
+
+
+def _compare_copies(a, m: Mission) -> None:
+    """Build the copies side by side, then time them one after another beside an unchanged copy. Wrong answers and slow ones leave after a round."""
+    from aiperf import copies
+    _light_only(m)
+    doc = {k: r for k, r in copies.load(m).items() if not a.what or k in a.what}
+    if not doc:
+        sys.exit("perfctl: no copy to compare. Make them with `perfctl copies new`")
+    base = m.baseline()
+    original = load(read_jsonl(m.baselines_history_path)[0]["source_run"])
+    lower = base["direction"] == "lower"
+    res, names, links = {}, [], []
+    for k, r in sorted(doc.items()):
+        if r.get("version") != base["iteration"]:
+            bad = copies.update(m, k)
+            if bad:
+                res[k] = {"verdict": "conflicts with newer best version", "why": f"both changed: {', '.join(bad)}"}
+                continue
+        if not copies.changed(m, k):
+            res[k] = {"verdict": "unchanged", "why": "no file differs from the best version"}
+        else:
+            names.append(k)
+            links = list(dict.fromkeys([*links, *(r.get("links") or [])]))
+    if not names:
+        out({"copies": res}, True)
+        return
+    left = lambda: _call_seconds() - (time.monotonic() - STARTED)  # noqa: E731
+    one = 0.0
+    try:
+        copies.control(m, links)
+        recipes = {k: copies.recipe_for(m, k) for k in [copies.CONTROL, *names]}
+        lost = copies.missing(m, doc[names[0]]["files"], links)
+        about = f" Not in the copies, because git ignores it: {', '.join(lost)}. What the program reads: `perfctl copies link <path>`." if lost else ""
+        if a.build:
+            failed = _build_copies(m, [copies.CONTROL, *names], a.build)
+            if copies.CONTROL in failed:
+                sys.exit(f"perfctl: nothing was timed: the unchanged best version does not build in a copy.{about} {failed[copies.CONTROL]}")
+            res.update({k: {"verdict": "does not build", "why": v} for k, v in failed.items()})
+            names = [k for k in names if k not in failed]
+        env, times = jobenv.build(load(str(recipes[copies.CONTROL]))), {k: [] for k in [copies.CONTROL, *names]}
+        for r in range(copies.ROUNDS):
+            if not names or r and one * (len(names) + 1) > left() and not a.long:
+                break
+            order = [copies.CONTROL, *names]
+            began = time.monotonic()
+            for k in order[r % len(order):] + order[:r % len(order)]:
+                path, was = str(m.root / "runs" / f"copy-{k}-round{r + 1}.json"), copies.here(m, k)
+                try:
+                    do_capture(m, str(recipes[k]), path, f"copy {k}, round {r + 1}", extra_env=copies.surroundings(m, k, env), repeat=1, snap=False)
+                    run, why = load(path), None
+                    guard, no = outputs.guard(m.root, original, run)
+                    wrong = no or (None if not guard or guard["held"] else guard["check"])
+                except SystemExit as e:
+                    run, wrong, why = None, None, str(e.code)
+                except OSError as e:
+                    run, wrong, why = None, None, f"it cannot be started: {e}"
+                if k == copies.CONTROL and (why or wrong):
+                    sys.exit(f"perfctl: nothing was compared: the unchanged best version {'fails' if why else 'gives another answer'} in a copy.{about} {why or wrong}")
+                if k != copies.CONTROL:
+                    copies.note_generated(m, k, was)
+                if why or wrong:
+                    res[k] = {"verdict": "failed" if why else "wrong answer", "why": (why or wrong)[-600:]}
+                    names.remove(k)
+                    times.pop(k)
+                else:
+                    times[k].append(stats.median(run["outcome"]["values"]))
+            one = (time.monotonic() - began) / len(order)
+            now = copies.rank(times, lower)
+            names = [k for k in names if stats.median(now[k]) * copies.SLOWER >= 1]
+    finally:
+        shutil.rmtree(copies.folder(m, copies.CONTROL), ignore_errors=True)
+        for p in (m.root / "recipes").glob("copy-*.json"):
+            p.unlink(missing_ok=True)
+    gains = copies.rank(times, lower)
+    same = copies.all_alike(gains)
+    for k, v in copies.verdicts(gains).items():
+        res[k] = {"verdict": v, "times_better": round(stats.median(gains[k]), 3), "median": stats.median(times[k]), "rounds": len(times[k])}
+    _note_copies(m, doc, res, gains, same)
+    for r in res.values():
+        r["version"] = m.next_iteration()
+    copies.keep_results(m, res)
+    good = sorted((k for k, r in res.items() if r["verdict"] == "faster"), key=lambda k: -res[k]["times_better"])
+    said = {}
+    if same:
+        said["warning"] = ("every copy ran as fast as the unchanged one. If that cannot be true, the command runs the project's own files, for example through an installed package: then "
+                           "check the ideas in the project, one after another. Nothing was recorded as tried")
+    if good:
+        said["next"] = f"`{copies.check_line(m, good[0])}`: only a check decides and records" + (f". Then the same for {', '.join(good[1:])}, on top of what was kept" if good[1:] else "")
+    else:
+        said["next"] = "none was clearly faster. `perfctl copies drop`, then another kind of idea" if not same else "`perfctl copies drop` when you are done with them"
+    out({"unchanged_best_version": stats.median(times[copies.CONTROL]) if times[copies.CONTROL] else None, "unit": base.get("unit"),
+         "copies": {k: dict({x: y for x, y in r.items() if x != "version"}, idea=doc[k]["idea"], files=list(copies.changed(m, k))) for k, r in res.items()}, **said}, True)
+
+
+def cmd_wait(a, m: Mission):
+    """Wait until the perfctl command that runs in the background has ended, then say the next step."""
+    from aiperf import copies
+    while copies.busy(m):
+        if time.monotonic() - STARTED > _call_seconds():
+            sys.exit(f"perfctl: {copies.busy(m)} is still working: run `perfctl wait` again")
+        time.sleep(0.5)
+    cmd_next(a, m)
 
 
 def _time_too(a, m: Mission, began: float, title: str, done: str) -> bool:
@@ -4148,6 +4385,7 @@ def main(argv=None):
     s.add_argument("--time", metavar="COMMAND", help="when the version is kept, run this copy of it with timers and record its part times, as `perfctl time -- <command>` does")
     s.add_argument("--from-record", action="store_true", help=argparse.SUPPRESS)  # `finish`: the work is over, so nothing is asked that had to be known before it
     s.add_argument("--close", action="store_true", help="with --time: end the mission in the same call when nothing big is left")
+    s.add_argument("--from", dest="copy", metavar="COPY", help="first bring in the change that was written in this copy (`perfctl copies`); --part is then the one it was made for")
     s.set_defaults(f=cmd_check)
     s = sub.add_parser("use", help="light mission, also after its end: put the best version, the original or version N into the project")
     s.add_argument("version", metavar="best|original|N"); s.add_argument("--all", action="store_true", help="also files that no call of Claude's was seen to write")
@@ -4167,6 +4405,14 @@ def main(argv=None):
     s.add_argument("parts", nargs="*", help="part names as `perfctl time` or `where` recorded them, or \"<part>=<time>\" as a claim; without any, the last list is shown")
     s.add_argument("--from", dest="report", metavar="REPORT", help="the numbers stand in this report of the system, which `perfctl time` kept")
     s.add_argument("--why", action="append", metavar="PART=REASON", help="what you measured that shows a part cannot get faster"); s.set_defaults(f=cmd_left)
+    s = sub.add_parser("copies", help="light mission: write several ideas at once, each in its own copy of the best version, and time them one after another")
+    s.add_argument("action", choices=["new", "compare", "link", "list", "drop"], help="new \"<part>: <idea>\" ... makes the copies; compare builds them side by side and times them in turn; link lets all copies use a path of the project that git ignores; drop removes them")
+    s.add_argument("what", nargs="*", metavar="IDEA|COPY|PATH")
+    s.add_argument("--link", metavar="PATH", action="append", help="with new: something that git ignores and the program reads, such as a data folder")
+    s.add_argument("--build", metavar="COMMAND", help="with compare: the command that compiles the program, run in each copy")
+    s.add_argument("--long", action="store_true", help="with compare: go on although it takes longer than one call may, for a run in the background")
+    s.set_defaults(f=cmd_copies)
+    s = sub.add_parser("wait", help="light mission: wait for the perfctl command that runs in the background, then print the next step"); s.set_defaults(f=cmd_wait)
     s = sub.add_parser("stuck", help="light mission: the specialists that fit here, and when to ask one"); s.set_defaults(f=cmd_stuck)
     s = sub.add_parser("mode", help="light mission: hand it over to the team"); s.add_argument("to", choices=["quick", "full"]); s.set_defaults(f=cmd_mode)
     s = sub.add_parser("try", help="one command: alternating before/after runs of the open contract, the after profile and the mechanism metric; --judge adds the verdict")
