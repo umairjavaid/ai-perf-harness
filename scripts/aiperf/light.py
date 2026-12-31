@@ -376,7 +376,8 @@ def list_times(m: Mission, shares: dict, measured: bool = True) -> dict | None:
 
     A timing of only some parts, or of the steps inside one, completes the list that is there: those steps replace the part they add up to."""
     fits = sum(shares.values()) <= 1 + SAME_SIZE  # a total beside its parts would count the time twice; one part may well be nearly all of it
-    new = {k: v for k, v in shares.items() if not _whole(k, 0.0 if fits and not _says_total(k) else v, len(shares))} or shares
+    other_sum = lambda k: sum(v for j, v in shares.items() if j != k)  # noqa: E731
+    new = {k: v for k, v in shares.items() if not _whole(k, 0.0 if (fits or other_sum(k) < 0.5 * v) and not _says_total(k) else v, len(shares))} or shares
     if sum(new.values()) > OVERLAP:
         return None
     have = {k.lower() for k in new}
@@ -464,7 +465,7 @@ def longer_than_the_run(text: str, wall: float, found: dict, answer: str = "") -
     return {**found, **timed}, bool(timed), {k: v for k, v in more.items() if k not in timed and v != int(v)}
 
 
-NO_PART = re.compile(r"(?:seconds|secs?|elapsed|duration|wall|wall_seconds|return_?code|exit_?(?:code|status)|status|code|rc|pid|seed|count|runs?|trials?|repeats?|threads|cpus)$", re.I)
+NO_PART = re.compile(r"(?:seconds|secs?|elapsed|duration|wall|wall_seconds|return_?code|exit_?(?:code|status)|status|code|rc|pid|seed|count|runs?|trials?|repeats?|threads|cpus|(?:^|_)(?:loss(?:_\w+)?|accuracy|perplexity|ppl|checksum|bleu|rouge))$", re.I)
 
 
 def side_by_side(found: dict, whole: float, said: bool = False) -> dict:

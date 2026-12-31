@@ -190,10 +190,12 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
         fails.append(f"recipe needs a TPU but the accelerator is '{acc.get('kind')}' with status '{acc.get('status')}'")
     if device in ("cpu", "any") and acc.get("status") == "usable":
         warns.append(f"a usable accelerator ({acc.get('summary')}) exists but this recipe may run on CPU: confirm that is intended")
+    explicit_cpu = device == "cpu" and recipe.get("device_from") != "inventory"
+    gpu_only_codes = {"PCIE_LINK_DEGRADED", "GPU_PERSISTENCE_OFF"}
     for f in inv.get("findings", []):
         if f["severity"] == "block" and f["code"] != "GPU_PRESENT_UNUSABLE":
             fails.append(f"{f['code']}: {f['message']}")
-        elif f["severity"] == "warn":
+        elif f["severity"] == "warn" and not (explicit_cpu and f["code"] in gpu_only_codes):
             warns.append(f"{f['code']}: {f['message']}")
     b = guard.budget(inv or None, None, limits.get("cpus"))
     need = limits.get("memory_gb")
