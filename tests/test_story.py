@@ -127,7 +127,7 @@ class MissionTest(unittest.TestCase):
         self.assertEqual(doc["versions"], {"checked": 2, "kept": 1, "dropped": 1})
         first = " ".join(steps[1]["lines"])
         for told in ("Agent diagnosis (\"find the slow part\"): it answered; 1 model call, 5k tokens read, 50 written", "Skill opened: regime-diagnosis", "`perfctl check` sent Claude back: no program file differs",
-                     "A hook blocked a call of Bash", "Aimed at: load", "clearly faster", "compared and match"):
+                     "A hook blocked a call of Bash", "Aimed at: load", "Decision: kept", "compared and match"):
             self.assertIn(told, first)
         self.assertNotIn("nvidia-smi", (self.m.root / "reports" / "story.md").read_text())  # the refused command stays in the audit log
         # Every model call belongs to one step, and the last message to the user is in it.
