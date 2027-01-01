@@ -1,6 +1,6 @@
 # AIPERF: AI Systems Performance Engineering Harness
 
-**Early Access (`v0.3.0-beta.1`). Experimental. Linux only, with human-in-the-loop permissions on.**
+**Early Access (`v0.3.0-beta.2`). Experimental. Linux only, with human-in-the-loop permissions on.**
 
 AIPERF turns Claude Code (or any coding agent via standalone `perfctl`) into a disciplined AI systems performance engineer for **PyTorch training, CUDA/Triton kernels, LLM inference (vLLM/SGLang), data pipelines, and host/container code**. Instead of guessing or claiming unverified speedups, it profiles the largest bottleneck first, times every change in turn against the original under resource limits, checks output correctness, rolls back regressions, and writes a reproducible report to `.perf/reports/report.md`.
 
@@ -34,7 +34,13 @@ AIPERF turns Claude Code (or any coding agent via standalone `perfctl`) into a d
 
 ## Quickstart
 
-Requires **Linux**, **Python 3.9+**, **git**, and **Claude Code 2.1.295+** (`claude --version`).
+### One-line install (any coding agent: Claude Code, Codex, Cursor, Antigravity)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/umairjavaid/ai-perf-harness/main/install.sh | bash
+```
+
+Or install directly as a Claude Code plugin (requires **Linux**, **Python 3.9+**, **git**, and **Claude Code 2.1.295+**):
 
 ```bash
 claude plugin marketplace add umairjavaid/ai-perf-harness
@@ -125,6 +131,12 @@ See **[docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md)** for full details on profili
 | Troubleshooting & recovery | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) / [docs/RECOVERY.md](docs/RECOVERY.md) |
 | All 56 scenario guides & book coverage | [docs/SCENARIOS.md](docs/SCENARIOS.md) / [docs/BOOK_COVERAGE.md](docs/BOOK_COVERAGE.md) |
 | Architecture, decisions, roadmap & changelog | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) / [docs/DECISIONS.md](docs/DECISIONS.md) / [docs/ROADMAP.md](docs/ROADMAP.md) / [CHANGELOG.md](CHANGELOG.md) |
+
+---
+
+## Autonomous Fleet Optimization (Cloud / Hybrid VPC / Air-Gapped)
+
+**OSS stays free forever (MIT).** Need `ai-perf-harness` running continuously across production inference endpoints — triggered by GitHub PRs, engine upgrades, or live vLLM/SGLang Prometheus drift, with isolated Cloud/VPC/Air-Gapped GPU runners, version-scoped Fleet Memory, and verified `$/month` GPU savings PRs? See **aiperf Cloud / Enterprise** (private commercial platform built around unmodified `ai-perf-harness`).
 
 ---
 
