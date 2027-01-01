@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import ROOT, hook
+from helpers import ROOT, hook, machine_path
 from test_walkthrough import Session
 
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -87,7 +87,7 @@ class ProvisionalTest(unittest.TestCase):
         self.tool.chmod(0o755)
         (self.far / "state").write_text("2000")
         self.s = Session(self, str(project))
-        self.s.env.update(AIPERF_MEMORY_DIR=str(self.far / "store"), AIPERF_HOOK_PROFILE="minimal")
+        self.s.env.update(AIPERF_MEMORY_DIR=str(self.far / "store"), AIPERF_HOOK_PROFILE="minimal", PYTHONPATH=machine_path(Path(t.name) / "machine"))
 
     def hook(self, name, **data):
         return hook(f"{name}.py", dict(data, cwd=str(self.s.dir), session_id="walk"), self.s.env)

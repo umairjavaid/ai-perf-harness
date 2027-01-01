@@ -57,7 +57,7 @@ perfctl start "speed up training" --run "python3 train.py" --output - \
   --device gpu --compare text --rtol 0.05 --keep "all 80 steps and loss within 5%"
 ```
 
-For `json` outputs, every field name and structure must match and every numeric value must stay within `rtol` / `atol` (NaNs always fail).
+For `json` outputs, supply a JSON document or JSON lines, not a blank file. By default every field and structure must match. A literal key such as `"val.loss"` is distinct from `"loss"` inside `"val"`. In both `json` and numeric `text` comparisons, NaN, infinity and overflow are not valid matches, even when both runs print the same non-finite value.
 
 ### Compiled CUDA / C++ / Rust workloads
 Pass `--build "<command>"` (e.g. `--build make`) to `perfctl check` and `perfctl close`. `perfctl` rebuilds before timing, rebuilds automatically if a version is rolled back, and tracks `.gitignore`d artifacts written by `--build` so they are not flagged as unexpected edits.

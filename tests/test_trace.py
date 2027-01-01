@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import ROOT
+from helpers import ROOT, machine_path
 
 sys.path.insert(0, str(ROOT / "scripts"))
 from aiperf import fields, trace  # noqa: E402
@@ -28,6 +28,7 @@ class Base(unittest.TestCase):
         self.p = Path(tmp.name).resolve() / "project"
         self.p.mkdir()
         self.env = {**{k: v for k, v in os.environ.items() if not k.startswith(("AIPERF_", "CLAUDE"))}, "HOME": tmp.name, "AIPERF_FLAG_QUIET": self.quiet, "AIPERF_FLAG_PROOF": self.proof, **self.flags}
+        self.env["PYTHONPATH"] = machine_path(self.p.parent / "machine")
         self.m, self.n = Mission(self.p / ".perf"), 0
 
     def hook(self, script, **data):

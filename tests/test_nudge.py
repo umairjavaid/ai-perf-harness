@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from helpers import ROOT
-from test_agent_context import Api
+from test_agent_context import Api, client_env
 from test_walkthrough import Session
 
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -242,10 +242,9 @@ class LiveNudgeTest(unittest.TestCase):
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
             with tempfile.TemporaryDirectory() as t, tempfile.TemporaryDirectory() as home:
-                env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "AIPERF"))}
-                env.update(HOME=home, ANTHROPIC_BASE_URL=f"http://127.0.0.1:{srv.server_port}", ANTHROPIC_API_KEY="none", NO_PROXY="127.0.0.1", AIPERF_HOOK_PROFILE="minimal")
+                env = dict(client_env(home, srv.server_port), AIPERF_HOOK_PROFILE="minimal")
                 subprocess.run(["claude", "-p", "/aiperf:perf make the job faster", "--plugin-dir", str(ROOT), "--allowedTools", "Bash"], cwd=t, env=env, stdin=subprocess.DEVNULL,
-                               capture_output=True, timeout=90)
+                               capture_output=True, timeout=90, check=True)
                 m = Mission(Path(t) / ".perf")
                 ended, ran = (m.status(), m.raw()["stopped_because"]), (m.root / "trace/001/log.jsonl").read_text()
         finally:

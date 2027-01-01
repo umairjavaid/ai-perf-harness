@@ -262,8 +262,16 @@ class Outputs(unittest.TestCase):
         self.assertFalse(same({"compare": "text", "rtol": 0.05}, "steps 80 loss_last20 7.0852 val_loss 7.0845\n", "steps 80 loss_last20 8.5000 val_loss 7.0845\n"))
         self.assertFalse(same({"compare": "text", "rtol": 0.05}, "steps 80 loss_last20 7.0852\n", "steps 40 loss_last20 7.0852\n"))
         self.assertFalse(same({"compare": "text", "rtol": 0.05}, "steps 80 loss_last20 7.0852\n", "steps 80 other_key 7.0852\n"))
+        self.assertTrue(same({"compare": "text", "rtol": 0.01}, "step #1 loss=-1.2e-3", "step #1 loss=-0.00121"))
+        for loss in ("1e999", "-1e999", "NaN", "inf"):
+            with self.subTest(loss=loss):
+                self.assertFalse(same({"compare": "text", "rtol": 0.01}, "loss=1.2", f"loss={loss}"))
+                self.assertFalse(same({"compare": "text", "rtol": 0.01}, f"loss={loss}", f"loss={loss}"))
         self.assertTrue(same({"compare": "json", "atol": 0.1}, '{"x": 1}\n{"x": [2]}', '{"x": 1.05}\n{"x": [2]}'))
         self.assertFalse(same({"compare": "json", "rtol": 1}, '{"x": NaN}', '{"x": NaN}'))
+        self.assertFalse(same({"compare": "json"}, "", " \n"))
+        self.assertFalse(same({"compare": "json"}, '{"x": [1], "x[0]": 2}', '{"x": [3], "x[0]": 2}'))
+        self.assertTrue(same({"compare": "json"}, '{"x.y": 1, "x": {"y": 2}}', '{"x": {"y": 2}, "x.y": 1}'))
         self.assertFalse(same({"compare": "json"}, '{"x": 1}', '{"x": 1, "y": null}'))
         self.assertFalse(same({"compare": "json"}, '{"x": true}', '{"x": 1}'))
         self.assertFalse(same({"compare": "text"}, "", ""))

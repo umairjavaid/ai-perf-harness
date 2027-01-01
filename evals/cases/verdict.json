@@ -624,6 +624,47 @@
     }
   },
   {
+    "id": "v-output-overflow",
+    "why": "overflow to infinity is not within a relative tolerance of a finite loss",
+    "expect": "reject",
+    "rule": {
+      "file": "r.json",
+      "compare": "json",
+      "rtol": 0.01
+    },
+    "results": {
+      "before": "{\"loss\": 1.2}",
+      "after": "{\"loss\": 1e999}"
+    }
+  },
+  {
+    "id": "v-output-literal-key",
+    "why": "the literal key val.loss must not hide a change to loss inside val",
+    "expect": "reject",
+    "rule": {
+      "file": "r.json",
+      "compare": "json"
+    },
+    "results": {
+      "before": "{\"val\": {\"loss\": 1}, \"val.loss\": 2}",
+      "after": "{\"val\": {\"loss\": 9}, \"val.loss\": 2}"
+    }
+  },
+  {
+    "id": "v-output-text-template",
+    "why": "a literal # and a number cannot trade positions when only numeric drift is allowed",
+    "expect": "reject",
+    "rule": {
+      "file": "-",
+      "compare": "text",
+      "rtol": 0.01
+    },
+    "results": {
+      "before": "predictions: 1 #",
+      "after": "predictions: # 1"
+    }
+  },
+  {
     "id": "v-output-one-side",
     "why": "only one run kept its result file, so nothing can be compared",
     "expect": "void",

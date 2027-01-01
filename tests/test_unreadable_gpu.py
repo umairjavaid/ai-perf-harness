@@ -1,7 +1,7 @@
 """A GPU is in the machine and cannot be used (D-044): perfctl decides by itself that a CPU job runs, a GPU job stops, one that reaches for a GPU while it runs does not count, and the way out
 that perfctl prints works when it is printed.
 
-No GPU is needed: every process that these tests start is told what the machine holds, through a sitecustomize module that replaces two probes."""
+No GPU is needed: every process that these tests start is told what the machine holds, through a sitecustomize module that replaces the probes."""
 import contextlib
 import json
 import os
@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import PERFCTL, ROOT
+from helpers import PERFCTL, ROOT, machine_path
 from test_trace import FAST, SLOW, Base
 
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -42,11 +42,7 @@ class OnAMachine(Base):
 
     def on(self, kind):
         d = self.p.parent / f"machine-{kind}"
-        d.mkdir(exist_ok=True)
-        pci, nvidia = MACHINES[kind]
-        (d / "sitecustomize.py").write_text(f"import sys\nsys.path.insert(0, {str(ROOT / 'scripts')!r})\nfrom aiperf import hwprobe\nhwprobe.pci_accelerators = lambda: {pci!r}\n"
-                                            f"hwprobe.nvidia_info = lambda run=None: {nvidia!r}\nsys.path.pop(0)\n")
-        self.env.update(PYTHONPATH=str(d), AIPERF_LOCK_DIR=str(self.p.parent))
+        self.env.update(PYTHONPATH=machine_path(d, *MACHINES[kind]), AIPERF_LOCK_DIR=str(self.p.parent))
 
     def sly(self, library="libcudart.so.12"):
         (self.p.parent / library).write_bytes(b"x" * 100)
@@ -71,6 +67,13 @@ class OnAMachine(Base):
 
 
 class StartTest(OnAMachine):
+    def test_invalid_memory_flags_do_not_open_a_mission_with_default_limits(self):
+        for flag, value in (("--memory-gb", "0"), ("--vram-gb", "nan")):
+            with self.subTest(flag=flag):
+                r = self.start(flag, value, ok=False)
+                self.assertIn(f"{flag}: expected a positive finite number", r.stderr)
+                self.assertFalse(self.m.exists())
+
     def test_a_gpu_program_stops_and_the_message_names_the_ways_out(self):
         (self.p / "app.py").write_text(GPU_PROGRAM)
         r = self.start(ok=False)
@@ -129,9 +132,12 @@ class StartTest(OnAMachine):
         self.assertEqual(self.perfctl("inventory").returncode, 4)
         self.assertEqual(json.loads(self.perfctl("recipe", "init", "--kind", "script", ok=True).stdout)["device"], "cpu")
         path = self.m.root / "recipes/main.json"
+        recipe = read_json(path)
+        recipe["limits"]["memory_gb"] = 0.5  # the same little program as the guard call above
         for change, code in (({"command": ["python3", "app.py"]}, 0), ({"command": ["python3", "fit.py"]}, 4), ({"command": ["python3", "app.py"], "device": "any"}, 4)):
-            path.write_text(json.dumps(dict(read_json(path), cwd="../..", hash_files=[], **change)))
-            self.assertEqual(self.perfctl("preflight", "--recipe", str(path)).returncode, code, change)
+            path.write_text(json.dumps(dict(recipe, cwd="../..", hash_files=[], **change)))
+            r = self.perfctl("preflight", "--recipe", str(path))
+            self.assertEqual(r.returncode, code, (change, r.stdout, r.stderr))
 
     def test_other_accelerators_and_drivers(self):
         for kind, says in (("nouveau", "bound to driver nouveau"), ("amd", "AMD accelerator found")):
@@ -238,6 +244,30 @@ class ApprovalTest(OnAMachine):
 class RecordTest(OnAMachine):
     """/perf: nothing is declared there, and its closing comparison repeats the command that already ran."""
 
+    def test_a_usable_gpu_requires_a_device_for_in_record_commands(self):
+        self.on("usable")
+        self.perf("python3 app.py is slow")
+        run = ("--", "python3", "-c", "print(42)")
+        r = self.perfctl("time", *run, ok=False)
+        self.assertIn("say --device gpu or --device cpu", r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertEqual(self.perfctl("time", "--device", "cpu", *run, ok=True).stdout.strip(), "42")
+
+    def test_finish_can_name_a_cpu_job_without_allowing_gpu_work_on_battery(self):
+        self.env["PYTHONPATH"] = machine_path(self.p.parent / "battery", *MACHINES["usable"], on_battery=True)
+        self.perf("python3 app.py is slow")
+        self.bash("python3 app.py")
+        self.edit("app.py", FAST)
+        self.bash("python3 app.py")
+        finish = ("finish", "a sum in C", "--run", "python3 app.py", "--output", "-")
+        refused = self.perfctl(*finish, ok=False)
+        self.assertIn("on battery", refused.stderr)
+        self.assertIn("`perfctl finish` again with --device cpu", refused.stderr)
+        self.assertTrue(self.m.tracing())
+        self.perfctl(*finish, "--device", "cpu", ok=True)
+        self.assertEqual(read_json(self.m.root / "recipes/main.json")["device"], "cpu")
+        self.assertEqual([v for v, _ in self.verdicts()], ["accept"])
+
     def test_a_cpu_program_is_compared_when_the_turn_ends(self):
         self.perf("python3 app.py is slow")
         self.perfctl("measure", "--runs", "2", "--", "python3", "app.py", ok=True)
@@ -259,6 +289,7 @@ class RecordTest(OnAMachine):
         r = self.perfctl(*finish, ok=False)
         self.assertIn("app.py names `cupy`", r.stdout + r.stderr)
         self.assertTrue(self.m.tracing())  # the record goes on
+        self.assertIn("approve-fallback", self.perfctl(*finish, "--device", "cpu", ok=False).stderr)
         self.assertEqual(self.printed_way_out(r).returncode, 0)
         self.perfctl(*finish, ok=True)
         self.assertIn("approved by umair", (self.m.root / "reports/report.md").read_text())

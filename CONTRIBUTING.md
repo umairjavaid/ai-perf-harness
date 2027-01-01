@@ -9,7 +9,7 @@ aiperf is MIT licensed. By sending a pull request you agree that your contributi
 
 ## Set up and test
 
-Python 3.9 or later. There is nothing to install: the engine uses the standard library only.
+Python 3.9 or later. The engine uses the standard library only. For the optional integration tests, put `py-spy` and a working Claude Code 2.1.295+ on `PATH`. The client tests use a local stand-in for the model API.
 
 ```bash
 python3 scripts/build_agents.py --check   # generated agent files match spec/roster.json

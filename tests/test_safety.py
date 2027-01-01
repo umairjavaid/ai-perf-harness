@@ -118,6 +118,14 @@ class PreflightTest(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertTrue(any("can be used safely" in f for f in r["failures"]))
 
+    def test_invalid_memory_estimates_are_refused_before_a_job_starts(self):
+        for value in (0, -1, False, True, float("nan"), float("inf"), "1 GB"):
+            with self.subTest(value=value):
+                result = preflight.check(self.m, dict(self.recipe, limits={"memory_gb": value}))
+                self.assertFalse(result["ok"])
+                self.assertIn("limits.memory_gb", " ".join(result["failures"]))
+                self.assertNotIn("declared_memory_gb", result["budget"])
+
     def test_missing_or_stale_inventory_refused(self):
         (self.p.perf / "inventory" / "hardware.json").unlink()
         self.assertTrue(any("inventory" in f for f in preflight.check(self.m, self.recipe)["failures"]))
@@ -297,7 +305,7 @@ class GuardTest(unittest.TestCase):
 
 
 GPU6 = {"nvidia": {"usable": True, "gpus": [{"index": "0", "memory.total": "6144", "memory.used": "820", "display_active": "Enabled"}]},
-        "display": {"graphical_session": True}, "findings": []}
+        "display": {"graphical_session": True}, "power": {"on_battery": False}, "findings": []}
 
 
 class VramTest(unittest.TestCase):
@@ -327,9 +335,11 @@ class VramTest(unittest.TestCase):
             return preflight.check(Mission(p.perf), {"device": "gpu", "limits": dict({"memory_gb": 0.5}, **limits), "command": ["python3"]})
 
     def test_gpu_recipe_must_declare_vram(self):
-        r = self.check({})
-        self.assertFalse(r["ok"])
-        self.assertTrue(any("limits.vram_gb" in f for f in r["failures"]))
+        for limits in ({}, {"vram_gb": 0}, {"vram_gb": float("nan")}, {"vram_gb": "4"}):
+            with self.subTest(limits=limits):
+                r = self.check(limits)
+                self.assertFalse(r["ok"])
+                self.assertTrue(any("limits.vram_gb" in f for f in r["failures"]))
 
     def test_job_larger_than_the_free_card_is_refused(self):
         r = self.check({"vram_gb": 5.5})

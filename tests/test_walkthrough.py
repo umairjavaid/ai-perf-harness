@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import PERFCTL, ROOT, hook
+from helpers import PERFCTL, ROOT, hook, machine_path
 
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -138,8 +138,9 @@ class WalkthroughTest(unittest.TestCase):
         self.assertEqual(s.write(f".perf/contracts/{n:03d}.json", doc), "")
 
     def test_from_the_goal_to_the_report(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as hardware:
             s = Session(self, tmp)
+            s.env["PYTHONPATH"] = machine_path(Path(hardware) / "machine")
             (s.dir / "app.py").write_text(SLOW)
             s.run('init --title "faster" --mode quick')
             s.run("inventory")

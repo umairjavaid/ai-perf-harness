@@ -1,6 +1,12 @@
 # Install, update and uninstall
 
-## Install
+## Standalone CLI
+
+On Linux with git and Python 3.9+, run `bash install.sh` from a checkout or use the [one-line installer](../README.md#quickstart). This installs `perfctl` in `~/.local/bin` and the harness in `~/.local/share/ai-perf-harness`. It does not register client hooks.
+
+Use `--dir PATH` for the checkout and `--bin PATH` for the launcher. Relative paths are resolved at install time. Repeat the command to update. If either location belongs to another repository or program, choose a different directory.
+
+## Claude Code plugin
 
 You need Linux, `python3` 3.9 or later, git, and Claude Code 2.1.295 or later (older versions still run hooks, but `"onFailure": "block"` on hook timeouts requires 2.1.295+). On a machine without `python3`, the hooks refuse every Bash command and edit, so check first:
 
@@ -10,7 +16,7 @@ claude plugin marketplace add umairjavaid/ai-perf-harness
 claude plugin install aiperf@aiperf
 ```
 
-This installs `v0.3.0-beta.1` from `main` (tagged at [v0.3.0-beta.1](https://github.com/umairjavaid/ai-perf-harness/releases/tag/v0.3.0-beta.1)). Start a new session afterwards. `claude plugin list` should show `aiperf@aiperf`, version 0.3.0-beta.1, enabled.
+This installs from `main`. Start a new session afterwards. `claude plugin list` should show `aiperf@aiperf`, version 0.3.0-beta.2, enabled.
 
 To have it in one project only, add `--scope local` to the install command.
 

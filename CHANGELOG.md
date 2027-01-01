@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Fixed false matches in text and JSON output checks, including numeric overflow, empty JSON input and field names that look like nested paths.
+- During `/perf`, default memory estimates now account for the OS reserve and cgroup cap. For a CPU-only program on a machine with a GPU, `perfctl finish --device cpu` can retry the closing comparison without opening another mission.
+- Invalid RAM and accelerator memory estimates are refused. In-record commands now ask which device to measure when inventory finds a usable accelerator.
+- `perfctl memory search` now compares the same hardware and driver facts that were used to store past results.
+- The standalone installer checks Python 3.9+, handles relative paths and shell characters, and refuses to replace an unrelated `perfctl` or update a different repository.
+- Aligned the CLI and Claude plugin version with the existing `v0.3.0-beta.2` tag.
+
+## 0.3.0-beta.2 (2026-12-31)
+
+- Added numeric tolerance for text output, tracking of build artifacts, mission stories and cost estimates, optional protection for tests, and side-by-side experiment copies.
+
 ## 0.3.0-beta.1 (2026-12-31)
 
 First Early Access pre-release.

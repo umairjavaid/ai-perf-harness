@@ -1,6 +1,6 @@
 # Troubleshooting
 
-`perfctl` below means `python3 <folder>/scripts/perfctl.py`. After a plugin install the folder is `~/.claude/plugins/cache/aiperf/aiperf/0.3.0-beta.1`. A manual install puts `perfctl` in `~/.local/bin`.
+`perfctl` below means `python3 <folder>/scripts/perfctl.py`. After a plugin install the folder is `~/.claude/plugins/cache/aiperf/aiperf/0.3.0-beta.2`. A manual install puts `perfctl` in `~/.local/bin`.
 
 | What you see | Why | What to do |
 | --- | --- | --- |

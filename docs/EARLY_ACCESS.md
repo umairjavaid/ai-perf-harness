@@ -1,6 +1,6 @@
 # Early Access: what to expect
 
-Version 0.3.0-beta.1 is for engineers who want to try AIPERF on a development machine and say what happened. It may change in ways that break old missions. The evidence behind each line is in [VALIDATION.md](VALIDATION.md).
+Version 0.3.0-beta.2 is for engineers who want to try AIPERF on a development machine and say what happened. It may change in ways that break old missions. The evidence behind each line is in [VALIDATION.md](VALIDATION.md).
 
 ## Enabled
 

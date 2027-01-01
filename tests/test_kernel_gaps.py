@@ -149,10 +149,12 @@ class TestDeadEnds(unittest.TestCase):
         first = self.mission_with_reject()
         perfctl(first.perf, "memory", "promote")
         self.next = Project()
+        self.next.set_driver("560.35")
         self.addCleanup(self.next.cleanup)
 
     def mission_with_reject(self):
         p = Project()
+        p.set_driver("560.35")
         self.addCleanup(p.cleanup)
         recipe = write(p.perf / "recipes/main.json", {
             "device": "cpu", "limits": {"memory_gb": 0.2}, "outcome_metric": "step_time_ms",
@@ -202,7 +204,7 @@ class TestDeadEnds(unittest.TestCase):
             self.assertIn("Revisited on purpose", res["warnings"][0])
 
     def test_other_environment_is_not_a_dead_end(self):
-        write(self.next.perf / "workload.json", {"hardware": "8xH100", "driver": "570", "cuda": "12.6", "gpus": 8, "nodes": 2})
+        self.next.set_driver("570.10")
         with flag_env(dead_ends="block"):
             self.assertEqual(self.check(self.next.contract(1))[0], 0)
 

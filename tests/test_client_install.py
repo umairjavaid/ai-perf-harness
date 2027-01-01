@@ -237,7 +237,7 @@ class GateTest(Installed):
         self.addCleanup(self.outside.cleanup)
 
     def mission(self, measured=False):
-        for args in (["start", "faster", "--run", "python3 run.py", "--output", "-", "--keep", "prints 42"], ["measure"])[:1 + measured]:
+        for args in (["start", "faster", "--run", "python3 run.py", "--output", "-", "--keep", "prints 42", "--device", "cpu"], ["measure"])[:1 + measured]:
             r = self.perfctl(*args)
             self.assertEqual(r.returncode, 0, r.stderr)
 

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT
+from helpers import ROOT, machine_path
 
 sys.path.insert(0, str(ROOT / "scripts"))
 from aiperf import fields, trace  # noqa: E402
@@ -30,6 +30,7 @@ class Base(unittest.TestCase):
         self.home = self.tmp / "home"
         self.home.mkdir()
         self.env = {**{k: v for k, v in os.environ.items() if not k.startswith(("AIPERF_", "CLAUDE"))}, "HOME": str(self.home), "AIPERF_FLAG_PROOF": "off", **self.flags}
+        self.env["PYTHONPATH"] = machine_path(self.tmp / "machine")
         self.m, self.n = Mission(self.p / ".perf"), 0
 
     def hook(self, script, **data):
@@ -331,7 +332,7 @@ class MoreTest(Base):
         self.edit("app.py", waiting)
         child = None
         try:
-            with mock.patch.object(trace, "STOP_S", 3), mock.patch.dict(os.environ, {"AIPERF_FLAG_PROOF": "off", "HOME": str(self.home), "AIPERF_GUARD_CGROUP": "off"}):
+            with mock.patch.object(trace, "STOP_S", 3), mock.patch.dict(os.environ, dict(self.env, AIPERF_GUARD_CGROUP="off")):
                 trace.stop(self.m, "s", "done", False)
             try:
                 child = int(pidf.read_text())

@@ -49,7 +49,7 @@ The list lies in `.perf/trace/NNN/`, the verdicts, ledger and report where the o
 | `perfctl limit --minutes N --changes N --gpu-hours N` | limits that `next` answers to; they stop no command that is running |
 | `perfctl reproduce [--to FOLDER]` | the steps that do the work again, with the versions of the files and a script |
 | `perfctl profile -- CMD`, `where -- CMD` | the time of each function of a Python program, with nothing to set up; `profile --device gpu -- CMD`: a short sample of a GPU program with Nsight Systems or the PyTorch profiler, and what `goodput` says of it |
-| `perfctl measure -- CMD`, `time -- CMD` | runs the command several times (`--runs N` before `--`) and prints the readings and the median; runs it once. All four run under the guard with half of the free memory as limit (`--memory-gb N` changes it); a machine with a GPU needs `--device gpu` or `cpu` |
+| `perfctl measure -- CMD`, `time -- CMD` | runs the command several times (`--runs N` before `--`) and prints the readings and the median; runs it once. All four estimate RAM as half the available memory or 75% of the safe job budget, whichever is lower (minimum 0.5 GB). `--memory-gb N` sets an explicit estimate. RAM and accelerator memory estimates must be positive, finite and within budget. On a machine with a usable accelerator, specify `--device gpu`, `--device tpu` or `--device cpu` before `--` |
 | `perfctl init`, `start` with `--replace-record` | ends this record and opens a mission with its own gates. Without the flag they are refused while the record is open; `/perf-mission` and `/perf-team` end it by themselves. Other commands of those missions (`check`, `use`, `contract`, `capture` and so on) say what to do in this record instead |
 | `/perf continue` | goes on with the open record in another session |
 
@@ -182,7 +182,7 @@ Single stages (inventory, baseline, profile, diagnose, plan, verify, one kernel)
 | `perfctl measure` | the baseline if there is none, the before profile and its breakdown, in one command |
 | `perfctl try [--judge]` | before and after runs in turn, the after profile, the mechanism metric and the verdict, in one command |
 | `perfctl close` | end a finished mission: status, memory and report |
-| `perfctl finish [WHAT] [--run C] [--output F] [--less none\|"what"]` | after `/perf`: compare the original and the changed versions in turn, check the answer, write the report. Without `--less none` the result asks whether work was dropped |
+| `perfctl finish [WHAT] [--run C] [--output F] [--device cpu\|gpu\|tpu] [--less none\|"what"]` | after `/perf`: compare the original and the changed versions in turn, check the answer, write the report. The device defaults to the inventory. For a CPU-only program, retry with `--device cpu` if a GPU was inferred. Without `--less none` the result asks whether work was dropped |
 | `perfctl review` | the finished record, for an agent or person who did not do the work |
 | `perfctl agent [name]` | print an agent's instructions, or the list; agents are called through the one entry `specialist` |
 | `perfctl skill [name ...]`, `perfctl how` | print skills, or their list; print the light route step by step |
@@ -212,7 +212,7 @@ What still protects the machine in those cases: start the session with `perfctl 
 
 ## Memory across missions
 
-`perfctl memory promote` stores a mission's judged results, and `perfctl memory search` finds them in later missions. Only results with a verdict are stored. The store is `~/.aiperf/experience.jsonl`; **set `AIPERF_MEMORY_DIR` per client** so one client's systems never show up in another's mission.
+`perfctl memory promote` stores a mission's judged results, and `perfctl memory search` finds them in later missions. Both use the hardware and driver from `perfctl inventory` when available, not a conflicting description in `workload.json`. Only results with a verdict are stored. The store is `~/.aiperf/experience.jsonl`; **set `AIPERF_MEMORY_DIR` per client** so one client's systems never show up in another's mission.
 
 ## Mission state
 

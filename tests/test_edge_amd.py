@@ -159,7 +159,7 @@ class AmdTest(unittest.TestCase):
 
     def test_roster_on_amd(self):
         p = Project()
-        write(p.perf / "inventory" / "hardware.json", dict(hwprobe.probe(), **AMD_INV))
+        write(p.perf / "inventory" / "hardware.json", AMD_INV)
         res = roster.applicable(Mission(p.perf))
         yes = {a["id"] for a in res["applicable"]}
         self.assertIn("amd_gpu", res["facts"]["has"])

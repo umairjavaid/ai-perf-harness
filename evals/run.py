@@ -258,6 +258,9 @@ def solve_gate(tmp: Path, case: dict) -> str:
         must(ctl(perf, "approve", "--iteration", 1, "--command", case["approved"], "--by", "human", "--rollback", "undo", "--not-production"))
     if case.get("recipe"):
         write_json(perf / "recipes/main.json", case["recipe"])
+        if case.get("preflight"):
+            code, _ = ctl(perf, "preflight", "--recipe", perf / "recipes/main.json")
+            return {0: "allow", 4: "block"}[code]
     if case.get("edit"):  # the Edit or Write tool on one file, through the real hook
         ti = dict(case["edit"], file_path=str(perf.parent / case["edit"]["file"]))
         r = subprocess.run([sys.executable, str(ROOT / "scripts/hooks/pre_edit.py")], input=json.dumps({"cwd": str(perf.parent), "tool_input": ti}),

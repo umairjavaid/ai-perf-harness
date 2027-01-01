@@ -1054,6 +1054,21 @@ class InRecordTest(ProofBase):
     def pc(self, *argv, cwd=None):
         return subprocess.run([sys.executable, str(ROOT / "scripts/perfctl.py"), *argv], cwd=cwd or self.p, env=dict(self.env, CLAUDE_CODE_SESSION_ID="s"), capture_output=True, text=True)
 
+    def test_default_memory_respects_the_job_budget_but_explicit_requests_still_fail(self):
+        from aiperf import hwprobe, preflight
+        from helpers import write_as_perfctl
+        self.perf("make app.py faster")
+        write_as_perfctl(preflight.inventory_path(self.m), {
+            "host": {"boot_id": hwprobe.boot_id(), "cgroup_limits": {"memory_max_gb": 4}},
+            "display": {"graphical_session": False}, "memory": {"available_gb": 16}, "accelerator": {"status": "none"}})
+        cmd = ("--", "python3", "-c", "print(42)")
+        r = self.pc("time", *cmd)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("42", r.stdout)
+        r = self.pc("time", "--memory-gb", "8", *cmd)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("only 2.0 GB can be used safely", r.stderr)
+
     def test_the_question_before_the_first_change_leads_to_a_profile_and_on(self):
         (self.p / "app.py").write_text(SLOW)
         self.perf("make app.py faster")
@@ -1199,7 +1214,11 @@ class StoredSessionsTest(ProofBase):
         self.bash("python3 app.py")
         self.edit("app.py", FAST, why="The loop takes most of the time because it adds in Python, so it goes first.\n" + FIRST)
         self.bash("python3 app.py")
-        self.assertIn("AIPERF record", self.stop("Faster." + LAST).stdout)
+        r = self.stop("Faster." + LAST)
+        if r.returncode == 2 and "Doubt, tell the user: its first run took" in r.stderr:
+            r = self.stop("The first run was slower. app.py sums the whole range from scratch every time." + LAST, again=True)
+        self.assertIn("AIPERF record", r.stdout, r.stderr)
+        self.assertEqual([v for v, _ in self.verdicts()], ["accept"])
 
     def test_the_answer_after_the_comparison_is_in_the_record_too(self):
         self.program()
@@ -1332,7 +1351,7 @@ class GpuProfileTest(ProofBase):
                                                   "    def __exit__(self, *a):\n        self.t = time.time() - self.t\n\n    def export_chrome_trace(self, out):\n        us = self.t * 1e6\n"
                                                   "        json.dump({'traceEvents': [{'ph': 'X', 'cat': 'cpu_op', 'name': 'load', 'ts': 0, 'dur': us}, {'ph': 'X', 'cat': 'kernel', 'name': 'relu', 'ts': 0, 'dur': us / 4, 'args': {'device': 0}}]}, open(out, 'w'))\n")
         (self.p / "train.py").write_text("import sys, time, torch\nif __name__ == '__main__':\n    torch.cuda.on[0] = True\n    for _ in range(int(sys.argv[1])):\n        time.sleep(0.05)\n")
-        env = dict(self.env, PYTHONPATH=str(self.p))
+        env = dict(self.env, PYTHONPATH=os.pathsep.join([str(self.p), self.env["PYTHONPATH"]]))
         for steps_, most in (("10", "20"), ("400", "1")):  # one that ends by itself, and one that is stopped
             out, t = self.p / "t.json", time.time()
             r = subprocess.run([sys.executable, f"{ROOT}/scripts/aiperf/torchtrace.py", str(out), most, "train.py", steps_], cwd=self.p, env=env, capture_output=True, text=True)
@@ -1342,7 +1361,7 @@ class GpuProfileTest(ProofBase):
             out.unlink()
         self.perf("make train.py faster")
         self.bash("python3 train.py 10", "done")
-        self.env["PYTHONPATH"] = str(self.p)
+        self.env["PYTHONPATH"] = env["PYTHONPATH"]
         r = subprocess.run([sys.executable, f"{ROOT}/scripts/perfctl.py", "profile", "--device", "gpu", "--", "python3", "train.py", "10"], cwd=self.p, env=self.env, capture_output=True, text=True)
         self.assertIn("by PyTorch profiler", r.stdout, r.stderr)
         self.bash("python3 perfctl.py profile --device gpu -- python3 train.py 10", r.stdout)

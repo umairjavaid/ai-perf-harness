@@ -14,6 +14,26 @@ _LOCKS = tempfile.TemporaryDirectory()
 os.environ.setdefault("AIPERF_LOCK_DIR", _LOCKS.name)
 
 
+def machine_path(folder: Path, pci=(), nvidia=None, *, on_battery=False) -> str:
+    """The hook subprocesses see the test's hardware or its own bin/nvidia-smi, not the host's GPU and battery."""
+    folder.mkdir(exist_ok=True)
+    # Do not import the harness into the timed Python programs themselves.
+    (folder / "sitecustomize.py").write_text(f"""import sys
+if sys.argv[0].startswith({str(ROOT / 'scripts') + os.sep!r}):
+    from pathlib import Path
+    sys.path.insert(0, {str(ROOT / 'scripts')!r})
+    from aiperf import gpuprofile, hwprobe
+    sys.path.pop(0)
+    hwprobe.pci_accelerators = lambda: {list(pci)!r}
+    hwprobe.power_info = lambda: {{"on_battery": {on_battery!r}}}
+    if not Path({str(folder.parent / 'bin/nvidia-smi')!r}).is_file():
+        hwprobe.nvidia_info = lambda run=None: {nvidia or {"usable": False, "gpus": []}!r}
+        hwprobe.gpu_memory = lambda run=None: []
+        gpuprofile.has_gpu = lambda: hwprobe.nvidia_info()["usable"]
+""")
+    return str(folder)
+
+
 def perfctl(perf_dir, *args, check=True):
     r = subprocess.run([sys.executable, str(PERFCTL), "--perf-dir", str(perf_dir), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True)
     if check and r.returncode != 0:
@@ -66,6 +86,14 @@ class Project:
         self.put_mission(m)
         write(self.perf / "workload.json", {"hardware": "8xH100", "driver": "560", "cuda": "12.6", "gpus": 8, "nodes": 2})
         perfctl(self.perf, "inventory", check=False)
+
+    def set_driver(self, version):
+        """Simulate a driver reported by inventory, independent of the workload description."""
+        path = self.perf / "inventory/hardware.json"
+        hw = json.loads(path.read_text())
+        hw["nvidia"] = {"usable": True, "driver_cuda": "12.6", "gpus": [{"name": "H100", "driver_version": version}]}
+        hw["accelerator"] = {"status": "usable", "kind": "nvidia", "count": 1, "summary": "H100"}
+        write_as_perfctl(path, hw)
 
     def put_mission(self, m, confirm=True, waive=True):
         """Write mission.json and, as the human would, confirm it."""

@@ -20,6 +20,7 @@ class VersionTest(unittest.TestCase):
         market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
         self.assertEqual({plugin["version"], market["plugins"][0]["version"]}, {__version__})
         self.assertRegex((ROOT / "CHANGELOG.md").read_text(), rf"(?m)^## {re.escape(__version__)}\b")
+        self.assertIn(f"Early Access (`v{__version__}`)", (ROOT / "README.md").read_text())
         r = subprocess.run([sys.executable, str(ROOT / "scripts/perfctl.py"), "--version"], capture_output=True, text=True)
         self.assertEqual(r.stdout.strip(), f"aiperf {__version__}")
         for doc in ("README.md", "docs/INSTALL.md", "docs/GETTING_STARTED.md"):
@@ -34,6 +35,48 @@ class LinkTest(unittest.TestCase):
             for target in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", doc.read_text()):
                 if not re.match(r"[a-z]+:", target):
                     self.assertTrue((doc.parent / target).exists(), f"{doc.relative_to(ROOT)} links to {target}")
+
+
+class LauncherTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.cli = self.home / "bin/perfctl"
+        self.source = self.home / "source.git"
+        # CI may check out a detached HEAD. The installer's upstream needs a branch to pull.
+        subprocess.run(["git", "init", "-q", "--bare", "--initial-branch=main", self.source], check=True)
+        subprocess.run(["git", "fetch", "-q", "--depth=1", ROOT.as_uri(), "HEAD:refs/heads/main"], cwd=self.source, check=True)
+
+    def install(self):
+        return subprocess.run(["bash", "-s", "--", "--dir", "tools $local", "--bin", "bin"], cwd=self.home,
+                              env=dict(os.environ, HOME=str(self.home), AIPERF_REPO_URL=self.source.as_uri()),
+                              input=(ROOT / "install.sh").read_text(), capture_output=True, text=True)
+
+    def test_relative_install_and_update_work_from_another_directory(self):
+        for _ in range(2):
+            installed = self.install()
+            self.assertEqual(installed.returncode, 0, installed.stderr)
+            r = subprocess.run([str(self.cli), "--version"], cwd=self.cli.parent, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(r.stdout.startswith("aiperf "), r.stdout)
+
+    def test_an_existing_program_or_link_is_not_replaced(self):
+        self.cli.parent.mkdir()
+        target = self.home / "other"
+        target.write_text("another program\n")
+        for link in (False, True):
+            with self.subTest(link=link):
+                if link:
+                    self.cli.symlink_to(target)
+                else:
+                    self.cli.write_text(target.read_text())
+                r = self.install()
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("refusing to replace", r.stderr)
+                self.assertEqual(self.cli.is_symlink(), link)
+                self.assertEqual(self.cli.read_text(), "another program\n")
+                self.cli.unlink()
 
 
 class UninstallTest(unittest.TestCase):

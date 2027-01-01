@@ -28,6 +28,7 @@ class SameProgramTest(unittest.TestCase):
 class TestMemory(unittest.TestCase):
     def setUp(self):
         self.p = Project()
+        self.p.set_driver("560.35")
         self.store = self.p.dir / "mem"
         env = mock.patch.dict(os.environ, {"AIPERF_MEMORY_DIR": str(self.store)})
         env.start()
@@ -87,6 +88,8 @@ class TestMemory(unittest.TestCase):
         self.captured(1, "nccl.algo=tree", GOOD, 88)
         self.mem("promote")
         write(self.p.perf / "workload.json", {"hardware": "8xH100", "driver": "570", "cuda": "12.6", "gpus": 8, "nodes": 2})
+        self.assertEqual(self.mem("search", "tree")["matches"][0]["why"]["context_differs"], [])
+        self.p.set_driver("570.10")
         self.assertEqual(self.mem("search", "tree")["matches"][0]["why"]["context_differs"], ["driver"])
 
     def test_forget(self):

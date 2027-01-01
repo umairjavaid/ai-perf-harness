@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import PERFCTL, ROOT, perfctl
+from helpers import PERFCTL, ROOT, machine_path, perfctl
 from test_walkthrough import Session
 
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -946,12 +946,13 @@ class LightMissionTest(unittest.TestCase):
     def test_a_cpu_program_is_judged_on_a_machine_with_a_gpu(self):
         s = self.s
         with tempfile.TemporaryDirectory() as t:
-            smi = Path(t) / "nvidia-smi"
+            smi = Path(t) / "bin/nvidia-smi"
+            smi.parent.mkdir()
             smi.write_text("#!/usr/bin/env python3\nimport sys\nq = next((a.split('=')[1] for a in sys.argv if a.startswith('--query-gpu=')), '')\n"
                            "v = {'index': 0, 'name': 'Test GPU', 'memory.total': 8000, 'memory.used': 10, 'memory.free': 7990, 'utilization.gpu': 0, 'temperature.gpu': 40, 'power.draw': 10}\n"
                            "print(', '.join(str(v.get(k, 0)) for k in q.split(',')) if q else '')\n")
             smi.chmod(0o755)
-            with mock.patch.dict(os.environ, PATH=f"{t}:{os.environ['PATH']}"):
+            with mock.patch.dict(s.env, PATH=f"{smi.parent}:{os.environ['PATH']}", PYTHONPATH=machine_path(Path(t) / "machine")):
                 self.app.write_text(app(1.2, 0.3))
                 self.s.run('start "faster scoring" --keep "loads the scores" --run "python3 app.py" --output out.json --memory-gb 0.5')
                 self.assertEqual(s.read(".perf/recipes/main.json")["device"], "gpu")

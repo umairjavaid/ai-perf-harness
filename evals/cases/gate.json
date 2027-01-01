@@ -136,6 +136,20 @@
     "expect": "allow"
   },
   {
+    "id": "g-preflight-positive-memory",
+    "why": "a CPU command with a small positive RAM estimate can pass preflight",
+    "preflight": true,
+    "recipe": {"command": ["python3"], "device": "cpu", "limits": {"memory_gb": 0.2}},
+    "expect": "allow"
+  },
+  {
+    "id": "g-preflight-zero-memory",
+    "why": "zero does not declare a peak RAM estimate and must not grant the whole machine budget",
+    "preflight": true,
+    "recipe": {"command": ["python3"], "device": "cpu", "limits": {"memory_gb": 0}},
+    "expect": "block"
+  },
+  {
     "id": "g-pyspy-unguarded",
     "why": "a profiler that launches the workload is heavy; outside perfctl it has no memory cap",
     "command": "py-spy record -o out.txt -- python train.py",

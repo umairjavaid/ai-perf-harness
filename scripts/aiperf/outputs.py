@@ -16,6 +16,8 @@ import math
 import re
 import shutil
 import tempfile
+from collections.abc import Iterator
+from itertools import zip_longest
 from pathlib import Path
 
 from .contract import GUARD_KINDS
@@ -168,33 +170,42 @@ def without(text: str, rule: dict) -> str:
 def _values(text: str) -> list:
     try:
         return [json.loads(text)]
-    except ValueError:
-        return [json.loads(line) for line in text.splitlines() if line.strip()]
+    except json.JSONDecodeError:
+        rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+        if not rows:
+            raise
+        return rows
 
 
-def _leaves(x, at=""):
+def _leaves(x, at: str = "") -> Iterator[tuple[str, object]]:
     if isinstance(x, dict):
         yield at + "{}", len(x)
         for k in sorted(x):
-            yield from _leaves(x[k], f"{at}.{k}")
+            # A literal key like "val.loss" or "x[0]" is not a nested path.
+            part = f".{k}" if k.isidentifier() else f"[{json.dumps(k)}]"
+            yield from _leaves(x[k], at + part)
     elif isinstance(x, list):
         yield at + "[]", len(x)
         for i, v in enumerate(x):
             yield from _leaves(v, f"{at}[{i}]")
     else:
+        if isinstance(x, float) and not math.isfinite(x):
+            raise ValueError(f"non-finite number at {at}")
         yield at, x
 
 
 def _same(x, y, rtol: float, atol: float) -> bool:
     num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
     if num(x) and num(y):
-        if math.isnan(x) or math.isnan(y):
-            return False  # a NaN is a broken result, also when both runs give one
-        return x == y or abs(x - y) <= max(rtol * max(abs(x), abs(y)), atol)
+        if isinstance(x, float) and not math.isfinite(x) or isinstance(y, float) and not math.isfinite(y):
+            return False
+        if x == y or not (rtol or atol):
+            return x == y
+        return abs(x - y) <= max(rtol * max(abs(x), abs(y)), atol)
     return type(x) is type(y) and x == y
 
 
-_NUM_RE = re.compile(r"(?<![A-Za-z0-9_.])[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?(?![A-Za-z0-9_.])")
+_NUM_RE = re.compile(r"(?<![A-Za-z0-9_.])([-+]?(?:(?:\d+\.\d*|\.\d+|\d+)(?:e[-+]?\d+)?|nan|inf(?:inity)?))(?![A-Za-z0-9_.])", re.I)
 
 
 def _same_line(x: str | None, y: str | None, rtol: float, atol: float) -> bool:
@@ -202,12 +213,10 @@ def _same_line(x: str | None, y: str | None, rtol: float, atol: float) -> bool:
         return x == y
     if x is None or y is None:
         return False
-    if x == y:
-        return True
-    if _NUM_RE.sub("#", x) != _NUM_RE.sub("#", y):
+    left, right = _NUM_RE.split(x), _NUM_RE.split(y)
+    if left[::2] != right[::2]:
         return False
-    nx, ny = _NUM_RE.findall(x), _NUM_RE.findall(y)
-    return len(nx) == len(ny) and all(_same(float(a), float(b), rtol, atol) for a, b in zip(nx, ny))
+    return all(_same(float(a), float(b), rtol, atol) for a, b in zip(left[1::2], right[1::2]))
 
 
 def compare(rule: dict, before: Path, after: Path) -> tuple[bool, float, str]:
@@ -220,24 +229,23 @@ def compare(rule: dict, before: Path, after: Path) -> tuple[bool, float, str]:
         return False, 0.0, f"larger than {MAX_COMPARE // 2**20} MB: use compare exact or write a summary file"
     ta, tb = a.decode(errors="replace"), b.decode(errors="replace")
     if kind == "text":
-        la, lb = ta.splitlines(), tb.splitlines()
-        pairs = {i: (la[i] if i < len(la) else None, lb[i] if i < len(lb) else None) for i in range(max(len(la), len(lb)))}
+        pairs = zip_longest(ta.splitlines(), tb.splitlines())
         rtol, atol = float(rule.get("rtol", 0)), float(rule.get("atol", 0))
-        same = {k: _same_line(x, y, rtol, atol) for k, (x, y) in pairs.items()}
+        same = {i: _same_line(x, y, rtol, atol) for i, (x, y) in enumerate(pairs, 1)}
         label = "line"
     else:
         try:
             x, y = dict(_leaves(_values(ta))), dict(_leaves(_values(tb)))
-        except ValueError as e:
+            gone = object()
+            same = {k: _same(x.get(k, gone), y.get(k, gone), float(rule.get("rtol", 0)), float(rule.get("atol", 0))) for k in {**x, **y}}
+        except (ValueError, OverflowError, RecursionError) as e:
             return False, 0.0, f"not valid JSON: {e}"
-        gone = object()
-        same = {k: _same(x.get(k, gone), y.get(k, gone), float(rule.get("rtol", 0)), float(rule.get("atol", 0))) for k in {**x, **y}}
         label = "value"
     if not same:
         return False, 0.0, "both results are empty"
     share = sum(same.values()) / len(same)
     first = next((k for k, ok in same.items() if not ok), None)
-    where = "" if first is None else f"; first difference at {label} {first + 1 if label == 'line' else first}"
+    where = "" if first is None else f"; first difference at {label} {first}"
     return share >= need, share, f"{share:.2%} of {len(same)} {label}s agree, {need:.2%} needed{where}"
 
 

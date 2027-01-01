@@ -134,7 +134,7 @@ class PerfctlTpuTest(unittest.TestCase):
 class PreflightTpuTest(unittest.TestCase):
     def check(self, inv, device, limits=None):
         p = Project()
-        full = dict(hwprobe.probe(), **inv)
+        full = dict(inv, host={"boot_id": hwprobe.boot_id()})
         write(p.perf / "inventory" / "hardware.json", full)
         with mock.patch.object(platforms.TpuVm, "memory", return_value=[]):
             return preflight.check(Mission(p.perf), {"device": device, "limits": dict({"memory_gb": 0.5}, **(limits or {})),
@@ -160,7 +160,7 @@ class PreflightTpuTest(unittest.TestCase):
 
     def test_recipe_init_on_a_tpu_host(self):
         with mock.patch.object(platforms.TpuVm, "memory", return_value=[]):
-            r = recipes.build("jax", dict(hwprobe.probe(), **TPU_INV))
+            r = recipes.build("jax", TPU_INV)
         self.assertEqual(r["device"], "tpu")
         self.assertLessEqual(r["limits"]["vram_gb"], 12)
         self.assertEqual(r["parse"]["outcome"], "step_time_ms")
@@ -174,7 +174,7 @@ class GateAndRosterTest(unittest.TestCase):
 
     def test_kernel_optimizer_applies_on_tpu_but_cuda_only_agents_do_not(self):
         p = Project()
-        write(p.perf / "inventory" / "hardware.json", dict(hwprobe.probe(), **TPU_INV))
+        write(p.perf / "inventory" / "hardware.json", TPU_INV)
         res = roster.applicable(Mission(p.perf))
         yes = {a["id"] for a in res["applicable"]}
         self.assertIn("tpu", res["facts"]["has"])

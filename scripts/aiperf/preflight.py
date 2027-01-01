@@ -7,6 +7,7 @@ it will bind; and that its command exists.
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 import shlex
@@ -135,6 +136,10 @@ def _script_missing(cmd, base: Path, cwd: str | None) -> list:
             "\"../..\")"]
 
 
+def valid_memory_gb(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < math.inf
+
+
 def memory_ways(cap: float) -> str:
     """What Claude can do about a job that does not fit, without a decision from the user."""
     if cap < 0.1:
@@ -169,7 +174,10 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
     declared = (m.inventory() if m.exists() else {}).get("platform")
     if declared == "cluster":
         acc = _cluster_checks(m, fails, warns) or acc
-    limits = recipe.get("limits") or {}
+    limits = recipe.get("limits", {})
+    if not isinstance(limits, dict):
+        fails.append("recipe limits must be an object")
+        limits = {}
     device = recipe.get("device")
     if device not in ("gpu", "tpu", "edge", "cpu", "any"):
         fails.append("recipe must declare \"device\": \"gpu\" | \"tpu\" | \"edge\" | \"cpu\" | \"any\" (decided from the inventory, never assumed)")
@@ -180,8 +188,9 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
         gpu = without_the_gpu(m, recipe, acc, recipe_path.parent / recipe.get("cwd", ".") if recipe_path else None)
         (warns if gpu["ok"] else fails).append(gpu["why"] + (f". {gpu['fix']}" if gpu.get("fix") else ""))
     if device == "gpu" and (inv.get("power") or {}).get("on_battery"):
+        retry = "finish" if m.exists() and m.raw().get("trace") else "start"
         fails.append("the machine is on battery: a GPU job would be throttled and could drain it mid-run. Plug in the charger and "
-                     "re-run `perfctl inventory`" + (". A program that does not use the GPU: `perfctl start` again with --device cpu" if recipe.get("device_from") else ""))
+                     "re-run `perfctl inventory`" + (f". A program that does not use the GPU: `perfctl {retry}` again with --device cpu" if recipe.get("device_from") else ""))
     if device == "gpu" and acc.get("status") != "usable":
         fails.append(f"recipe needs a GPU but the accelerator status is '{acc.get('status')}'" + (". A person approved the CPU: start it again with `--device cpu`" if acc.get("status") == "present_unusable" and fallback_approval(m) else ""))
     elif device == "gpu" and acc.get("kind") == "tpu":
@@ -199,23 +208,24 @@ def check(m: Mission, recipe: dict, recipe_path: Path | None = None) -> dict:
             warns.append(f"{f['code']}: {f['message']}")
     b = guard.budget(inv or None, None, limits.get("cpus"))
     need = limits.get("memory_gb")
-    if need is None:
-        fails.append("recipe must declare limits.memory_gb: the expected peak host RAM of the whole job (server + client), "
+    if not valid_memory_gb(need):
+        fails.append("recipe must declare limits.memory_gb as a positive finite number: the expected peak host RAM of the whole job (server + client), "
                      "estimated with the workload-memory-estimation skill")
+        need = None
     elif need > b["memory_cap_gb"]:
         fails.append(f"job needs ~{need} GB RAM but only {b['memory_cap_gb']} GB can be used safely now "
                      f"({b['available_gb']} GB available minus {b['reserve_gb']} GB kept for the OS"
                      f"{' and desktop' if b['desktop'] else ''}). " + memory_ways(b["memory_cap_gb"]))
     elif need > 0.8 * b["memory_cap_gb"]:
         warns.append(f"job needs ~{need} GB of a {b['memory_cap_gb']} GB budget: little margin before the guard stops it")
-    vram = None
+    vram, vneed = None, limits.get("vram_gb")
     label = "TPU" if device == "tpu" else "GPU"
     if device in ("gpu", "tpu") and acc.get("status") == "usable":
         vram = platforms.for_inventory(inv).guard_limits(inv, int(limits.get("gpu_index", 0)))
-        vneed = limits.get("vram_gb")
-        if vneed is None:
-            fails.append(f"a {label} recipe must declare limits.vram_gb: the expected peak {label} memory of the job (weights + KV cache "
+        if not valid_memory_gb(vneed):
+            fails.append(f"a {label} recipe must declare limits.vram_gb as a positive finite number: the expected peak {label} memory of the job (weights + KV cache "
                          "or activations + runtime), estimated with the workload-memory-estimation skill")
+            vneed = None
         elif vram is None:
             warns.append("GPU memory could not be read (not an NVIDIA GPU, or nvidia-smi failed): limits.vram_gb was not checked"
                          if device == "gpu" else "TPU memory could not be read (tpu-info missing or the runtime not up): "

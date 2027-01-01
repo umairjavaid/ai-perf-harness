@@ -1,7 +1,7 @@
 """What an agent actually receives. Agents once named skill files they could not open: no Skill tool, no skill text, no path.
 
 The static checks run everywhere. The live check starts Claude Code with the plugin against a local stand-in for the model
-API and reads the request the subagent makes; it needs the `claude` program and is skipped without it. No model is called.
+API and reads the request the subagent makes; it needs a supported Claude Code client. No model is called.
 """
 from __future__ import annotations
 
@@ -118,6 +118,19 @@ class Api(BaseHTTPRequestHandler):
         event("message_stop")
 
 
+def client_env(home, port):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "AIPERF"))}
+    env.update(HOME=home, ANTHROPIC_BASE_URL=f"http://127.0.0.1:{port}", ANTHROPIC_API_KEY="none", NO_PROXY="127.0.0.1",
+               CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
+    r = subprocess.run(["claude", "--version"], cwd=home, env=env, capture_output=True, text=True, timeout=15)
+    if r.returncode:
+        raise unittest.SkipTest(f"Claude Code cannot start: {r.stderr.strip()[:160]}")
+    version = re.match(r"(\d+)\.(\d+)\.(\d+)", r.stdout)
+    if version and tuple(map(int, version.groups())) < (2, 1, 295):
+        raise unittest.SkipTest(f"Claude Code 2.1.295+ required, found {version[0]}")
+    return env
+
+
 @unittest.skipUnless(shutil.which("claude"), "Claude Code is not installed")
 class TestLiveContext(unittest.TestCase):
     def test_a_subagent_receives_its_playbook_and_paths(self):
@@ -126,10 +139,9 @@ class TestLiveContext(unittest.TestCase):
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
             with tempfile.TemporaryDirectory() as t:
-                env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
-                env.update(HOME=t, ANTHROPIC_BASE_URL=f"http://127.0.0.1:{srv.server_port}", ANTHROPIC_API_KEY="none", NO_PROXY="127.0.0.1")
+                env = client_env(t, srv.server_port)
                 go = lambda cwd, *more: subprocess.run(["claude", "-p", "make this faster", *more], cwd=cwd, env=env, stdin=subprocess.DEVNULL,  # noqa: E731
-                                                       capture_output=True, timeout=90)
+                                                       capture_output=True, timeout=90, check=True)
                 go(t, "--plugin-dir", str(ROOT))
                 plugin, Api.seen = Api.seen, []
                 proj = Path(t) / "proj"

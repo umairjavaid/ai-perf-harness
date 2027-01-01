@@ -161,7 +161,7 @@ class ProgramTest(PracticeBase):
         self.assertEqual(self.state("timing"), "done")
 
     def test_without_a_gpu_neither_the_clock_nor_a_missing_one_is_a_finding(self):
-        self.env["PATH"] = "/usr/bin:/bin"
+        self.env["PATH"] = str(self.p.parent)  # even /usr/bin can contain nvidia-smi
         self.program(GPU_PROGRAM.format(wait=""), None)
         self.bash("python3 app.py", "UserWarning: CUDA initialization: no driver\nstep_ms: 40 ms")
         self.assertEqual((self.state("timing"), self.state("fallback")), ("not_applicable", "done"))

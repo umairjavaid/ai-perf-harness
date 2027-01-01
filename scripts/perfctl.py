@@ -1216,8 +1216,7 @@ def cmd_memory(a, m: Mission):
     else:
         if not a.query and not a.regime:
             sys.exit("perfctl: memory search needs words or --regime")
-        inv = m.inventory()
-        ctx = {k: inv.get(k) for k in ("hardware", "driver", "cuda", "nccl", "framework", "engine", "model", "workload") if inv.get(k)}
+        ctx = memory.environment(m) if m.exists() else {}
         res = {"matches": memory.search(" ".join(a.query), a.regime, ctx, a.limit),
                "note": "priors from past missions, not evidence: each idea still needs its own contract and verdict"}
     out(res, True)
@@ -2107,6 +2106,31 @@ def cmd_guard(a, m):
     sys.exit(g["returncode"] if not g["guard"]["killed"] else 137)
 
 
+def _memory_gb(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected a number of GB") from None
+    if not preflight.valid_memory_gb(value):
+        raise argparse.ArgumentTypeError("expected a positive finite number of GB")
+    return value
+
+
+def _record_limits(inv: dict, opt: dict) -> dict:
+    limits = {}
+    for key in ("memory-gb", "vram-gb"):
+        if key in opt:
+            try:
+                limits[key.replace("-", "_")] = _memory_gb(opt[key])
+            except argparse.ArgumentTypeError as e:
+                sys.exit(f"perfctl: --{key}: {e}")
+    if "memory_gb" not in limits:
+        # As in a light recipe, leave room for changes in free RAM before preflight.
+        budget = guard.budget(inv)
+        limits["memory_gb"] = max(0.5, round(min(budget["available_gb"] * 0.5, budget["memory_cap_gb"] * 0.75), 1))
+    return limits
+
+
 def _in_record(argv: list, m: Mission) -> None:
     """`profile`, `where`, `time` and `measure` on a plain command while the record of /perf is open: under the guard, with nothing to set up. The hook writes down what they print."""
     import os
@@ -2127,10 +2151,11 @@ def _in_record(argv: list, m: Mission) -> None:
     if preflight.needs_inventory(m):
         write_json(preflight.inventory_path(m), hwprobe.probe())
     inv = read_json(preflight.inventory_path(m)) or {}
-    if not opt.get("device") and inv.get("gpus"):
-        sys.exit(f"perfctl {name}: this machine has a GPU: say --device gpu or --device cpu before --")
-    memory = float(opt.get("memory-gb") or max(round((inv.get("memory") or {}).get("available_gb", 2) * 0.5, 1), 0.5))
-    limits = {"memory_gb": memory, "cpus": None, **({"vram_gb": float(opt["vram-gb"])} if opt.get("vram-gb") else {})}
+    acc = inv.get("accelerator") or {}
+    if not opt.get("device") and (acc.get("status") == "usable" or inv.get("gpus")):
+        device = "tpu" if acc.get("kind") == "tpu" else "gpu"
+        sys.exit(f"perfctl {name}: this machine has a {device.upper()}: say --device {device} or --device cpu before --")
+    limits = _record_limits(inv, opt)
     pf = preflight.check(m, {"device": opt.get("device") or "cpu", "limits": limits, "ports": [], "command": run, **({} if opt.get("device") else {"device_from": "inventory"})})
     if not pf["ok"]:
         sys.exit(f"perfctl {name}: refused:\n  - " + "\n  - ".join(pf["failures"]))
@@ -2169,10 +2194,11 @@ def _profile_the_gpu(m: Mission, cmd: list, opt: dict) -> None:
     if preflight.needs_inventory(m):
         write_json(preflight.inventory_path(m), hwprobe.probe())
     inv, d = read_json(preflight.inventory_path(m)) or {}, trace.folder(m)
-    memory = float(opt.get("memory-gb") or max(round((inv.get("memory") or {}).get("available_gb", 2) * 0.5, 1), 0.5))
-    with contextlib.suppress(Exception):
-        opt.setdefault("vram-gb", str(round(0.95 * platforms.for_inventory(inv).guard_limits(inv, 0)["vram_cap_gb"], 2)))
-    limits = {"memory_gb": memory, "cpus": None, **({"vram_gb": float(opt["vram-gb"])} if opt.get("vram-gb") else {})}
+    limits = _record_limits(inv, opt)
+    if "vram_gb" not in limits:
+        vram = platforms.for_inventory(inv).guard_limits(inv, 0)
+        if vram:
+            limits["vram_gb"] = round(0.95 * vram["vram_cap_gb"], 2)
 
     def run(argv: list, seconds: float) -> tuple:
         pf = preflight.check(m, {"device": "gpu", "limits": limits, "ports": [], "command": argv})
@@ -4019,7 +4045,7 @@ def cmd_finish(a, m: Mission):
         trace.give_way(m, "`perfctl finish` compares its versions in a mission of their own")
         trace.put(m, d, 0, leave)
         _step(m, "start", goal[:200], "--run", cmd, "--output", a.output or trace.result_file(d, cmd) or outputs.PRINTED, "--keep", "all the work that the original program did", "--cwd", where, *target,
-              *[x for k in ("compare", "rtol", "metric", "unit", "better") if getattr(a, k) is not None for x in (f"--{k}", str(getattr(a, k)))], *[x for g in a.guard or [] for x in ("--guard", g)])
+              *[x for k in ("compare", "rtol", "metric", "unit", "better", "device") if getattr(a, k) is not None for x in (f"--{k}", str(getattr(a, k)))], *[x for g in a.guard or [] for x in ("--guard", g)])
         write_json(m.mission_path, dict(read_json(m.mission_path), trace=d.name))
         if a.build and a.build != "none":
             _build(m, a.build, str(m.root / "recipes" / "main.json"))
@@ -4331,8 +4357,8 @@ def main(argv=None):
     s = sub.add_parser("preflight", help="list failure points for a recipe before it runs (exit 4 if refused)")
     s.add_argument("--recipe", required=True); s.set_defaults(f=cmd_preflight)
     s = sub.add_parser("guard", help="run a heavy command under preflight and the resource guard: perfctl guard --memory-gb N --device gpu|cpu [--vram-gb V] -- cmd ...")
-    s.add_argument("--memory-gb", type=float); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
-    s.add_argument("--device", choices=["gpu", "tpu", "cpu"]); s.add_argument("--vram-gb", type=float); s.add_argument("--disk-gb", type=float)
+    s.add_argument("--memory-gb", type=_memory_gb); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
+    s.add_argument("--device", choices=["gpu", "tpu", "cpu"]); s.add_argument("--vram-gb", type=_memory_gb); s.add_argument("--disk-gb", type=float)
     s.add_argument("--port", type=int, action="append"); s.add_argument("--pass-env", action="append", metavar="NAME", help="a variable of this shell the job needs, such as HF_TOKEN")
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_guard)
     s = sub.add_parser("profile", help="run a profiler under the guard and register its output: perfctl profile --iteration N --phase before|after --tool py-spy --recipe .perf/recipes/main.json")
@@ -4342,8 +4368,8 @@ def main(argv=None):
                                                     "jax-profiler", "torch-xla-metrics", "trtexec", "tflite-benchmark"])
     s.add_argument("--out", help="file the profiler writes; with --out the command after -- runs the profiler itself (a tool perfctl does not wrap, or py-spy inside a container)")
     s.add_argument("--rate", type=int, default=100, help="py-spy samples per second")
-    s.add_argument("--memory-gb", type=float); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
-    s.add_argument("--device", choices=["gpu", "tpu", "edge", "cpu"]); s.add_argument("--vram-gb", type=float)
+    s.add_argument("--memory-gb", type=_memory_gb); s.add_argument("--cpus", type=int); s.add_argument("--timeout", type=float)
+    s.add_argument("--device", choices=["gpu", "tpu", "edge", "cpu"]); s.add_argument("--vram-gb", type=_memory_gb)
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_profile)
     s = sub.add_parser("breakdown", help="write .perf/breakdowns/NNN.json from the registered profile of an iteration")
     s.add_argument("--iteration", type=int, required=True); s.add_argument("--phase", choices=["before", "after"], default="before")
@@ -4362,14 +4388,14 @@ def main(argv=None):
     s.add_argument("title", help="the goal in a few words"); s.add_argument("--run", required=True, help="the command to make faster, from the project's root")
     s.add_argument("--output", help="result file that must stay the same, or - for what the command prints")
     s.add_argument("--guide", metavar="ID", help="print this scenario card with the answer; without it the nearest one is printed")
-    s.add_argument("--compare", choices=outputs.KINDS, help="default exact"); s.add_argument("--rtol", type=float, help="with --compare json: allowed relative difference")
+    s.add_argument("--compare", choices=outputs.KINDS, help="default exact"); s.add_argument("--rtol", type=float, help="with --compare text or json: allowed relative difference")
     s.add_argument("--system", action="store_true", help="what you change is a system that is reached only through commands (a cluster, a service, a remote machine), not files here")
     s.add_argument("--changes-with", metavar="COMMAND", help="with --system: the first words of the command that changes the system, so that no change goes without a check")
     s.add_argument("--metric", help="field the command prints as JSON lines, one per trial (default: perfctl times the command)")
     s.add_argument("--better", choices=["lower", "higher"], help="default: lower, or higher for a metric whose name says that it is a rate, such as tokens_per_s"); s.add_argument("--unit")
     s.add_argument("--target", type=float); s.add_argument("--ratio", type=float, help="target as a share of today's value (default 0.5)")
     s.add_argument("--guard", action="append", metavar="NAME=KIND:LIMIT", help="another printed field that must hold, such as errors=max:0")
-    s.add_argument("--device", choices=["gpu", "tpu", "cpu"]); s.add_argument("--memory-gb", type=float); s.add_argument("--vram-gb", type=float)
+    s.add_argument("--device", choices=["gpu", "tpu", "cpu"]); s.add_argument("--memory-gb", type=_memory_gb); s.add_argument("--vram-gb", type=_memory_gb)
     s.add_argument("--port", type=int, action="append"); s.add_argument("--timeout", type=float, default=1800); s.add_argument("--cwd", help=argparse.SUPPRESS); s.add_argument("--keep", action="append", metavar="WORK", help="work the program must go on doing, in the user's words; repeat for more")
     s.add_argument("--pass-env", action="append", metavar="NAME", help="a variable of this shell the program needs, such as DATABASE_URL or HF_TOKEN; its value is not stored"); s.set_defaults(f=cmd_start)
     s = sub.add_parser("check", help="light mission: time the program as it is now, compare its answer, keep it or put the best version back")
@@ -4427,6 +4453,7 @@ def main(argv=None):
     s.add_argument("--from-record", action="store_true", help=argparse.SUPPRESS); s.set_defaults(f=cmd_close)
     s = sub.add_parser("finish", help="after /perf: run the original and the changed versions of the program in turn, compare their answers, keep the best and write the report")
     s.add_argument("did", nargs="?", metavar="WHAT AND WHY", help="what you changed and why it helps, in one line"); s.add_argument("--run", help="the command to make faster (default: the one that ran on most versions)")
+    s.add_argument("--device", choices=["gpu", "tpu", "cpu"], help="device used by the program for both versions, as for start (default: from inventory)")
     s.add_argument("--output", help="the result file that must stay the same, or - for what the command prints (default)"); s.add_argument("--compare", choices=outputs.KINDS); s.add_argument("--rtol", type=float)
     s.add_argument("--less", metavar="none", help="none: no work is skipped, shortened, sampled or stored; it goes on record as your statement"); s.add_argument("--build", help="command that rebuilds a compiled program, or none")
     s.add_argument("--metric", help="field that the command prints as JSON (default: perfctl times the command)"); s.add_argument("--unit"); s.add_argument("--better", choices=["lower", "higher"])
@@ -4465,7 +4492,7 @@ def main(argv=None):
                         "number of compilations or --frame aten:: for ops that fell back to the CPU")
     s.set_defaults(f=cmd_mechanism)
     s = sub.add_parser("session", help="start Claude Code inside one memory-capped cgroup: perfctl session -- claude ...")
-    s.add_argument("--memory-gb", type=float, help="lower the cap below the safe budget")
+    s.add_argument("--memory-gb", type=_memory_gb, help="lower the cap below the safe budget")
     s.add_argument("cmd_args", nargs=argparse.REMAINDER); s.set_defaults(f=cmd_session)
     s = sub.add_parser("approve-fallback", help="HUMAN ONLY: allow running on CPU although a GPU is present but unusable")
     s.add_argument("--to", choices=["cpu"], default="cpu"); s.add_argument("--by", required=True); s.add_argument("--reason", required=True)

@@ -130,11 +130,12 @@ class ProvenanceTest(unittest.TestCase):
     def test_what_differs(self):
         p = self.judged()
         a = self.record(p)
+        a["software"]["packages"] = {"numpy": "2.0.0"}
         b = json.loads(json.dumps(a))
         b["software"]["packages"]["torch"] = "2.9.0"
         b["project"]["commit"] = "other"
         self.assertEqual(provenance.differences(a, a), [])
-        self.assertEqual(provenance.differences(a, b), ["software.packages.torch: None and 2.9.0"] if a["software"]["packages"] else provenance.differences(a, b))
+        self.assertEqual(provenance.differences(a, b), ["software.packages.torch: None and 2.9.0"])
         with mock.patch.object(provenance, "read", side_effect=[a, b]):
             import perfctl as engine
             run = {"device": "cpu", "machine": {"exclusive": False, "why": "no lock was possible"}}
