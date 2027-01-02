@@ -526,7 +526,7 @@ def changes(d: Path, rows: list[dict]) -> list[dict]:
 def section(d: Path, rows: list[dict]) -> list[str]:
     """Bottlenecks with their sizes, the order, the reason for each change and what was left."""
     todo = changes(d, rows)
-    L = ["## What was slow, and why each change was made", "", "The sizes are what the commands printed; parts may overlap. The reasons are Claude's own words from before the change. Code compares them by name with what was measured, and says below each which of its figures a command had printed. No figure from them is used for a size, a gain or a verdict.", ""]
+    L = ["## What was slow, and why each change was made", "", "The sizes are what the commands printed; parts may overlap. The reasons are the agent's own words from before the change. Code compares them by name with what was measured, and says below each which of its figures a command had printed. No figure from them is used for a size, a gain or a verdict.", ""]
     if not todo:
         got, by = _sized(rows, len(rows), 0)
         return L + (_table(got, by, d) if got else ["AIPERF recognised no sizes of parts in what was printed.", ""])
@@ -541,11 +541,11 @@ def section(d: Path, rows: list[dict]) -> list[str]:
             when = ", given when it was asked for" if any(w.get("asked") for w in x["why"]) else f", given before change {x['before']}, where it names this file" if x.get("before") else ""
             L += [f"Reason{when}:", "", *_quote(x["text"]), "", *figures.note(_together(todo[x["before"] - 1]["why"] if x.get("before") else x["why"]))]
         elif words := next((w["words"] for w in x["why"] if w.get("words")), None):
-            L += ["**Reason: missing.** Claude wrote this before it, which names no cause and no size:", "", *_quote(words), "", *figures.note(_together(x["why"]))]
+            L += ["**Reason: missing.** The agent wrote this before it, which names no cause and no size:", "", *_quote(words), "", *figures.note(_together(x["why"]))]
         elif x.get("new"):
             L += ["It only adds files, so no reason was asked for.", ""]
         else:
-            L += ["**Reason: missing.** " + ("Claude's words could not be read." if any(w.get("unread") for w in x["why"]) or not x["why"] else "Claude gave none before the change."), ""]
+            L += ["**Reason: missing.** " + ("The agent's words could not be read." if any(w.get("unread") for w in x["why"]) or not x["why"] else "The agent gave none before the change."), ""]
         hit = [k for k, p in enumerate(have) if x["text"] and _named(p["name"], x["text"])]
         if not have:
             L.append("- Order: AIPERF recognised no size of a part in what was printed before it, so the record cannot show whether this was the largest.")
@@ -561,7 +561,7 @@ def section(d: Path, rows: list[dict]) -> list[str]:
     everything = {p["name"]: p for r in rows for p in r.get("parts") or []}
     left = order([p for p in everything.values() if p["name"] not in named], _whole(rows, len(rows)))
     if left:
-        L += ["### Measured and not named as the reason for any change", "", ", ".join(f"{p['name']} {_size(p)}" for p in left[:10]) + ". Why they were left stands only in Claude's words, if anywhere.", ""]
+        L += ["### Measured and not named as the reason for any change", "", ", ".join(f"{p['name']} {_size(p)}" for p in left[:10]) + ". Why they were left stands only in the agent's words, if anywhere.", ""]
     return L
 
 
@@ -699,7 +699,7 @@ def six(m: Mission, d: Path, rows: list[dict]) -> list[str]:
     small = [r for r in kept if r["gain_pct"] < 10]
     L.append("- **Small gains added up**: " + (f"{len(kept)} change{'' if len(kept) == 1 else 's'} made it better ({', '.join('%+.1f%%' % r['gain_pct'] for r in kept[:12])}), {len(small)} of them by less than 10%" + (f"; but the last number is {times:.3g} times as good as the first, because a change that did not help was still in place." if worse else f"; together {times:.3g} times." if times else ".") if kept else "no change was shown to make it better."))
     got = read_json(d / "sources.json") or []
-    L.append("- **Current sources**: " + (f"{'; '.join(_cell(x['what'], 160) + ' (' + (x['at'] or 'day not known') + ')' for x in got[:8])}." if got else "no page was opened, so anything that was said about what a version of hardware or a library does comes from Claude's training."))
+    L.append("- **Current sources**: " + (f"{'; '.join(_cell(x['what'], 160) + ' (' + (x['at'] or 'day not known') + ')' for x in got[:8])}." if got else "no page was opened, so anything that was said about what a version of hardware or a library does comes from the agent's training."))
     return L + [""]
 
 
@@ -884,7 +884,7 @@ def sure(m: Mission, d: Path) -> tuple[str, str, str]:
         if doubt := read_json(d / "start-doubt.json"):
             start += f". **Doubt**: {doubt}"
         if ended := read_json(d / "end-run.json"):
-            start += f". Claude ran its last version as `{short(ended, 300)}`: what only that sets (another interpreter, a variable, an environment) is not in this number"
+            start += f". The agent ran its last version as `{short(ended, 300)}`: what only that sets (another interpreter, a variable, an environment) is not in this number"
         one = next((v["outcome"]["before"] for v in found if v.get("outcome")), None)
         noise = f"{one['n']} runs of the original lay between {num(one['min'])} and {num(one['max'])}, the median was {num(one['median'])}" if one else "not known, no pair of versions was timed"
         checks = [g for v in found for g in v.get("guards") or []]
@@ -907,7 +907,7 @@ def sure(m: Mission, d: Path) -> tuple[str, str, str]:
 
 def account(d: Path) -> list[str]:
     text = read_json(d / "last-words.json")
-    return ["## What Claude told the user at the end", "", "Its own words. The numbers of the record are in the sections above.", "", *_quote(text), "", *figures.note(_figures(d, text).get("figures"))] if isinstance(text, str) and text else []
+    return ["## What the agent told the user at the end", "", "Its own words. The numbers of the record are in the sections above.", "", *_quote(text), "", *figures.note(_figures(d, text).get("figures"))] if isinstance(text, str) and text else []
 
 
 # ---- once more

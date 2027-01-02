@@ -167,7 +167,7 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
         else_told("split", "AIPERF recognised no sizes of parts in what was printed before the first change")
         same = out["split"]["state"]
         if same == "stated" and any(x["text"] for x in todo):
-            put("ranking", "stated", "in Claude's words for the split and the changes; code could not compare it with a measurement", by="claude")
+            put("ranking", "stated", "in the agent's words for the split and the changes; code could not compare it with a measurement", by="claude")
         else:
             put("ranking", "missing" if same in ("missing", "stated") else same, "AIPERF recognised no measured split to rank" if same in ("missing", "stated") else "no split: " + out["split"]["reason"])
     told = _told(d, "layers")
@@ -209,9 +209,9 @@ def evaluate(m: Mission, session: str | None = None) -> dict:
     seen, words = read_json(d / "sources.json") or [], str(read_json(d / "last-words.json") or "")
     claim = proof.needs_a_source(d, words)
     if seen or claim or _told(d, "sources"):
-        put("sources", "done", opened=seen) if seen else else_told("sources", f"no page was opened for what Claude said about a version: {claim}")
+        put("sources", "done", opened=seen) if seen else else_told("sources", f"no page was opened for what the agent said about a version: {claim}")
     else:
-        put("sources", "not_applicable", "no page was opened, and AIPERF recognised no sentence of Claude about what a version does")
+        put("sources", "not_applicable", "no page was opened, and AIPERF recognised no sentence of the agent about what a version does")
     lost = read_jsonl(d / "trouble.jsonl") if (d / "trouble.jsonl").is_file() else []
     put("record", "missing" if lost else "done", f"AIPERF could not write down everything: {lost[-1]['where']}: {lost[-1]['what']}"[:400] if lost else None, report=str(m.root / "reports" / "report.md"), log=str(d / "log.jsonl"))
     again, needs = proof.again(m, d, rows)

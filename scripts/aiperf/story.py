@@ -172,7 +172,7 @@ def _version(m: Mission, v: dict, until: float, timed: list, unit: str) -> dict:
     if v.get("verdict") == "reject" and not v.get("light"):
         L.append(_undone(v).replace("**", "") + ".")
     if v.get("doubts"):
-        L.append(f"Doubt: {'; '.join(v['doubts'])}. Claude's reason, not checked: {v.get('because')}.")
+        L.append(f"Doubt: {'; '.join(v['doubts'])}. The agent's reason, not checked: {v.get('because')}.")
     return {"version": n, "change": change, "verdict": v.get("verdict"), "before": (o.get("before") or {}).get("median"), "after": (o.get("after") or {}).get("median"),
             "gain_pct": o.get("gain_pct"), "lines": L}
 
@@ -195,7 +195,7 @@ def _helped(step: dict, commands: list, named: list, guides: list, agents: list,
     here = lambda rows, key="at": [r for r in rows if r[key] is not None and a < r[key] <= b]  # noqa: E731
     L = []
     for g in here(guides):
-        L.append(f"Guide {'printed by perfctl' if g['shown'] else 'opened by Claude'}: {g['guide']}.")
+        L.append(f"Guide {'printed by perfctl' if g['shown'] else 'opened by the agent'}: {g['guide']}.")
     for s in dict.fromkeys(s["skill"] for s in here(skills)):
         L.append(f"Skill opened: {s}.")
     for x in here(agents):
@@ -203,22 +203,22 @@ def _helped(step: dict, commands: list, named: list, guides: list, agents: list,
         got = {True: "it answered", False: "it ended without an answer", None: "no answer is on record"}[x["answered"]]
         L.append(f"Agent {x['agent']}" + (f" (\"{x['task']}\")" if x.get("task") else "") + f": {got}{cost}." + (f" It starts with {_n(len(x['loaded']), 'skill')}: {', '.join(x['loaded'])}." if x["loaded"] else ""))
     for x in here(named):
-        L.append(f"perfctl named the specialist {x['agent']} as the next step ({x['because']}): Claude {'called it' if x['called'] else 'did not call it'}.")
+        L.append(f"perfctl named the specialist {x['agent']} as the next step ({x['because']}): the agent {'called it' if x['called'] else 'did not call it'}.")
     back: dict = {}
     for c in here(commands, "to"):
         if c["said"]:
             back.setdefault((c["command"], _first(c["said"])), []).append(c)
-    L += [f"`perfctl {k}` sent Claude back{f' {len(v)} times' if len(v) > 1 else ''}: {why}." for (k, why), v in back.items()]
+    L += [f"`perfctl {k}` sent the agent back{f' {len(v)} times' if len(v) > 1 else ''}: {why}." for (k, why), v in back.items()]
     stop: dict = {}
     for r in here(refused):
         stop[r["what"]] = stop.get(r["what"], 0) + 1
     L += [f"A hook {what}{f' {k} times' if k > 1 else ''} (see .perf/audit.jsonl)." for what, k in stop.items()]
     if here(reminders):
-        L.append(f"Hooks reminded Claude {_n(len(here(reminders)), 'time')} of what the record lacked.")
+        L.append(f"Hooks reminded the agent {_n(len(here(reminders)), 'time')} of what the record lacked.")
     return L
 
 
-HOOKED = {"PostToolUse": "sent back a mission file with faults", "Stop": "asked Claude to go on instead of ending its turn",
+HOOKED = {"PostToolUse": "sent back a mission file with faults", "Stop": "asked the agent to go on instead of ending its turn",
           "SubagentStop": "sent an agent back for its answer"}
 
 
@@ -260,7 +260,7 @@ def _concerns(m: Mission, mi: dict, doc: dict, verdicts: list, last: float, now:
         idle = f"; nothing happened for {_span(now - last)}" if now - last > OPEN_TOO_LONG else ""
         out.append(f"The mission was never closed{idle}: its result is not final." if idle else "The mission is still open: its result is not final.")
     if not mi.get("confirmed_by_user"):
-        out.append("Nobody confirmed the goal: it is Claude's reading of the request, and the work went on with it." if mi.get("provisional") else "Nobody confirmed the goal as it stands.")
+        out.append("Nobody confirmed the goal: it is the agent's reading of the request, and the work went on with it." if mi.get("provisional") else "Nobody confirmed the goal as it stands.")
     if not m.baseline():
         own = nudge.readings(m)
         out.append("Nothing was measured, so there is no before and after." + (f" What the system printed itself: {own}." if own else ""))
@@ -399,7 +399,7 @@ def no_mission(doc: dict | None) -> str:
     if doc["status"] == "declined":
         return f"The user wants no record of the work in {doc['project']} (`perfctl decline`), so there is no story to tell. `perfctl start` opens a record at any time.\n"
     u, c = doc["used"], doc["cost"]
-    L = [f"# No mission was opened in {doc['project']}", "", "- **Result:** nothing was measured, compared or judged by perfctl. Any gain that was named is Claude's own number."
+    L = [f"# No mission was opened in {doc['project']}", "", "- **Result:** nothing was measured, compared or judged by perfctl. Any gain that was named is the agent's own number."
          + (f" What the system printed itself: {doc['printed']}." if doc["printed"] else ""),
          f"- **Commands:** {_n(doc['commands_outside'], 'command')} ran after /perf. When, what and the end of what they said: .perf/{nudge.LOG}."]
     if doc["models"]:
@@ -468,7 +468,7 @@ def markdown(doc: dict) -> str:
          f"- **Cost:** {_paid(doc['cost'])}." + (f" Model: {', '.join(doc['models'])}." if doc["models"] else ""), *_money(doc),
          f"- **What AIPERF used:** agents: {', '.join(dict.fromkeys(asked)) or 'none'}; skills opened: "
          + ("not known" if used["skills"] is None else ", ".join(used["skills"]) or "none") + f"; guides: {', '.join(used['guides']) or 'none'}.",
-         f"- **Where it held Claude up:** perfctl sent it back {_n(held['sent_back_by_perfctl'], 'time')}, hooks blocked {_n(held['blocked_by_hooks'], 'call')} "
+         f"- **Where it held the agent up:** perfctl sent it back {_n(held['sent_back_by_perfctl'], 'time')}, hooks blocked {_n(held['blocked_by_hooks'], 'call')} "
          f"and sent it back {_n(held['sent_back_by_hooks'], 'time')}.", ""]
     if doc["concerns"]:
         L += ["## Know this first", ""] + [f"- {c}" for c in doc["concerns"]] + [""]
@@ -566,16 +566,16 @@ def table(doc: dict) -> str:
         named = [x for r in rows for x in r["used"].get("named") or []]
         known = [r for r in rows if r["used"]["skills"] is not None]
         L += ["", "## How AIPERF was used", "", f"- An agent was called in {sum(bool(r['used']['agents']) for r in rows)} of {n}: {_tally(a['agent'] for r in rows for a in r['used']['agents'])}.",
-              f"- perfctl named a specialist {_n(len(named), 'time')}, and Claude called it {_n(sum(x['called'] for x in named), 'time')}.",
+              f"- perfctl named a specialist {_n(len(named), 'time')}, and the agent called it {_n(sum(x['called'] for x in named), 'time')}.",
               f"- A skill was opened in {sum(bool(r['used']['skills']) for r in known)} of {len(known)} where this is known: {_tally(s for r in known for s in r['used']['skills'])}.",
               f"- A guide was read or printed in {sum(bool(r['used']['guides']) for r in rows)} of {n}: {_tally(g for r in rows for g in r['used']['guides'])}.",
-              f"- perfctl sent Claude back {_n(sum(r['held_up']['sent_back_by_perfctl'] for r in rows), 'time')}; hooks blocked {_n(sum(r['held_up']['blocked_by_hooks'] for r in rows), 'call')}."]
+              f"- perfctl sent the agent back {_n(sum(r['held_up']['sent_back_by_perfctl'] for r in rows), 'time')}; hooks blocked {_n(sum(r['held_up']['blocked_by_hooks'] for r in rows), 'call')}."]
         often = _most_often(rows)
-        L += ["", "## What sent Claude back most often", "", *often, "", "Each time costs a model call that reads the whole conversation again. `/perf-improve` can start from this list."] if often else []
+        L += ["", "## What sent the agent back most often", "", *often, "", "Each time costs a model call that reads the whole conversation again. `/perf-improve` can start from this list."] if often else []
     else:
         L = ["No mission was found below these folders."]
     if doc["without_a_mission"]:
-        L += ["", "## Work without a record", "", "Claude worked here after /perf and opened no mission, so nothing was measured or judged:", ""]
+        L += ["", "## Work without a record", "", "The agent worked here after /perf and opened no mission, so nothing was measured or judged:", ""]
         L += [f"- {x['where']}: {_n(x['commands_outside'], 'command')}" + (f", {_span(x['cost']['seconds'])}, {_count(x['cost']['tokens_read'])} tokens read, {_count(x['cost']['tokens_written'])} written" if x["models"] else ", cost not known") + "."
               for x in doc["without_a_mission"]]
     if doc["declined"]:

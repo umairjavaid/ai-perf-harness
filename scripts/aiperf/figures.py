@@ -237,7 +237,7 @@ def note(found: dict | None) -> list[str]:
     if found.get("no_unit"):
         L.append("Printed, but not seen with this unit: " + "; ".join(f"{says} (`{clean(cmd)[:120]}`)" for says, cmd in list(found["no_unit"].items())[:6]) + ".")
     if found.get("not_measured"):
-        L.append(f"**Not backed by a measurement**: {', '.join(found['not_measured'][:20])}. No command that AIPERF saw printed this, so it is Claude's own calculation or estimate.")
+        L.append(f"**Not backed by a measurement**: {', '.join(found['not_measured'][:20])}. No command that AIPERF saw printed this, so it is the agent's own calculation or estimate.")
     return [" ".join(L), ""]
 
 

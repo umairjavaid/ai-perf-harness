@@ -69,8 +69,8 @@ def tell(m: Mission, session: str | None, text: str) -> str | None:
     if status in (None, "done", "stopped") and not seen.get("had_one"):
         if seen["alone"] < FROM:
             return None
-        line = (f"AIPERF: this session added nothing to the record. The last mission here is closed; its report is {m.root / 'reports' / 'report.md'}. Any gain named above that is not in it is Claude's own number." if status else
-                f"AIPERF: no record. No mission was opened, so nothing here was measured or compared by perfctl, and any gain named above is Claude's own number. "
+        line = (f"AIPERF: this session added nothing to the record. The last mission here is closed; its report is {m.root / 'reports' / 'report.md'}. Any gain named above that is not in it is the agent's own number." if status else
+                f"AIPERF: no record. No mission was opened, so nothing here was measured or compared by perfctl, and any gain named above is the agent's own number. "
                 f"The commands are listed in .perf/{nudge.LOG}.")
         said = nudge.readings(m) if not status else None
         line += f" What the system printed itself: {said}." if said else ""
@@ -89,9 +89,9 @@ def tell(m: Mission, session: str | None, text: str) -> str | None:
         gain = f"{real:.3g} times better than the original" if real and kept else "no version was kept"
         line = (f"AIPERF record{'' if status in ('done', 'stopped') else ' (still open, not closed)'}: {gain}; {len(led)} version{'' if len(led) == 1 else 's'} checked, {kept} kept. "
                 f"Report: {m.root / 'reports' / 'report.md'}")
-        line += "\nThe goal was never confirmed, so it is Claude's reading of your request." if m.mission().get("provisional") else ""
+        line += "\nThe goal was never confirmed, so it is the agent's reading of your request." if m.mission().get("provisional") else ""
         high = too_high(m, text)
-        line += f"\nClaude's message says {high:.3g} times; the recorded number counts." if high else ""
+        line += f"\nThe agent's message says {high:.3g} times; the recorded number counts." if high else ""
         there = light.still_there(m)
         line += f"\nNot kept, and not shown to be undone: {'; '.join(x['change'][:80] for x in there)}." if there else ""
     bad = changed(m)

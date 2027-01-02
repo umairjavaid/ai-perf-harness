@@ -5,8 +5,8 @@ Written from spec/takeaways.json with `python3 scripts/perfctl.py takeaways --ma
 | Word | Meaning |
 | --- | --- |
 | ensured | Looked for in every job where it applies. The record shows it, or says that it is missing or why it does not apply |
-| shown | Code brings it to Claude when the largest measured part, the machine or a tool's output points there, at most four at a time and three times in a job. The record says what became of each |
-| known | Only in a guide or a role. Claude has to open it |
+| shown | Code brings it to the agent when the largest measured part, the machine or a tool's output points there, at most four at a time and three times in a job. The record says what became of each |
+| known | Only in a guide or a role. The agent has to open it |
 | left out | Nothing to do in one job; the reason stands beside it |
 
 Of the 163 takeaways of the 20 chapters, 40 are ensured, 118 shown, 0 only known and 5 left out. Before D-041 it was 21 ensured, none shown, 136 only known and 6 nowhere. Of the 180 tips of the appendix, 23 are ensured, 152 shown, 1 only known and 4 left out.

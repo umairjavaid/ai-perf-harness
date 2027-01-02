@@ -137,7 +137,7 @@ def off_start(d: Path, cmd: str, seconds: float) -> str | None:
     took = [r["ms"] / 1000 for r in rows(d) if r["key"] == key(cmd) and not r["version"] and not r["changes"] and r.get("ms")]
     if not took or min(took) - seconds < 0.5 or min(took) < (1.5 if min(took) - seconds >= 1 else 2) * seconds:
         return None
-    return (f"the original took {seconds:.3g} s in this comparison, but {min(took):.3g} s when Claude first ran it. So the gain since the first run may be larger than the one stated here: a part of the change may lie outside the project's files "
+    return (f"the original took {seconds:.3g} s in this comparison, but {min(took):.3g} s when the agent first ran it. So the gain since the first run may be larger than the one stated here: a part of the change may lie outside the project's files "
             "(an installed package, a cache, a setting of the machine), where perfctl cannot put the original back")
 
 
@@ -1340,7 +1340,7 @@ def disagrees(m: Mission, d: Path, times: float | None, cmd: str | None) -> str 
     kind_, size = fields._size(max(x, y), what, ((a.get("values") or {}).get(what) or {}).get("unit"))
     if max(own, times) <= (2 if kind_ == "time" and size < 0.5 else 4 / 3) * min(own, times):  # single runs of a fraction of a second vary more
         return None
-    return f"Claude's own runs of `{proof.short(a['key'], 160)}` went from {x:.4g} to {y:.4g} ({what}), {own:.3g} times, and the comparison in turn found {times:.3g} times. They differ by more than a third" + (": the program varies or its own runs had other conditions. The comparison in turn is the better evidence, and the size of the gain is less sure" if min(own, times) > 1.05 else ", so do not take either as proven")
+    return f"The agent's own runs of `{proof.short(a['key'], 160)}` went from {x:.4g} to {y:.4g} ({what}), {own:.3g} times, and the comparison in turn found {times:.3g} times. They differ by more than a third" + (": the program varies or its own runs had other conditions. The comparison in turn is the better evidence, and the size of the gain is less sure" if min(own, times) > 1.05 else ", so do not take either as proven")
 
 
 def judged(d: Path, cmd: str | None) -> list[int]:
@@ -1649,7 +1649,7 @@ def enter(m: Mission, session: str | None) -> list[dict]:
         if _taken_back(changes[i], p, lower):
             res.update(taken_back=True, reason=f"{res['reason']}. The system took the change back itself")
         todo.append(((0, i), (0, i + 1), res, [changes[i]["cmd"]]))
-    ran = f"Claude's own runs of `{proof.short(_same_command(d, metric) or '', 200)}` printed" + f". The versions were not run in turn{': ' + alone['why'] if alone.get('why') else ''}, and their answers were not compared" if alone else ""
+    ran = f"the agent's own runs of `{proof.short(_same_command(d, metric) or '', 200)}` printed" + f". The versions were not run in turn{': ' + alone['why'] if alone.get('why') else ''}, and their answers were not compared" if alone else ""
     for a, b in zip(got, got[1:]):
         between = [i for i in own if a[0][1] <= i < b[0][1]]
         if between and _did(d, a[0], b[0], set(own)):  # one of these changes measured itself: the rest of the way cannot be set against the command's own numbers
@@ -1795,7 +1795,7 @@ def settle(m: Mission, session: str | None, words: str) -> Path:
     last = now[-1] if now else base and base["median"]  # where it stands at the end, not the best number on the way
     met = bool(base and last is not None and slo.get("target") is not None and not _program(d) and (last <= slo["target"] if base["direction"] == "lower" else last >= slo["target"]))
     said = " ".join(likely(words).split())[:600]
-    raw["stopped_because"] = ("the target is met" if met and changed else "the work ended" if changed else "nothing was changed") + (f". Claude's last words{' (the start; all of them are below)' if len(words) > 600 and flags.on('proof') else ''}: {said}" if said else "")
+    raw["stopped_because"] = ("the target is met" if met and changed else "the work ended" if changed else "nothing was changed") + (f". The agent's last words{' (the start; all of them are below)' if len(words) > 600 and flags.on('proof') else ''}: {said}" if said else "")
     write_json(d / "closed.json", {"at": now_iso()})
     m.set_status(raw, "done" if met and changed else "stopped")
     if flags.on("proof"):
@@ -2155,8 +2155,8 @@ def stop(m: Mission, session: str | None, text: str, again: bool, transcript: st
     line = "AIPERF record: " + ("nothing was changed" if not all_ else f"{all_} change{'' if all_ == 1 else 's'}, {sum(r['verdict'] == 'accept' for r in led)} made it better"
                                 + (f", {all_ - judged_} not judged" if all_ > judged_ else ""))
     line += (f"; {slo.get('outcome_metric')} is {real:.3g} times better than at the start, as {'its own runs' if (d / 'as-printed.json').exists() else 'the system'} printed it" if abs(real - 1) >= 0.02 else f"; {slo.get('outcome_metric')} is about as it was at the start") if real else ""
-    line += f". Claude's message says {high:.3g} times; the recorded number counts" if high else ""
-    line += f". Claude's message gives {loose} for it, which no command printed" if loose else ""
+    line += f". The agent's message says {high:.3g} times; the recorded number counts" if high else ""
+    line += f". The agent's message gives {loose} for it, which no command printed" if loose else ""
     line += f". Attention: {doubt}" if (doubt := perhaps_a_gpu_program(d)) else ""
     return None, line + f". Report: {path}"
 

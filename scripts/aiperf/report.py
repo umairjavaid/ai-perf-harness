@@ -80,7 +80,7 @@ def _versions(m: Mission, unit: str) -> list:
             how = "dropped, but NOT shown to be undone where it was made: it may still be active"
         elif n in undone:
             r = undone[n]
-            how = f"dropped, and undone with `{r['by']}`; measured again after it: {_fmt(r['measured'], unit)}" + ("" if r["shown"] else ", which was about the same with the change, so that it is gone is Claude's word")
+            how = f"dropped, and undone with `{r['by']}`; measured again after it: {_fmt(r['measured'], unit)}" + ("" if r["shown"] else ", which was about the same with the change, so that it is gone is the agent's word")
         o = v.get("outcome") or {}
         L += [f"### {v.get('iteration')}. {v.get('change')}", "", f"- Decision: {how}: {v.get('reason')}"]
         rows = {k: [f"{x['part']} (time not known)" if x["share"] is None else f"{x['part']} {_fmt(x['time'], unit) if x.get('time') is not None else ''} ({x['share']:.0%})".replace("  ", " ") for x in v.get(k) or []] for k in ("measured", "worked_out", "claimed")}
@@ -90,18 +90,18 @@ def _versions(m: Mission, unit: str) -> list:
             L.append(f"- Worked out from the timing of the version before: {', '.join(rows['worked_out'])}")
         rows["claimed"] = [] if (v.get("order") or {}).get("whole") else rows["claimed"]
         if rows["claimed"]:
-            L.append(f"- Claimed by Claude, not measured: {', '.join(rows['claimed'])}")
+            L.append(f"- Claimed by the agent, not measured: {', '.join(rows['claimed'])}")
         L += _order(v, bool(m.raw().get("trace")))
         if o:
             runs = lambda s: f"{_fmt(s['median'], unit)} ({s['n']} runs, {_fmt(s['min'])} to {_fmt(s['max'])})"  # noqa: E731
             L.append(f"- Before: {runs(o['before'])}. After: {runs(o['after'])}. {o['gain_pct']:+.1f}%")
         L += [f"- Check {g['name']}: {g.get('check')} ({'held' if g.get('held') else 'BROKEN'})" for g in v.get("guards") or []]
         if v.get("doubts"):
-            L.append(f"- Doubt: {'; '.join(v['doubts'])}. Claude's reason, not checked: {v.get('because')}")
+            L.append(f"- Doubt: {'; '.join(v['doubts'])}. The agent's reason, not checked: {v.get('because')}")
         L += [f"- Not measured alone: {x}" for x in v.get("disturbed") or []]
         if v.get("work_kept"):
             kept = "; ".join(v["work_kept"])
-            L.append(f"- Work that has to stay{'' if 'nobody stated' in kept else ', still done as Claude stated'}: {kept}")
+            L.append(f"- Work that has to stay{'' if 'nobody stated' in kept else ', still done as the agent stated'}: {kept}")
         if v.get("applied"):
             L.append(f"- Commands that made it: {'; '.join(f'`{x}`' for x in v['applied'])}")
         if v.get("beside"):
@@ -167,7 +167,7 @@ def build(m: Mission) -> str:
     else:
         L.append("- No baseline was set, so there is no before and after to report.")
     if mi.get("mode") == "light" and not mi.get("confirmed_by_user") and not mi.get("confirmation_stale"):
-        L.append("- **Goal never confirmed**: the user did not confirm this goal, so it is Claude's reading of the request. To confirm it: `perfctl confirm-slo --by <name>`.")
+        L.append("- **Goal never confirmed**: the user did not confirm this goal, so it is the agent's reading of the request. To confirm it: `perfctl confirm-slo --by <name>`.")
     if mi.get("mode") == "light" and mi.get("confirmed_by_user"):
         L.append(f"- **Goal**: {light.confirmed(m).split(';')[0]}.")
     if first and (gpu := (read_json(Path(first.get("source_run") or m.root / "none"), {}) or {}).get("without_the_gpu")):
@@ -195,9 +195,9 @@ def build(m: Mission) -> str:
         L.append(f"- **What the answer check covers**: perfctl compared no answers itself. It read {', '.join(f'`{x}`' for x in fields) or 'no field'} from what the measuring command prints, so the check is as good as that command. A count of finished items shows that it ran, not that what it gives is right.")
     said = (read_json(m.root / "trace" / str(mi["trace"]) / "lines.json") or {}).get("next") if mi.get("trace") else None
     if said and mi.get("mode") == "light":
-        L.append(f"- **What is left**, in Claude's words: {' '.join(said['text'].split())[:600]}")
+        L.append(f"- **What is left**, in the agent's words: {' '.join(said['text'].split())[:600]}")
     elif mi.get("mode") == "light" and mi.get("stopped_because"):
-        L.append(f"- **What is left**: {mi['stopped_because']}" + (". The reasons in brackets, and the limits named in them, are Claude's own words: perfctl did not check them" if " (" in mi["stopped_because"].replace(" (worked out", "").replace(" (claimed", "") else ""))
+        L.append(f"- **What is left**: {mi['stopped_because']}" + (". The reasons in brackets, and the limits named in them, are the agent's own words: perfctl did not check them" if " (" in mi["stopped_because"].replace(" (worked out", "").replace(" (claimed", "") else ""))
     loose = snapshot.not_covered(m).get("not_covered") if mi.get("mode") == "light" else None
     if mi.get("in_place") and mi["in_place"] != "best":
         L.append(f"- **In the project now**: {'the original program' if mi['in_place'] == 'original' else 'version ' + mi['in_place']}{', except what the next line names' if loose else ''}, chosen after the mission ended. "

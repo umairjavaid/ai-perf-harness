@@ -107,7 +107,7 @@ class SystemTest(Base):
         self.bash("./ctl info", "2 nodes")
         self.stop("The hardware cannot reach it.")
         self.assertEqual((self.m.status(), self.verdicts()), ("stopped", []))
-        self.assertIn("nothing was changed. Claude's last words: The hardware cannot reach it", self.m.raw()["stopped_because"])
+        self.assertIn("nothing was changed. The agent's last words: The hardware cannot reach it", self.m.raw()["stopped_because"])
 
     def test_a_gain_above_the_printed_one_is_sent_back_once_and_then_named(self):
         self.perf("p95 must be under 200 ms")

@@ -1341,7 +1341,7 @@ def cmd_confirm_slo(a, m: Mission):
         sys.exit("perfctl: no mission yet. Run `perfctl init` and fill mission.json first.")
     bad = [] if a.revoke else goal_problems(raw)
     if bad:
-        sys.exit("perfctl: refused: the goal cannot be measured as written: " + "; ".join(bad) + ". Claude can correct .perf/mission.json; then confirm again")
+        sys.exit("perfctl: refused: the goal cannot be measured as written: " + "; ".join(bad) + ". The agent can correct .perf/mission.json; then confirm again")
     slo = raw.get("slo") or {}
     if not slo.get("outcome_metric") or (slo.get("target") is None and slo.get("target_ratio_to_baseline") is None):
         sys.exit("perfctl: refused: a confirmed SLO needs slo.outcome_metric and slo.target (or slo.target_ratio_to_baseline)")
@@ -1388,7 +1388,7 @@ def cmd_pause(a, m: Mission):
     yours = [] if on else checks.at_resume(m)
     _switch(m, paused=on, paused_by=a.by, paused_at=now_iso())
     out("mission paused: the contract gate on edits is off until `perfctl resume`." if on else "mission resumed." + (
-        f" Changed during the pause, and from now on your change and not Claude's: {', '.join(yours)}. Have a look at them (git diff): they check the answer." if yours else ""), a.json)
+        f" Changed during the pause, and from now on your change and not the agent's: {', '.join(yours)}. Have a look at them (git diff): they check the answer." if yours else ""), a.json)
 
 
 def cmd_allow_live_load(a, m: Mission):
@@ -4038,7 +4038,7 @@ def cmd_finish(a, m: Mission):
     lower = a.better != "higher" and not (a.metric and not a.better and light.RATE.search(a.metric))
     target = fields.target(doc.get("wanted"), a.metric or "wall_seconds", a.unit or (None if a.metric else "s"), not lower)
     build = ["--build", a.build] if a.build else []
-    stated = "nobody stated it: only the compared answers show it" if a.at_stop or not a.less else "stated by Claude with --less none"
+    stated = "nobody stated it: only the compared answers show it" if a.at_stop or not a.less else "stated by the agent with --less none"
     write_json(d / "lent.json", {"back_to": last, "pid": os.getpid()})
     (d / "no-gpu.json").unlink(missing_ok=True)
     try:
@@ -4064,7 +4064,7 @@ def cmd_finish(a, m: Mission):
         for n in todo:
             trace.put(m, d, n, leave)
             files = ", ".join(trace.changed_up_to(d, n))
-            what = (f"in Claude's words: {a.did}" if n == todo[-1] and a.did and not a.at_stop and not proof._figures(d, a.did).get("figures", {}).get("not_measured") else f"the program as it was after change {n}" if n != todo[-1] else "the program at the end") + f" ({files})"
+            what = (f"in the agent's words: {a.did}" if n == todo[-1] and a.did and not a.at_stop and not proof._figures(d, a.did).get("figures", {}).get("not_measured") else f"the program as it was after change {n}" if n != todo[-1] else "the program at the end") + f" ({files})"
             for _ in range(4):  # an undecided pair goes on in the next call
                 _step(m, "check", what[:400], "--part", light.EVERYTHING, "--less", "none", "--from-record", "--untimed", "compared after the work; " + ("the commands that timed parts are listed in the report" if timed else "no part was timed"),
                       "--does", stated, "--because", "not asked: compared after the work", *build)
@@ -4414,7 +4414,7 @@ def main(argv=None):
     s.add_argument("--from", dest="copy", metavar="COPY", help="first bring in the change that was written in this copy (`perfctl copies`); --part is then the one it was made for")
     s.set_defaults(f=cmd_check)
     s = sub.add_parser("use", help="light mission, also after its end: put the best version, the original or version N into the project")
-    s.add_argument("version", metavar="best|original|N"); s.add_argument("--all", action="store_true", help="also files that no call of Claude's was seen to write")
+    s.add_argument("version", metavar="best|original|N"); s.add_argument("--all", action="store_true", help="also files that no call of the agent was seen to write")
     s.add_argument("--undid", action="append", metavar="COMMAND", help="the command that took back a change outside this folder that was not kept; measures once more")
     s.set_defaults(f=cmd_use)
     s = sub.add_parser("where", help="light mission: profile the program as it is now and list its largest parts")

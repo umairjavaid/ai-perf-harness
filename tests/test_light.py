@@ -629,7 +629,7 @@ class LightMissionTest(unittest.TestCase):
         self.assertEqual(s.run('check "another build" --part "whole program" --less none --does "app.py:load() loads them"', bare=True)["verdict"], "kept")
         text = (s.dir / ".perf/reports/report.md").read_text()
         self.assertIn("a change to the whole program", text)
-        self.assertNotIn("Claimed by Claude, not measured: whole program", text)
+        self.assertNotIn("Claimed by the agent, not measured: whole program", text)
         self.assertIn("nobody named a number", s.run("status"))
         self.time_parts(load=0.02, score=0.3)
         self.assertIn("has no number", s.run('close --why "time without a name=start-up" --why "score=not ours: a fixed wait of the task"', ok=False))

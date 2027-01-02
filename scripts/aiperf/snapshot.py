@@ -453,7 +453,7 @@ def not_covered(m: Mission) -> dict:
 
 
 WATCHED = "snapshots/watched.json"
-LATE = "changed by a script or the program itself before Claude edited it. perfctl copied it only then, so what it held in the original is lost"
+LATE = "changed by a script or the program itself before the agent edited it. perfctl copied it only then, so what it held in the original is lost"
 UNSEEN = "changed since the original was measured, without an edit that perfctl saw (a script or the program itself). There is no copy, so it was not put back"
 
 

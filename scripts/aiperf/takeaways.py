@@ -47,8 +47,8 @@ def markdown() -> str:
          "Written from spec/takeaways.json with `python3 scripts/perfctl.py takeaways --markdown > docs/KEY_TAKEAWAYS.md`; do not edit it by hand. The lines are in our own words. The source is Chris Fregly, *AI Systems Performance Engineering* (O'Reilly 2025).", "",
          "| Word | Meaning |", "| --- | --- |",
          "| ensured | Looked for in every job where it applies. The record shows it, or says that it is missing or why it does not apply |",
-         "| shown | Code brings it to Claude when the largest measured part, the machine or a tool's output points there, at most four at a time and three times in a job. The record says what became of each |",
-         "| known | Only in a guide or a role. Claude has to open it |",
+         "| shown | Code brings it to the agent when the largest measured part, the machine or a tool's output points there, at most four at a time and three times in a job. The record says what became of each |",
+         "| known | Only in a guide or a role. The agent has to open it |",
          "| left out | Nothing to do in one job; the reason stands beside it |", "",
          f"Of the {len(chapters)} takeaways of the 20 chapters, {count(chapters, 'ensured')} are ensured, {count(chapters, 'shown')} shown, {count(chapters, 'known')} only known and {count(chapters, 'left out')} left out. "
          f"Before D-041 it was {sum(x['before']['level'] == 'ensured' for x in chapters)} ensured, none shown, {sum(x['before']['level'] == 'known' for x in chapters)} only known and {sum(x['before']['level'] == 'nowhere' for x in chapters)} nowhere. "

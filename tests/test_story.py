@@ -126,7 +126,7 @@ class MissionTest(unittest.TestCase):
         self.assertEqual([s["name"].split(":")[0] for s in steps], ["Getting started", "Version 1, kept", "Version 2, dropped", "Closing"])
         self.assertEqual(doc["versions"], {"checked": 2, "kept": 1, "dropped": 1})
         first = " ".join(steps[1]["lines"])
-        for told in ("Agent diagnosis (\"find the slow part\"): it answered; 1 model call, 5k tokens read, 50 written", "Skill opened: regime-diagnosis", "`perfctl check` sent Claude back: no program file differs",
+        for told in ("Agent diagnosis (\"find the slow part\"): it answered; 1 model call, 5k tokens read, 50 written", "Skill opened: regime-diagnosis", "`perfctl check` sent the agent back: no program file differs",
                      "A hook blocked a call of Bash", "Aimed at: load", "Decision: kept", "compared and match"):
             self.assertIn(told, first)
         self.assertNotIn("nvidia-smi", (self.m.root / "reports" / "story.md").read_text())  # the refused command stays in the audit log
@@ -260,7 +260,7 @@ class MissionTest(unittest.TestCase):
         self.perfctl("measure")
         doc = story.build(self.m)
         self.assertIn("Provisional, not confirmed by anybody", doc["steps"][0]["lines"][0])
-        self.assertTrue(any("Claude's reading of the request" in c for c in doc["concerns"]))
+        self.assertTrue(any("the agent's reading of the request" in c for c in doc["concerns"]))
         self.assertIsNotNone(doc["before"])
 
     def test_a_guide_that_claude_has_to_choose_is_no_agent_that_was_not_called(self):

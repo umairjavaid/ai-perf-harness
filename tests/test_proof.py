@@ -756,11 +756,11 @@ class ClosedTest(ProofBase):
         self.assertFalse([r for r in trace.rows(d) if "latency_ms" in (r.get("values") or {})])
         text = (self.p / ".perf/reports/report.md").read_text()
         reason = text.split("Reason")[1].split("- Order")[0]
-        self.assertNotRegex(text.split("## What Claude told")[0], r"(?<![\d.])31 times")  # a measured "3.31 times" is right
+        self.assertNotRegex(text.split("## What the agent told")[0], r"(?<![\d.])31 times")  # a measured "3.31 times" is right
         self.assertIn("**Not backed by a measurement: 8.8 s**", text)
         self.assertIn("Printed by a command: 5.2 s (`python3 app.py", reason)
         self.assertIn("**Not backed by a measurement**: 77.7 s, 64%.", reason)
-        end = text.split("## What Claude told the user at the end")[1]
+        end = text.split("## What the agent told the user at the end")[1]
         for x in ("31 times", "12.5 GB", "8.8 s"):
             self.assertIn(x, end.split("**Not backed by a measurement**")[1])
         step = next(x for x in json.loads((self.p / ".perf/steps.json").read_text())["steps"] if x["step"] == "next")
@@ -957,7 +957,7 @@ class ClosedTest(ProofBase):
         d = self.p / "t"
         d.mkdir()
         (d / "log.jsonl").write_text(json.dumps({"cmd": "./x", "key": "./x", "version": 0, "changes": 0, "ms": 6600}) + "\n")
-        self.assertIn("6.6 s when Claude first ran it", trace.off_start(d, "./x", 1.3))
+        self.assertIn("6.6 s when the agent first ran it", trace.off_start(d, "./x", 1.3))
         self.assertIsNone(trace.off_start(d, "./x", 5.0))
 
     def test_a_function_with_a_time_is_a_part_and_not_the_goal(self):
@@ -1230,7 +1230,7 @@ class StoredSessionsTest(ProofBase):
         import shutil
         self.program()
         t = self.report()
-        self.assertIn("**What is left**, in Claude's words", t)
+        self.assertIn("**What is left**, in the agent's words", t)
         self.assertNotIn("a change to the whole program", t)
         for name, text, works in (("copy", None, True), ("other", "print('somebody else')\n", False)):
             to = self.p.parent / name
